@@ -30,6 +30,7 @@ class SetupStepType(str, Enum):
 
 # Module setup requirements definition
 MODULE_SETUP_REQUIREMENTS: Dict[str, List[Dict[str, Any]]] = {
+    "essentials": [],  # No setup required - foundational features available immediately
     "capex": [
         {
             "id": "capex_admin_role",

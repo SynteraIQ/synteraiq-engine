@@ -34,6 +34,58 @@ class PlatformLayer(str, Enum):
 # Complete IQ Modules Catalog
 IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
     {
+        "id": "essentials",
+        "name": "Essentials",
+        "description": "Core account, workspace, and department management",
+        "slug": "account/essentials",
+        "icon": "home",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.ESSENTIALS,
+        "features": [
+            "Account management and settings",
+            "Workspace creation and configuration",
+            "Department structure and hierarchy",
+            "User management and invitations",
+            "Basic role assignments"
+        ],
+        "required_permissions": [
+            "account.read",
+            "workspace.read",
+            "department.read"
+        ],
+        "quick_actions": [
+            {
+                "id": "manage-account",
+                "label": "Account Settings",
+                "icon": "settings",
+                "href": "/{slug}/account/settings",
+                "required_permission": "account.read"
+            },
+            {
+                "id": "manage-workspaces",
+                "label": "Workspaces",
+                "icon": "briefcase",
+                "href": "/{slug}/account/workspaces",
+                "required_permission": "workspace.read"
+            },
+            {
+                "id": "manage-departments",
+                "label": "Departments",
+                "icon": "users",
+                "href": "/{slug}/account/departments",
+                "required_permission": "department.read"
+            },
+            {
+                "id": "manage-users",
+                "label": "Users",
+                "icon": "user-plus",
+                "href": "/{slug}/account/users",
+                "required_permission": "user.read"
+            }
+        ]
+    },
+    {
         "id": "capex",
         "name": "CapExIQ",
         "description": "AI CapexEx Approvals",

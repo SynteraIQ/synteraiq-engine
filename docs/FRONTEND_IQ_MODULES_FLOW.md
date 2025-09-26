@@ -10,6 +10,7 @@ IQ Modules are managed at the **Account Level** but Product modules require a **
 - **FieldIQ** - Field engineering assistant
 
 ### Platform Modules (Account-wide)
+- **Essentials** - Core account, workspace, and department management (always enabled)
 - **Governance** - RBAC and audit
 - **Analytics** - Business intelligence
 - **Integrations** - External connections
@@ -240,6 +241,16 @@ Each module provides quick actions with:
   }
 }
 ```
+
+### Essentials Module
+The **Essentials** module is always enabled and provides core functionality:
+- Account settings and configuration
+- Workspace creation and management
+- Department structure and hierarchy
+- User management and invitations
+- Basic role assignments
+
+This module requires no setup and is available immediately after account creation.
 
 ### Account Admin Permission Set
 Account Admin has 25 essential permissions:
