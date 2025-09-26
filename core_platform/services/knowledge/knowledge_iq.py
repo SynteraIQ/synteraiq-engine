@@ -1646,18 +1646,26 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     return ServiceResult.error_result(f"Invalid status filter: {status_filter}")
             
             # Get documents from repository with topics filtering
-            result = await self.knowledge_item_repo.get_by_workspace(
+            # Calculate offset from page
+            offset = (page - 1) * limit
+            items = await self.knowledge_item_repo.get_by_workspace(
                 workspace_id=self.workspace_id,
-                page=page,
+                offset=offset,
                 limit=limit,
                 status_filter=status_enum,
                 tags_filter=tags_filter,
                 topics_filter=topics_filter
             )
-            
+
+            # Get total count for pagination
+            total_count = await self.knowledge_item_repo.count_by_workspace(
+                workspace_id=self.workspace_id,
+                status_filter=status_enum
+            )
+
             # Format results - include all required fields for DocumentResponse
             documents = []
-            for item in result.items:
+            for item in items:
                 # Handle status as either string or enum
                 status = item.status.value if hasattr(item.status, 'value') else item.status
                 documents.append({
@@ -1682,12 +1690,16 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     "updated_at": item.updated_at.isoformat()
                 })
             
+            # Calculate total pages
+            total_pages = (total_count + limit - 1) // limit
+            has_next = page < total_pages
+
             list_data = {
                 "documents": documents,
-                "total_count": result.total_count,
+                "total_count": total_count,
                 "page": page,
-                "limit": limit,
-                "total_pages": result.total_pages  # Use the value from repository
+                "page_size": limit,  # Use page_size instead of limit
+                "has_next": has_next
             }
             
             return ServiceResult.success_result(
