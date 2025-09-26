@@ -1660,10 +1660,13 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 search_query=search_query
             )
 
-            # Get total count for pagination
+            # Get total count for pagination with all filters
             total_count = await self.knowledge_item_repo.count_by_workspace(
                 workspace_id=self.workspace_id,
-                status_filter=status_enum
+                status_filter=status_enum,
+                tags_filter=tags_filter,
+                topics_filter=topics_filter,
+                search_query=search_query
             )
 
             # Format results - include all required fields for DocumentResponse

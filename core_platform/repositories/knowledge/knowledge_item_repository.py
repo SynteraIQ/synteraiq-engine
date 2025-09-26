@@ -477,29 +477,71 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         self,
         workspace_id: UUID,
         status_filter: Optional[KnowledgeItemStatus] = None,
-        type_filter: Optional[KnowledgeItemType] = None
+        type_filter: Optional[KnowledgeItemType] = None,
+        tags_filter: Optional[List[str]] = None,
+        topics_filter: Optional[List[str]] = None,
+        search_query: Optional[str] = None
     ) -> int:
         """
-        Count knowledge items in a workspace.
-        
+        Count knowledge items in a workspace with filters.
+
         Args:
             workspace_id: Workspace ID
             status_filter: Optional status filter
             type_filter: Optional type filter
-            
+            tags_filter: Optional tags filter (array of tag strings)
+            topics_filter: Optional topics filter (array of topic strings)
+            search_query: Optional search query for title, summary, and tags
+
         Returns:
             Count of knowledge items
         """
-        filters = {
-            "workspace_id": workspace_id
-        }
-        
+        # Build the same query as get_by_workspace but for counting
+        stmt = select(func.count(KnowledgeItem.id)).where(
+            and_(
+                KnowledgeItem.workspace_id == workspace_id,
+                KnowledgeItem.deleted_at.is_(None)
+            )
+        )
+
         if status_filter:
-            filters["status"] = status_filter
+            stmt = stmt.where(KnowledgeItem.status == status_filter)
         if type_filter:
-            filters["type"] = type_filter
-        
-        return await self.count(**filters)
+            stmt = stmt.where(KnowledgeItem.type == type_filter)
+
+        # Add tags filtering
+        if tags_filter:
+            tag_conditions = []
+            for tag in tags_filter:
+                tag_conditions.append(
+                    func.array_to_string(KnowledgeItem.tags, ',').ilike(f'%{tag}%')
+                )
+            if tag_conditions:
+                stmt = stmt.where(or_(*tag_conditions))
+
+        # Add topics filtering
+        if topics_filter:
+            topic_conditions = []
+            for topic in topics_filter:
+                topic_conditions.append(
+                    func.array_to_string(KnowledgeItem.topics, ',').ilike(f'%{topic}%')
+                )
+            if topic_conditions:
+                stmt = stmt.where(or_(*topic_conditions))
+
+        # Add search query filtering
+        if search_query:
+            search_pattern = f"%{search_query}%"
+            stmt = stmt.where(
+                or_(
+                    KnowledgeItem.title.ilike(search_pattern),
+                    KnowledgeItem.summary.ilike(search_pattern),
+                    func.array_to_string(KnowledgeItem.tags, ',').ilike(search_pattern)
+                )
+            )
+
+        result = await self.session.execute(stmt)
+        return result.scalar() or 0
     
     async def get_workspace_stats(
         self,
