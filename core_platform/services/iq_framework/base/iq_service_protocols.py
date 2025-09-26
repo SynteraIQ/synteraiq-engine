@@ -267,6 +267,11 @@ class AskOutput:
     citations: List[Dict[str, Any]]
     confidence: float
     processing_time_ms: int
+    follow_up_questions: List[str] = None
+    
+    def __post_init__(self):
+        if self.follow_up_questions is None:
+            self.follow_up_questions = []
 
 
 @dataclass
