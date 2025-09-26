@@ -586,13 +586,14 @@ async def list_documents(
             workspace_id=current_workspace.id
         )
         
-        # Get documents using KnowledgeIQ with topics filter
+        # Get documents using KnowledgeIQ with topics filter and search
         result = await knowledge_iq.list_documents(
             page=request_data.page,
             limit=request_data.page_size,
             status_filter=request_data.status_filter,
             tags_filter=request_data.tags,
-            topics_filter=request_data.topics
+            topics_filter=request_data.topics,
+            search_query=request_data.search_query
         )
         
         if result.success:

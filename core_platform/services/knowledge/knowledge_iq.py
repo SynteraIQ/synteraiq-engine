@@ -1618,18 +1618,20 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         limit: int = 20,
         status_filter: Optional[str] = None,
         tags_filter: Optional[List[str]] = None,
-        topics_filter: Optional[List[str]] = None
+        topics_filter: Optional[List[str]] = None,
+        search_query: Optional[str] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List documents with filtering and pagination.
-        
+
         Args:
             page: Page number
             limit: Results per page
             status_filter: Filter by status
             tags_filter: Filter by tags
             topics_filter: Filter by topics
-            
+            search_query: Optional search query for title, summary, and tags
+
         Returns:
             ServiceResult with document list
         """
@@ -1654,7 +1656,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 limit=limit,
                 status_filter=status_enum,
                 tags_filter=tags_filter,
-                topics_filter=topics_filter
+                topics_filter=topics_filter,
+                search_query=search_query
             )
 
             # Get total count for pagination

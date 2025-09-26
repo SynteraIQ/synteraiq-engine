@@ -60,12 +60,13 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         source_filter: Optional[KnowledgeItemSource] = None,
         tags_filter: Optional[List[str]] = None,
         topics_filter: Optional[List[str]] = None,
+        search_query: Optional[str] = None,
         limit: int = 100,
         offset: int = 0
     ) -> List[KnowledgeItem]:
         """
-        Get knowledge items by workspace with filters.
-        
+        Get knowledge items by workspace with filters and optional search.
+
         Args:
             workspace_id: Workspace ID
             status_filter: Optional status filter
@@ -73,9 +74,10 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
             source_filter: Optional source filter
             tags_filter: Optional tags filter (array of tag strings)
             topics_filter: Optional topics filter (array of topic strings)
+            search_query: Optional search query for title, summary, and tags
             limit: Maximum results
             offset: Result offset
-            
+
         Returns:
             List of knowledge items
         """
@@ -114,7 +116,18 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
                 )
             if topic_conditions:
                 stmt = stmt.where(or_(*topic_conditions))
-        
+
+        # Add search query filtering
+        if search_query:
+            search_pattern = f"%{search_query}%"
+            stmt = stmt.where(
+                or_(
+                    KnowledgeItem.title.ilike(search_pattern),
+                    KnowledgeItem.summary.ilike(search_pattern),
+                    func.array_to_string(KnowledgeItem.tags, ',').ilike(search_pattern)
+                )
+            )
+
         stmt = stmt.order_by(desc(KnowledgeItem.created_at))
         stmt = stmt.limit(limit).offset(offset)
         
