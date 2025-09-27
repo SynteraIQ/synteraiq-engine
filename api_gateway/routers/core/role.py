@@ -36,6 +36,8 @@ from core_platform.exceptions import (
     ValidationException
 )
 
+from core_platform.services.core.user_role_service import UserRoleService
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/roles", tags=["Roles"])
 
@@ -70,7 +72,6 @@ async def list_roles(
         service = RoleService(session)
 
         # Check if user has account-level admin role
-        from core_platform.services.core.user_role_service import UserRoleService
         user_role_service = UserRoleService(session)
         user_roles_result = await user_role_service.get_user_roles(
             user_id=current_user.id,
@@ -153,13 +154,13 @@ async def get_role(
     try:
         service = RoleService(session)
         role = await service.get_role(role_id)
-        
+
         if not role:
             raise HTTPException(
                 status_code=404,
                 detail=f"Role {role_id} not found"
             )
-        
+
         # Check access - system roles are accessible to all, custom roles only to same account
         if not role.is_system and role.account_id:
             if role.account_id != current_user.account_id:
@@ -167,14 +168,14 @@ async def get_role(
                     status_code=403,
                     detail="Access denied to this role"
                 )
-        
+
         # Add cache headers for role data
         # if response:
             # Cache headers handled by middleware
-        
+
         # Transform to response format
         return RoleMapper.to_response_dict(role)
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -203,10 +204,10 @@ async def create_role(
                 status_code=400,
                 detail="Account ID is required to create roles"
             )
-        
+
         # Convert Pydantic model to dict for validator
         request_dict = request_body.model_dump()
-        
+
         # Validate request using validator
         is_valid, validated_data, error_msg = RoleValidator.validate_create(request_dict)
         if not is_valid:
@@ -214,9 +215,9 @@ async def create_role(
                 status_code=422,
                 detail=f"Validation error: {error_msg}"
             )
-        
+
         service = RoleService(session)
-        
+
         role = await service.create_role(
             name=validated_data["name"],
             account_id=current_user.account_id,
@@ -224,7 +225,7 @@ async def create_role(
             permissions=validated_data.get("permissions", []),
             created_by=current_user.id
         )
-        
+
         # Audit log role creation (non-blocking)
         try:
             audit_logger.log(
@@ -246,10 +247,10 @@ async def create_role(
         except Exception as e:
             logger.warning(f"Failed to audit role creation: {e}")
             # Continue without failing the operation
-        
+
         # Transform to response format
         return RoleMapper.to_response_dict(role)
-        
+
     except DuplicateResourceException as e:
         raise HTTPException(status_code=409, detail=str(e))
     except ValidationException as e:
@@ -468,7 +469,7 @@ async def assign_role_to_user(
     try:
         # Convert Pydantic model to dict for validator
         request_dict = request_body.model_dump()
-        
+
         # Validate request
         is_valid, validated_data, error_msg = RoleValidator.validate_assign(request_dict)
         if not is_valid:
@@ -476,22 +477,22 @@ async def assign_role_to_user(
                 status_code=422,
                 detail=f"Validation error: {error_msg}"
             )
-        
+
         service = RoleService(session)
-        
+
         # Get role name for response
         role = await service.get_role(UUID(validated_data["role_id"]))
-        
+
         # Determine workspace_id based on scope
         scope = validated_data.get("scope", "account")
         workspace_id = None
         if scope == "workspace" and validated_data.get("workspace_id"):
             workspace_id = UUID(validated_data["workspace_id"])
-        
+
         # Debug logging
         logger.info(f"Role assignment - scope: {scope}, requested_workspace_id: {validated_data.get('workspace_id')}, final_workspace_id: {workspace_id}, account_id: {current_user.account_id}")
-        
-        
+
+
         assignment_result = await service.assign_role_to_user(
             user_id=UUID(validated_data["user_id"]),
             role_id=UUID(validated_data["role_id"]),
@@ -500,7 +501,7 @@ async def assign_role_to_user(
             workspace_id=workspace_id,
             assigned_by=current_user.id
         )
-        
+
         # Check if assignment was successful
         if not assignment_result.success:
             logger.error(f"Role assignment failed: {assignment_result.message}, errors: {assignment_result.errors}")
@@ -512,7 +513,7 @@ async def assign_role_to_user(
                     "details": assignment_result.metadata
                 }
             )
-        
+
         # Audit log role assignment (non-blocking)
         try:
             audit_logger.log(
@@ -536,7 +537,7 @@ async def assign_role_to_user(
         except Exception as e:
             logger.warning(f"Failed to audit role assignment: {e}")
             # Continue without failing the operation
-        
+
         # Check if role was already assigned
         if assignment_result.data and assignment_result.data.get("already_assigned"):
             return {
@@ -547,7 +548,7 @@ async def assign_role_to_user(
                 "role_name": role.name if role else None,
                 "already_assigned": True
             }
-        
+
         return {
             "success": True,
             "message": "Role assigned successfully",
@@ -555,7 +556,7 @@ async def assign_role_to_user(
             "role_id": str(validated_data["role_id"]),
             "role_name": role.name if role else None
         }
-        
+
     except ValidationException as e:
         raise HTTPException(status_code=422, detail=str(e))
     except HTTPException:
@@ -580,15 +581,15 @@ async def remove_role_from_user(
     """Remove a role from a user."""
     try:
         service = RoleService(session)
-        
+
         # Get role info before removal for audit
         role = await service.get_role(role_id)
-        
+
         success = await service.remove_role_from_user(
             user_id=user_id,
             role_id=role_id
         )
-        
+
         # Audit log role removal (non-blocking)
         try:
             audit_logger.log(
@@ -611,12 +612,12 @@ async def remove_role_from_user(
         except Exception as e:
             logger.warning(f"Failed to audit role removal: {e}")
             # Continue without failing the operation
-        
+
         return {
             "success": success,
             "message": "Role removed successfully" if success else "Failed to remove role"
         }
-        
+
     except ResourceNotFoundException as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
@@ -636,17 +637,17 @@ async def get_user_roles(
     try:
         service = RoleService(session)
         roles = await service.get_user_roles(user_id)
-        
+
         # Add cache headers for user roles
         # if response:
             # Cache headers handled by middleware
-        
+
         return {
             "user_id": str(user_id),
             "roles": [RoleMapper.to_response_dict(role) for role in roles],
             "total": len(roles)
         }
-        
+
     except Exception as e:
         logger.error(f"Error getting user roles: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -666,13 +667,13 @@ async def check_permission(
 ) -> Dict[str, Any]:
     """
     Check if a user has a specific permission.
-    
+
     This endpoint is used by the UI to check permissions dynamically.
     """
     try:
         # Convert Pydantic model to dict for validator
         request_dict = request_body.model_dump()
-        
+
         # Validate request
         is_valid, validated_data, error_msg = RoleValidator.validate_permission_check(request_dict)
         if not is_valid:
@@ -680,13 +681,13 @@ async def check_permission(
                 status_code=422,
                 detail=f"Validation error: {error_msg}"
             )
-        
+
         # Use current user's ID if not specified
         user_id = UUID(validated_data["user_id"]) if validated_data.get("user_id") else current_user.id
-        
+
         # Initialize Role service
         service = RoleService(session)
-        
+
         # Check permission
         has_permission, role_names, message = await service.check_user_permission(
             user_id=user_id,
@@ -694,7 +695,7 @@ async def check_permission(
             resource_type=validated_data.get("resource_type"),
             resource_id=UUID(validated_data["resource_id"]) if validated_data.get("resource_id") else None
         )
-        
+
         return {
             "has_permission": has_permission,
             "permission_key": validated_data["permission_key"],
@@ -702,7 +703,7 @@ async def check_permission(
             "roles": role_names,
             "message": message
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:

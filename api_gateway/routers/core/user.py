@@ -68,15 +68,15 @@ async def get_current_user_profile(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get current user profile information."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=UserService,
         method_name="get_by_id",
         user_id=current_user.id
     )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
@@ -84,7 +84,7 @@ async def get_current_user_profile(
             code=service_result.errors[0] if service_result.errors else "USER_ERROR",
             status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
     )
-    
+
     return handler.success_response(
         data=UserMapper.to_profile_dict(service_result.data["user"]),
         message="User profile retrieved successfully"
@@ -101,12 +101,12 @@ async def update_current_user_profile(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Update current user profile."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Convert Pydantic model to dict
     update_data = request_data.model_dump(exclude_none=True)
-    
+
     # Execute with transaction
     # Session already manages transaction via dependency
     result = await handler.execute_service(
@@ -115,7 +115,7 @@ async def update_current_user_profile(
         user_id=current_user.id,
         **update_data
     )
-    
+
     return handler.success_response(
         data=UserMapper.to_profile_dict(result),
         message="Profile updated successfully"
@@ -138,9 +138,9 @@ async def list_users(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List users with pagination and filtering."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     filters = {}
     if search:
         filters["search"] = search
@@ -150,10 +150,10 @@ async def list_users(
         filters["status"] = status
     if workspace_id:
         filters["workspace_id"] = workspace_id
-    
+
     # Calculate offset for pagination
     offset = (page - 1) * page_size
-    
+
     service_result = await handler.execute_service(
         service_class=UserService,
         method_name="list_users",
@@ -163,7 +163,7 @@ async def list_users(
         current_workspace_id=current_user.workspace_id,  # Pass current user's workspace
         **filters
     )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
@@ -171,18 +171,18 @@ async def list_users(
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR",
             status_code=500
     )
-    
+
     # Transform items using mapper
     items = []
     for user_data in service_result.data["items"]:
         items.append(UserMapper.to_response_dict(user_data))
-    
+
     # Calculate pagination metadata
     total = service_result.data["total"]
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
     has_next = page < total_pages
     has_prev = page > 1
-    
+
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} users",
@@ -210,9 +210,9 @@ async def get_user(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get user details."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     result = await handler.execute_service(
         service_class=UserService,
         method_name="get_user_by_id",
@@ -240,14 +240,14 @@ async def create_user(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Create a new user."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Convert Pydantic model to dict and add account context
     user_data = request_data.model_dump(exclude_none=True)
     user_data["account_id"] = current_user.account_id
     user_data["created_by"] = current_user.id
-    
+
     # Extract lists for special handling (all many-to-many relationships)
     workspace_ids = user_data.pop("workspace_ids", None)
     role_ids = user_data.pop("role_ids", None)
@@ -292,12 +292,12 @@ async def update_user(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Update user information."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Convert Pydantic model to dict
     update_data = request_data.model_dump(exclude_none=True)
-    
+
     # Execute service (session already manages transaction)
     result = await handler.execute_service(
         service_class=UserService,
@@ -306,10 +306,10 @@ async def update_user(
         account_id=current_user.account_id,
         **update_data
     )
-    
+
     if not result:
         handler.not_found("User", user_id)
-    
+
     return handler.success_response(
         data=transform_user_entity_to_response(result),
         message="User updated successfully"
@@ -327,9 +327,9 @@ async def delete_user(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Soft delete a user."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Execute with transaction
     # Session already manages transaction via dependency
     result = await handler.execute_service(
@@ -338,10 +338,10 @@ async def delete_user(
         user_id=user_id,
         account_id=current_user.account_id
     )
-    
+
     if not result:
         handler.not_found("User", user_id)
-    
+
     return handler.success_response(
         data=result,
         message="User deleted successfully"
@@ -360,12 +360,12 @@ async def change_user_password(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Change user password (admin only)."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Convert Pydantic model to dict
     password_data = request_data.model_dump()
-    
+
     # Execute with transaction
     # Session already manages transaction via dependency
     result = await handler.execute_service(
@@ -375,10 +375,10 @@ async def change_user_password(
         account_id=current_user.account_id,
         **password_data
     )
-    
+
     if not result:
         handler.not_found("User", user_id)
-    
+
     return handler.success_response(
         data=result,
         message="Password changed successfully"
@@ -395,12 +395,12 @@ async def change_own_password(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Change own password."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Convert Pydantic model to dict
     password_data = request_data.model_dump()
-    
+
     # Execute with transaction
     # Session already manages transaction via dependency
     result = await handler.execute_service(
@@ -409,7 +409,7 @@ async def change_own_password(
         user_id=current_user.id,
         **password_data
     )
-    
+
     return handler.success_response(
         data=result,
         message="Password changed successfully"
@@ -427,19 +427,19 @@ async def get_user_roles(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get user roles."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     result = await handler.execute_service(
         service_class=UserService,
         method_name="get_user_roles",
         user_id=user_id,
         account_id=current_user.account_id
     )
-    
+
     if not result:
         handler.not_found("User", user_id)
-    
+
     return handler.success_response(
         data={
             "user_id": user_id,
@@ -462,12 +462,12 @@ async def assign_user_roles(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Assign roles to user."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Convert Pydantic model to dict
     roles_data = request_data.model_dump()
-    
+
     # Execute with transaction
     # Session already manages transaction via dependency
     result = await handler.execute_service(
@@ -477,69 +477,14 @@ async def assign_user_roles(
         account_id=current_user.account_id,
         **roles_data
     )
-    
+
     if not result:
         handler.not_found("User", user_id)
-    
+
     return handler.success_response(
         data={
             "user_id": user_id,
             "roles": [transform_role_to_response(role) for role in result.get("roles", [])]
         },
         message="Roles assigned successfully"
-    )
-
-
-# ============================================================================
-# User Activity
-# ============================================================================
-@router.get("/{user_id}/activity")
-async def get_user_activity(
-    user_id: UUID,
-    days: int = Query(30, ge=1, le=365, description="Number of days"),
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    _: bool = Depends(PermissionChecker("user.activity.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get user activity history."""
-    
-    handler = ServiceHandler(session, current_user)
-    
-    return await handler.paginated_response(
-        service_class=UserService,
-        method_name="get_user_activity",
-        page=page,
-        page_size=page_size,
-        user_id=user_id,
-        account_id=current_user.account_id,
-        days=days
-    )
-
-
-# ============================================================================
-# User Statistics
-# ============================================================================
-@router.get("/statistics/summary")
-async def get_user_statistics(
-    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace"),
-    _: bool = Depends(PermissionChecker("user.analytics")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get user statistics and metrics."""
-    
-    handler = ServiceHandler(session, current_user)
-    
-    result = await handler.execute_service(
-        service_class=UserService,
-        method_name="get_user_statistics",
-        account_id=current_user.account_id,
-        workspace_id=workspace_id
-    )
-    
-    return handler.success_response(
-        data=result,
-        message="Statistics retrieved successfully"
     )

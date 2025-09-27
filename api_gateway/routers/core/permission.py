@@ -42,7 +42,6 @@ router = APIRouter(
 # ============================================================================
 
 @router.get("/catalog")
-@router.get("/catalog/")  # Handle trailing slash
 async def get_permission_catalog(
     include_system: bool = Query(False, description="Include system and telemetry permissions"),
     session: AsyncSession = Depends(get_async_session),
@@ -408,7 +407,7 @@ async def get_permission_registry(
             permissions = registry.list_by_category(category)
         else:
             permissions = registry.list_all()
-        
+
         # Format response
         permissions_data = []
         for perm in permissions:
@@ -422,7 +421,7 @@ async def get_permission_registry(
                 "implies": perm.implies,
                 "requires_context": perm.requires_context
             })
-        
+
         logger.info(f"Registry returned {len(permissions_data)} permissions for user {current_user.email}")
 
         return {
@@ -430,7 +429,7 @@ async def get_permission_registry(
             "total": len(permissions_data),
             "categories": registry.get_categories()
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -467,7 +466,7 @@ async def sync_registry_to_database(
 
         logger.info(f"Registry sync completed successfully: {result.data}")
         return result.data if result.data else {"message": "Registry synchronized successfully"}
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -529,7 +528,7 @@ async def get_permission(
             "is_system": permission.is_system_permission,
             "created_at": permission.created_at.isoformat() if permission.created_at else None
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -549,9 +548,9 @@ async def create_permission(
 ) -> Dict[str, Any]:
     """
     Create a new permission.
-    
+
     Requires: role.admin permission
-    
+
     Request body:
     - key: Permission key (e.g., "resource.action")
     - description: Human-readable description
@@ -561,7 +560,7 @@ async def create_permission(
     try:
         # Convert Pydantic model to dict
         request_data = request_body.model_dump()
-        
+
         service = PermissionService(session)
         result = await service.create_permission(
             key=request_data["key"],
@@ -570,7 +569,7 @@ async def create_permission(
             is_system=False,
             created_by=current_user.id
         )
-        
+
         if not result.success:
             if "DUPLICATE_PERMISSION" in result.errors:
                 raise HTTPException(
@@ -581,7 +580,7 @@ async def create_permission(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         permission = result.data
         return {
             "id": str(permission.id),
@@ -592,7 +591,7 @@ async def create_permission(
             "created_at": permission.created_at.isoformat() if permission.created_at else None,
             "message": "Permission created successfully"
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -613,21 +612,21 @@ async def update_permission(
 ) -> Dict[str, Any]:
     """
     Update a permission.
-    
+
     Requires: role.admin permission
     Note: System permissions cannot be modified
     """
     try:
         # Convert Pydantic model to dict
         update_data = request_body.model_dump(exclude_none=True)
-        
+
         service = PermissionService(session)
         result = await service.update_permission(
             permission_id=permission_id,
             data=update_data,
             updated_by=current_user.id
         )
-        
+
         if not result.success:
             if "PERMISSION_NOT_FOUND" in result.errors:
                 raise HTTPException(
@@ -643,7 +642,7 @@ async def update_permission(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         permission = result.data
         return {
             "id": str(permission.id),
@@ -654,7 +653,7 @@ async def update_permission(
             "updated_at": permission.updated_at.isoformat() if permission.updated_at else None,
             "message": "Permission updated successfully"
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -674,14 +673,14 @@ async def delete_permission(
 ) -> Dict[str, Any]:
     """
     Delete a permission.
-    
+
     Requires: role.admin permission
     Note: System permissions cannot be deleted
     """
     try:
         service = PermissionService(session)
         result = await service.delete_permission(permission_id)
-        
+
         if not result.success:
             if "PERMISSION_NOT_FOUND" in result.errors:
                 raise HTTPException(
@@ -697,12 +696,12 @@ async def delete_permission(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         return {
             "success": True,
             "message": "Permission deleted successfully"
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -725,7 +724,7 @@ async def check_permission(
 ) -> Dict[str, Any]:
     """
     Check if a user has a specific permission.
-    
+
     Request body:
     - permission_key: Permission to check (required)
     - user_id: User to check (optional, defaults to current user)
@@ -734,19 +733,19 @@ async def check_permission(
     try:
         # Convert Pydantic model to dict
         request_data = request_body.model_dump()
-        
+
         permission_key = request_data["permission_key"]
-        
+
         # Validate permission key format
         RBACValidation.validate_permission_key_format(permission_key)
-        
+
         # Default to current user if not specified
         user_id = request_data.get("user_id")
         if user_id:
             user_id = RBACValidation.validate_uuid_format(user_id, "user_id")
         else:
             user_id = current_user.id
-        
+
         # Only allow checking own permissions unless admin
         if user_id != current_user.id:
             perm_service = PermissionService(session)
@@ -760,11 +759,11 @@ async def check_permission(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Cannot check permissions for other users"
                 )
-        
+
         workspace_id = request_body.get("workspace_id")
         if workspace_id:
             workspace_id = UUID(workspace_id)
-        
+
         service = PermissionService(session)
         result = await service.check_permission(
             user_id=user_id,
@@ -772,13 +771,13 @@ async def check_permission(
             account_id=current_user.account_id,
             workspace_id=workspace_id
         )
-        
+
         if not result.success:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         return {
             "has_permission": result.data,
             "permission_key": permission_key,
@@ -786,7 +785,7 @@ async def check_permission(
             "workspace_id": str(workspace_id) if workspace_id else None,
             "message": f"Permission {'granted' if result.data else 'denied'}"
         }
-        
+
     except HTTPException:
         raise
     except ValueError as e:
@@ -810,7 +809,7 @@ async def check_permissions_batch(
 ) -> Dict[str, Any]:
     """
     Check multiple permissions at once.
-    
+
     Request body:
     - permission_keys: List of permissions to check (required)
     - user_id: User to check (optional, defaults to current user)
@@ -819,18 +818,18 @@ async def check_permissions_batch(
     try:
         # Convert Pydantic model to dict
         request_data = request_body.model_dump()
-        
+
         permission_keys = request_data["permission_keys"]
         # Validate permission keys
         permission_keys = PermissionValidation.validate_permission_batch(permission_keys)
-        
+
         # Default to current user if not specified
         user_id = request_data.get("user_id")
         if user_id:
             user_id = RBACValidation.validate_uuid_format(user_id, "user_id")
         else:
             user_id = current_user.id
-        
+
         # Only allow checking own permissions unless admin
         if user_id != current_user.id:
             perm_service = PermissionService(session)
@@ -844,11 +843,11 @@ async def check_permissions_batch(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Cannot check permissions for other users"
                 )
-        
+
         workspace_id = request_body.get("workspace_id")
         if workspace_id:
             workspace_id = UUID(workspace_id)
-        
+
         service = PermissionService(session)
         result = await service.check_permissions_batch(
             user_id=user_id,
@@ -856,13 +855,13 @@ async def check_permissions_batch(
             account_id=current_user.account_id,
             workspace_id=workspace_id
         )
-        
+
         if not result.success:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         return {
             "permissions": result.data,
             "user_id": str(user_id),
@@ -873,7 +872,7 @@ async def check_permissions_batch(
                 "denied": sum(1 for v in result.data.values() if not v)
             }
         }
-        
+
     except HTTPException:
         raise
     except ValueError as e:
@@ -899,7 +898,7 @@ async def get_user_permissions(
 ) -> Dict[str, Any]:
     """
     Get all permissions for a user.
-    
+
     Requires: user.read permission
     """
     try:
@@ -916,27 +915,27 @@ async def get_user_permissions(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Cannot view permissions for other users"
                 )
-        
+
         service = PermissionService(session)
         result = await service.get_user_permissions(
             user_id=user_id,
             account_id=current_user.account_id,
             workspace_id=workspace_id
         )
-        
+
         if not result.success:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         return {
             "user_id": str(user_id),
             "permissions": result.data,
             "total": len(result.data),
             "workspace_id": str(workspace_id) if workspace_id else None
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
