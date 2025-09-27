@@ -33,6 +33,76 @@ class PlatformLayer(str, Enum):
 
 # Complete IQ Modules Catalog
 IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
+     {
+        "id": "capex",
+        "name": "CapExIQ",
+        "description": "AI CapexEx Assistant",
+        "slug": "finance/capex",
+        "icon": "trending-up",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PRODUCT,
+        "layer": None,
+        "features": [
+            "AOP",
+            "Projects",
+            "Proposals",
+            "Approvals"
+        ],
+        "required_permissions": [
+            "capex.*"
+        ],
+        "quick_actions": [
+            {
+                "id": "create-proposal",
+                "label": "Create Proposal",
+                "icon": "plus",
+                "href": "/{slug}/finance/capex/proposals/new",
+                "required_permission": "capex.proposal.create"
+            },
+            {
+                "id": "upload-aop",
+                "label": "Upload AOP",
+                "icon": "upload",
+                "href": "/{slug}/finance/capex/aop",
+                "required_permission": "capex.project.upload"
+            },
+            {
+                "id": "view-dashboard",
+                "label": "View Dashboard",
+                "icon": "bar-chart",
+                "href": "/{slug}/finance/capex/dashboard",
+                "required_permission": "capex.proposal.read"
+            }
+        ]
+    },
+    {
+        "id": "field",
+        "name": "FieldIQ",
+        "description": "AI Field Engineer",
+        "slug": "knowledge/ask",
+        "icon": "map-pin",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PRODUCT,
+        "layer": None,
+        "features": [
+            "Real-time troubleshooting",
+            "Field operations guidance",
+            "Equipment diagnostics",
+            "Safety protocol assistance",
+            "Offline mode support",
+            "Voice-enabled queries"
+        ],
+        "required_permissions": [],  # Available to all users
+        "quick_actions": [
+            {
+                "id": "ask-ai",
+                "label": "Ask AI Assistant",
+                "icon": "message-square",
+                "href": "/{slug}/knowledge/ask",
+                "required_permission": None  # No permission required
+            }
+        ]
+    },
     # Platform Modules - Core Infrastructure
     {
         "id": "foundation",
@@ -524,78 +594,9 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
                 "required_permission": "notification.read"
             }
         ]
-    },
-    # Product Modules - Domain-Specific AI Assistants
-    {
-        "id": "capex",
-        "name": "CapExIQ",
-        "description": "AI CapexEx Approvals",
-        "slug": "finance/capex",
-        "icon": "trending-up",
-        "status": ModuleStatus.ACTIVE,
-        "category": ModuleCategory.PRODUCT,
-        "layer": None,
-        "features": [
-            "AOP",
-            "Projects",
-            "Proposals",
-            "Approvals"
-        ],
-        "required_permissions": [
-            "capex.*"
-        ],
-        "quick_actions": [
-            {
-                "id": "create-proposal",
-                "label": "Create Proposal",
-                "icon": "plus",
-                "href": "/{slug}/finance/capex/proposals/new",
-                "required_permission": "capex.proposal.create"
-            },
-            {
-                "id": "upload-aop",
-                "label": "Upload AOP",
-                "icon": "upload",
-                "href": "/{slug}/finance/capex/aop",
-                "required_permission": "capex.project.upload"
-            },
-            {
-                "id": "view-dashboard",
-                "label": "View Dashboard",
-                "icon": "bar-chart",
-                "href": "/{slug}/finance/capex/dashboard",
-                "required_permission": "capex.proposal.read"
-            }
-        ]
-    },
-    {
-        "id": "field",
-        "name": "FieldIQ",
-        "description": "AI Field Engineer",
-        "slug": "knowledge/ask",
-        "icon": "map-pin",
-        "status": ModuleStatus.ACTIVE,
-        "category": ModuleCategory.PRODUCT,
-        "layer": None,
-        "features": [
-            "Real-time troubleshooting",
-            "Field operations guidance",
-            "Equipment diagnostics",
-            "Safety protocol assistance",
-            "Offline mode support",
-            "Voice-enabled queries"
-        ],
-        "required_permissions": [],  # Available to all users
-        "quick_actions": [
-            {
-                "id": "ask-ai",
-                "label": "Ask AI Assistant",
-                "icon": "message-square",
-                "href": "/{slug}/knowledge/ask",
-                "required_permission": None  # No permission required
-            }
-        ]
     }
+    # Product Modules - Domain-Specific AI Assistants
+
 ]
 
 

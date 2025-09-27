@@ -7,6 +7,7 @@ All database operations through service layer.
 
 import logging
 from typing import Any, Dict, Optional
+from fastapi import Query
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
@@ -553,7 +554,8 @@ async def direct_password_reset(
 async def get_iq_modules_catalog(
     _: bool = Depends(PermissionChecker("account.read")),
     session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
+    workspace_slug: Optional[str] = Query(None, description="Workspace slug to scope catalog")
 ) -> Dict[str, Any]:
     """
     Get the complete IQ modules catalog from centralized configuration.
@@ -588,13 +590,26 @@ async def get_iq_modules_catalog(
     module_deployments: Dict[str, list] = {}
     workspace_exists = len(all_workspaces) > 0
 
-    # Get current workspace details if user is in a workspace context
+    # Get current workspace details if user is in a workspace context or via slug
     current_workspace = None
     workspace_enabled_modules = []
     workspace_settings = {}
 
-    if current_user.workspace_id:
-        workspace_service = WorkspaceService(session)
+    workspace_service = WorkspaceService(session)
+    if workspace_slug:
+        try:
+            current_workspace = await workspace_service.get_workspace_by_slug(current_user.account_id, workspace_slug)
+        except Exception:
+            current_workspace = None
+        # Populate workspace settings and enabled modules when resolving by slug
+        if current_workspace and hasattr(current_workspace, 'settings') and current_workspace.settings:
+            enabled_entries = current_workspace.settings.get('iq_modules', []) or []
+            if isinstance(enabled_entries, list):
+                workspace_enabled_modules = [str(e) for e in enabled_entries]
+            else:
+                workspace_enabled_modules = []
+            workspace_settings = dict(current_workspace.settings)
+    elif current_user.workspace_id:
         current_workspace = await workspace_service.get_workspace(current_user.workspace_id)
         if current_workspace:
             if hasattr(current_workspace, 'settings') and current_workspace.settings:
@@ -635,7 +650,6 @@ async def get_iq_modules_catalog(
     user_permissions = getattr(current_user, 'permissions', [])
 
     # Debug level logging
-    logger = get_logger(__name__)
     logger.debug(f"[IQ MODULES API] User: {current_user.email}")
     logger.debug(f"[IQ MODULES API] Account ID: {current_user.account_id}")
     logger.debug(f"[IQ MODULES API] Workspace ID: {current_user.workspace_id}")
@@ -695,6 +709,32 @@ async def get_iq_modules_catalog(
         module["can_setup"] = module["setup_required"] and ("workspace.update" in user_permissions or "workspace.create" in user_permissions)
         module["can_activate"] = (not module["is_deployed"]) and ("workspace.create" in user_permissions or "workspace.update" in user_permissions)
         module["required_permissions"] = required_perms
+
+    # If a specific workspace is requested, filter product modules to those enabled for that workspace
+    if workspace_slug and current_workspace:
+        filtered_modules = []
+        for module in catalog["modules"]:
+            try:
+                if module.get("category") != "product":
+                    filtered_modules.append(module)
+                    continue
+                # Product module: include only if enabled in current workspace
+                enabled_in_current = module.get("enabled_in_current_workspace") is True
+                if not enabled_in_current:
+                    # Fallback check via deployments list or settings keys
+                    deployments = module.get("deployments", []) or []
+                    has_deployment_here = any(d.get("workspace_slug") == workspace_slug or str(d.get("workspace_id")) == str(current_workspace.id) for d in deployments)
+                    module_id = str(module.get("id"))
+                    module_slug = str(module.get("slug")) if module.get("slug") else None
+                    in_settings = (module_id in workspace_enabled_modules) or (module_slug in workspace_enabled_modules if module_slug else False)
+                    if has_deployment_here or in_settings:
+                        filtered_modules.append(module)
+                else:
+                    filtered_modules.append(module)
+            except Exception:
+                # Be safe: if any error in filtering, exclude the product module
+                pass
+        catalog["modules"] = filtered_modules
 
     # Add comprehensive workspace context
     # Account status derivation for landing
