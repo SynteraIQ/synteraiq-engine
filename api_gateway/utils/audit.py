@@ -9,6 +9,7 @@ from enum import Enum
 import json
 import logging
 from typing import Any, Dict, Optional, Type
+import asyncio
 from uuid import UUID
 
 
@@ -192,34 +193,55 @@ class AuditLogger:
             **kwargs
         )
 
-def log_authentication(
+    def log_authentication(
         self,
         success: bool,
         email: str,
         ip_address: str,
-        user_agent: str = None,
-        error: str = None
+        user_agent: Optional[str] = None,
+        error: Optional[str] = None,
+        user_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
+        request_id: Optional[str] = None
     ):
-        """
-        Log authentication attempts.
-
-        Args:
-            success: Whether authentication succeeded
-            email: Email attempting to authenticate
-            ip_address: Client IP
-            user_agent: Client user agent
-            error: Error message if failed
-        """
+        """Log authentication attempts."""
         self.log(
             action=AuditAction.AUTH_LOGIN if success else AuditAction.AUTH_FAILED,
             success=success,
+            user_id=user_id,
+            account_id=account_id,
+            request_id=request_id,
             details={"email": email},
             ip_address=ip_address,
             user_agent=user_agent,
             error_message=error
         )
 
-def log_data_access(
+    async def log_authentication_async(
+        self,
+        success: bool,
+        email: str,
+        ip_address: str,
+        user_agent: Optional[str] = None,
+        error: Optional[str] = None,
+        user_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
+        request_id: Optional[str] = None
+    ):
+        """Async wrapper to log authentication without blocking request path."""
+        await asyncio.to_thread(
+            self.log_authentication,
+            success,
+            email,
+            ip_address,
+            user_agent,
+            error,
+            user_id,
+            account_id,
+            request_id
+        )
+
+    def log_data_access(
         self,
         user_id: UUID,
         entity_type: str,
@@ -228,22 +250,8 @@ def log_data_access(
         fields_accessed: Optional[list] = None,
         **kwargs
     ):
-        """
-        Log data access for privacy compliance (GDPR, etc).
-
-        Args:
-            user_id: User accessing data
-            entity_type: Type[Any]of data accessed
-            entity_id: ID of data accessed
-            action: Action performed (read, update, delete)
-            fields_accessed: Specific fields accessed
-            **kwargs: Additional context
-        """
-        details = {
-            "access_type": action,
-            "fields": fields_accessed
-        }
-
+        """Log data access for privacy compliance (GDPR, etc)."""
+        details = {"access_type": action, "fields": fields_accessed}
         self.log(
             action=AuditAction.DATA_EXPORT if action == "export" else AuditAction.ACCOUNT_UPDATE,
             user_id=user_id,

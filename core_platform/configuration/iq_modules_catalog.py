@@ -169,7 +169,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "description": "Continuous AI improvement through review, feedback, and recommendations",
         "slug": "training",
         "icon": "refresh-cw",
-        "status": ModuleStatus.ACTIVE,
+        "status": ModuleStatus.COMING_SOON,
         "category": ModuleCategory.PLATFORM,
         "layer": PlatformLayer.ESSENTIALS,
         "features": [
@@ -206,7 +206,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "description": "AI safety, bias detection, and security compliance",
         "slug": "trust",
         "icon": "shield",
-        "status": ModuleStatus.ACTIVE,
+        "status": ModuleStatus.COMING_SOON,
         "category": ModuleCategory.PLATFORM,
         "layer": PlatformLayer.ESSENTIALS,
         "features": [
@@ -243,7 +243,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "description": "AI performance, usage patterns, and response quality tracking",
         "slug": "monitor",
         "icon": "activity",
-        "status": ModuleStatus.ACTIVE,
+        "status": ModuleStatus.COMING_SOON,
         "category": ModuleCategory.PLATFORM,
         "layer": PlatformLayer.ESSENTIALS,
         "features": [
@@ -281,7 +281,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "description": "AI-driven workflow automation and intelligent process orchestration",
         "slug": "workflows",
         "icon": "git-branch",
-        "status": ModuleStatus.ACTIVE,
+        "status": ModuleStatus.COMING_SOON,
         "category": ModuleCategory.PLATFORM,
         "layer": PlatformLayer.PRODUCTIVITY,
         "features": [
@@ -393,7 +393,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "description": "Connect with external systems, APIs, and third-party services",
         "slug": "integrations",
         "icon": "link",
-        "status": ModuleStatus.ACTIVE,
+        "status": ModuleStatus.COMING_SOON,
         "category": ModuleCategory.PLATFORM,
         "layer": PlatformLayer.EXTEND,
         "features": [
@@ -439,7 +439,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "description": "Business intelligence, analytics, and data visualization",
         "slug": "insights",
         "icon": "trending-up",
-        "status": ModuleStatus.ACTIVE,
+        "status": ModuleStatus.COMING_SOON,
         "category": ModuleCategory.PLATFORM,
         "layer": PlatformLayer.EXTEND,
         "features": [
@@ -485,7 +485,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "description": "Multi-channel communication and alert management",
         "slug": "notifications",
         "icon": "bell",
-        "status": ModuleStatus.ACTIVE,
+        "status": ModuleStatus.COMING_SOON,
         "category": ModuleCategory.PLATFORM,
         "layer": PlatformLayer.EXTEND,
         "features": [
@@ -542,10 +542,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
             "Approvals"
         ],
         "required_permissions": [
-            "capex.proposal.read",
-            "capex.proposal.create",
-            "capex.approval.read",
-            "capex.project.upload"
+            "capex.*"
         ],
         "quick_actions": [
             {
