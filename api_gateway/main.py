@@ -34,17 +34,15 @@ logging.getLogger("uvicorn.error").setLevel(logging.INFO)
 
 # Routers
 from api_gateway.routers.core.account import router as account_router
-# from api_gateway.routers.core.account_enhanced import router as account_enhanced_router  # Consolidated into account.py
 from api_gateway.routers.core.auth import router as auth_router
 from api_gateway.routers.core.workspace import router as workspace_router
 from api_gateway.routers.core.user import router as user_router
-from api_gateway.routers.core.role import router as role_router  # Clean version without Pydantic in signatures
-from api_gateway.routers.core.permission import router as permission_router  # Permission management
-from api_gateway.routers.core.user_role import router as user_role_router  # User-role assignments
-from api_gateway.routers.core.department import router as department_router  # Department hierarchy management
-from api_gateway.routers.core.settings import router as settings_router  # Settings and configuration
-from api_gateway.routers.core.catalog import router as catalog_router  # Catalog API for modules, workspaces, departments
-# from api_gateway.routers.core.rbac import router as rbac_router  # Functionality handled by role router
+from api_gateway.routers.core.role import router as role_router
+from api_gateway.routers.core.permission import router as permission_router
+from api_gateway.routers.core.user_role import router as user_role_router
+from api_gateway.routers.core.department import router as department_router
+from api_gateway.routers.core.settings import router as settings_router
+
 # Finance routers
 from api_gateway.routers.finance.capex import capex_router
 from api_gateway.routers.finance.budget import router as budget_router  # Budget management
@@ -52,10 +50,9 @@ from api_gateway.routers.finance.budget import router as budget_router  # Budget
 # KnowledgeIQ routers
 from api_gateway.routers.knowledge import knowledge_router
 
-# Workflow routers  
+# Workflow routers
 from api_gateway.routers.workflow.execution import router as workflow_execution_router
 from api_gateway.routers.workflow.definition import router as workflow_definition_router
-# from api_gateway.routers.workflow.approval import router as workflow_approval_router  # Not needed - using CapEx approval instead
 
 # Other routers
 from api_gateway.routers.chat import router as chat_router
@@ -91,7 +88,7 @@ async def run_migrations() -> None:
         else:
             alembic_cmd = "alembic"
             logger.info("⚠️  Using system alembic")
-        
+
         # Check if alembic.ini exists
         alembic_ini = project_root / "alembic.ini"
         if alembic_ini.exists():
@@ -99,7 +96,7 @@ async def run_migrations() -> None:
         else:
             logger.error(f"❌ Missing alembic.ini at: {alembic_ini}")
             return
-        
+
         # Check if alembic directory exists
         alembic_dir = project_root / "alembic"
         if alembic_dir.exists():
@@ -160,7 +157,7 @@ async def run_migrations() -> None:
             logger.error(f"❌ Migration failed with return code {result.returncode}")
             logger.error(f"❌ Command: {' '.join([alembic_cmd, 'upgrade', 'head'])}")
             logger.error(f"❌ Working directory: {project_root}")
-            
+
             # Log both stdout and stderr with better formatting
             if result.stderr and result.stderr.strip():
                 logger.error("❌ STDERR output:")
@@ -169,7 +166,7 @@ async def run_migrations() -> None:
                         logger.error(f"   {line}")
             else:
                 logger.error("❌ No STDERR output available")
-                
+
             if result.stdout and result.stdout.strip():
                 logger.error("❌ STDOUT output:")
                 for line in result.stdout.strip().split('\n'):
@@ -177,7 +174,7 @@ async def run_migrations() -> None:
                         logger.error(f"   {line}")
             else:
                 logger.error("❌ No STDOUT output available")
-            
+
             # Check environment variables
             logger.error(f"❌ DATABASE_URL present: {'DATABASE_URL' in env}")
             if 'DATABASE_URL' in env:
@@ -185,7 +182,7 @@ async def run_migrations() -> None:
                 # Mask password for logging
                 masked_url = db_url.replace(':', ':***@', 1) if '@' in db_url else db_url
                 logger.error(f"❌ DATABASE_URL: {masked_url}")
-            
+
             # Don't crash the app - let it start for debugging
             logger.warning("⚠️  Continuing without migrations for debugging...")
 
@@ -263,32 +260,32 @@ async def handle_asgi_errors(request: Request, call_next):
 async def security_headers(request: Request, call_next):
     """Add security headers to all responses."""
     response = await call_next(request)
-    
+
     # Prevent MIME type sniffing
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    
+
     # Prevent clickjacking
     response.headers.setdefault("X-Frame-Options", "DENY")
-    
+
     # XSS Protection (for older browsers)
     response.headers.setdefault("X-XSS-Protection", "1; mode=block")
-    
+
     # Referrer Policy
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    
+
     # Permissions Policy (formerly Feature Policy)
-    response.headers.setdefault("Permissions-Policy", 
+    response.headers.setdefault("Permissions-Policy",
                                "geolocation=(), microphone=(), camera=(), payment=()")
-    
+
     # HSTS (only if HTTPS is enabled)
     if request.url.scheme == "https":
-        response.headers.setdefault("Strict-Transport-Security", 
+        response.headers.setdefault("Strict-Transport-Security",
                                    "max-age=31536000; includeSubDomains")
-    
+
     # Cache Control for sensitive endpoints
     if "/api/" in str(request.url.path):
         response.headers.setdefault("Cache-Control", "no-store, no-cache, must-revalidate, private")
-    
+
     return response
 
 # 2. REQUEST SIZE LIMITING
@@ -297,7 +294,7 @@ async def limit_request_size(request: Request, call_next):
     """Limit request body size to prevent abuse."""
     # Max request size: 10MB (configurable via env)
     max_size = int(os.getenv("MAX_REQUEST_SIZE", 10 * 1024 * 1024))  # 10MB default
-    
+
     content_length = request.headers.get("content-length")
     if content_length:
         content_length = int(content_length)
@@ -306,12 +303,12 @@ async def limit_request_size(request: Request, call_next):
                 status_code=413,
                 content={"error": "Request too large", "max_size": max_size}
             )
-    
+
     return await call_next(request)
 
 # 3. REQUEST PIPELINE - Logging, tracing, and context
 from api_gateway.middleware.request_pipeline import (
-    RequestPipelineMiddleware, 
+    RequestPipelineMiddleware,
     PerformanceMiddleware
 )
 
@@ -361,7 +358,7 @@ enable_cors = os.getenv("ENABLE_CORS", "false").lower() == "true"
 if enable_cors:
     # Development CORS settings
     allowed_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:3001").split(",")
-    
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins if "*" not in allowed_origins else ["*"],
@@ -418,7 +415,7 @@ async def root() -> RootResponse:
 async def health_check_legacy(request: Request) -> LegacyHealthResponse:
     """
     Legacy health check endpoint for backward compatibility.
-    
+
     This endpoint is maintained for services that expect /health instead of /api/v1/health.
     It logs the caller information to track who's using the legacy endpoint.
     """
@@ -427,10 +424,10 @@ async def health_check_legacy(request: Request) -> LegacyHealthResponse:
     user_agent = request.headers.get("user-agent", "unknown")
     x_forwarded_for = request.headers.get("x-forwarded-for", None)
     x_real_ip = request.headers.get("x-real-ip", None)
-    
+
     # In staging/production, the real IP might be in X-Forwarded-For or X-Real-IP headers
     caller_ip = x_forwarded_for or x_real_ip or client_host
-    
+
     logger.info(
         f"Legacy /health endpoint called - "
         f"IP: {caller_ip}, "
@@ -438,7 +435,7 @@ async def health_check_legacy(request: Request) -> LegacyHealthResponse:
         f"X-Forwarded-For: {x_forwarded_for}, "
         f"X-Real-IP: {x_real_ip}"
     )
-    
+
     # Return simple health status
     return LegacyHealthResponse(
         status="healthy",
@@ -456,16 +453,13 @@ API_V1_STR = os.getenv("API_V1_STR", "/api/v1")
 
 app.include_router(health_router,     prefix=API_V1_STR)
 app.include_router(auth_router,       prefix=API_V1_STR)
-# app.include_router(rbac_router)  # Functionality handled by role router
 app.include_router(account_router,    prefix=f"{API_V1_STR}/core")
-# app.include_router(account_enhanced_router, prefix=f"{API_V1_STR}/core")  # Consolidated into account.py
 app.include_router(workspace_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(user_router,       prefix=f"{API_V1_STR}/core")
 app.include_router(role_router,       prefix=f"{API_V1_STR}/core")
 app.include_router(permission_router, prefix=f"{API_V1_STR}/core")
 app.include_router(user_role_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(department_router, prefix=f"{API_V1_STR}/core")
-app.include_router(catalog_router,    prefix=f"{API_V1_STR}/core")
 app.include_router(settings_router,   prefix=f"{API_V1_STR}")
 # Finance routers
 app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
@@ -477,7 +471,6 @@ app.include_router(knowledge_router,  prefix=API_V1_STR, tags=["KnowledgeIQ"])
 # Workflow routers
 app.include_router(workflow_execution_router,  prefix=API_V1_STR, tags=["Workflow Execution"])
 app.include_router(workflow_definition_router, prefix=API_V1_STR, tags=["Workflow Definition"])
-# app.include_router(workflow_approval_router,   prefix=API_V1_STR, tags=["Workflow Approval"])  # Not needed - using CapEx approval instead
 
 # Other routers
 # Analytics router removed - will implement insights properly later
