@@ -39,11 +39,15 @@ from core_platform.services.error_codes import ErrorCode, get_error_metadata
 from core_platform.services.token_service import TokenService
 from core_platform.services.core.user_role_service import UserRoleService
 from core_platform.db.async_session import get_async_session
+from core_platform.services.core.role_service import RoleService
+from core_platform.services.core.user_role_service import UserRoleService
 
 
 
 from core_platform.utils.logging import get_logger
 import secrets
+import re
+
 
 
 logger = get_logger(__name__)
@@ -159,7 +163,6 @@ class AccountService(BaseService):
         is_corporate = domain and domain not in generic_domains
 
         def _sanitize_slug(value: str) -> str:
-            import re
             base = re.sub(r"[^a-z0-9-]", "-", value.lower()).strip("-")
             return base or "account"
 
@@ -402,8 +405,6 @@ class AccountService(BaseService):
             account_repo = await self._get_account_repo()
 
             # Import services for cross-domain operations
-            from core_platform.services.core.role_service import RoleService
-            from core_platform.services.core.user_role_service import UserRoleService
 
             # Get account
             account = await account_repo.get_by_id(account_id)
