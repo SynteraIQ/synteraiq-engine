@@ -262,28 +262,11 @@ async def get_current_user_info(
 
     Returns user profile, account memberships, and IQ modules catalog.
     """
-    handler = ServiceHandler(session, current_user)
-
-    # Get user info through service
-    user_info = await handler.execute_service(
-        service_class=AuthService,
-        method_name="get_user_info",
-        user_id=current_user.id
-    )
-
-    # Extract data from user_info for mapper
-    default_workspace_id = user_info.get("default_workspace_id")
-    roles = user_info.get("roles")  # Don't default to [], let mapper handle it
-    account_info = user_info.get("account")
-
     # Use mapper for transformation
     response_data = AuthMapper.to_user_info_response(
-        current_user=current_user,
-        user_info=user_info,
-        default_workspace_id=default_workspace_id,
-        roles=roles,
-        account_info=account_info
+        current_user=current_user
     )
+    handler = ServiceHandler(session, current_user)
 
     return handler.success_response(
         data=response_data,

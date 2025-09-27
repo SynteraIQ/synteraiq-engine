@@ -108,15 +108,10 @@ class AuthMapper:
 
     @staticmethod
     def to_user_info_response(
-        current_user: Any,
-        user_info: Dict[str, Any],
-        default_workspace_id: Optional[UUID] = None,
-        roles: Optional[list] = None,
-        account_info: Optional[Dict[str, Any]] = None
+        current_user: Any
     ) -> Dict[str, Any]:
         """
         Transform user info to response dictionary
-
         Args:
             current_user: CurrentUser object
             user_info: User info from service
@@ -132,15 +127,9 @@ class AuthMapper:
             "email": current_user.email,
             "first_name": current_user.first_name,
             "last_name": current_user.last_name,
-            "account": {
-                "id": str(current_user.account_id) if current_user.account_id else None,
-                "name": account_info.get("name") if account_info else None,
-                "slug": account_info.get("slug") if account_info else None
-            } if current_user.account_id else None,
-            "current_workspace_id": str(current_user.workspace_id) if hasattr(current_user, 'workspace_id') and current_user.workspace_id else str(default_workspace_id) if default_workspace_id else None,
-            "default_workspace_id": str(default_workspace_id) if default_workspace_id else None,
-            "roles": getattr(current_user, 'roles', []) if roles is None else roles,
-            "permissions": getattr(current_user, 'permissions', [])
+            "account_id": str(current_user.account_id) if current_user.account_id else None,
+            "current_workspace_id": str(current_user.workspace_id) if hasattr(current_user, 'workspace_id') else None,
+            "default_workspace_id": str(current_user.default_workspace_id) if hasattr(current_user, 'default_workspace_id') else None
         }
 
     @staticmethod

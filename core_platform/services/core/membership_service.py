@@ -710,7 +710,6 @@ class MembershipService(BaseService):
 
     # ============= Query Methods =============
 
-    # Removed log_timing decorator
     async def get_user_memberships(
         self,
         user_id: Optional[UUID] = None
@@ -772,7 +771,7 @@ class MembershipService(BaseService):
 
                 return result
 
-    # Removed log_timing decorator
+
     async def check_membership(
         self,
         user_id: UUID,
@@ -1089,48 +1088,6 @@ class MembershipService(BaseService):
                 errors=["Internal server error"]
             )
 
-    async def check_membership_clean(
-        self,
-        data: Dict[str, Any]
-    ) -> ServiceResult[Dict[str, Any]]:
-        """
-        Check if a user is a member (clean architecture method).
-
-        Args:
-            data: Request data containing user_id and account_id/workspace_id
-
-        Returns:
-            ServiceResult containing membership check result
-        """
-        try:
-            user_id = UUID(data["user_id"])
-            account_id = UUID(data["account_id"]) if data.get("account_id") else None
-            workspace_id = UUID(data["workspace_id"]) if data.get("workspace_id") else None
-
-            membership = await self.check_membership(
-                user_id=user_id,
-                account_id=account_id,
-                workspace_id=workspace_id
-            )
-
-            return ServiceResult(
-                success=True,
-                status=ServiceResultStatus.SUCCESS,
-                message="Membership check completed",
-                data={
-                    "is_member": membership is not None,
-                    "membership": membership
-                }
-            )
-
-        except Exception as e:
-            logger.error(f"Unexpected error in check_membership_clean: {e}", exc_info=True)
-            return ServiceResult(
-                success=False,
-                status=ServiceResultStatus.SERVER_ERROR,
-                message="Failed to check membership",
-                errors=["Internal server error"]
-            )
 
     async def bulk_add_members_clean(
         self,

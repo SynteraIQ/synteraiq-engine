@@ -13,7 +13,8 @@ from core_platform.constants import (
     USER_STATUS_INACTIVE,
     USER_STATUS_SUSPENDED,
     USER_STATUS_DELETED,
-    validate_value
+    validate_value,
+    UserStatus
 )
 from core_platform.auth.password import verify_password
 from core_platform.auth.password import hash_password
