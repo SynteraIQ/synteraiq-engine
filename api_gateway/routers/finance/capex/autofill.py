@@ -22,6 +22,13 @@ from api_gateway.contracts.v1.finance.capex.autofill import (
 from api_gateway.contracts.v1.base import UserContext
 from api_gateway.contracts.v1.enums import ProposalType
 from api_gateway.contracts.v1.base import ErrorResponse
+from io import BytesIO
+import docx
+import zipfile
+import xml.etree.ElementTree as ET
+import base64
+from datetime import datetime
+
 
 logger = logging.getLogger(__name__)
 
@@ -145,8 +152,7 @@ async def autofill(
                     logger.info(f"📄 DOCX file detected: {file.filename}")
                     try:
                         # Use python-docx for reliable extraction
-                        from io import BytesIO
-                        import docx
+
 
                         # Load DOCX from bytes
                         doc = docx.Document(BytesIO(content))
@@ -172,8 +178,6 @@ async def autofill(
                         logger.error(f"Failed to extract text from DOCX: {e}", exc_info=True)
                         # Try alternative method with zipfile
                         try:
-                            import zipfile
-                            import xml.etree.ElementTree as ET
 
                             docx_zip = zipfile.ZipFile(BytesIO(content))
                             xml_content = docx_zip.read('word/document.xml')
@@ -189,7 +193,7 @@ async def autofill(
                         except Exception as e2:
                             logger.error(f"XML extraction also failed: {e2}")
                             # Final fallback to base64
-                            import base64
+
                             decoded_content = base64.b64encode(content).decode('ascii')
                             logger.warning(f"📦 Falling back to base64 encoding for {file.filename}")
                 else:
@@ -199,7 +203,6 @@ async def autofill(
                         logger.info(f"✅ Successfully decoded {file.filename} as UTF-8 text ({len(decoded_content)} chars)")
                     except UnicodeDecodeError:
                         # For binary files (PDFs, images, etc.), keep as bytes or base64
-                        import base64
                         decoded_content = base64.b64encode(content).decode('ascii')
                         logger.info(f"📦 Encoded {file.filename} as base64 (binary file)")
             else:
@@ -295,7 +298,6 @@ async def autofill(
         proposal_number = extracted_data.get('proposal_number', '')
         # Auto-generate proposal number if not found or invalid
         if not proposal_number or proposal_number == 'NOT_FOUND' or proposal_number == '-1':
-            from datetime import datetime
             timestamp = datetime.now().strftime('%Y%m%d%H%M')
             proposal_number = f'CAPEX-{timestamp}'
         # Clean up string fields - don't show NOT_FOUND or -1

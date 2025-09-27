@@ -34,6 +34,9 @@ from core_platform.services.finance.capex.aop_upload_search_service import (
     AOPUploadHistorySearchService
 )
 
+from core_platform.services.base_search_service import SearchRequest
+
+
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/aop", tags=["AOP"])
@@ -166,7 +169,6 @@ async def search_aop_projects_get(
     handler = ServiceHandler(session, current_user)
 
     # Build SearchRequest from query params
-    from core_platform.services.base_search_service import SearchRequest
 
     filters = {}
     if status:
@@ -255,8 +257,6 @@ async def search_aop_projects(
 
     handler = ServiceHandler(session, current_user)
 
-    # Build search request from body
-    from core_platform.services.base_search_service import SearchRequest
 
     search_req = SearchRequest(
         account_id=current_user.account_id,
