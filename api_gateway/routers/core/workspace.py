@@ -27,7 +27,6 @@ from core_platform.exceptions.business import (
     DuplicateResourceException
 )
 
-from core_platform.services.core.workspace_module_service import WorkspaceModuleService
 from core_platform.services.core.deletion_guardrails import DeletionGuardrailsService
 
 from core_platform.utils.logging import get_logger
