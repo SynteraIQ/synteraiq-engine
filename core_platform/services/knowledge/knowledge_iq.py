@@ -221,6 +221,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     "answer": ask_output.answer,
                     "citations": ask_output.citations,
                     "confidence": ask_output.confidence,
+                    "follow_up_questions": ask_output.follow_up_questions or [],
                     "processing_time_ms": ask_output.processing_time_ms,
                     "context_chunks_used": len(ask_output.citations),
                     "total_chunks_retrieved": len(ask_output.citations)
@@ -1617,70 +1618,61 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         page: int = 1,
         limit: int = 20,
         status_filter: Optional[str] = None,
-        tags_filter: Optional[List[str]] = None
+        tags_filter: Optional[List[str]] = None,
+        topics_filter: Optional[List[str]] = None,
+        search_query: Optional[str] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List documents with filtering and pagination.
-        
+
         Args:
             page: Page number
             limit: Results per page
             status_filter: Filter by status
             tags_filter: Filter by tags
-            
+            topics_filter: Filter by topics
+            search_query: Optional search query for title, summary, and tags
+
         Returns:
             ServiceResult with document list
         """
         try:
-            # Skip permission check since ENFORCE_AUTHORIZATION is False
-            # auth_result = await self.pre_call_authorization(
-            #     "list_documents",
-            #     self._create_auth_context("read", workspace_id=self.workspace_id)
-            # )
-            # if not auth_result.success:
-            #     return ServiceResult.error_result("Insufficient permissions to list documents")
-            
             # Use repository to list documents with filters
             from core_platform.entities.enums import KnowledgeItemStatus
             
-            # Build filters
-            filters = {"workspace_id": self.workspace_id}
+            # Convert status filter to enum if provided
             status_enum = None
             if status_filter:
-                # Map common status aliases to actual enum values
-                status_mapping = {
-                    "ready": KnowledgeItemStatus.PUBLISHED,  # 'ready' means published
-                    "processing": KnowledgeItemStatus.PARSED,
-                    "error": KnowledgeItemStatus.FAILED
-                }
-                
-                # Use mapping or try to parse directly
-                if status_filter in status_mapping:
-                    status_enum = status_mapping[status_filter]
-                else:
-                    # Try to create enum, but catch error if invalid
-                    try:
-                        status_enum = KnowledgeItemStatus(status_filter)
-                    except ValueError:
-                        logger.warning(f"Invalid status filter: {status_filter}, ignoring")
-                        # Don't add status filter if invalid
-                
-                if status_enum:
-                    filters["status"] = status_enum
+                try:
+                    status_enum = KnowledgeItemStatus(status_filter)
+                except ValueError:
+                    return ServiceResult.error_result(f"Invalid status filter: {status_filter}")
             
-            # Get documents using repository
-            # Use find_with_pagination from base repository with proper parameters
-            # Get paginated results
-            knowledge_items, total_count, total_pages = await self.knowledge_item_repo.find_with_pagination(
-                page=page,
-                page_size=limit,
-                filters=filters,
-                order_by=["-created_at"]  # Order by creation date, newest first
+            # Get documents from repository with topics filtering
+            # Calculate offset from page
+            offset = (page - 1) * limit
+            items = await self.knowledge_item_repo.get_by_workspace(
+                workspace_id=self.workspace_id,
+                offset=offset,
+                limit=limit,
+                status_filter=status_enum,
+                tags_filter=tags_filter,
+                topics_filter=topics_filter,
+                search_query=search_query
             )
-            
+
+            # Get total count for pagination with all filters
+            total_count = await self.knowledge_item_repo.count_by_workspace(
+                workspace_id=self.workspace_id,
+                status_filter=status_enum,
+                tags_filter=tags_filter,
+                topics_filter=topics_filter,
+                search_query=search_query
+            )
+
             # Format results - include all required fields for DocumentResponse
             documents = []
-            for item in knowledge_items:
+            for item in items:
                 # Handle status as either string or enum
                 status = item.status.value if hasattr(item.status, 'value') else item.status
                 documents.append({
@@ -1705,12 +1697,17 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     "updated_at": item.updated_at.isoformat()
                 })
             
+            # Calculate total pages
+            total_pages = (total_count + limit - 1) // limit
+            has_next = page < total_pages
+
             list_data = {
                 "documents": documents,
                 "total_count": total_count,
                 "page": page,
-                "limit": limit,
-                "total_pages": total_pages  # Use the value from repository
+                "page_size": limit,  # Use page_size instead of limit
+                "total_pages": total_pages,
+                "has_next": has_next
             }
             
             return ServiceResult.success_result(
