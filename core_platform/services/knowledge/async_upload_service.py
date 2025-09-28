@@ -70,9 +70,14 @@ class AsyncUploadService:
                 
                 # Upload file to S3 directly
                 logger.info(f"Uploading file to S3 for document {doc_id}")
+                
+                # Use the correct filename from metadata if available (for converted files)
+                upload_filename = metadata.get("upload_filename", file.filename) or f"document_{doc_id}"
+                logger.info(f"Using filename for S3 upload: {upload_filename}")
+                
                 storage_result = await storage.store_file(
                     file_content=file_content,
-                    filename=file.filename or f"document_{doc_id}",
+                    filename=upload_filename,
                     workspace_id=self.workspace_id,
                     knowledge_item_id=doc_id,
                     metadata=metadata
