@@ -107,10 +107,10 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
     },
     # Platform Modules - Core Infrastructure
     {
-        "id": "foundation",
-        "name": "Foundation",
-        "description": "Tenant isolation, organizational structure, and user management",
-        "slug": "account/foundation",
+        "id": "account",
+        "name": "Account",
+        "description": "Account settings, workspaces, users and departments",
+        "slug": "account",
         "icon": "building",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PLATFORM,
