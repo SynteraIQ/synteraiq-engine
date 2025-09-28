@@ -103,6 +103,12 @@ class Settings(BaseSettings):
     CACHE_LLM_TTL: int = int(os.getenv("CACHE_LLM_TTL", "7200"))  # 2 hours
     CACHE_ENABLED: bool = os.getenv("CACHE_ENABLED", "true").lower() == "true"
 
+    # Azure SSO Configuration
+    AZURE_TENANT_ID: Optional[str] = os.getenv("AZURE_TENANT_ID")
+    AZURE_CLIENT_ID: Optional[str] = os.getenv("AZURE_CLIENT_ID")
+    AZURE_CLIENT_SECRET: Optional[str] = os.getenv("AZURE_CLIENT_SECRET")
+    AZURE_SSO_ENABLED: bool = os.getenv("AZURE_SSO_ENABLED", "false").lower() == "true"
+
     # AWS (optional)
     AWS_ACCESS_KEY_ID: Optional[str] = None
     AWS_SECRET_ACCESS_KEY: Optional[str] = None

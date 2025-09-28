@@ -273,7 +273,12 @@ class AccountSignupResponse(BaseModel):
 class SignupRequest(BaseRequest):
     # User details (required)
     email: str = Field(..., description="Admin email", examples=["user@company.com"])
-    password: str = Field(..., min_length=8, description="Password (minimum 8 characters)", examples=["MyPassword123"])
+    password: Optional[str] = Field(None, min_length=8, description="Password (minimum 8 characters, not required for Azure SSO users)", examples=["MyPassword123"])
+    
+    # Azure SSO fields (optional)
+    azure_token: Optional[str] = Field(None, description="Azure JWT token for SSO users")
+    azure_id: Optional[str] = Field(None, description="Azure user ID (oid)")
+    tenant_id: Optional[str] = Field(None, description="Azure tenant ID")
     first_name: Optional[str] = Field(None, description="First name", examples=["John"])
     last_name: Optional[str] = Field(None, description="Last name", examples=["Doe"])
 
@@ -328,14 +333,52 @@ class SignupRequest(BaseRequest):
         description="Optional client version for analytics"
     )
 
+    @field_validator('password')
+    @classmethod
+    def validate_password_or_azure(cls, v: Optional[str], info) -> Optional[str]:
+        """Validate that either password or Azure SSO fields are provided."""
+        if v is None:
+            # If no password, check if Azure SSO fields are provided
+            azure_token = info.data.get('azure_token')
+            azure_id = info.data.get('azure_id')
+            
+            if not azure_token or not azure_id:
+                raise ValueError('Either password or Azure SSO fields (azure_token, azure_id) must be provided')
+        else:
+            # If password is provided, validate it
+            if len(v) < 8:
+                raise ValueError("Password must be at least 8 characters long")
+        
+        return v
+
     model_config = ConfigDict(
         json_schema_extra={
-            "example": {
-                "email": "user@company.com",
-                "password": "MyPassword123",
-                "first_name": "John",
-                "last_name": "Doe"
-            }
+            "examples": [
+                {
+                    "title": "Regular Signup",
+                    "description": "Standard email/password registration",
+                    "value": {
+                        "email": "user@company.com",
+                        "password": "MyPassword123",
+                        "first_name": "John",
+                        "last_name": "Doe",
+                        "company_name": "Acme Corp"
+                    }
+                },
+                {
+                    "title": "Azure SSO Signup",
+                    "description": "Registration with Azure SSO",
+                    "value": {
+                        "email": "john@beezops.ai",
+                        "first_name": "Joe",
+                        "last_name": "C",
+                        "company_name": "BeezOps AI",
+                        "azure_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIs...",
+                        "azure_id": "df5b6673-ce72-4c27-bcfb-11454a5b5628",
+                        "tenant_id": "4560f567-bd87-4ab4-9122-16a16b37f210"
+                    }
+                }
+            ]
         }
     )
 

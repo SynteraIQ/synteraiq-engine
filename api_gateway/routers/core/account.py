@@ -9,6 +9,7 @@ Simplified account management with essential operations:
 
 from typing import Any, Dict, Optional
 from uuid import UUID
+from fastapi import APIRouter, Query, Body, Depends, HTTPException
 
 from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +24,9 @@ from api_gateway.mappers.core.account import AccountMapper
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.services.core.account_service import AccountService
+from core_platform.utils.logging import get_logger
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
@@ -44,6 +48,35 @@ async def public_signup(
     service = AccountService(session)
 
     try:
+        # Handle Azure SSO validation if Azure fields are provided
+        if payload.azure_token and payload.azure_id:
+            # Validate Azure token using Azure SSO service
+            from core_platform.services.azure_sso_service import AzureSSOService
+            azure_sso_service = AzureSSOService(session)
+            
+            try:
+                # Validate the Azure token
+                azure_claims = await azure_sso_service.validate_azure_token(payload.azure_token)
+                
+                # Verify the email matches
+                token_email = azure_claims.get("email") or azure_claims.get("preferred_username")
+                if token_email and token_email.lower() != payload.email.lower():
+                    from fastapi import HTTPException
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Email in Azure token does not match provided email"
+                    )
+                
+                logger.info(f"Azure SSO token validated for registration: {payload.email}")
+                
+            except Exception as e:
+                from fastapi import HTTPException
+                logger.error(f"Azure token validation failed during registration: {str(e)}")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid Azure token: {str(e)}"
+                )
+        
         # Generate default company name and slug if not provided
         def _generate_company_name_from_email(email: str) -> str:
             """Generate company name from email domain."""
