@@ -20,7 +20,8 @@ class WorkspaceCreateRequest(BaseModel):
     description: Optional[str] = Field(None, max_length=500, description="Workspace description")
     is_default: bool = Field(default=False, description="Set as default workspace")
     settings: Optional[WorkspaceSettings] = Field(default_factory=WorkspaceSettings, description="Workspace settings")
-    
+    type: Optional[str] = Field(None, max_length=50, description="Workspace type: personal | location | business_unit | department | project | other")
+
     @validator('slug')
     def validate_slug(cls, v) -> Any:
         """Ensure slug is URL-friendly"""
@@ -31,7 +32,7 @@ class WorkspaceCreateRequest(BaseModel):
         if '--' in v:
             raise ValueError("Slug cannot contain consecutive hyphens")
         return v
-    
+
     @validator('name')
     def validate_name(cls, v) -> Any:
         """Ensure name is not empty after stripping"""
@@ -44,7 +45,7 @@ class WorkspaceSetupRequest(BaseModel):
     """Request model for workspace setup - enables domains and creates templates"""
     domain: str = Field(..., description="Domain to enable (e.g., 'finance', 'hr', 'it')")
     settings: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Domain-specific settings")
-    
+
     @validator('domain')
     def validate_domain(cls, v) -> Any:
         """Ensure domain is valid"""
@@ -61,7 +62,8 @@ class WorkspaceUpdateRequest(BaseModel):
     is_active: Optional[bool] = Field(None, description="Whether workspace is active")
     is_default: Optional[bool] = Field(None, description="Whether workspace is the default for the account")
     settings: Optional[Dict[str, Any]] = Field(None, description="Workspace settings")
-    
+    type: Optional[str] = Field(None, max_length=50, description="Workspace type: personal | location | business_unit | department | project | other")
+
     @validator('name')
     def validate_name(cls, v) -> Any:
         """Ensure name is not empty after stripping"""
@@ -75,7 +77,7 @@ class WorkspaceMemberAddRequest(BaseModel):
     user_id: UUID = Field(..., description="User ID to add")
     role: str = Field(..., description="Role in workspace")
     permissions: Optional[list[str]] = Field(default_factory=list, description="Additional permissions")
-    
+
     @validator('role')
     def validate_role(cls, v) -> Any:
         """Validate role value"""
@@ -90,7 +92,7 @@ class WorkspaceMemberUpdateRequest(BaseModel):
     role: Optional[str] = Field(None, description="New role")
     permissions: Optional[list[str]] = Field(None, description="Updated permissions")
     is_active: Optional[bool] = Field(None, description="Member active status")
-    
+
     @validator('role')
     def validate_role(cls, v) -> Any:
         """Validate role value"""
@@ -130,6 +132,7 @@ class WorkspaceResponse(BaseModel):
     created_at: str = Field(..., description="ISO format creation timestamp")
     updated_at: str = Field(..., description="ISO format last update timestamp")
     created_by: Optional[UUID] = Field(None, description="User who created the workspace")
+    type: Optional[str] = Field(None, description="Workspace type")
 
 
 class WorkspaceDetailResponse(WorkspaceResponse):

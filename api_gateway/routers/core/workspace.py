@@ -259,7 +259,8 @@ async def create_workspace(
             "description": request_data.description,
             "is_default": request_data.is_default,
             "settings": request_data.settings.model_dump() if request_data.settings else None,
-            "created_by": current_user.id  # Pass current user as creator
+            "created_by": current_user.id,  # Pass current user as creator
+            "type": request_data.type
         }
 
         # Execute service (services manage their own transactions)
@@ -293,7 +294,6 @@ async def create_workspace(
             code="WORKSPACE_CREATE_ERROR",
             status_code=500
         )
-
 
 
 

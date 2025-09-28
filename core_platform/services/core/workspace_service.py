@@ -117,7 +117,8 @@ class WorkspaceService(BaseService):
         description: Optional[str] = None,
         is_default: bool = False,
         settings: Optional[Dict[str, Any]] = None,
-        created_by: Optional[UUID] = None
+        created_by: Optional[UUID] = None,
+        type: Optional[str] = None
     ) -> Workspace:
         """
         Create a new workspace with settings and IQ modules.
@@ -129,6 +130,7 @@ class WorkspaceService(BaseService):
             description: Workspace description
             is_default: Whether this is the default workspace for the account
             settings: Workspace settings including features and iq_modules
+            type: Optional workspace classification string
 
         Returns:
             Created workspace
@@ -216,7 +218,8 @@ class WorkspaceService(BaseService):
                 description=description,
                 is_default=is_default,
                 settings=workspace_settings,  # Use the cleaned workspace settings
-                created_by=created_by  # Set the creator
+                created_by=created_by,  # Set the creator
+                type=type
             )
 
             workspace = await workspace_repo.create_entity(workspace)
@@ -464,7 +467,8 @@ class WorkspaceService(BaseService):
         name: Optional[str] = None,
         description: Optional[str] = None,
         is_default: Optional[bool] = None,
-        settings: Optional[Dict[str, Any]] = None
+        settings: Optional[Dict[str, Any]] = None,
+        type: Optional[str] = None
     ) -> Optional[Workspace]:
         """
         Update workspace details.
@@ -475,6 +479,7 @@ class WorkspaceService(BaseService):
             description: New description
             is_default: Whether to set as default workspace
             settings: Updated settings (merged with existing)
+            type: Optional workspace classification string
 
         Returns:
             Updated workspace or None if not found
@@ -514,6 +519,10 @@ class WorkspaceService(BaseService):
                 update_data["settings"] = current_settings
                 logger.info(f"Merged settings: {update_data['settings']}")
 
+            # Update type if provided
+            if type is not None:
+                update_data["type"] = type
+
             if update_data:
                 logger.info(f"Updating workspace with data: {update_data}")
                 # Add current_user_id for audit tracking
@@ -547,7 +556,6 @@ class WorkspaceService(BaseService):
                         logger.info(f"Field module newly enabled for workspace {workspace_id}")
                         await self._setup_field_iq(workspace_id)
 
-                logger.info(f"Workspace updated successfully: {workspace_id}")
                 return updated_workspace
 
             return workspace

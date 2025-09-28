@@ -669,14 +669,7 @@ async def get_iq_modules_catalog(
         module_id = module["id"]
         module_slug = module.get("slug")
 
-        # Normalize category overrides (ensure Knowledge is treated as platform)
-        try:
-            _mid = str(module.get("id", "")).lower()
-            _mslug = str(module.get("slug", "")).lower() if module.get("slug") else ""
-            if "knowledge" in _mid or "knowledge" in _mslug:
-                module["category"] = "platform"
-        except Exception:
-            pass
+        # Use catalog-provided category and domain as authoritative
 
         # Add workspace requirement for product modules
         if module["category"] == "product":
