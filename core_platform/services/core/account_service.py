@@ -275,12 +275,12 @@ class AccountService(BaseService):
                 else:
                     logger.info(f"Creating Personal workspace for individual account {account.slug}")
                     default_workspace = await workspace_service.create_workspace(
-                        account_id=account.id,
+                    account_id=account.id,
                         name="Personal",
                         slug=workspace_slug,
                         description="Your personal workspace",
-                        is_default=True,
-                    )
+                    is_default=True,
+                )
                     logger.info(f"✅ Personal workspace created: ID={default_workspace.id}, slug={default_workspace.slug}")
             else:
                 # Enterprise/Business accounts: no default workspace
@@ -304,7 +304,7 @@ class AccountService(BaseService):
                     await membership_repo.add(
                         workspace_id=default_workspace.id,
                         user_id=user.id,
-                        status="active",
+                    status="active",
                         meta={"role": user_role},
                         created_by=user.id
                     )

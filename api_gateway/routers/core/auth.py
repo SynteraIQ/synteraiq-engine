@@ -744,6 +744,9 @@ async def get_iq_modules_catalog(
                 pass
         catalog["modules"] = filtered_modules
 
+    # Remove the Account module from platform tiles; Account is handled via Account Management section in UI
+    catalog["modules"] = [m for m in catalog["modules"] if str(m.get("id")) != "account"]
+
     # Add comprehensive workspace context
     # Account status derivation for landing
     account_status = "active"
