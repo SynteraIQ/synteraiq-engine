@@ -36,11 +36,12 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
      {
         "id": "capex",
         "name": "CapExIQ",
-        "description": "AI CapexEx Assistant",
+        "description": "AI CapEx Assistant",
         "slug": "finance/capex",
         "icon": "trending-up",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PRODUCT,
+        "domain": "Finance",
         "layer": None,
         "features": [
             "AOP",
@@ -83,6 +84,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "icon": "map-pin",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PRODUCT,
+        "domain": "Engineering",
         "layer": None,
         "features": [
             "Real-time troubleshooting",
@@ -112,6 +114,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "icon": "building",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PLATFORM,
+        "domain": "platform",
         "layer": PlatformLayer.ESSENTIALS,
         "features": [
             "Account (tenant) isolation and settings",
@@ -165,6 +168,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "icon": "shield-check",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PLATFORM,
+        "domain": "Platform",
         "layer": PlatformLayer.ESSENTIALS,
         "features": [
             "Role definitions and assignments",
@@ -204,6 +208,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "icon": "book-open",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PLATFORM,
+        "domain": "Platform",
         "layer": PlatformLayer.ESSENTIALS,
         "features": [
             "Document ingestion and processing",
@@ -315,6 +320,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "icon": "activity",
         "status": ModuleStatus.COMING_SOON,
         "category": ModuleCategory.PLATFORM,
+        "domain": "platform",
         "layer": PlatformLayer.ESSENTIALS,
         "features": [
             "AI response time tracking",
@@ -353,6 +359,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "icon": "git-branch",
         "status": ModuleStatus.COMING_SOON,
         "category": ModuleCategory.PLATFORM,
+        "domain": "platform",
         "layer": PlatformLayer.PRODUCTIVITY,
         "features": [
             "Visual workflow designer",
@@ -390,6 +397,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "icon": "file-text",
         "status": ModuleStatus.COMING_SOON,
         "category": ModuleCategory.PLATFORM,
+        "domain": "platform",
         "layer": PlatformLayer.PRODUCTIVITY,
         "features": [
             "Dynamic document templates",
@@ -682,6 +690,7 @@ def get_iq_modules_catalog(
             "enabled": is_enabled,
             "category": module["category"],
             "layer": module["layer"],
+            "domain": module.get("domain"),
             "features": module["features"],
             "required_permissions": module["required_permissions"],
             "quick_actions": module["quick_actions"],

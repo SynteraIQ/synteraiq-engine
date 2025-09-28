@@ -690,12 +690,17 @@ async def get_iq_modules_catalog(
         module["deployment_count"] = len(merged_deployments)
         module["is_deployed"] = bool(merged_deployments)
 
-        # For current workspace context, show if enabled here
+        # For current workspace context, compute enabled_in_current_workspace correctly:
+        # - Platform modules: always true (not workspace-scoped)
+        # - Product modules: true only if present in workspace settings or deployments
         if current_workspace:
-            module["enabled_in_current_workspace"] = (
-                (module_id in workspace_enabled_modules) or
-                (module_slug in workspace_enabled_modules if module_slug else False)
-            )
+            if module.get("category") == "platform":
+                module["enabled_in_current_workspace"] = True
+            else:
+                module["enabled_in_current_workspace"] = (
+                    (module_id in workspace_enabled_modules) or
+                    (module_slug in workspace_enabled_modules if module_slug else False)
+                )
 
         # Compute access-related flags used by landing
         required_perms = module.get("required_permissions", []) or []
@@ -703,12 +708,15 @@ async def get_iq_modules_catalog(
         has_read = any((p.endswith(".read") and p in user_permissions) for p in required_perms)
         has_write = any(((p.endswith(".create") or p.endswith(".update") or p.endswith(".delete")) and p in user_permissions) for p in required_perms)
 
-        module["enabled"] = module.get("status") == "active" and (module["deployment_count"] > 0)
-        module["setup_required"] = module.get("setup_required", False)
-        module["can_access"] = True if not required_perms else has_any_required
-        module["can_setup"] = module["setup_required"] and ("workspace.update" in user_permissions or "workspace.create" in user_permissions)
-        module["can_activate"] = (not module["is_deployed"]) and ("workspace.create" in user_permissions or "workspace.update" in user_permissions)
+        # Simplified flags: always enabled when active; permissions enforced later in flows
+        module["enabled"] = module.get("status") == "active"
+        module["setup_required"] = False
+        module["can_access"] = True
+        module["can_setup"] = False
+        module["can_activate"] = False
         module["required_permissions"] = required_perms
+
+        # Domain now provided by configuration; keep as-is if present
 
     # If a specific workspace is requested, filter product modules to those enabled for that workspace
     if workspace_slug and current_workspace:
@@ -725,8 +733,8 @@ async def get_iq_modules_catalog(
                     deployments = module.get("deployments", []) or []
                     has_deployment_here = any(d.get("workspace_slug") == workspace_slug or str(d.get("workspace_id")) == str(current_workspace.id) for d in deployments)
                     module_id = str(module.get("id"))
-                    module_slug = str(module.get("slug")) if module.get("slug") else None
-                    in_settings = (module_id in workspace_enabled_modules) or (module_slug in workspace_enabled_modules if module_slug else False)
+                    module_slug_str = str(module.get("slug")) if module.get("slug") else None
+                    in_settings = (module_id in workspace_enabled_modules) or (module_slug_str in workspace_enabled_modules if module_slug_str else False)
                     if has_deployment_here or in_settings:
                         filtered_modules.append(module)
                 else:
