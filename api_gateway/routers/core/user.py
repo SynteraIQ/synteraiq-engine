@@ -274,8 +274,24 @@ async def create_user(
         language=user_data.get("language")
     )
 
+    # Build a plain dictionary to avoid async lazy-loads during mapping
+    response_user: Dict[str, Any] = {
+        "id": getattr(user, "id", None),
+        "email": getattr(user, "email", None),
+        "first_name": getattr(user, "first_name", None),
+        "last_name": getattr(user, "last_name", None),
+        "is_active": (getattr(user, "status", "active") == "active"),
+        "is_verified": getattr(user, "email_verified", False),
+        "account_id": getattr(user, "account_id", None),
+        "created_at": getattr(user, "created_at", None),
+        "updated_at": getattr(user, "updated_at", None),
+        # Provide roles/departments from the IDs we already have to avoid relationship access
+        "roles": ([{"id": str(rid)} for rid in (role_ids or [])] if role_ids else []),
+        "departments": ([{"id": str(did)} for did in (department_ids or [])] if department_ids else []),
+    }
+
     return handler.success_response(
-        data=transform_user_entity_to_response(user),
+        data=UserMapper.to_response_dict(response_user),
         message="User created successfully"
     )
 
@@ -299,10 +315,13 @@ async def update_user(
     update_data = request_data.model_dump(exclude_none=True)
 
     # Execute service (session already manages transaction)
+    # Pass account context and optional membership arrays to sync
     result = await handler.execute_service(
         service_class=UserService,
         method_name="update_user",
         user_id=user_id,
+        account_id=current_user.account_id,
+        current_user_id=current_user.id,
         **update_data
     )
 

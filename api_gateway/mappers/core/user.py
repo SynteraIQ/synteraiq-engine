@@ -15,7 +15,7 @@ from ..base_display_mapper import BaseDisplayMapper
 
 class UserMapper(BaseDisplayMapper):
     """Maps user entities to response dictionaries"""
-    
+
     @classmethod
     def to_response_dict(cls, user: Any, include_display: bool = True) -> Dict[str, Any]:
         """
@@ -40,6 +40,7 @@ class UserMapper(BaseDisplayMapper):
                 "is_verified": user.get("is_verified", False),
                 "account_id": str(user.get("account_id")) if user.get("account_id") else None,
                 "workspace_id": str(user.get("workspace_id")) if user.get("workspace_id") else None,
+                "workspace_ids": [str(w) for w in (user.get("workspace_ids") or ([] if not user.get("workspace_id") else [user.get("workspace_id")]))],
                 "created_at": cls._format_datetime(user.get("created_at")),
                 "updated_at": cls._format_datetime(user.get("updated_at")),
                 "last_login_at": cls._format_datetime(user.get("last_login_at")),
@@ -48,17 +49,25 @@ class UserMapper(BaseDisplayMapper):
 
             # Add roles (excluding permissions for cleaner response)
             if user.get("roles"):
-                base_data["roles"] = cls._format_roles(user.get("roles"))
+                roles_formatted = cls._format_roles(user.get("roles"))
+                base_data["roles"] = roles_formatted
+                base_data["role_ids"] = [r.get("id") for r in roles_formatted if r.get("id")]
             else:
                 base_data["roles"] = []
+                base_data["role_ids"] = []
 
             # Add departments
             if user.get("departments"):
-                base_data["departments"] = cls._format_departments(user.get("departments"))
+                departments_formatted = cls._format_departments(user.get("departments"))
+                base_data["departments"] = departments_formatted
+                base_data["department_ids"] = [d.get("id") for d in departments_formatted if d.get("id")]
             elif user.get("department_memberships"):
-                base_data["departments"] = cls._format_departments(user.get("department_memberships"))
+                departments_formatted = cls._format_departments(user.get("department_memberships"))
+                base_data["departments"] = departments_formatted
+                base_data["department_ids"] = [d.get("id") for d in departments_formatted if d.get("id")]
             else:
                 base_data["departments"] = []
+                base_data["department_ids"] = []
 
             # Add display fields if requested
             if include_display:
@@ -76,15 +85,35 @@ class UserMapper(BaseDisplayMapper):
             if hasattr(user, 'account_memberships') and user.account_memberships:
                 account_id = str(user.account_memberships[0].account_id) if user.account_memberships[0].account_id else None
 
-            # Get workspace from workspace_memberships (first active workspace)
+            # Get workspace from workspace_memberships (prefer user preference, else default workspace, else first active)
+            workspace_ids: List[str] = []
+            primary_workspace_id: Optional[str] = None
             if hasattr(user, 'workspace_memberships') and user.workspace_memberships:
                 for membership in user.workspace_memberships:
-                    if hasattr(membership, 'status') and membership.status == 'active':
-                        workspace_id = str(membership.workspace_id) if membership.workspace_id else None
-                        break
-                # If no active workspace, just take the first one
-                if not workspace_id and user.workspace_memberships:
-                    workspace_id = str(user.workspace_memberships[0].workspace_id) if user.workspace_memberships[0].workspace_id else None
+                    if hasattr(membership, 'workspace_id') and membership.workspace_id:
+                        # prefer default workspace
+                        if hasattr(membership, 'workspace') and getattr(membership.workspace, 'is_default', False):
+                            primary_workspace_id = str(membership.workspace_id)
+                        # capture active as fallback
+                        if hasattr(membership, 'status') and membership.status == 'active' and not workspace_id:
+                            workspace_id = str(membership.workspace_id)
+                        workspace_ids.append(str(membership.workspace_id))
+                # Fallback primary if none marked active
+                if primary_workspace_id:
+                    workspace_id = primary_workspace_id
+                elif not workspace_id and workspace_ids:
+                    workspace_id = workspace_ids[0]
+
+            # Use user.settings default if present
+            user_default_ws = None
+            try:
+                if hasattr(user, 'settings') and isinstance(user.settings, dict):
+                    user_default_ws = user.settings.get('default_workspace_id')
+            except Exception:
+                user_default_ws = None
+
+            if user_default_ws and str(user_default_ws) in workspace_ids:
+                workspace_id = str(user_default_ws)
 
             base_data = {
                 "id": str(user.id) if hasattr(user, 'id') else None,
@@ -96,6 +125,8 @@ class UserMapper(BaseDisplayMapper):
                 "is_verified": user.email_verified if hasattr(user, 'email_verified') else False,
                 "account_id": account_id,
                 "workspace_id": workspace_id,
+                "workspace_ids": workspace_ids,
+                "default_workspace_id": str(user_default_ws) if user_default_ws else None,
                 "created_at": cls._format_datetime(user.created_at if hasattr(user, 'created_at') else None),
                 "updated_at": cls._format_datetime(user.updated_at if hasattr(user, 'updated_at') else None),
                 "last_login_at": cls._format_datetime(user.last_login_at if hasattr(user, 'last_login_at') else None),
@@ -104,15 +135,21 @@ class UserMapper(BaseDisplayMapper):
 
             # Add roles from user_roles relationship
             if hasattr(user, 'user_roles') and user.user_roles:
-                base_data["roles"] = cls._format_roles(user.user_roles)
+                roles_formatted = cls._format_roles(user.user_roles)
+                base_data["roles"] = roles_formatted
+                base_data["role_ids"] = [r.get("id") for r in roles_formatted if r.get("id")]
             else:
                 base_data["roles"] = []
+                base_data["role_ids"] = []
 
             # Add departments from department_memberships relationship
             if hasattr(user, 'department_memberships') and user.department_memberships:
-                base_data["departments"] = cls._format_departments(user.department_memberships)
+                departments_formatted = cls._format_departments(user.department_memberships)
+                base_data["departments"] = departments_formatted
+                base_data["department_ids"] = [d.get("id") for d in departments_formatted if d.get("id")]
             else:
                 base_data["departments"] = []
+                base_data["department_ids"] = []
 
             # Add display fields if requested
             if include_display:
@@ -120,7 +157,7 @@ class UserMapper(BaseDisplayMapper):
                 base_data["status_display"] = "Active" if base_data["is_active"] else "Inactive"
 
             return base_data
-    
+
     @classmethod
     def to_list_response_dict(cls, users: List[Any], total: int = 0) -> Dict[str, Any]:
         """
@@ -231,15 +268,15 @@ class UserMapper(BaseDisplayMapper):
                 })
 
         return formatted_depts
-    
+
     @staticmethod
     def to_profile_dict(user_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform user data to profile response.
-        
+
         Args:
             user_data: Dict[str, Any]ionary with user profile data
-            
+
         Returns:
             Dictionary formatted for profile response
         """
@@ -263,7 +300,7 @@ class UserMapper(BaseDisplayMapper):
             "created_at": UserMapper._format_datetime(user_data.get("created_at")),
             "last_login_at": UserMapper._format_datetime(user_data.get("last_login_at"))
         }
-    
+
     @staticmethod
     def _format_datetime(dt: Any) -> Optional[str]:
         """Format datetime to ISO string"""

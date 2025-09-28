@@ -4,7 +4,7 @@ Production-ready User Service with comprehensive user management.
 This service demonstrates best practices for:
 1. Robust logging with context
 2. Proper session lifecycle management
-3. Clear transaction boundaries  
+3. Clear transaction boundaries
 4. Comprehensive error handling
 5. Performance monitoring
 """
@@ -57,7 +57,7 @@ logger = get_logger(__name__)
 class UserService(BaseService):
     """
     Enterprise-grade user management service with comprehensive audit trail.
-    
+
     Key features:
     1. Full audit trail for all user operations
     2. Comprehensive error handling with specific exceptions
@@ -67,7 +67,7 @@ class UserService(BaseService):
     6. Password policy enforcement
     7. Account lockout protection
     """
-    
+
     # Security constants
     MAX_LOGIN_ATTEMPTS = 5
     LOCKOUT_DURATION_MINUTES = 30
@@ -75,11 +75,11 @@ class UserService(BaseService):
     PASSWORD_REQUIRE_SPECIAL = True
     PASSWORD_REQUIRE_NUMBER = True
     PASSWORD_REQUIRE_UPPERCASE = True
-    
+
     # Rate limiting
     RATE_LIMIT_WINDOW_SECONDS = 60
     RATE_LIMIT_MAX_ATTEMPTS = 10
-    
+
     def __init__(
         self,
         session: Optional[AsyncSession] = None,
@@ -89,7 +89,7 @@ class UserService(BaseService):
     ):
         """
         Initialize user service with optional context.
-        
+
         Args:
             session: Database session
             current_user_id: Current authenticated user
@@ -106,26 +106,26 @@ class UserService(BaseService):
             request_id=request_id,
             user_id=str(current_user_id) if current_user_id else None
         )
-        
+
         # Track rate limiting (already in BaseService)
         self._rate_limit_cache: Dict[str, List[datetime]] = {}
-    
+
     def get_service_name(self) -> str:
         """Return service name for logging and identification."""
         return "UserService"
-    
+
     # ========================================================================
     # Clean Architecture Methods with ServiceResult
     # ========================================================================
-    
+
     # # Removed log_timing decorator
     async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Create a new user using clean architecture patterns.
-        
+
         Args:
             data: Validated input data from router/contract
-            
+
         Returns:
             ServiceResult with created user data
         """
@@ -137,7 +137,7 @@ class UserService(BaseService):
                 'operation': 'create_user'
             }
         )
-        
+
         try:
             # Validate required fields
             if not data.get('email'):
@@ -146,7 +146,7 @@ class UserService(BaseService):
                 raise ValidationException("First name is required")
             if not data.get('last_name'):
                 raise ValidationException("Last name is required")
-            
+
             # Use session if provided in data, otherwise use service session
             session = data.get('session') or self.session
             if not session:
@@ -190,7 +190,7 @@ class UserService(BaseService):
                     timezone=data.get('timezone'),
                     language=data.get('language')
                 )
-            
+
             user_data = {
                 "id": str(user.id),
                 "email": user.email,
@@ -201,16 +201,16 @@ class UserService(BaseService):
                 "email_verified": user.email_verified,
                 "created_at": user.created_at.isoformat() if user.created_at else None
             }
-            
+
             if temp_password:
                 user_data["temp_password"] = temp_password
-            
+
             return ServiceResult.success_result(
                 message="User created successfully",
                 data={"user": user_data},
                 metadata={"user_id": str(user.id), "temp_password_generated": temp_password is not None}
             )
-            
+
         except ValidationException as e:
             logger.warning(
                 f"User creation validation error: {e}",
@@ -225,7 +225,7 @@ class UserService(BaseService):
                 errors=[str(e)],
                 metadata={"validation_error": True}
             )
-        
+
         except DuplicateResourceException as e:
             logger.warning(f"Duplicate resource error: {e}")
             return ServiceResult.error_result(
@@ -233,7 +233,7 @@ class UserService(BaseService):
                 errors=["DUPLICATE_USER"],
                 metadata={"duplicate_error": True}
             )
-        
+
         except Exception as e:
             logger.error(f"Unexpected error creating user: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -241,15 +241,15 @@ class UserService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"error_type": type(e).__name__}
             )
-    
+
     # # Removed log_timing decorator
     async def get_by_id(self, user_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Get user by ID using clean architecture patterns.
-        
+
         Args:
             user_id: User UUID
-            
+
         Returns:
             ServiceResult with user data
         """
@@ -260,17 +260,17 @@ class UserService(BaseService):
                 'operation': 'get_user_by_id'
             }
         )
-        
+
         try:
             user = await self.get_user_by_id(user_id, request_id=self.request_id)
-            
+
             if not user:
                 return ServiceResult.error_result(
                     message="User not found",
                     errors=["USER_NOT_FOUND"],
                     metadata={"user_id": str(user_id)}
                 )
-            
+
             user_data = {
                 "id": str(user.id),
                 "email": user.email,
@@ -284,13 +284,13 @@ class UserService(BaseService):
                 "created_at": user.created_at.isoformat() if user.created_at else None,
                 "updated_at": user.updated_at.isoformat() if user.updated_at else None
             }
-            
+
             return ServiceResult.success_result(
                 message="User retrieved successfully",
                 data={"user": user_data},
                 metadata={"user_id": str(user_id)}
             )
-            
+
         except Exception as e:
             logger.error(f"Error retrieving user {user_id}: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -298,16 +298,16 @@ class UserService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"user_id": str(user_id), "error_type": type(e).__name__}
             )
-    
+
     # # Removed log_timing decorator
     async def update(self, user_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Update user using clean architecture patterns.
-        
+
         Args:
             user_id: User UUID
             data: Validated update data from router/contract
-            
+
         Returns:
             ServiceResult with updated user data
         """
@@ -318,7 +318,7 @@ class UserService(BaseService):
                 'operation': 'update_user'
             }
         )
-        
+
         try:
             updated_user = await self.update_user(
                 user_id=user_id,
@@ -329,7 +329,7 @@ class UserService(BaseService):
                 current_user_id=data.get('current_user_id') or self.current_user_id,
                 request_id=data.get('request_id') or self.request_id
             )
-            
+
             user_data = {
                 "id": str(updated_user.id),
                 "email": updated_user.email,
@@ -339,7 +339,7 @@ class UserService(BaseService):
                 "avatar_url": updated_user.avatar_url,
                 "updated_at": updated_user.updated_at.isoformat() if updated_user.updated_at else None
             }
-            
+
             return ServiceResult.success_result(
                 message="User updated successfully",
                 data={"user": user_data},
@@ -348,14 +348,14 @@ class UserService(BaseService):
                     "fields_updated": [k for k in data.keys() if k not in ['current_user_id', 'request_id']]
                 }
             )
-            
+
         except ResourceNotFoundException as e:
             return ServiceResult.error_result(
                 message=str(e),
                 errors=["USER_NOT_FOUND"],
                 metadata={"user_id": str(user_id)}
             )
-        
+
         except Exception as e:
             logger.error(f"Error updating user {user_id}: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -363,15 +363,15 @@ class UserService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"user_id": str(user_id), "error_type": type(e).__name__}
             )
-    
+
     # # Removed log_timing decorator
     async def authenticate(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Authenticate user using clean architecture patterns.
-        
+
         Args:
             data: Login credentials (email, password, optional account_slug)
-            
+
         Returns:
             ServiceResult with user data and account context
         """
@@ -383,20 +383,20 @@ class UserService(BaseService):
                 'operation': 'authenticate_user'
             }
         )
-        
+
         try:
             if not data.get('email'):
                 raise ValidationException("Email is required")
             if not data.get('password'):
                 raise ValidationException("Password is required")
-            
+
             user, account_id = await self.authenticate_user(
                 email=data['email'],
                 password=data['password'],
                 account_slug=data.get('account_slug'),
                 request_id=data.get('request_id') or self.request_id
             )
-            
+
             user_data = {
                 "id": str(user.id),
                 "email": user.email,
@@ -406,18 +406,18 @@ class UserService(BaseService):
                 "status": user.status,
                 "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None
             }
-            
+
             result_data = {
                 "user": user_data,
                 "account_id": str(account_id) if account_id else None
             }
-            
+
             return ServiceResult.success_result(
                 message="Authentication successful",
                 data=result_data,
                 metadata={"user_id": str(user.id), "authenticated": True}
             )
-            
+
         except ValidationException as e:
             logger.warning(
                 f"Authentication validation error: {e}",
@@ -432,7 +432,7 @@ class UserService(BaseService):
                 errors=[str(e)],
                 metadata={"validation_error": True}
             )
-        
+
         except AuthenticationException as e:
             logger.warning(f"Authentication failed: {e}")
             return ServiceResult.error_result(
@@ -440,7 +440,7 @@ class UserService(BaseService):
                 errors=["AUTHENTICATION_FAILED"],
                 metadata={"authentication_error": True}
             )
-        
+
         except RateLimitException as e:
             logger.warning(f"Rate limit exceeded: {e}")
             return ServiceResult.error_result(
@@ -448,7 +448,7 @@ class UserService(BaseService):
                 errors=["RATE_LIMIT_EXCEEDED"],
                 metadata={"rate_limit_error": True}
             )
-        
+
         except Exception as e:
             logger.error(f"Unexpected error during authentication: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -456,15 +456,15 @@ class UserService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"error_type": type(e).__name__}
             )
-    
+
     # # Removed log_timing decorator
     async def search(self, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
         """
         Search users using clean architecture patterns.
-        
+
         Args:
             filters: Search filters (search term, account_id, status, etc.)
-            
+
         Returns:
             ServiceResult with list of users
         """
@@ -475,7 +475,7 @@ class UserService(BaseService):
                 'operation': 'search_users'
             }
         )
-        
+
         try:
             filters = filters or {}
             users, total_count, total_pages = await self.search_users(
@@ -487,7 +487,7 @@ class UserService(BaseService):
                 page_size=filters.get('page_size', 20),
                 request_id=self.request_id
             )
-            
+
             users_data = []
             for user in users:
                 users_data.append({
@@ -499,7 +499,7 @@ class UserService(BaseService):
                     "status": user.status,
                     "created_at": user.created_at.isoformat() if user.created_at else None
                 })
-            
+
             return ServiceResult.success_result(
                 message="Users retrieved successfully",
                 data={
@@ -512,7 +512,7 @@ class UserService(BaseService):
                     "filters_applied": list(filters.keys())
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error searching users: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -520,11 +520,11 @@ class UserService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"error_type": type(e).__name__}
             )
-    
+
     # ========================================================================
     # Original Methods (kept for backward compatibility)
     # ========================================================================
-    
+
     async def _async_audit_log(self, audit_service: AuditService, method_name: str, *args, **kwargs):
         """
         Fire-and-forget async audit logging.
@@ -544,61 +544,61 @@ class UserService(BaseService):
                 extra={'method': method_name, 'error': str(e)},
                 exc_info=True
             )
-    
+
     def _check_rate_limit_internal(self, key: str) -> bool:
         """
         Check if an operation is rate limited.
-        
+
         Returns:
             True if within rate limit, False if exceeded
         """
         now = datetime.now(timezone.utc)
         window_start = now - timedelta(seconds=self.RATE_LIMIT_WINDOW_SECONDS)
-        
+
         if key not in self._rate_limit_cache:
             self._rate_limit_cache[key] = []
-        
+
         # Clean old entries
         self._rate_limit_cache[key] = [
             t for t in self._rate_limit_cache[key]
             if t > window_start
         ]
-        
+
         # Check limit
         if len(self._rate_limit_cache[key]) >= self.RATE_LIMIT_MAX_ATTEMPTS:
             return False
-        
+
         # Add current attempt
         self._rate_limit_cache[key].append(now)
         return True
-    
+
     def _validate_password_strength(self, password: str) -> List[str]:
         """
         Validate password against security policy.
-        
+
         Returns:
             List of validation errors (empty if valid)
         """
         errors = []
-        
+
         if len(password) < self.PASSWORD_MIN_LENGTH:
             errors.append(f"Password must be at least {self.PASSWORD_MIN_LENGTH} characters")
-        
+
         if self.PASSWORD_REQUIRE_UPPERCASE and not re.search(r'[A-Z]', password):
             errors.append("Password must contain at least one uppercase letter")
-        
+
         if self.PASSWORD_REQUIRE_NUMBER and not re.search(r'\d', password):
             errors.append("Password must contain at least one number")
-        
+
         if self.PASSWORD_REQUIRE_SPECIAL and not re.search(r'[!@#$%^&*(),.?":{}|<>]', password):
             errors.append("Password must contain at least one special character")
-        
+
         # Check for common patterns
         if password.lower() in ['password', '12345678', 'qwerty', 'admin']:
             errors.append("Password is too common")
-        
+
         return errors
-    
+
     def _generate_temporary_password(self) -> str:
         """
         Generate a secure temporary password.
@@ -606,7 +606,7 @@ class UserService(BaseService):
         # Use secrets for cryptographically secure randomness
         alphabet = string.ascii_letters + string.digits + "!@#$%^&*"
         password = ''.join(secrets.choice(alphabet) for _ in range(16))
-        
+
         # Ensure it meets requirements
         password = (
             secrets.choice(string.ascii_uppercase) +
@@ -615,9 +615,9 @@ class UserService(BaseService):
             secrets.choice("!@#$%^&*") +
             password
         )[:16]
-        
+
         return password
-    
+
     # ---------- User Creation ----------
 
     # # Removed log_timing decorator
@@ -631,6 +631,7 @@ class UserService(BaseService):
         password: Optional[str] = None,
         account_id: Optional[UUID] = None,
         workspace_ids: Optional[List[UUID]] = None,
+        default_workspace_id: Optional[UUID] = None,
         role_ids: Optional[List[UUID]] = None,  # Support multiple roles
         department_ids: Optional[List[UUID]] = None,  # Support multiple departments
         role_slug: Optional[str] = None,  # Deprecated - kept for backward compatibility
@@ -675,43 +676,43 @@ class UserService(BaseService):
                     'created_by': str(current_user_id) if current_user_id else 'system'
                 }
             )
-            
+
             # Comprehensive input validation
             try:
                 # Email validation
                 if not email:
                     raise ValidationException("Email is required")
-                
+
                 email = email.lower().strip()
                 email_pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
                 if not re.match(email_pattern, email):
                     raise ValidationException(f"Invalid email format: {email}")
-                
+
                 # Name validation
                 if not first_name or not first_name.strip():
                     raise ValidationException("First name is required")
                 if not last_name or not last_name.strip():
                     raise ValidationException("Last name is required")
-                
+
                 first_name = first_name.strip()
                 last_name = last_name.strip()
-                
+
                 # Check for potentially malicious input
                 if len(first_name) > 100 or len(last_name) > 100:
                     raise ValidationException("Name too long (max 100 characters)")
-                
+
                 # Password validation if provided
                 if password:
                     password_errors = self._validate_password_strength(password)
                     if password_errors:
                         raise ValidationException(f"Password validation failed: {'; '.join(password_errors)}")
-                        
+
             except ValidationException:
                 raise
             except Exception as e:
                 logger.error(f"Unexpected error in input validation: {e}", exc_info=True)
                 raise ValidationException(f"Input validation failed: {str(e)}")
-            
+
             # Use the provided session directly
             user_repo = UserRepository(session)
             account_membership_repo = AccountMembershipRepository(session)
@@ -723,7 +724,7 @@ class UserService(BaseService):
                 request_id=request_id
             )
             audit_service = AuditService(session)
-            
+
             try:
                 # Check for duplicate email with detailed logging
                 existing = await user_repo.get_by_email(email)
@@ -736,15 +737,15 @@ class UserService(BaseService):
                             'attempted_by': str(current_user_id) if current_user_id else 'system'
                         }
                     )
-                    
+
                     # Check if it's a soft-deleted user
                     if hasattr(existing, 'deleted_at') and existing.deleted_at:
                         error_msg = f"User with email '{email}' previously existed (archived)"
                     else:
                         error_msg = f"User with email '{email}' already exists"
-                    
+
                     raise DuplicateResourceException(error_msg)
-                
+
                 # Generate temporary password if needed
                 temp_password = None
                 if not password:
@@ -754,14 +755,14 @@ class UserService(BaseService):
                         "Generated temporary password for new user",
                         extra={'email': email, 'temp_password_generated': True}
                     )
-                
+
                 # Hash the password with salt
                 try:
                     password_hash = hash_password(password)
                 except Exception as e:
                     logger.error(f"Failed to hash password: {e}", exc_info=True)
                     raise DatabaseException("Failed to process password")
-                
+
                 # Create user directly (transaction handled externally)
                 # Note: phone, timezone, language fields are not in User entity - store in metadata if needed
                 user_metadata = {
@@ -791,7 +792,7 @@ class UserService(BaseService):
                     updated_by=current_user_id,
                     metadata=user_metadata
                 )
-                
+
                 # Create audit log for user creation (async, non-blocking)
                 asyncio.create_task(
                     self._async_audit_log(
@@ -811,7 +812,7 @@ class UserService(BaseService):
                         }
                     )
                 )
-                
+
                 logger.info(
                     f"User created successfully: {email}",
                     extra={
@@ -820,7 +821,7 @@ class UserService(BaseService):
                         'temp_password': temp_password is not None
                     }
                 )
-                
+
                 # Add account membership if specified
                 if account_id:
                     try:
@@ -831,7 +832,7 @@ class UserService(BaseService):
                             created_by=current_user_id,
                             updated_by=current_user_id
                         )
-                        
+
                         logger.debug(
                             f"Added user to account",
                             extra={
@@ -840,7 +841,7 @@ class UserService(BaseService):
                                 'membership_id': str(membership.id)
                             }
                         )
-                        
+
                         # Audit membership creation (async, non-blocking)
                         asyncio.create_task(
                             self._async_audit_log(
@@ -852,7 +853,7 @@ class UserService(BaseService):
                                 details={'user_id': str(user.id), 'account_id': str(account_id)}
                             )
                         )
-                        
+
                     except Exception as e:
                         logger.error(
                             f"Failed to add user to account: {e}",
@@ -860,7 +861,7 @@ class UserService(BaseService):
                             exc_info=True
                         )
                         raise DatabaseException(f"Failed to add user to account: {str(e)}")
-                
+
                 # Assign roles if specified (multiple roles support)
                 if role_ids:
                     for role_id in role_ids:
@@ -912,7 +913,7 @@ class UserService(BaseService):
                             logger.debug(f"Added user {user.id} to department {department_id}")
                         except Exception as e:
                             logger.warning(f"Failed to add user to department {department_id}: {e}")
-                
+
                 # Add workspace memberships
                 if workspace_ids:
                     for workspace_id in workspace_ids:
@@ -921,23 +922,23 @@ class UserService(BaseService):
                             user_id=user.id
                         )
                         logger.debug(f"Added user to workspace {workspace_id}")
-                
+
                 # Send welcome email if requested
                 if send_welcome_email:
                     await self._send_welcome_email(
                         user=user,
                         temp_password=temp_password
                     )
-                
+
                 return user, temp_password
-                
+
             except IntegrityError as e:
                 logger.error(
                     f"Database integrity error creating user",
                     extra={'email': email, 'error': str(e)},
                     exc_info=True
                 )
-                
+
                 # Check specific constraint violations
                 if 'unique' in str(e).lower():
                     raise DuplicateResourceException(f"User with email '{email}' already exists")
@@ -945,13 +946,13 @@ class UserService(BaseService):
                     raise ValidationException("Invalid account or workspace reference")
                 else:
                     raise DatabaseException(f"Database constraint violation: {str(e)}")
-            
+
             except DuplicateResourceException:
                 raise
-            
+
             except ValidationException:
                 raise
-            
+
             except Exception as e:
                 logger.error(
                     f"Unexpected error creating user",
@@ -959,9 +960,9 @@ class UserService(BaseService):
                     exc_info=True
                 )
                 raise DatabaseException(f"Failed to create user: {str(e)}")
-    
+
     # ---------- User Authentication ----------
-    
+
     # # Removed log_timing decorator
     @audit_security("USER_LOGIN")
     async def authenticate_user(
@@ -974,13 +975,13 @@ class UserService(BaseService):
     ) -> Tuple[ Optional[UUID]]:
         """
         Authenticate a user with email and password.
-        
+
         Args:
             email: User email
             password: User password
             account_slug: Optional account context for login
             request_id: Request ID for tracing
-            
+
         Returns:
             Tuple of (authenticated user, account_id if provided)
         """
@@ -993,7 +994,7 @@ class UserService(BaseService):
                     'request_id': request_id or self.request_id
                 }
             )
-            
+
             # Check rate limiting
             rate_limit_key = f"auth:{email}"
             if not self._check_rate_limit_internal(rate_limit_key):
@@ -1002,7 +1003,7 @@ class UserService(BaseService):
                     extra={'email': email, 'key': rate_limit_key}
                 )
                 raise RateLimitException("Too many authentication attempts. Please try again later.")
-            
+
             # Initialize session
             if self.session:
                 session = self.session
@@ -1010,7 +1011,7 @@ class UserService(BaseService):
             else:
                 session = async_session()
                 own_session = True
-            
+
             try:
                 async with DatabaseContext(session, "authenticate_user") as ctx:
                     user_repo = UserRepository(ctx.session)
@@ -1019,7 +1020,7 @@ class UserService(BaseService):
                         request_id=request_id or self.request_id,
                         session_id=self.session_id
                     )
-                
+
                     # Get user by email
                     user = await user_repo.get_by_email(email)
                     if not user:
@@ -1027,7 +1028,7 @@ class UserService(BaseService):
                             f"Authentication failed: user not found",
                             extra={'email': email, 'reason': 'user_not_found'}
                         )
-                        
+
                         # Log failed attempt (without revealing user doesn't exist)
                         # Create a dummy user object for audit
                         from core_platform.entities.core.user import User as UserEntity
@@ -1038,9 +1039,9 @@ class UserService(BaseService):
                             new_values={'email': email, 'reason': 'invalid_credentials'},
                             severity=AuditSeverity.WARNING
                         )
-                        
+
                         raise AuthenticationException("Invalid email or password")
-                
+
                     # Check account lockout
                     if hasattr(user, 'locked_until') and user.locked_until:
                         if user.locked_until > datetime.now(timezone.utc):
@@ -1052,16 +1053,16 @@ class UserService(BaseService):
                                     'locked_until': user.locked_until.isoformat()
                                 }
                             )
-                            
+
                             await audit_service.log_change(
                                 entity=user,
                                 action="LOGIN_BLOCKED_LOCKED",
                                 new_values={'reason': 'account_locked'},
                                 severity=AuditSeverity.SECURITY
                             )
-                            
+
                             raise AuthenticationException("Account is temporarily locked due to multiple failed login attempts")
-                    
+
                     # Check password
                     if not user.password_hash or not verify_password(password, user.password_hash):
                         logger.warning(
@@ -1072,23 +1073,23 @@ class UserService(BaseService):
                                 'reason': 'invalid_password'
                             }
                         )
-                        
+
                         # Track failed attempts
                         failed_attempts = getattr(user, 'failed_login_attempts', 0) + 1
-                        
+
                         # Update failed attempts and potentially lock account
                         update_data = {'failed_login_attempts': failed_attempts}
                         if failed_attempts >= self.MAX_LOGIN_ATTEMPTS:
                             lockout_until = datetime.now(timezone.utc) + timedelta(minutes=self.LOCKOUT_DURATION_MINUTES)
                             update_data['locked_until'] = lockout_until
-                            
+
                             logger.warning(
                                 f"Account locked due to {failed_attempts} failed attempts",
                                 extra={'email': email, 'user_id': str(user.id)}
                             )
-                        
+
                         await user_repo.update_by_id(user.id, **update_data)
-                        
+
                         # Audit failed login
                         await audit_service.log_change(
                             entity=user,
@@ -1100,9 +1101,9 @@ class UserService(BaseService):
                             },
                             severity=AuditSeverity.WARNING if failed_attempts < 3 else AuditSeverity.SECURITY
                         )
-                        
+
                         raise AuthenticationException("Invalid email or password")
-                
+
                     # Check user status
                     if user.status != UserStatus.ACTIVE.value:
                         logger.warning(
@@ -1113,27 +1114,27 @@ class UserService(BaseService):
                                 'status': user.status
                             }
                         )
-                        
+
                         await audit_service.log_change(
                             entity=user,
                             action="LOGIN_BLOCKED_INACTIVE",
                             new_values={'status': user.status},
                             severity=AuditSeverity.WARNING
                         )
-                        
+
                         if user.status == UserStatus.SUSPENDED.value:
                             raise AuthenticationException("User account is suspended")
                         elif user.status == UserStatus.INACTIVE.value:
                             raise AuthenticationException("User account is inactive")
                         else:
                             raise AuthenticationException("User account is not active")
-                
+
                 # Get account context if provided
                 account_id = None
                 if account_slug:
                     from .account_service import AccountService
                     account_service = AccountService()
-                    
+
                     account = await account_service.get_by_slug(
                         slug=account_slug,
                         request_id=request_id
@@ -1150,16 +1151,16 @@ class UserService(BaseService):
                         else:
                             logger.warning(f"User {email} not member of account {account_slug}")
                             raise AuthenticationException("User is not a member of this account")
-                
+
                     # Reset failed attempts on successful auth
                     update_data = {
                         'last_login_at': datetime.now(timezone.utc),
                         'failed_login_attempts': 0,
                         'locked_until': None
                     }
-                    
+
                     await user_repo.update_by_id(user.id, **update_data)
-                    
+
                     # Audit successful login
                     await audit_service.log_change(
                         entity=user,
@@ -1174,7 +1175,7 @@ class UserService(BaseService):
                         },
                         severity=AuditSeverity.INFO
                     )
-                
+
                     logger.info(
                         f"User authenticated successfully",
                         extra={
@@ -1184,15 +1185,15 @@ class UserService(BaseService):
                             'session_duration': None  # Will be set on logout
                         }
                     )
-                    
+
                     return user, account_id
-                    
+
             finally:
                 if own_session:
                     await session.close()
-    
+
     # ---------- User Updates ----------
-    
+
     # # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def update_user(
@@ -1203,12 +1204,19 @@ class UserService(BaseService):
         last_name: Optional[str] = None,
         display_name: Optional[str] = None,
         avatar_url: Optional[str] = None,
+        # Membership updates (if provided, they will be synced)
+        role_ids: Optional[List[UUID]] = None,
+        department_ids: Optional[List[UUID]] = None,
+        workspace_ids: Optional[List[UUID]] = None,
+        default_workspace_id: Optional[UUID] = None,
+        # Context for scoped role operations and auditing
+        account_id: Optional[UUID] = None,
         current_user_id: Optional[UUID] = None,
         request_id: Optional[str] = None,
     ) -> User:
         """
         Update user profile information.
-        
+
         Args:
             user_id: User to update
             first_name: New first name
@@ -1217,7 +1225,7 @@ class UserService(BaseService):
             avatar_url: New avatar URL
             current_user_id: User performing update
             request_id: Request ID for tracing
-            
+
         Returns:
             Updated user
         """
@@ -1226,15 +1234,18 @@ class UserService(BaseService):
                 "Updating user",
                 extra={'user_id': str(user_id)}
             )
-            
+
             async with DatabaseContext(async_session, "update_user") as ctx:
                 user_repo = UserRepository(ctx.session)
-                
+                user_role_repo = UserRoleRepository(ctx.session, current_user_id=current_user_id, request_id=request_id)
+                dept_repo = DepartmentMembershipRepository(ctx.session)
+                ws_repo = WorkspaceMembershipRepository(ctx.session)
+
                 # Get existing user
                 user = await user_repo.get_by_id(user_id)
                 if not user:
                     raise ResourceNotFoundException(f"User {user_id} not found")
-                
+
                 # Build update data
                 update_data = {}
                 if first_name is not None:
@@ -1245,14 +1256,14 @@ class UserService(BaseService):
                     update_data['display_name'] = display_name
                 if avatar_url is not None:
                     update_data['avatar_url'] = avatar_url
-                
+
                 if update_data:
                     update_data['updated_by'] = current_user_id
-                    
+
                     # Update user in transaction
                     async with ctx.transaction("update_user_profile"):
                         user = await user_repo.update_by_id(user_id, **update_data)
-                        
+
                         logger.info(
                             f"Updated user: {user_id}",
                             extra={
@@ -1260,9 +1271,126 @@ class UserService(BaseService):
                                 'fields_updated': list(update_data.keys())
                             }
                         )
-                
+                # Group membership sync + default preference in a single transaction
+                async with ctx.transaction("sync_memberships_and_preferences"):
+                    # --- Sync role assignments if provided ---
+                    if role_ids is not None:
+                        # Current roles (account-scoped)
+                        current_roles = await user_role_repo.get_user_roles(
+                            user_id=user_id,
+                            account_id=account_id,
+                            workspace_id=None,
+                            include_inherited=False
+                        )
+                        current_role_ids = {r.id for r in current_roles}
+                        desired_role_ids = set(role_ids)
+
+                    # Remove roles not desired
+                    for rid in current_role_ids - desired_role_ids:
+                        try:
+                            async with ctx.transaction("remove_role"):
+                                await user_role_repo.remove_role(
+                                    user_id=user_id,
+                                    role_id=rid,
+                                    account_id=account_id,
+                                    workspace_id=None,
+                                    hard_delete=False
+                                )
+                        except Exception:
+                            logger.warning("Failed removing role during sync", exc_info=True)
+
+                        # Add missing roles
+                    for rid in desired_role_ids - current_role_ids:
+                        try:
+                            async with ctx.transaction("assign_role"):
+                                await user_role_repo.assign_role(
+                                    user_id=user_id,
+                                    role_id=rid,
+                                    account_id=account_id,
+                                    workspace_id=None
+                                )
+                        except Exception:
+                            logger.warning("Failed assigning role during sync", exc_info=True)
+
+                    # --- Sync department memberships if provided ---
+                    if department_ids is not None:
+                        current_depts = await dept_repo.list_departments_for_user(user_id)
+                        current_dept_ids = {m.department_id for m in current_depts}
+                        desired_dept_ids = set(department_ids)
+
+                        # Remove memberships not desired
+                        for did in current_dept_ids - desired_dept_ids:
+                            try:
+                                async with ctx.transaction("remove_department_membership"):
+                                    await dept_repo.remove(department_id=did, user_id=user_id, hard=True)
+                            except Exception:
+                                logger.warning("Failed removing department during sync", exc_info=True)
+
+                        # Add missing memberships
+                        for did in desired_dept_ids - current_dept_ids:
+                            try:
+                                async with ctx.transaction("add_department_membership"):
+                                    await dept_repo.add(
+                                        department_id=did,
+                                        user_id=user_id,
+                                        role='member',
+                                        status='active',
+                                        created_by=current_user_id
+                                    )
+                            except Exception:
+                                logger.warning("Failed adding department during sync", exc_info=True)
+
+                    # --- Sync workspace memberships if provided ---
+                    if workspace_ids is not None:
+                        current_ws = await ws_repo.list_workspaces_for_user(user_id)
+                        current_ws_ids = {m.workspace_id for m in current_ws}
+                        desired_ws_ids = set(workspace_ids)
+
+                        # If a default is set but not in desired, include it
+                        if default_workspace_id is not None and default_workspace_id not in desired_ws_ids:
+                            desired_ws_ids.add(default_workspace_id)
+
+                        # Remove memberships not desired
+                        for wid in current_ws_ids - desired_ws_ids:
+                            try:
+                                async with ctx.transaction("remove_workspace_membership"):
+                                    await ws_repo.remove(workspace_id=wid, user_id=user_id, hard=True)
+                            except Exception:
+                                logger.warning("Failed removing workspace during sync", exc_info=True)
+
+                        # Add missing memberships
+                        for wid in desired_ws_ids - current_ws_ids:
+                            try:
+                                async with ctx.transaction("add_workspace_membership"):
+                                    await ws_repo.add(
+                                        workspace_id=wid,
+                                        user_id=user_id,
+                                        status='active',
+                                        created_by=current_user_id
+                                    )
+                            except Exception:
+                                logger.warning("Failed adding workspace during sync", exc_info=True)
+
+                    # --- Persist default workspace preference if provided ---
+                    if default_workspace_id is not None:
+                        # Validate membership if workspace_ids not provided
+                        if workspace_ids is None:
+                            current_ws = await ws_repo.list_workspaces_for_user(user_id)
+                            current_ws_ids = {m.workspace_id for m in current_ws}
+                            if default_workspace_id not in current_ws_ids:
+                                raise ValidationException("default_workspace_id must be one of the user's workspaces")
+
+                        # Store in user.settings as preference
+                        settings = dict(user.settings or {})
+                        settings['default_workspace_id'] = str(default_workspace_id) if default_workspace_id else None
+                        async with ctx.transaction("persist_default_workspace"):
+                            await user_repo.update_by_id(user_id, settings=settings)
+
+                # Persist all updates and membership syncs
+                await ctx.commit()
+
                 return user
-    
+
     # # Removed log_timing decorator
     async def change_password(
         self,
@@ -1274,13 +1402,13 @@ class UserService(BaseService):
     ) -> bool:
         """
         Change user password.
-        
+
         Args:
             user_id: User changing password
             current_password: Current password for verification
             new_password: New password to set
             request_id: Request ID for tracing
-            
+
         Returns:
             True if password changed successfully
         """
@@ -1289,23 +1417,23 @@ class UserService(BaseService):
                 "Changing user password",
                 extra={'user_id': str(user_id)}
             )
-            
+
             async with DatabaseContext(async_session, "change_password") as ctx:
                 user_repo = UserRepository(ctx.session)
-                
+
                 # Get user
                 user = await user_repo.get_by_id(user_id)
                 if not user:
                     raise ResourceNotFoundException(f"User {user_id} not found")
-                
+
                 # Verify current password
                 if not user.password_hash or not verify_password(current_password, user.password_hash):
                     logger.warning(f"Password change failed: invalid current password for user {user_id}")
                     raise AuthenticationException("Current password is incorrect")
-                
+
                 # Hash new password
                 new_password_hash = hash_password(new_password)
-                
+
                 # Update password in transaction
                 async with ctx.transaction("change_password"):
                     await user_repo.update_by_id(
@@ -1313,16 +1441,16 @@ class UserService(BaseService):
                         password_hash=new_password_hash,
                         updated_by=user_id
                     )
-                    
+
                     logger.info(
                         f"Password changed for user: {user_id}",
                         extra={'user_id': str(user_id)}
                     )
-                    
+
                     return True
-    
+
     # ---------- User Queries ----------
-    
+
     # # Removed log_timing decorator
     async def get_user_by_email(
         self,
@@ -1332,21 +1460,21 @@ class UserService(BaseService):
     ) -> Optional[User]:
         """
         Get user by email address.
-        
+
         Args:
             email: User email
             request_id: Request ID for tracing
-            
+
         Returns:
             User or None
         """
         with LogContext(request_id=request_id):
             logger.debug(f"Getting user by email: {email}")
-            
+
             async with DatabaseContext(async_session, "get_user_by_email") as ctx:
                 user_repo = UserRepository(ctx.session)
                 return await user_repo.get_by_email(email)
-    
+
     # # Removed log_timing decorator
     async def get_user_by_id(
         self,
@@ -1356,21 +1484,21 @@ class UserService(BaseService):
     ) -> Optional[User]:
         """
         Get user by ID.
-        
+
         Args:
             user_id: User ID
             request_id: Request ID for tracing
-            
+
         Returns:
             User or None
         """
         with LogContext(request_id=request_id):
             logger.debug(f"Getting user by ID: {user_id}")
-            
+
             async with DatabaseContext(async_session, "get_user_by_id") as ctx:
                 user_repo = UserRepository(ctx.session)
                 return await user_repo.get_by_id(user_id)
-    
+
     # # Removed log_timing decorator
     async def search_users(
         self,
@@ -1385,7 +1513,7 @@ class UserService(BaseService):
     ) -> Tuple[ int, int]:
         """
         Search users with filters.
-        
+
         Args:
             search: Search term for name/email
             account_id: Filter by account
@@ -1394,7 +1522,7 @@ class UserService(BaseService):
             page: Page number
             page_size: Items per page
             request_id: Request ID for tracing
-            
+
         Returns:
             Tuple of (users, total count, total pages)
         """
@@ -1408,19 +1536,19 @@ class UserService(BaseService):
                     'page': page
                 }
             )
-            
+
             async with DatabaseContext(async_session, "search_users") as ctx:
                 user_repo = UserRepository(ctx.session)
-                
+
                 return await user_repo.search_users(
                     search=search,
                     status=status,
                     page=page,
                     page_size=page_size
                 )
-    
+
     # ---------- User Status Management ----------
-    
+
     # # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def suspend_user(
@@ -1433,13 +1561,13 @@ class UserService(BaseService):
     ) -> User:
         """
         Suspend a user account.
-        
+
         Args:
             user_id: User to suspend
             reason: Reason for suspension
             current_user_id: User performing suspension
             request_id: Request ID for tracing
-            
+
         Returns:
             Updated user
         """
@@ -1451,10 +1579,10 @@ class UserService(BaseService):
                     'reason': reason
                 }
             )
-            
+
             async with DatabaseContext(async_session, "suspend_user") as ctx:
                 user_repo = UserRepository(ctx.session)
-                
+
                 # Update status in transaction
                 async with ctx.transaction("suspend_user"):
                     user = await user_repo.update_by_id(
@@ -1462,12 +1590,12 @@ class UserService(BaseService):
                         status=UserStatus.SUSPENDED.value,
                         updated_by=current_user_id
                     )
-                    
+
                     if not user:
                         raise ResourceNotFoundException(f"User {user_id} not found")
-                    
+
                     # TODO: Add audit log entry with reason
-                    
+
                     logger.info(
                         f"User suspended: {user_id}",
                         extra={
@@ -1475,9 +1603,9 @@ class UserService(BaseService):
                             'reason': reason
                         }
                     )
-                    
+
                     return user
-    
+
     # # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def reactivate_user(
@@ -1490,13 +1618,13 @@ class UserService(BaseService):
     ) -> User:
         """
         Reactivate a suspended user account.
-        
+
         Args:
             user_id: User to reactivate
             reason: Reason for reactivation
             current_user_id: User performing reactivation
             request_id: Request ID for tracing
-            
+
         Returns:
             Updated user
         """
@@ -1508,10 +1636,10 @@ class UserService(BaseService):
                     'reason': reason
                 }
             )
-            
+
             async with DatabaseContext(async_session, "reactivate_user") as ctx:
                 user_repo = UserRepository(ctx.session)
-                
+
                 # Update status in transaction
                 async with ctx.transaction("reactivate_user"):
                     user = await user_repo.update_by_id(
@@ -1519,12 +1647,12 @@ class UserService(BaseService):
                         status=UserStatus.ACTIVE.value,
                         updated_by=current_user_id
                     )
-                    
+
                     if not user:
                         raise ResourceNotFoundException(f"User {user_id} not found")
-                    
+
                     # TODO: Add audit log entry with reason
-                    
+
                     logger.info(
                         f"User reactivated: {user_id}",
                         extra={
@@ -1532,11 +1660,11 @@ class UserService(BaseService):
                             'reason': reason
                         }
                     )
-                    
+
                     return user
-    
+
     # ---------- User Management Methods ----------
-    
+
     # # Removed log_timing decorator
     async def list_users(
         self,
@@ -1553,7 +1681,7 @@ class UserService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List users for an account with pagination and filtering.
-        
+
         Args:
             account_id: Account ID
             limit: Number of items per page
@@ -1563,7 +1691,7 @@ class UserService(BaseService):
             status: Filter by status
             workspace_id: Filter by workspace
             request_id: Request ID for tracing
-            
+
         Returns:
             ServiceResult with paginated user list
         """
@@ -1576,15 +1704,15 @@ class UserService(BaseService):
                 'operation': 'list_users'
             }
         )
-        
+
         try:
             with LogContext(request_id=request_id):
                 async with DatabaseContext(async_session, "list_users") as ctx:
                     user_repo = UserRepository(ctx.session)
-                    
+
                     # Calculate page from offset and limit
                     page = (offset // limit) + 1 if limit > 0 else 1
-                    
+
                     # Get paginated users with filters using established pattern
                     users, total, total_pages = await user_repo.find_by_account_with_pagination(
                         account_id=account_id,
@@ -1594,7 +1722,7 @@ class UserService(BaseService):
                         status=status,
                         workspace_id=workspace_id
                     )
-                    
+
                     # Convert users to dict format with account_id
                     # Use workspace_id from filter if provided, otherwise use current user's workspace
                     display_workspace_id = workspace_id or current_workspace_id
@@ -1635,10 +1763,19 @@ class UserService(BaseService):
                                         "assigned_at": None
                                     })
 
-                        # Get user's departments (if any)
+                        # Get user's departments from loaded memberships
                         departments = []
-                        # Note: Department memberships may need to be fetched separately
-                        # depending on your implementation
+                        try:
+                            if hasattr(user, 'department_memberships') and user.department_memberships:
+                                for dm in user.department_memberships:
+                                    if hasattr(dm, 'department') and dm.department:
+                                        departments.append({
+                                            'id': str(dm.department.id),
+                                            'name': dm.department.name,
+                                            'code': dm.department.code
+                                        })
+                        except Exception:
+                            departments = []
 
                         user_data = {
                             "id": str(user.id),
@@ -1660,7 +1797,7 @@ class UserService(BaseService):
                             "updated_at": user.updated_at.isoformat() if user.updated_at else None
                         }
                         user_list.append(user_data)
-                    
+
                     return ServiceResult.success_result(
                         message=f"Found {len(user_list)} users",
                         data={
@@ -1676,7 +1813,7 @@ class UserService(BaseService):
                             }
                         }
                     )
-                    
+
         except Exception as e:
             logger.error(f"Error listing users: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -1684,7 +1821,7 @@ class UserService(BaseService):
                 errors=["LIST_USERS_ERROR"],
                 metadata={"account_id": str(account_id)}
             )
-    
+
     # # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def soft_delete_user(
@@ -1696,36 +1833,36 @@ class UserService(BaseService):
     ) -> bool:
         """
         Soft delete a user.
-        
+
         Args:
             user_id: User to delete
             deleted_by: User performing deletion
             request_id: Request ID for tracing
-            
+
         Returns:
             True if deleted
         """
         with LogContext(request_id=request_id):
             logger.info(f"Soft deleting user: {user_id}")
-            
+
             async with DatabaseContext(async_session, "soft_delete_user") as ctx:
                 user_repo = UserRepository(ctx.session)
-                
+
                 async with ctx.transaction("soft_delete"):
                     user = await user_repo.get_by_id(user_id)
                     if not user:
                         raise ResourceNotFoundException(f"User {user_id} not found")
-                    
+
                     # Update user fields for soft delete
                     user.deleted_at = datetime.now(timezone.utc)
                     user.deleted_by = deleted_by
                     user.is_active = False
-                    
+
                     await ctx.commit()
-                    
+
                     logger.info(f"User soft deleted: {user_id}")
                     return True
-    
+
     # # Removed log_timing decorator
     # Deprecated: create_user_simple removed - use create_user directly with session management
 
@@ -1741,7 +1878,7 @@ class UserService(BaseService):
     ) -> User:
         """
         Simple user update that manages its own session.
-        
+
         Args:
             user_id: User ID to update
             first_name: New first name
@@ -1749,21 +1886,21 @@ class UserService(BaseService):
             is_active: New active status
             updated_by: User performing update
             request_id: Request ID for tracing
-            
+
         Returns:
             Updated user
         """
         with LogContext(request_id=request_id):
             logger.debug(f"Updating user: {user_id}")
-            
+
             async with DatabaseContext(async_session, "update_user_simple") as ctx:
                 user_repo = UserRepository(ctx.session)
-                
+
                 async with ctx.transaction("update_user"):
                     user = await user_repo.get_by_id(user_id)
                     if not user:
                         raise ResourceNotFoundException(f"User {user_id} not found")
-                    
+
                     # Update fields if provided
                     if first_name is not None:
                         user.first_name = first_name
@@ -1771,15 +1908,15 @@ class UserService(BaseService):
                         user.last_name = last_name
                     if is_active is not None:
                         user.is_active = is_active
-                    
+
                     user.updated_by = updated_by
                     user.updated_at = datetime.now(timezone.utc)
-                    
+
                     await ctx.commit()
-                    
+
                     logger.info(f"User updated: {user_id}")
                     return user
-    
+
     # # Removed log_timing decorator
     # Note: Simple methods below can be refactored to use main methods with session management
 
@@ -1793,65 +1930,65 @@ class UserService(BaseService):
     ) -> bool:
         """
         Simple password change that manages its own session.
-        
+
         Args:
             user_id: User ID
             current_password: Current password
             new_password: New password
             request_id: Request ID for tracing
-            
+
         Returns:
             True if successful
         """
         with LogContext(request_id=request_id):
             logger.debug(f"Changing password for user: {user_id}")
-            
+
             async with DatabaseContext(async_session, "change_password_simple") as ctx:
                 user_repo = UserRepository(ctx.session)
-                
+
                 async with ctx.transaction("change_password"):
                     user = await user_repo.get_by_id(user_id)
                     if not user:
                         raise ResourceNotFoundException(f"User {user_id} not found")
-                    
+
                     # Verify current password
                     if not verify_password(current_password, user.password_hash):
                         return False
-                    
+
                     # Hash new password
                     user.password_hash = hash_password(new_password)
                     user.updated_at = datetime.now(timezone.utc)
-                    
+
                     await ctx.commit()
-                    
+
                     logger.info(f"Password changed for user: {user_id}")
                     return True
-    
+
     # ---------- Batch Operations ----------
-    
+
     async def get_users_batch(self, user_ids: List[UUID]) -> ServiceResult[Dict[UUID, Dict[str, Any]]]:
         """
         Batch fetch users by IDs for efficient enrichment operations.
-        
+
         Args:
             user_ids: List of user IDs to fetch
-            
+
         Returns:
             ServiceResult with dictionary mapping user ID to user data
         """
         if not user_ids:
             return ServiceResult.success_result(data={}, message="No users requested")
-        
+
         try:
             from sqlalchemy import select
             from core_platform.entities.core.user import User
-            
+
             logger.info(f"Batch fetching {len(user_ids)} users")
-            
+
             stmt = select(User).where(User.id.in_(user_ids))
             result = await self.session.execute(stmt)
             users = result.scalars().all()
-            
+
             # Convert to dictionary with user data
             users_dict = {}
             for user in users:
@@ -1864,14 +2001,14 @@ class UserService(BaseService):
                     'display_name': user.display_name,  # Computed property
                     'status': user.status
                 }
-            
+
             logger.info(f"Successfully fetched {len(users_dict)} users out of {len(user_ids)} requested")
-            
+
             return ServiceResult.success_result(
                 message=f"Successfully fetched {len(users_dict)} users",
                 data=users_dict
             )
-            
+
         except Exception as e:
             logger.error(f"Error in batch user fetch: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -1880,32 +2017,32 @@ class UserService(BaseService):
             )
 
     # ---------- Password Reset Methods ----------
-    
+
     async def request_password_reset(self, email: str) -> Dict[str, Any]:
         """
         Request password reset for a user.
-        
+
         This method:
         1. Checks if user exists (but doesn't reveal if not)
         2. Generates secure reset token
         3. Stores token with expiration
         4. Would send email (currently logged only)
-        
+
         Returns success regardless of user existence for security.
         """
         logger.info(f"Password reset requested for: {email}")
-        
+
         try:
             user_repo = UserRepository(self.session)
-            
+
             # Check if user exists
             user = await user_repo.get_by_email(email.lower())
-            
+
             if user:
                 # Generate secure reset token
                 reset_token = self._generate_reset_token()
                 reset_expires = datetime.now(timezone.utc) + timedelta(hours=1)  # 1 hour expiry
-                
+
                 # Store reset token in user metadata
                 metadata = user.metadata or {}
                 metadata.update({
@@ -1913,11 +2050,11 @@ class UserService(BaseService):
                     'password_reset_expires': reset_expires.isoformat(),
                     'password_reset_requested_at': datetime.now(timezone.utc).isoformat()
                 })
-                
+
                 # Update user with reset token
                 await user_repo.update_by_id(user.id, metadata=metadata)
                 await self.session.commit()
-                
+
                 logger.info(
                     f"Password reset token generated for user: {user.id}",
                     extra={
@@ -1926,21 +2063,21 @@ class UserService(BaseService):
                         'token_expires': reset_expires.isoformat()
                     }
                 )
-                
+
                 # TODO: Send actual email
                 await self._send_password_reset_email(user, reset_token)
-                
+
             else:
                 logger.info(f"Password reset requested for non-existent email: {email}")
                 # Still log as if successful to prevent email enumeration
-            
+
             # Always return success to prevent email enumeration attacks
             return {
                 "success": True,
                 "message": "If the email exists, a password reset link has been sent",
                 "email": email
             }
-            
+
         except Exception as e:
             logger.error(f"Error processing password reset request: {e}", exc_info=True)
             await self.session.rollback()
@@ -1950,11 +2087,11 @@ class UserService(BaseService):
                 "message": "If the email exists, a password reset link has been sent",
                 "email": email
             }
-    
+
     async def confirm_password_reset(self, token: str, new_password: str) -> Dict[str, Any]:
         """
         Confirm password reset with token and set new password.
-        
+
         This method:
         1. Validates the reset token
         2. Checks token expiration
@@ -1963,26 +2100,26 @@ class UserService(BaseService):
         5. Logs security event
         """
         logger.info("Processing password reset confirmation")
-        
+
         try:
             user_repo = UserRepository(self.session)
-            
+
             # Find user with this reset token
             users = await user_repo.find_by_metadata_key('password_reset_token', token)
-            
+
             if not users:
                 logger.warning("Invalid password reset token attempted")
                 raise ValidationException("Invalid or expired reset token")
-            
+
             user = users[0]  # Should only be one user with this token
             metadata = user.metadata or {}
-            
+
             # Check token expiration
             expires_str = metadata.get('password_reset_expires')
             if not expires_str:
                 logger.warning(f"Password reset token missing expiration for user: {user.id}")
                 raise ValidationException("Invalid or expired reset token")
-            
+
             try:
                 expires_at = datetime.fromisoformat(expires_str)
                 if expires_at < datetime.now(timezone.utc):
@@ -1991,26 +2128,26 @@ class UserService(BaseService):
             except (ValueError, TypeError) as e:
                 logger.warning(f"Invalid expiration format in reset token: {e}")
                 raise ValidationException("Invalid or expired reset token")
-            
+
             # Validate new password
             password_errors = self._validate_password(new_password)
             if password_errors:
                 raise ValidationException(f"Password validation failed: {'; '.join(password_errors)}")
-            
+
             # Hash new password
             password_hash = hash_password(new_password)
-            
+
             # Clear reset token from metadata
             metadata.pop('password_reset_token', None)
             metadata.pop('password_reset_expires', None)
             metadata.pop('password_reset_requested_at', None)
-            
+
             # Add reset completion info
             metadata.update({
                 'password_reset_completed_at': datetime.now(timezone.utc).isoformat(),
                 'password_last_changed': datetime.now(timezone.utc).isoformat()
             })
-            
+
             # Update user password and clear token
             await user_repo.update_by_id(
                 user.id,
@@ -2018,9 +2155,9 @@ class UserService(BaseService):
                 metadata=metadata,
                 updated_by=user.id  # User updating their own password
             )
-            
+
             await self.session.commit()
-            
+
             logger.info(
                 f"Password reset completed for user: {user.id}",
                 extra={
@@ -2028,13 +2165,13 @@ class UserService(BaseService):
                     'email': user.email
                 }
             )
-            
+
             return {
                 "success": True,
                 "message": "Password has been reset successfully",
                 "user_id": str(user.id)
             }
-            
+
         except ValidationException:
             # Re-raise validation errors as-is
             raise
@@ -2044,28 +2181,28 @@ class UserService(BaseService):
             raise DatabaseException("Failed to reset password. Please try again.")
 
     # ---------- Helper Methods ----------
-    
+
     def _generate_temporary_password(self) -> str:
         """Generate a secure temporary password."""
         import secrets
         import string
-        
+
         alphabet = string.ascii_letters + string.digits + "!@#$%"
         password = ''.join(secrets.choice(alphabet) for _ in range(12))
         return password
-    
+
     def _generate_reset_token(self) -> str:
         """Generate a secure password reset token."""
         import secrets
         # Generate URL-safe token (64 characters)
         return secrets.token_urlsafe(48)
-    
+
     async def _send_password_reset_email(self, user, reset_token: str) -> None:
         """Send password reset email to user."""
         # TODO: Implement actual email sending
         # For now, log the token for development/testing
         reset_url = f"http://localhost:3000/reset-password?token={reset_token}"
-        
+
         logger.info(
             f"Password reset email would be sent to: {user.email}",
             extra={
@@ -2074,22 +2211,22 @@ class UserService(BaseService):
                 'token': reset_token[:8] + "..." # Log partial token for debugging
             }
         )
-        
+
         # In production, this would integrate with email service:
         # await email_service.send_password_reset_email(
         #     to_email=user.email,
         #     user_name=user.first_name or user.email,
         #     reset_url=reset_url
         # )
-    
+
     async def direct_password_reset(self, email: str, new_password: str) -> Dict[str, Any]:
         """
         Direct password reset - for development/testing when no email service is available.
-        
+
         Args:
             email: User email address
             new_password: New password to set
-            
+
         Returns:
             Dict with success status and message
         """
@@ -2100,10 +2237,10 @@ class UserService(BaseService):
                     "success": False,
                     "message": f"Password must be at least 8 characters long"
                 }
-            
+
             # Create user repository
             user_repo = UserRepository(self.session)
-            
+
             # Get user by email
             user = await user_repo.get_by_email(email.lower())
             if not user:
@@ -2111,12 +2248,12 @@ class UserService(BaseService):
                     "success": False,
                     "message": "User not found"
                 }
-            
+
             logger.info(f"Direct password reset for user: {user.id}")
-            
+
             # Hash the new password
             password_hash = hash_password(new_password)
-            
+
             # Update user password and clear any existing reset tokens
             updated_user = await user_repo.update_by_id(
                 user.id,
@@ -2125,15 +2262,15 @@ class UserService(BaseService):
                 reset_token_expires=None,
                 updated_at=datetime.utcnow()
             )
-            
+
             logger.info(f"Password reset successful for user: {updated_user.id}")
-            
+
             return {
                 "success": True,
                 "message": "Password has been reset successfully",
                 "user_id": str(updated_user.id)
             }
-            
+
         except Exception as e:
             logger.error(f"Error in direct password reset: {str(e)}", exc_info=True)
             return {
