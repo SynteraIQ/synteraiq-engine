@@ -303,7 +303,6 @@ async def update_user(
         service_class=UserService,
         method_name="update_user",
         user_id=user_id,
-        account_id=current_user.account_id,
         **update_data
     )
 
