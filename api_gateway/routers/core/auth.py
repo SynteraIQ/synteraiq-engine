@@ -669,6 +669,15 @@ async def get_iq_modules_catalog(
         module_id = module["id"]
         module_slug = module.get("slug")
 
+        # Normalize category overrides (ensure Knowledge is treated as platform)
+        try:
+            _mid = str(module.get("id", "")).lower()
+            _mslug = str(module.get("slug", "")).lower() if module.get("slug") else ""
+            if "knowledge" in _mid or "knowledge" in _mslug:
+                module["category"] = "platform"
+        except Exception:
+            pass
+
         # Add workspace requirement for product modules
         if module["category"] == "product":
             module["requires_workspace"] = True
@@ -691,16 +700,16 @@ async def get_iq_modules_catalog(
         module["is_deployed"] = bool(merged_deployments)
 
         # For current workspace context, compute enabled_in_current_workspace correctly:
-        # - Platform modules: always true (not workspace-scoped)
-        # - Product modules: true only if present in workspace settings or deployments
+        # - Platform modules: never workspace-enabled (not workspace-scoped)
+        # - Product modules: true only if present in workspace settings or deployments for current workspace
         if current_workspace:
-            if module.get("category") == "platform":
-                module["enabled_in_current_workspace"] = True
-            else:
+            if module.get("category") == "product":
                 module["enabled_in_current_workspace"] = (
                     (module_id in workspace_enabled_modules) or
                     (module_slug in workspace_enabled_modules if module_slug else False)
                 )
+            else:
+                module["enabled_in_current_workspace"] = False
 
         # Compute access-related flags used by landing
         required_perms = module.get("required_permissions", []) or []
@@ -708,8 +717,13 @@ async def get_iq_modules_catalog(
         has_read = any((p.endswith(".read") and p in user_permissions) for p in required_perms)
         has_write = any(((p.endswith(".create") or p.endswith(".update") or p.endswith(".delete")) and p in user_permissions) for p in required_perms)
 
-        # Simplified flags: always enabled when active; permissions enforced later in flows
-        module["enabled"] = module.get("status") == "active"
+        # Simplified flags:
+        # - Platform modules: enabled should not imply workspace enablement; set to False to avoid green dots in UI
+        # - Product modules: enabled reflects active status in catalog, but UI should use enabled_in_current_workspace in workspace context
+        if module.get("category") == "platform":
+            module["enabled"] = False
+        else:
+            module["enabled"] = module.get("status") == "active"
         module["setup_required"] = False
         module["can_access"] = True
         module["can_setup"] = False
