@@ -76,9 +76,10 @@ class WorkspaceMembershipRepository:
     ) -> WorkspaceMembership:
         row = await self.get(workspace_id, user_id)
         status_val = status.value if hasattr(status, "value") else status
+        status_db = (status_val or "active").lower()
         if row:
             # revive/update
-            values = {"status": status_val}
+            values = {"status": status_db}
             if meta is not None:
                 values["attributes"] = meta  # Fixed: use 'attributes' not 'meta'
             await self.session.execute(
@@ -95,7 +96,7 @@ class WorkspaceMembershipRepository:
         row = WorkspaceMembership(
             workspace_id=workspace_id,
             user_id=user_id,
-            status=status_val,
+            status=status_db,
             attributes=meta or {},  # Fixed: use 'attributes' not 'meta'
             created_by=created_by,
         )
@@ -115,6 +116,7 @@ class WorkspaceMembershipRepository:
 
         # soft => set status to SUSPENDED
         suspended = MembershipStatus.SUSPENDED.value if hasattr(MembershipStatus, "SUSPENDED") else "SUSPENDED"
+        suspended = (suspended or "suspended").lower()
         stmt = (
             update(WorkspaceMembership)
             .where(and_(WorkspaceMembership.workspace_id == workspace_id, WorkspaceMembership.user_id == user_id))
@@ -126,10 +128,11 @@ class WorkspaceMembershipRepository:
 
     async def set_status(self, workspace_id: UUID, user_id: UUID, status: str | MembershipStatus) -> bool:
         status_val = status.value if hasattr(status, "value") else status
+        status_db = (status_val or "active").lower()
         stmt = (
             update(WorkspaceMembership)
             .where(and_(WorkspaceMembership.workspace_id == workspace_id, WorkspaceMembership.user_id == user_id))
-            .values(status=status_val)
+            .values(status=status_db)
         )
         res = await self.session.execute(stmt)
         await self.session.flush()

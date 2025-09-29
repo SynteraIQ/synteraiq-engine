@@ -7,25 +7,21 @@ Simplified account management with essential operations:
 - Account deletion (admin only)
 """
 
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 from uuid import UUID
-from fastapi import APIRouter, Query, Body, Depends
 
+from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.dependencies.service_handler import ServiceHandler
-from api_gateway.dependencies.auth import CurrentUser, get_current_user
-from core_platform.db.async_session import get_async_session
-from api_gateway.mappers.core.account import AccountMapper
 from api_gateway.contracts.v1.core.account import (
     SignupRequest,
-    SetupRequest, SetupResponse,
     UpdateAccountRequest,
-    AccountListRequest, AccountListResponse,
-    AccountDetailResponse
 )
+from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.mappers.core.account import AccountMapper
 from api_gateway.middleware.authorization import PermissionChecker
-
+from core_platform.db.async_session import get_async_session
 from core_platform.services.core.account_service import AccountService
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
@@ -235,88 +231,6 @@ async def list_accounts(
         message="Accounts retrieved successfully"
     )
 
-
-# ============================================================================
-# Get Account Metadata
-# ============================================================================
-@router.get("/metadata")
-async def get_account_metadata(
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get account metadata including configuration options, limits, and available features."""
-
-    handler = ServiceHandler(session, current_user)
-
-    # Get current account to include its settings
-    account = await handler.execute_service(
-        service_class=AccountService,
-        method_name="get_account",
-        account_id=current_user.account_id
-    )
-
-    if not account:
-        handler.not_found("Account", current_user.account_id)
-
-    # Build comprehensive metadata
-    metadata = {
-        "account": {
-            "id": str(account.id),
-            "name": account.name,
-            "slug": account.slug,
-            "type": account.type,
-            "status": account.status,
-            "subscription_tier": account.subscription_tier,
-            "max_workspaces": account.max_workspaces,
-            "max_users": account.max_users
-        },
-        "regional_settings": {
-            "country": account.country,
-            "currency": account.currency,
-            "timezone": account.timezone,
-            "language": account.language
-        },
-        "available_features": {
-            "iq_modules": [
-                {
-                    "id": "knowledge",
-                    "name": "KnowledgeIQ",
-                    "description": "Transform organizational documents into searchable knowledge",
-                    "status": "available"
-                },
-                {
-                    "id": "capex",
-                    "name": "CapExIQ",
-                    "description": "Streamline capital expenditure planning and approvals",
-                    "status": "available"
-                },
-                {
-                    "id": "field",
-                    "name": "FieldIQ",
-                    "description": "Optimize field operations with real-time data",
-                    "status": "available"
-                }
-            ],
-            "subscription_tiers": ["trial", "standard", "professional", "enterprise"],
-            "account_types": ["individual", "business", "enterprise", "demo"],
-            "account_statuses": ["trial", "active", "suspended", "inactive", "cancelled"]
-        },
-        "limits": {
-            "max_workspaces": account.max_workspaces,
-            "max_users": account.max_users,
-            "max_file_size_mb": 100,
-            "max_storage_gb": 100
-        },
-        "settings": account.settings if account.settings else {},
-        "ui_labels": account.ui_labels if account.ui_labels else {}
-    }
-
-    return handler.success_response(
-        data=metadata,
-        message="Account metadata retrieved successfully"
-    )
-
-
 # ============================================================================
 # Get Account Details (Super Admin Only)
 # ============================================================================
@@ -348,5 +262,3 @@ async def get_account(
         data=account_data,
         message="Account details retrieved successfully"
     )
-
-

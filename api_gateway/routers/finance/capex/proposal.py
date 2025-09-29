@@ -19,11 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex import ProposalValidator
 from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
 from api_gateway.mappers.finance.capex.attachment import AttachmentMapper
-from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.contracts.v1.common.pagination import (
     PaginationParams,
     SearchParams,
@@ -50,7 +50,7 @@ def transform_proposal_entity_to_response(entity: Any) -> Dict[str, Any]:
     """
     if entity is None:
         return None
-    
+
     # Check if it's already enriched data (dict with 'proposal' key) or raw entity
     if isinstance(entity, dict) and 'proposal' in entity:
         # Already enriched from service - use directly
@@ -67,7 +67,7 @@ def transform_proposal_entity_to_response(entity: Any) -> Dict[str, Any]:
             'approver_name': None
         }
         response = CapExProposalMapper.to_list_item_response(enriched_data)
-    
+
     # Convert to dict if it's a Pydantic model
     if hasattr(response, 'model_dump'):
         response_dict = response.model_dump()
@@ -75,7 +75,7 @@ def transform_proposal_entity_to_response(entity: Any) -> Dict[str, Any]:
         for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
             response_dict.pop(field, None)
         return response_dict
-    
+
     return response
 
 
@@ -85,12 +85,12 @@ def transform_proposal_entities_to_response(entities: List[Any]) -> List[Dict[st
     Ensures consistency between list and search endpoints.
     """
     transformed_items = []
-    
+
     for entity in entities:
         transformed = transform_proposal_entity_to_response(entity)
         if transformed:
             transformed_items.append(transformed)
-    
+
     return transformed_items
 
 
@@ -141,9 +141,9 @@ async def list_proposals(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List proposals with filters and pagination."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Use pagination params properties
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
@@ -158,25 +158,25 @@ async def list_proposals(
         limit=pagination.limit,
         offset=pagination.offset
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
-    
+
     # Transform using common helper for consistency
     items = transform_proposal_entities_to_response(service_result.data.get("items", []))
-    
+
     total = service_result.data.get("total", 0)
-    
+
     # Use standardized PaginationMeta
     pagination_meta = PaginationMeta.from_request(
         page=pagination.page,
         page_size=pagination.page_size,
         total=total
     )
-    
+
     # Build filters applied dict for transparency
     filters_applied = {}
     if status_filter:
@@ -187,14 +187,14 @@ async def list_proposals(
         filters_applied["priority"] = priority
     if search.search:
         filters_applied["search"] = search.search
-    
+
     # Include filters in meta if any were applied
     meta_dict = {
         "pagination": pagination_meta.model_dump()
     }
     if filters_applied:
         meta_dict["filters_applied"] = filters_applied
-    
+
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} proposals",
@@ -231,9 +231,9 @@ async def search_proposals_get(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Search proposals with query parameters."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Use service to build search request - no business logic in router
     search_req = ProposalSearchService.build_search_request_from_params(
         account_id=current_user.account_id,
@@ -251,20 +251,20 @@ async def search_proposals_get(
         page=page,
         page_size=page_size
     )
-    
+
     # Execute search
     search_service = ProposalSearchService(session)
     service_result = await search_service.search(search_req)
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
         )
-    
+
     # Transform results using common helper
     items = transform_proposal_entities_to_response(service_result.data.get("items", []))
-    
+
     # Build response with metadata
     return handler.success_response(
         data=items,
@@ -296,7 +296,7 @@ async def search_proposals(
 ) -> Dict[str, Any]:
     """
     Search proposals with advanced filtering and text search.
-    
+
     Request body example:
     {
         "search_term": "budget",
@@ -311,29 +311,29 @@ async def search_proposals(
         "page_size": 20
     }
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Use service to build search request - no business logic in router
     search_req = ProposalSearchService.build_search_request_from_body(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
         search_body=search_request
     )
-    
+
     # Execute search
     search_service = ProposalSearchService(session)
     service_result = await search_service.search(search_req)
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
         )
-    
+
     # Transform results using common helper
     items = transform_proposal_entities_to_response(service_result.data.get("items", []))
-    
+
     # Build response with metadata
     return handler.success_response(
         data=items,
@@ -364,26 +364,26 @@ async def get_proposal_search_metadata(
 ) -> Dict[str, Any]:
     """
     Get search metadata for proposals.
-    
+
     Returns available filter options, field mappings, and statistics
     that can be used to build search interfaces.
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Get metadata from search service
     search_service = ProposalSearchService(session)
     service_result = await search_service.get_search_metadata(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Search metadata retrieved successfully",
@@ -405,16 +405,16 @@ async def get_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get detailed proposal information."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
         method_name="get_proposal",
         proposal_id=proposal_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -427,10 +427,10 @@ async def get_proposal(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
-    
+
     # Transform using common helper for consistency
     transformed_data = transform_proposal_entity_to_response(service_result.data)
-    
+
     return handler.success_response(
         data=transformed_data,
         message="Proposal retrieved successfully"
@@ -452,16 +452,16 @@ async def create_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Create a new CapEx proposal with optional file attachments.
-    
+
     This endpoint accepts multipart/form-data with:
     - 'data' field: JSON string containing proposal data
     - 'files' field: Optional file attachments (multiple files supported)
-    
+
     Files are automatically processed and attached to the created proposal.
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Parse request data from JSON data field
     if not data:
         handler.error_response(
@@ -469,7 +469,7 @@ async def create_proposal(
             code="MISSING_DATA_FIELD",
             status_code=400
         )
-    
+
     try:
         import json
         request_data = json.loads(data)
@@ -480,39 +480,39 @@ async def create_proposal(
             code="INVALID_JSON_DATA",
             status_code=400
         )
-    
+
     # Validate request data
     is_valid, validated_data, error_message = ProposalValidator.validate_creation(request_data)
-    
+
     if not is_valid:
         handler.error_response(
             message=error_message,
             code="VALIDATION_ERROR",
             status_code=400
         )
-    
+
     # Add required fields for service
     validated_data["workspace_id"] = current_user.workspace_id
     validated_data["created_by"] = current_user.id
-    
+
     # Ensure amount is a Decimal
     if "amount" in validated_data:
         from decimal import Decimal
         validated_data["amount"] = Decimal(str(validated_data["amount"]))
-    
+
     # Execute proposal creation with service
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
         method_name="create_proposal_data",
         data=validated_data
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "CREATE_ERROR"
         )
-    
+
     # Get the created proposal ID
     proposal_id = service_result.data.get("proposal", {}).get("id")
     if not proposal_id:
@@ -520,11 +520,11 @@ async def create_proposal(
             message="Failed to get created proposal ID",
             code="PROPOSAL_ID_MISSING"
         )
-    
+
     # Note: Transaction is automatically managed by ServiceHandler
     # The proposal creation is already committed when service returns
     logger.info(f"Proposal created with ID: {proposal_id}")
-    
+
     # Handle file attachments if provided
     uploaded_attachments = []
     if files and len(files) > 0:
@@ -538,10 +538,10 @@ async def create_proposal(
                         code="FILE_TOO_LARGE",
                         status_code=400
                     )
-                
+
                 # Reset file position
                 await attachment.seek(0)
-                
+
                 # Upload attachment
                 attachment_result = await handler.execute_service(
                     service_class=AttachmentService,
@@ -554,7 +554,7 @@ async def create_proposal(
                     description=f"Proposal creation upload: {attachment.filename}",
                     attachment_type="other"
                 )
-                
+
                 if attachment_result.success:
                     # Convert attachment entity to dictionary to avoid JSON serialization issues
                     attachment_dict = AttachmentMapper.to_attachment_dict(attachment_result.data)
@@ -562,7 +562,7 @@ async def create_proposal(
                 else:
                     # Log error but don't fail the entire request
                     logger.warning(f"Failed to upload attachment {attachment.filename}: {attachment_result.message}")
-    
+
     # Transform using consistent mapper
     if service_result.success:
         # Service returns a dict with 'proposal' key containing the proposal data
@@ -574,11 +574,11 @@ async def create_proposal(
     else:
         # If service failed, create minimal response
         response_data = {"proposal": {}}
-    
+
     # Add attachment information to response
     if uploaded_attachments:
         response_data["attachments"] = uploaded_attachments
-    
+
     # Create final response and ensure JSON serialization
     final_response = {
         "success": True,
@@ -586,7 +586,7 @@ async def create_proposal(
         "message": f"Proposal created successfully with {len(uploaded_attachments)} attachment(s)",
         "timestamp": datetime.now().isoformat()
     }
-    
+
     try:
         json_content = json.dumps(final_response)
         return Response(
@@ -624,12 +624,12 @@ async def update_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Update proposal details."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Validate update data
     validated_data = ProposalValidator.validate_update(request_body)
-    
+
     # Execute with service
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
@@ -638,7 +638,7 @@ async def update_proposal(
         updated_by=current_user.id,
         **validated_data
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -651,10 +651,10 @@ async def update_proposal(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "UPDATE_ERROR"
             )
-    
+
     # Transform using common helper for consistency
     transformed_data = transform_proposal_entity_to_response(service_result.data)
-    
+
     return handler.success_response(
         data=transformed_data,
         message="Proposal updated successfully"
@@ -672,9 +672,9 @@ async def delete_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Soft delete a proposal."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Execute with service
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
@@ -682,7 +682,7 @@ async def delete_proposal(
         proposal_id=proposal_id,
         deleted_by=current_user.id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -695,7 +695,7 @@ async def delete_proposal(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "DELETE_ERROR"
             )
-    
+
     return handler.success_response(
         message="Proposal deleted successfully"
     )
@@ -713,9 +713,9 @@ async def submit_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Submit a proposal for approval workflow."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # First, update proposal status
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
@@ -723,13 +723,13 @@ async def submit_proposal(
         proposal_id=proposal_id,
         status="pending_approval"
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code="SUBMIT_ERROR"
         )
-    
+
     # Then start workflow
     workflow_result = await handler.execute_service(
         service_class=WorkflowSubmissionService,
@@ -740,13 +740,13 @@ async def submit_proposal(
         submitted_by=current_user.id,
         **submission_data
     )
-    
+
     if not workflow_result.success:
         handler.error_response(
             message=workflow_result.message,
             code="WORKFLOW_ERROR"
         )
-    
+
     return handler.success_response(
         data={
             "proposal_id": str(proposal_id),
@@ -770,9 +770,9 @@ async def upload_attachment(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Upload an attachment to a proposal."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Execute with service
     service_result = await handler.execute_service(
         service_class=AttachmentService,
@@ -784,13 +784,13 @@ async def upload_attachment(
         workspace_id=current_user.workspace_id,
         description=description
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "UPLOAD_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Attachment uploaded successfully",
@@ -824,24 +824,24 @@ async def get_current_user_for_download(
     # Fall back to query parameter if no Authorization header
     elif token:
         actual_token = token
-    
+
     if not actual_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     try:
         payload = decode_token(actual_token)
-        
+
         if not payload:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid authentication credentials",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        
+
         # Validate required fields
         if not payload.get("account_id"):
             raise HTTPException(
@@ -849,15 +849,15 @@ async def get_current_user_for_download(
                 detail="User must belong to an account",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        
+
         user_id = UUID(payload.get("sub") or payload.get("user_id"))
-        
+
         # Get user's default workspace ID
         workspace_id = None
         try:
             from core_platform.entities.core.memberships import WorkspaceMembership
             from sqlalchemy import select
-            
+
             stmt = select(WorkspaceMembership.workspace_id).where(
                 WorkspaceMembership.user_id == user_id
             ).limit(1)
@@ -867,7 +867,7 @@ async def get_current_user_for_download(
         except Exception:
             # If workspace lookup fails, continue without workspace_id
             workspace_id = None
-        
+
         # Convert payload dict to CurrentUser object
         return CurrentUser(
             id=user_id,
@@ -881,7 +881,7 @@ async def get_current_user_for_download(
             roles=payload.get("roles", []),
             permissions=payload.get("permissions", [])
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -900,29 +900,29 @@ async def download_proposal_attachments(
 ):
     """
     Download all attachments for a proposal as a ZIP file.
-    
+
     Supports authentication via:
     - Authorization header (preferred)
     - Query parameter 'token' (for direct browser downloads)
-    
+
     Returns a ZIP file containing all attachments for the specified proposal.
     """
     from fastapi.responses import StreamingResponse
     import zipfile
     import io
     import os
-    
+
     # Check permissions
     from core_platform.services.core.permission_service import PermissionService
     permission_service = PermissionService(session)
-    
+
     has_permission = await permission_service.check_permission(
         user_id=current_user.id,
         permission_key="proposal.read",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not has_permission.success or not has_permission.data:
         logger.warning(f"Permission denied for user {current_user.email} to download proposal {proposal_id}")
         raise HTTPException(
@@ -933,11 +933,11 @@ async def download_proposal_attachments(
                 "required_permissions": ["proposal.read"]
             }
         )
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     logger.info(f"Download request for proposal {proposal_id} by user {current_user.email}")
-    
+
     # Get all attachments for the proposal
     service_result = await handler.execute_service(
         service_class=AttachmentService,
@@ -946,30 +946,30 @@ async def download_proposal_attachments(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     logger.debug(f"Attachment service result: success={service_result.success}, data_type={type(service_result.data)}")
-    
+
     if not service_result.success:
         logger.warning(f"Failed to get attachments for proposal {proposal_id}: {service_result.message}")
         return handler.error_response(
             message="Failed to get attachments",
             code="ATTACHMENT_ERROR"
         )
-    
+
     # The service returns attachments directly in data, not nested
     attachments = service_result.data if service_result.data else []
     logger.info(f"Found {len(attachments)} attachments for proposal {proposal_id}")
-    
+
     if not attachments:
         logger.info(f"No attachments found for proposal {proposal_id}")
         return handler.error_response(
             message="No attachments found for this proposal",
             code="NO_ATTACHMENTS"
         )
-    
+
     # Create ZIP file in memory
     zip_buffer = io.BytesIO()
-    
+
     with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
         files_added = 0
         for idx, attachment in enumerate(attachments):
@@ -984,9 +984,9 @@ async def download_proposal_attachments(
                 file_path = attachment.get("file_path")
                 file_name = attachment.get("file_name", "attachment")
                 attachment_id = attachment.get('id', 'unknown')
-            
+
             logger.debug(f"Processing attachment {idx+1}/{len(attachments)}: id={attachment_id}, name={file_name}, path={file_path}")
-            
+
             if file_path and os.path.exists(file_path):
                 # Add file to ZIP with original filename
                 file_size = os.path.getsize(file_path)
@@ -995,12 +995,12 @@ async def download_proposal_attachments(
                 files_added += 1
             else:
                 logger.warning(f"Attachment file not found on disk: {file_path}")
-        
+
         logger.info(f"Created ZIP with {files_added}/{len(attachments)} files")
-    
+
     # Reset buffer position
     zip_buffer.seek(0)
-    
+
     # Get proposal number for filename
     proposal_no = "proposal"
     proposal_result = await handler.execute_service(
@@ -1010,7 +1010,7 @@ async def download_proposal_attachments(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     # The service returns the entity directly, not wrapped in ServiceResult
     if proposal_result:
         # Handle entity response
@@ -1022,13 +1022,13 @@ async def download_proposal_attachments(
             proposal_no = "proposal"
     else:
         logger.warning(f"Could not fetch proposal details for {proposal_id}")
-    
+
     # Calculate ZIP size
     zip_size = zip_buffer.tell()
     zip_buffer.seek(0)
-    
+
     logger.info(f"Returning ZIP file: {proposal_no}_attachments.zip ({zip_size} bytes)")
-    
+
     # Return ZIP file as streaming response
     return StreamingResponse(
         zip_buffer,
@@ -1050,9 +1050,9 @@ async def get_proposal_attachments(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get all attachments for a proposal."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=AttachmentService,
         method_name="list_attachments",
@@ -1060,16 +1060,16 @@ async def get_proposal_attachments(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not service_result.success:
         return handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
-    
+
     # Service returns attachments directly in data, not nested
     attachments = service_result.data if service_result.data else []
-    
+
     return handler.success_response(
         data=attachments,
         message=f"Found {len(attachments)} attachments"
@@ -1087,22 +1087,22 @@ async def get_workflow_status(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get workflow status for a proposal."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
         method_name="get_workflow_status",
         proposal_id=proposal_id,
         account_id=current_user.account_id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "STATUS_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Workflow status retrieved"

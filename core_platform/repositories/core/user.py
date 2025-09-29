@@ -24,17 +24,17 @@ from core_platform.repositories.base_repository import BaseRepository
 
 class UserRepository(BaseRepository[User]):
     """Repository for user data operations"""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(User, session)
-    
+
     async def get_by_id(self, user_id: UUID) -> Optional[User]:
         """
         Get user by ID.
-        
+
         Args:
             user_id: User ID
-            
+
         Returns:
             User if found, None otherwise
         """
@@ -48,17 +48,17 @@ class UserRepository(BaseRepository[User]):
             selectinload(User.account_memberships).selectinload(AccountMembership.account),
             selectinload(User.workspace_memberships).selectinload(WorkspaceMembership.workspace)
         )
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def get_by_email(self, email: str) -> Optional[User]:
         """
         Get user by email.
-        
+
         Args:
             email: User email
-            
+
         Returns:
             User if found, None otherwise
         """
@@ -72,53 +72,53 @@ class UserRepository(BaseRepository[User]):
             selectinload(User.account_memberships).selectinload(AccountMembership.account),
             selectinload(User.workspace_memberships).selectinload(WorkspaceMembership.workspace)
         )
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def exists_by_email(self, email: str) -> bool:
         """
         Check if a user exists with the given email.
-        
+
         Args:
             email: User email to check
-            
+
         Returns:
             True if user exists, False otherwise
         """
         stmt = select(exists().where(User.email == email.lower()))
         result = await self.session.execute(stmt)
         return result.scalar()
-    
+
     async def get_by_username(self, username: str) -> Optional[User]:
         """
         Get user by username (stored in settings).
-        
+
         Args:
             username: Username
-            
+
         Returns:
             User if found, None otherwise
         """
         # Since User doesn't have a username field, we'll return None for now
         # This functionality can be added later if needed
         return None
-    
+
     async def get_by_sso(self, provider: str, sso_id: str) -> Optional[User]:
         """
         Get user by SSO provider and ID (stored in settings).
-        
+
         Args:
             provider: SSO provider name
             sso_id: SSO user ID
-            
+
         Returns:
             User if found, None otherwise
         """
         # Since User doesn't have SSO fields, we'll return None for now
         # This functionality can be added later if needed
         return None
-    
+
     async def get_users_by_account(
         self,
         account_id: UUID,
@@ -129,14 +129,14 @@ class UserRepository(BaseRepository[User]):
     ) -> List[User]:
         """
         Get all users in an account.
-        
+
         Args:
             account_id: Account ID
             status: Optional user status filter
             role_id: Optional role filter
             limit: Maximum results
             offset: Result offset
-            
+
         Returns:
             List of users
         """
@@ -145,20 +145,24 @@ class UserRepository(BaseRepository[User]):
                 UserRole.account_id == account_id
             )
         ).distinct()
-        
+
         if status:
             stmt = stmt.where(User.status == status)
-        
+
         if role_id:
             stmt = stmt.where(UserRole.role_id == role_id)
-        
-        stmt = stmt.options(selectinload(User.user_roles))
+
+        stmt = stmt.options(
+            selectinload(User.user_roles).selectinload(UserRole.role),
+            selectinload(User.department_memberships).selectinload(DepartmentMembership.department),
+            selectinload(User.workspace_memberships).selectinload(WorkspaceMembership.workspace),
+        )
         stmt = stmt.limit(limit).offset(offset)
         stmt = stmt.order_by(User.created_at.desc())
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-    
+
     async def get_users_by_workspace(
         self,
         workspace_id: UUID,
@@ -169,14 +173,14 @@ class UserRepository(BaseRepository[User]):
     ) -> List[User]:
         """
         Get all users in a workspace.
-        
+
         Args:
             workspace_id: Workspace ID
             status: Optional user status filter
             role_id: Optional role filter
             limit: Maximum results
             offset: Result offset
-            
+
         Returns:
             List of users
         """
@@ -185,20 +189,24 @@ class UserRepository(BaseRepository[User]):
                 UserRole.workspace_id == workspace_id
             )
         ).distinct()
-        
+
         if status:
             stmt = stmt.where(User.status == status)
-        
+
         if role_id:
             stmt = stmt.where(UserRole.role_id == role_id)
-        
-        stmt = stmt.options(selectinload(User.user_roles))
+
+        stmt = stmt.options(
+            selectinload(User.user_roles).selectinload(UserRole.role),
+            selectinload(User.department_memberships).selectinload(DepartmentMembership.department),
+            selectinload(User.workspace_memberships).selectinload(WorkspaceMembership.workspace),
+        )
         stmt = stmt.limit(limit).offset(offset)
         stmt = stmt.order_by(User.created_at.desc())
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-    
+
     async def create_user(
         self,
         email: str,
@@ -217,7 +225,7 @@ class UserRepository(BaseRepository[User]):
     ) -> User:
         """
         Create a new user.
-        
+
         Args:
             email: User email (will be lowercased)
             first_name: First name
@@ -232,7 +240,7 @@ class UserRepository(BaseRepository[User]):
             preferences: Optional user preferences
             notification_settings: Optional notification settings
             meta_data: Optional metadata
-            
+
         Returns:
             Created user
         """
@@ -240,7 +248,7 @@ class UserRepository(BaseRepository[User]):
         existing = await self.get_by_email(email)
         if existing:
             raise ValueError(f"User with email '{email}' already exists")
-        
+
         user = User(
             email=email.lower(),
             first_name=first_name,
@@ -252,13 +260,13 @@ class UserRepository(BaseRepository[User]):
             email_verified=False,
             settings=meta_data or {}  # Store meta_data in settings field
         )
-        
+
         self.session.add(user)
         await self.session.flush()  # Don't commit - let the service manage transactions
         await self.session.refresh(user)
-        
+
         return user
-    
+
     async def update_user(
         self,
         user_id: UUID,
@@ -273,7 +281,7 @@ class UserRepository(BaseRepository[User]):
     ) -> Optional[User]:
         """
         Update a user.
-        
+
         Args:
             user_id: User ID
             first_name: Optional new first name
@@ -284,20 +292,20 @@ class UserRepository(BaseRepository[User]):
             preferences: Optional new preferences
             notification_settings: Optional new notification settings
             meta_data: Optional new metadata
-            
+
         Returns:
             Updated user if found
         """
         user = await self.get_by_id(user_id)
         if not user:
             return None
-        
+
         # Check username uniqueness if changing
         if username and username != user.username:
             existing = await self.get_by_username(username)
             if existing:
                 raise ValueError(f"Username '{username}' is already taken")
-        
+
         if first_name is not None:
             user.first_name = first_name
         if last_name is not None:
@@ -314,14 +322,14 @@ class UserRepository(BaseRepository[User]):
             user.notification_settings = notification_settings
         if meta_data is not None:
             user.meta_data = meta_data
-        
+
         user.updated_at = datetime.now(timezone.utc)
-        
+
         await self.session.commit()
         await self.session.refresh(user)
-        
+
         return user
-    
+
     async def update_user_status(
         self,
         user_id: UUID,
@@ -329,26 +337,26 @@ class UserRepository(BaseRepository[User]):
     ) -> Optional[User]:
         """
         Update user status.
-        
+
         Args:
             user_id: User ID
             status: New status
-            
+
         Returns:
             Updated user if found
         """
         user = await self.get_by_id(user_id)
         if not user:
             return None
-        
+
         user.status = status
         user.updated_at = datetime.now(timezone.utc)
-        
+
         await self.session.commit()
         await self.session.refresh(user)
-        
+
         return user
-    
+
     async def update_login_info(
         self,
         user_id: UUID,
@@ -357,31 +365,31 @@ class UserRepository(BaseRepository[User]):
     ) -> Optional[User]:
         """
         Update user login information.
-        
+
         Args:
             user_id: User ID
             login_ip: Login IP address
             reset_failed_attempts: Whether to reset failed login attempts
-            
+
         Returns:
             Updated user if found
         """
         user = await self.get_by_id(user_id)
         if not user:
             return None
-        
+
         user.last_login_at = datetime.now(timezone.utc)
         user.last_login_ip = login_ip
-        
+
         if reset_failed_attempts:
             user.failed_login_attempts = 0
             user.locked_until = None
-        
+
         await self.session.commit()
         await self.session.refresh(user)
-        
+
         return user
-    
+
     async def increment_failed_login(
         self,
         user_id: UUID,
@@ -390,59 +398,59 @@ class UserRepository(BaseRepository[User]):
     ) -> Optional[User]:
         """
         Increment failed login attempts and optionally lock the account.
-        
+
         Args:
             user_id: User ID
             lock_after_attempts: Number of attempts before locking
             lock_duration_minutes: Lock duration in minutes
-            
+
         Returns:
             Updated user if found
         """
         user = await self.get_by_id(user_id)
         if not user:
             return None
-        
+
         user.failed_login_attempts += 1
-        
+
         if user.failed_login_attempts >= lock_after_attempts:
             from datetime import timedelta
             user.locked_until = datetime.now(timezone.utc) + timedelta(minutes=lock_duration_minutes)
-        
+
         await self.session.commit()
         await self.session.refresh(user)
-        
+
         return user
-    
+
     async def verify_email(self, user_id: UUID) -> Optional[User]:
         """
         Mark user email as verified.
-        
+
         Args:
             user_id: User ID
-            
+
         Returns:
             Updated user if found
         """
         user = await self.get_by_id(user_id)
         if not user:
             return None
-        
+
         user.email_verified = True
         user.updated_at = datetime.now(timezone.utc)
-        
+
         await self.session.commit()
         await self.session.refresh(user)
-        
+
         return user
-    
+
     async def soft_delete_user(self, user_id: UUID) -> bool:
         """
         Soft delete a user.
-        
+
         Args:
             user_id: User ID
-            
+
         Returns:
             True if deleted, False if not found
         """
@@ -450,20 +458,20 @@ class UserRepository(BaseRepository[User]):
         await super().update(user_id, {'status': UserStatus.INACTIVE})
         # Then use base soft delete
         return await super().soft_delete(user_id)
-    
+
     async def delete(self, user_id: UUID) -> bool:
         """
         Hard delete a user from the database.
-        
+
         Args:
             user_id: User ID
-            
+
         Returns:
             True if deleted, False if not found
         """
         # Use base delete for hard delete
         return await super().delete(user_id)
-    
+
     async def search_users(
         self,
         search_term: Optional[str] = None,
@@ -475,7 +483,7 @@ class UserRepository(BaseRepository[User]):
     ) -> List[User]:
         """
         Search users with filters.
-        
+
         Args:
             search_term: Optional search term for email/name/username
             status: Optional status filter
@@ -483,12 +491,12 @@ class UserRepository(BaseRepository[User]):
             sso_provider: Optional SSO provider filter
             limit: Maximum results
             offset: Result offset
-            
+
         Returns:
             List of matching users
         """
         stmt = select(User).where()
-        
+
         if search_term:
             search_pattern = f"%{search_term}%"
             stmt = stmt.where(
@@ -499,40 +507,40 @@ class UserRepository(BaseRepository[User]):
                     User.display_name.ilike(search_pattern)
                 )
             )
-        
+
         if status:
             stmt = stmt.where(User.status == status)
-        
+
         if email_verified is not None:
             stmt = stmt.where(User.email_verified == email_verified)
-        
+
         stmt = stmt.limit(limit).offset(offset)
         stmt = stmt.order_by(User.created_at.desc())
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-    
+
     async def get_user_stats(self, user_id: UUID) -> Dict[str, Any]:
         """
         Get statistics for a user.
-        
+
         Args:
             user_id: User ID
-            
+
         Returns:
             Dictionary with user statistics
         """
         user = await self.get_by_id(user_id)
         if not user:
             return {}
-        
+
         # Count user roles
         role_count_stmt = select(func.count(UserRole.id)).where(
             UserRole.user_id == user_id
         )
         role_count_result = await self.session.execute(role_count_stmt)
         role_count = role_count_result.scalar() or 0
-        
+
         # Get accounts user belongs to
         accounts_stmt = select(Account).join(UserRole).where(
             and_(
@@ -542,7 +550,7 @@ class UserRepository(BaseRepository[User]):
         ).distinct()
         accounts_result = await self.session.execute(accounts_stmt)
         accounts = list(accounts_result.scalars().all())
-        
+
         # Get workspaces user belongs to
         workspaces_stmt = select(Workspace).join(UserRole).where(
             and_(
@@ -552,7 +560,7 @@ class UserRepository(BaseRepository[User]):
         ).distinct()
         workspaces_result = await self.session.execute(workspaces_stmt)
         workspaces = list(workspaces_result.scalars().all())
-        
+
         return {
             "user_id": str(user_id),
             "email": user.email,
@@ -567,7 +575,7 @@ class UserRepository(BaseRepository[User]):
             "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
             "created_at": user.created_at.isoformat() if user.created_at else None
         }
-    
+
     async def find_by_account_with_pagination(
         self,
         account_id: UUID,
@@ -579,7 +587,7 @@ class UserRepository(BaseRepository[User]):
     ) -> Tuple[List[User], int, int]:
         """
         Get users by account with pagination using BaseRepository pattern.
-        
+
         Args:
             account_id: Account ID
             page: Page number (1-based)
@@ -587,7 +595,7 @@ class UserRepository(BaseRepository[User]):
             search: Search by name or email
             status: Filter by status
             workspace_id: Filter by workspace
-            
+
         Returns:
             Tuple of (users, total_count, total_pages)
         """
@@ -597,25 +605,25 @@ class UserRepository(BaseRepository[User]):
             filters["status"] = status
         if workspace_id:
             filters["workspace_id"] = workspace_id
-        
+
         # Use BaseRepository's pagination with account filtering
         # For account-scoped users, we need custom query since it involves UserRole join
         page = max(1, page)
         page_size = max(1, page_size)
-        
+
         # Build base query with UserRole join
         base_stmt = select(User).join(UserRole, User.id == UserRole.user_id).where(
             UserRole.account_id == account_id
         ).distinct()
-        
+
         # Add status filter
         if status:
             base_stmt = base_stmt.where(User.status == status)
-        
+
         # Add workspace filter
         if workspace_id:
             base_stmt = base_stmt.where(UserRole.workspace_id == workspace_id)
-        
+
         # Add search filter
         if search:
             search_term = f"%{search.lower()}%"
@@ -627,12 +635,12 @@ class UserRepository(BaseRepository[User]):
                     func.lower(User.display_name).contains(search_term)
                 )
             )
-        
+
         # Count query
         count_stmt = select(func.count(func.distinct(User.id))).select_from(
             User.__table__.join(UserRole.__table__, User.id == UserRole.user_id)
         ).where(UserRole.account_id == account_id)
-        
+
         if status:
             count_stmt = count_stmt.where(User.status == status)
         if workspace_id:
@@ -647,37 +655,41 @@ class UserRepository(BaseRepository[User]):
                     func.lower(User.display_name).contains(search_term)
                 )
             )
-        
+
         # Execute count
         count_result = await self.session.execute(count_stmt)
         total = count_result.scalar() or 0
-        
+
         # Calculate pagination
         total_pages = (total + page_size - 1) // page_size if total > 0 else 1
         offset = (page - 1) * page_size
-        
-        # Execute main query
-        base_stmt = base_stmt.options(selectinload(User.user_roles))
+
+        # Execute main query with eager loads for memberships
+        base_stmt = base_stmt.options(
+            selectinload(User.user_roles).selectinload(UserRole.role),
+            selectinload(User.department_memberships).selectinload(DepartmentMembership.department),
+            selectinload(User.workspace_memberships).selectinload(WorkspaceMembership.workspace),
+        )
         base_stmt = base_stmt.order_by(User.created_at.desc())
         base_stmt = base_stmt.limit(page_size).offset(offset)
-        
+
         result = await self.session.execute(base_stmt)
         users = list(result.scalars().all())
-        
+
         return users, total, total_pages
-    
+
     async def count_by_account(self, account_id: UUID) -> int:
         """
         Count users in an account.
-        
+
         Args:
             account_id: Account ID
-            
+
         Returns:
             Number of users in the account
         """
         from core_platform.entities.core.memberships import AccountMembership
-        
+
         stmt = select(func.count(User.id)).select_from(
             User.join(AccountMembership, User.id == AccountMembership.user_id)
         ).where(
@@ -686,22 +698,22 @@ class UserRepository(BaseRepository[User]):
                 User.deleted_at.is_(None)
             )
         )
-        
+
         result = await self.session.execute(stmt)
         return result.scalar() or 0
-    
+
     async def get_account_admin(self, account_id: UUID) -> Optional[User]:
         """
         Get the admin user for an account (first user created).
-        
+
         Args:
             account_id: Account ID
-            
+
         Returns:
             Admin user or None
         """
         from core_platform.entities.core.memberships import AccountMembership
-        
+
         stmt = select(User).select_from(
             User.join(AccountMembership, User.id == AccountMembership.user_id)
         ).where(
@@ -710,6 +722,6 @@ class UserRepository(BaseRepository[User]):
                 User.deleted_at.is_(None)
             )
         ).order_by(User.created_at.asc()).limit(1)
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()

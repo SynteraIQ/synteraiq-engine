@@ -1618,70 +1618,61 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         page: int = 1,
         limit: int = 20,
         status_filter: Optional[str] = None,
-        tags_filter: Optional[List[str]] = None
+        tags_filter: Optional[List[str]] = None,
+        topics_filter: Optional[List[str]] = None,
+        search_query: Optional[str] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List documents with filtering and pagination.
-        
+
         Args:
             page: Page number
             limit: Results per page
             status_filter: Filter by status
             tags_filter: Filter by tags
-            
+            topics_filter: Filter by topics
+            search_query: Optional search query for title, summary, and tags
+
         Returns:
             ServiceResult with document list
         """
         try:
-            # Skip permission check since ENFORCE_AUTHORIZATION is False
-            # auth_result = await self.pre_call_authorization(
-            #     "list_documents",
-            #     self._create_auth_context("read", workspace_id=self.workspace_id)
-            # )
-            # if not auth_result.success:
-            #     return ServiceResult.error_result("Insufficient permissions to list documents")
-            
             # Use repository to list documents with filters
             from core_platform.entities.enums import KnowledgeItemStatus
             
-            # Build filters
-            filters = {"workspace_id": self.workspace_id}
+            # Convert status filter to enum if provided
             status_enum = None
             if status_filter:
-                # Map common status aliases to actual enum values
-                status_mapping = {
-                    "ready": KnowledgeItemStatus.PUBLISHED,  # 'ready' means published
-                    "processing": KnowledgeItemStatus.PARSED,
-                    "error": KnowledgeItemStatus.FAILED
-                }
-                
-                # Use mapping or try to parse directly
-                if status_filter in status_mapping:
-                    status_enum = status_mapping[status_filter]
-                else:
-                    # Try to create enum, but catch error if invalid
-                    try:
-                        status_enum = KnowledgeItemStatus(status_filter)
-                    except ValueError:
-                        logger.warning(f"Invalid status filter: {status_filter}, ignoring")
-                        # Don't add status filter if invalid
-                
-                if status_enum:
-                    filters["status"] = status_enum
+                try:
+                    status_enum = KnowledgeItemStatus(status_filter)
+                except ValueError:
+                    return ServiceResult.error_result(f"Invalid status filter: {status_filter}")
             
-            # Get documents using repository
-            # Use find_with_pagination from base repository with proper parameters
-            # Get paginated results
-            knowledge_items, total_count, total_pages = await self.knowledge_item_repo.find_with_pagination(
-                page=page,
-                page_size=limit,
-                filters=filters,
-                order_by=["-created_at"]  # Order by creation date, newest first
+            # Get documents from repository with topics filtering
+            # Calculate offset from page
+            offset = (page - 1) * limit
+            items = await self.knowledge_item_repo.get_by_workspace(
+                workspace_id=self.workspace_id,
+                offset=offset,
+                limit=limit,
+                status_filter=status_enum,
+                tags_filter=tags_filter,
+                topics_filter=topics_filter,
+                search_query=search_query
             )
-            
+
+            # Get total count for pagination with all filters
+            total_count = await self.knowledge_item_repo.count_by_workspace(
+                workspace_id=self.workspace_id,
+                status_filter=status_enum,
+                tags_filter=tags_filter,
+                topics_filter=topics_filter,
+                search_query=search_query
+            )
+
             # Format results - include all required fields for DocumentResponse
             documents = []
-            for item in knowledge_items:
+            for item in items:
                 # Handle status as either string or enum
                 status = item.status.value if hasattr(item.status, 'value') else item.status
                 documents.append({
@@ -1706,12 +1697,17 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     "updated_at": item.updated_at.isoformat()
                 })
             
+            # Calculate total pages
+            total_pages = (total_count + limit - 1) // limit
+            has_next = page < total_pages
+
             list_data = {
                 "documents": documents,
                 "total_count": total_count,
                 "page": page,
-                "limit": limit,
-                "total_pages": total_pages  # Use the value from repository
+                "page_size": limit,  # Use page_size instead of limit
+                "total_pages": total_pages,
+                "has_next": has_next
             }
             
             return ServiceResult.success_result(
@@ -2568,3 +2564,197 @@ Format each FAQ as a complete question. Return only the questions, one per line,
         except Exception as e:
             logger.error(f"Error updating topics: {e}")
             return ServiceResult.error_result("Failed to update topics")
+
+    # Global Tags/Topics/FAQs Methods
+    async def get_all_tags(
+        self, 
+        filter_topics: Optional[List[str]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get all unique tags across user's documents with optional topic filtering."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "get_all_tags",
+                self._create_auth_context("tag.read", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to view tags")
+            
+            # Get all documents for the user with optional filtering
+            documents = await self.knowledge_item_repo.get_by_workspace(self.workspace_id)
+            
+            if not documents:
+                return ServiceResult.success_result(
+                    "No documents found",
+                    data={
+                        "tags": [],
+                        "total_documents": 0,
+                        "filtered_documents": 0,
+                        "message": "No documents found for this workspace"
+                    }
+                )
+            
+            # Apply topic filter (filter tags by topics)
+            filtered_documents = []
+            for doc in documents:
+                # Check topic filter
+                if filter_topics:
+                    doc_topics = [topic.lower() for topic in (doc.topics or [])]
+                    if not any(topic.lower() in doc_topics for topic in filter_topics):
+                        continue
+                
+                filtered_documents.append(doc)
+            
+            # Collect all unique tags
+            all_tags = set()
+            for doc in filtered_documents:
+                if doc.tags:
+                    all_tags.update(doc.tags)
+            
+            unique_tags = sorted(list(all_tags))
+            
+            logger.info(f"Retrieved {len(unique_tags)} unique tags from {len(filtered_documents)} documents")
+            
+            return ServiceResult.success_result(
+                "Tags retrieved successfully",
+                data={
+                    "tags": unique_tags,
+                    "total_documents": len(documents),
+                    "filtered_documents": len(filtered_documents),
+                    "message": f"Found {len(unique_tags)} unique tags from {len(filtered_documents)} documents"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting all tags: {e}")
+            return ServiceResult.error_result("Failed to get all tags")
+
+    async def get_all_topics(
+        self, 
+        filter_tags: Optional[List[str]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get all unique topics across user's documents with optional tag filtering."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "get_all_topics",
+                self._create_auth_context("topic.read", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to view topics")
+            
+            # Get all documents for the user with optional filtering
+            documents = await self.knowledge_item_repo.get_by_workspace(self.workspace_id)
+            
+            if not documents:
+                return ServiceResult.success_result(
+                    "No documents found",
+                    data={
+                        "topics": [],
+                        "total_documents": 0,
+                        "filtered_documents": 0,
+                        "message": "No documents found for this workspace"
+                    }
+                )
+            
+            # Apply tag filter (filter topics by tags)
+            filtered_documents = []
+            for doc in documents:
+                # Check tag filter
+                if filter_tags:
+                    doc_tags = [tag.lower() for tag in (doc.tags or [])]
+                    if not any(tag.lower() in doc_tags for tag in filter_tags):
+                        continue
+                
+                filtered_documents.append(doc)
+            
+            # Collect all unique topics
+            all_topics = set()
+            for doc in filtered_documents:
+                if doc.topics:
+                    all_topics.update(doc.topics)
+            
+            unique_topics = sorted(list(all_topics))
+            
+            logger.info(f"Retrieved {len(unique_topics)} unique topics from {len(filtered_documents)} documents")
+            
+            return ServiceResult.success_result(
+                "Topics retrieved successfully",
+                data={
+                    "topics": unique_topics,
+                    "total_documents": len(documents),
+                    "filtered_documents": len(filtered_documents),
+                    "message": f"Found {len(unique_topics)} unique topics from {len(filtered_documents)} documents"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting all topics: {e}")
+            return ServiceResult.error_result("Failed to get all topics")
+
+    async def get_all_faqs(
+        self, 
+        filter_tags: Optional[List[str]] = None, 
+        filter_topics: Optional[List[str]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get all unique FAQs across user's documents with optional filtering."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "get_all_faqs",
+                self._create_auth_context("faq.read", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to view FAQs")
+            
+            # Get all documents for the user with optional filtering
+            documents = await self.knowledge_item_repo.get_by_workspace(self.workspace_id)
+            
+            if not documents:
+                return ServiceResult.success_result(
+                    "No documents found",
+                    data={
+                        "faqs": [],
+                        "total_documents": 0,
+                        "filtered_documents": 0,
+                        "message": "No documents found for this workspace"
+                    }
+                )
+            
+            # Apply filters
+            filtered_documents = []
+            for doc in documents:
+                # Check tag filter
+                if filter_tags:
+                    doc_tags = [tag.lower() for tag in (doc.tags or [])]
+                    if not any(tag.lower() in doc_tags for tag in filter_tags):
+                        continue
+                
+                # Check topic filter
+                if filter_topics:
+                    doc_topics = [topic.lower() for topic in (doc.topics or [])]
+                    if not any(topic.lower() in doc_topics for topic in filter_topics):
+                        continue
+                
+                filtered_documents.append(doc)
+            
+            # Collect all unique FAQs
+            all_faqs = set()
+            for doc in filtered_documents:
+                if doc.faqs:
+                    all_faqs.update(doc.faqs)
+            
+            unique_faqs = sorted(list(all_faqs))
+            
+            logger.info(f"Retrieved {len(unique_faqs)} unique FAQs from {len(filtered_documents)} documents")
+            
+            return ServiceResult.success_result(
+                "FAQs retrieved successfully",
+                data={
+                    "faqs": unique_faqs,
+                    "total_documents": len(documents),
+                    "filtered_documents": len(filtered_documents),
+                    "message": f"Found {len(unique_faqs)} unique FAQs from {len(filtered_documents)} documents"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting all FAQs: {e}")
+            return ServiceResult.error_result("Failed to get all FAQs")

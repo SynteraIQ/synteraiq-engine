@@ -11,15 +11,13 @@ This service provides:
 
 from typing import Optional, List, Dict, Any, Tuple
 from uuid import UUID
-from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError
 
 from core_platform.utils.logging import get_logger, log_timing
 from core_platform.entities.core.department import Department
 from core_platform.repositories.core.department import DepartmentRepository
-from core_platform.exceptions import ValidationException, BusinessException, ResourceNotFoundException, DuplicateResourceException
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
@@ -754,16 +752,16 @@ class DepartmentService(BaseService):
     ) -> Department:
         """
         Get department by name or create it if it doesn't exist.
-        
+
         Args:
             account_id: Account ID
             department_name: Department name to find or create
             user_id: User ID for creation audit
             currency: Currency code (default: USD)
-            
+
         Returns:
             Department entity (existing or newly created)
-            
+
         Raises:
             Exception: If creation fails
         """
@@ -777,20 +775,20 @@ class DepartmentService(BaseService):
                 search=department_name.strip(),
                 is_active=True
             )
-            
+
             # Look for exact name match
             for dept in departments:
                 if dept.name.lower() == department_name.lower():
                     logger.info(f"Found existing department: {dept.name} (ID: {dept.id})")
                     return dept
-            
+
             # Department not found, create new one
             logger.info(f"Creating new department: {department_name}")
-            
+
             # Generate a unique code from the name
             base_code = department_name.strip().upper().replace(" ", "_")[:10]
             code = base_code
-            
+
             # Check if code exists and make it unique
             attempt = 1
             while True:
@@ -801,7 +799,7 @@ class DepartmentService(BaseService):
                 attempt += 1
                 if attempt > 100:  # Safety check
                     raise Exception(f"Could not generate unique code for department: {department_name}")
-            
+
             # Create the department
             result = await self.create_department(
                 account_id=account_id,
@@ -811,13 +809,13 @@ class DepartmentService(BaseService):
                 currency=currency,
                 created_by=user_id
             )
-            
+
             if not result.success or not result.data:
                 raise Exception(f"Failed to create department: {result.message}")
-            
+
             logger.info(f"Successfully created department: {department_name} (ID: {result.data.id})")
             return result.data
-            
+
         except Exception as e:
             logger.error(f"Error in get_or_create_by_name for '{department_name}': {e}", exc_info=True)
             raise

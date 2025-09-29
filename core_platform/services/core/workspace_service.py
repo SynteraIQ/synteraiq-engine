@@ -8,6 +8,7 @@ simple logging like auth_service and account_service.
 from __future__ import annotations
 from typing import Optional, List, Dict, Any, TYPE_CHECKING
 from uuid import UUID
+from datetime import datetime, timezone
 
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -116,7 +117,8 @@ class WorkspaceService(BaseService):
         description: Optional[str] = None,
         is_default: bool = False,
         settings: Optional[Dict[str, Any]] = None,
-        created_by: Optional[UUID] = None
+        created_by: Optional[UUID] = None,
+        type: Optional[str] = None
     ) -> Workspace:
         """
         Create a new workspace with settings and IQ modules.
@@ -128,6 +130,7 @@ class WorkspaceService(BaseService):
             description: Workspace description
             is_default: Whether this is the default workspace for the account
             settings: Workspace settings including features and iq_modules
+            type: Optional workspace classification string
 
         Returns:
             Created workspace
@@ -181,8 +184,23 @@ class WorkspaceService(BaseService):
             # Build workspace settings - only store workspace-specific settings
             # Only keep iq_modules, everything else comes from account
             workspace_settings = {
-                'iq_modules': modules_to_enable if modules_to_enable else []
+                'iq_modules': modules_to_enable if modules_to_enable else [],
+                'module_configs': {}  # Initialize empty module configs for setup tracking
             }
+
+            # Initialize module configuration structure for enabled modules
+            if modules_to_enable:
+                from core_platform.configuration.module_setup_tracking import MODULE_SETUP_REQUIREMENTS
+
+                for module_id in modules_to_enable:
+                    if module_id in MODULE_SETUP_REQUIREMENTS:
+                        # Initialize each module's config with setup steps marked as not_started
+                        workspace_settings['module_configs'][module_id] = {}
+                        for step in MODULE_SETUP_REQUIREMENTS[module_id]:
+                            workspace_settings['module_configs'][module_id][step['id']] = {
+                                'status': 'not_started',
+                                'created_at': datetime.now(timezone.utc).isoformat()
+                            }
 
             logger.info(f"[WORKSPACE CREATION] Workspace settings: {workspace_settings}")
 
@@ -200,7 +218,8 @@ class WorkspaceService(BaseService):
                 description=description,
                 is_default=is_default,
                 settings=workspace_settings,  # Use the cleaned workspace settings
-                created_by=created_by  # Set the creator
+                created_by=created_by,  # Set the creator
+                type=type
             )
 
             workspace = await workspace_repo.create_entity(workspace)
@@ -209,6 +228,18 @@ class WorkspaceService(BaseService):
             # Create default roles for the workspace
             logger.info(f"[WORKSPACE CREATION] Creating default workspace roles")
             await self._create_default_workspace_roles(account_id, workspace.id, workspace.name, created_by)
+
+            # Seed account-scoped workspace roles and workspace-scoped product roles
+            try:
+                await self._seed_workspace_and_product_roles(
+                    account_id=account_id,
+                    workspace=workspace,
+                    modules_to_enable=modules_to_enable,
+                    creator_user_id=created_by
+                )
+            except Exception as seed_err:
+                logger.error(f"[WORKSPACE CREATION] Error seeding workspace/product roles: {seed_err}", exc_info=True)
+                # Don't fail workspace creation if seeding fails
 
             # Create templates for each IQ module
             if modules_to_enable:
@@ -238,6 +269,158 @@ class WorkspaceService(BaseService):
             logger.error(f"Unexpected error creating workspace: {e}", exc_info=True)
             await self.session.rollback()
             raise DatabaseException(f"Failed to create workspace: {str(e)}")
+
+    async def _seed_workspace_and_product_roles(
+        self,
+        *,
+        account_id: UUID,
+        workspace: Workspace,
+        modules_to_enable: List[str],
+        creator_user_id: Optional[UUID]
+    ) -> None:
+        """
+        Seed account-scoped workspace roles and workspace-scoped product roles.
+
+        - Account-scoped: "{slug} Admin", "{slug} Viewer"
+        - Workspace-scoped product roles (per enabled module): "{slug} {Product} Admin", "{slug} {Product} Viewer"
+
+        Idempotent: skips existing roles and assignments.
+        """
+        from core_platform.repositories.core.role import RoleRepository
+        from core_platform.repositories.core.user_role import UserRoleRepository
+        from core_platform.repositories.core.permission import PermissionRepository
+        from core_platform.entities.core.rbac import Role, Permission, RolePermission
+        from sqlalchemy import text
+
+        role_repo = await self._get_role_repo()
+        permission_repo = PermissionRepository(self.session)
+        user_role_repo = UserRoleRepository(self.session, current_user_id=self.current_user_id)
+
+        def _to_slug(text_value: str) -> str:
+            return str(text_value).lower().replace(' ', '-').replace('/', '-')
+
+        async def ensure_role_with_permissions(
+            *,
+            name: str,
+            slug: str,
+            workspace_id: Optional[UUID],
+            permissions: List[str],
+            description: Optional[str] = None,
+            is_system: bool = False
+        ) -> Role:
+            existing = await role_repo.get_by_slug(slug, account_id=account_id, workspace_id=workspace_id)
+            if existing:
+                return existing
+
+            role = Role(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                name=name,
+                slug=slug,
+                description=description or name,
+                role_level="custom",
+                is_system=is_system,
+                created_by=self.current_user_id
+            )
+            await role_repo.create_entity(role)
+
+            # Ensure permissions exist and attach
+            for perm_key in permissions:
+                if not perm_key:
+                    continue
+                perm = await permission_repo.get_by_key(perm_key, account_id)
+                if not perm:
+                    perm = Permission(
+                        account_id=account_id,
+                        key=perm_key,
+                        description=f"Permission for {perm_key}",
+                        created_by=self.current_user_id
+                    )
+                    await permission_repo.create_entity(perm)
+
+                # Attach if not already
+                stmt = text("SELECT 1 FROM role_permissions WHERE role_id = :rid AND permission_id = :pid")
+                res = await self.session.execute(stmt, {"rid": str(role.id), "pid": str(perm.id)})
+                if not res.scalar():
+                    self.session.add(RolePermission(role_id=role.id, permission_id=perm.id))
+
+            await self.session.flush()
+            return role
+
+        # Account-scoped workspace roles
+        ws_slug = str(getattr(workspace, 'slug', 'workspace'))
+        ws_name = str(getattr(workspace, 'name', 'Workspace'))
+
+        ws_admin_role = await ensure_role_with_permissions(
+            name=f"{ws_name} Admin",
+            slug=f"{_to_slug(ws_slug)}-admin",
+            workspace_id=None,
+            permissions=[
+                "workspace.read", "workspace.create", "workspace.update", "workspace.delete",
+                "workspace.members.read", "workspace.members.create", "workspace.members.update", "workspace.members.delete",
+            ],
+            description=f"Administrative role for {ws_name}"
+        )
+        ws_viewer_role = await ensure_role_with_permissions(
+            name=f"{ws_name} Viewer",
+            slug=f"{_to_slug(ws_slug)}-viewer",
+            workspace_id=None,
+            permissions=["workspace.read"],
+            description=f"Read-only role for {ws_name}"
+        )
+
+        # Assign workspace admin to creator at account scope
+        if creator_user_id and getattr(ws_admin_role, 'id', None):
+            try:
+                await user_role_repo.assign_role(
+                    user_id=creator_user_id,
+                    role_id=ws_admin_role.id,
+                    account_id=account_id,
+                    workspace_id=None,
+                    reason="Workspace creator assigned workspace admin"
+                )
+            except Exception:
+                pass
+
+        # Workspace-scoped product roles for enabled modules
+        product_name_map = {
+            'capex': 'CapEx',
+            'capexiq': 'CapEx',
+            'field': 'Field',
+            'fieldiq': 'Field'
+        }
+        for module_id in modules_to_enable or []:
+            pid = str(module_id).lower()
+            product_name = product_name_map.get(pid, pid.capitalize())
+            # Admin
+            prod_admin_role = await ensure_role_with_permissions(
+                name=f"{ws_name} {product_name} Admin",
+                slug=f"{_to_slug(ws_slug)}-{_to_slug(pid)}-admin",
+                workspace_id=workspace.id,
+                permissions=[f"{pid}.read", f"{pid}.create", f"{pid}.update", f"{pid}.delete"],
+                description=f"Administrative role for {product_name} in {ws_name}"
+            )
+            # Viewer
+            await ensure_role_with_permissions(
+                name=f"{ws_name} {product_name} Viewer",
+                slug=f"{_to_slug(ws_slug)}-{_to_slug(pid)}-viewer",
+                workspace_id=workspace.id,
+                permissions=[f"{pid}.read"],
+                description=f"Read-only role for {product_name} in {ws_name}"
+            )
+
+            # Assign product admin to creator within workspace
+            if creator_user_id and getattr(prod_admin_role, 'id', None):
+                try:
+                    await user_role_repo.assign_role(
+                        user_id=creator_user_id,
+                        role_id=prod_admin_role.id,
+                        account_id=None,
+                        workspace_id=workspace.id,
+                        reason=f"Workspace creator assigned {product_name} admin"
+                    )
+                except Exception:
+                    pass
 
     async def get_workspace(self, workspace_id: UUID) -> Optional[Workspace]:
         """
@@ -281,7 +464,8 @@ class WorkspaceService(BaseService):
 
         try:
             workspace_repo = await self._get_workspace_repo()
-            return await workspace_repo.get_by_slug(account_id, slug)
+            # Repository expects (slug, account_id)
+            return await workspace_repo.get_by_slug(slug, account_id)
 
         except Exception as e:
             logger.error(f"Error retrieving workspace by slug {slug}: {e}", exc_info=True)
@@ -447,7 +631,8 @@ class WorkspaceService(BaseService):
         name: Optional[str] = None,
         description: Optional[str] = None,
         is_default: Optional[bool] = None,
-        settings: Optional[Dict[str, Any]] = None
+        settings: Optional[Dict[str, Any]] = None,
+        type: Optional[str] = None
     ) -> Optional[Workspace]:
         """
         Update workspace details.
@@ -458,6 +643,7 @@ class WorkspaceService(BaseService):
             description: New description
             is_default: Whether to set as default workspace
             settings: Updated settings (merged with existing)
+            type: Optional workspace classification string
 
         Returns:
             Updated workspace or None if not found
@@ -497,6 +683,10 @@ class WorkspaceService(BaseService):
                 update_data["settings"] = current_settings
                 logger.info(f"Merged settings: {update_data['settings']}")
 
+            # Update type if provided
+            if type is not None:
+                update_data["type"] = type
+
             if update_data:
                 logger.info(f"Updating workspace with data: {update_data}")
                 # Add current_user_id for audit tracking
@@ -530,7 +720,6 @@ class WorkspaceService(BaseService):
                         logger.info(f"Field module newly enabled for workspace {workspace_id}")
                         await self._setup_field_iq(workspace_id)
 
-                logger.info(f"Workspace updated successfully: {workspace_id}")
                 return updated_workspace
 
             return workspace
@@ -859,46 +1048,46 @@ class WorkspaceService(BaseService):
     ) -> ServiceResult:
         """
         Setup workspace with domain-specific configuration and templates.
-        
+
         Args:
             workspace_id: Workspace to setup
             domain: Domain to enable (finance, hr, it, etc.)
             settings: Domain-specific settings
             user_id: User performing the setup
-            
+
         Returns:
             ServiceResult with setup details including templates created
         """
         logger.info(f"Setting up workspace {workspace_id} for domain: {domain}")
-        
+
         try:
             # Get workspace
             workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
-            
+
             if not workspace:
                 return ServiceResult(
                     success=False,
                     message="Workspace not found",
                     errors=["WORKSPACE_NOT_FOUND"]
                 )
-            
+
             # Track what we create
             templates_created = []
             definitions_created = []
             roles_created = []
-            
+
             # Use service layer instead of repositories
             from core_platform.services.workflow.management.template_service import WorkflowTemplateService
             from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
             from core_platform.services.core.role_service import RoleService
             from core_platform.services.core.user_role_service import UserRoleService
-            
+
             template_service = WorkflowTemplateService(self.session)
             definition_service = WorkflowDefinitionService(self.session)
             role_service = RoleService(self.session)
             user_role_service = UserRoleService(self.session)
-            
+
             # Create domain-specific workflow templates
             if domain == "finance":
                 # Create workspace-specific finance workflow templates using service
@@ -906,7 +1095,7 @@ class WorkspaceService(BaseService):
                     account_id=workspace.account_id,
                     created_by=user_id
                 )
-                
+
                 if templates_result.success:
                     for template in templates_result.data:
                         templates_created.append({
@@ -917,7 +1106,7 @@ class WorkspaceService(BaseService):
                             "category": template.category
                         })
                         logger.info(f"Created finance template: {template.name}")
-                        
+
                         # Create workflow definitions from templates
                         definition_result = await definition_service.create_workflow(
                             template_id=template.id,
@@ -928,7 +1117,7 @@ class WorkspaceService(BaseService):
                             workflow_type="finance_approval",
                             created_by=user_id
                         )
-                        
+
                         if definition_result.success:
                             definitions_created.append({
                                 "id": str(definition_result.data.id),
@@ -940,7 +1129,7 @@ class WorkspaceService(BaseService):
                             logger.warning(f"Failed to create definition from template {template.name}: {definition_result.errors}")
                 else:
                     logger.warning(f"Failed to create finance templates: {templates_result.errors}")
-                    
+
                 # Create finance-specific workspace roles
                 finance_roles = [
                     {
@@ -951,7 +1140,7 @@ class WorkspaceService(BaseService):
                         "created_by": user_id
                     },
                     {
-                        "approval_title": "Finance Manager", 
+                        "approval_title": "Finance Manager",
                         "account_id": workspace.account_id,
                         "description": "Approve finance requests",
                         "permissions": ["workflow.approve", "finance.manage", "proposal.approve"],
@@ -960,7 +1149,7 @@ class WorkspaceService(BaseService):
                     {
                         "approval_title": "Department Head",
                         "account_id": workspace.account_id,
-                        "description": "Approve department expenses", 
+                        "description": "Approve department expenses",
                         "permissions": ["department.manage", "proposal.approve.department"],
                         "created_by": user_id
                     },
@@ -986,7 +1175,7 @@ class WorkspaceService(BaseService):
                         "created_by": user_id
                     }
                 ]
-                
+
                 for role_data in finance_roles:
                     try:
                         role_result = await role_service.create(role_data)
@@ -998,7 +1187,7 @@ class WorkspaceService(BaseService):
                                 "description": role_info["description"]
                             })
                             logger.info(f"Created workspace role: {role_info['name']}")
-                            
+
                             # Assign workspace admin role to the user who setup the workspace
                             if role_info["name"] == "Workspace Admin" and user_id:
                                 assignment_result = await user_role_service.assign_role(
@@ -1009,7 +1198,7 @@ class WorkspaceService(BaseService):
                                     workspace_id=workspace_id,
                                     assigned_by=user_id
                                 )
-                                
+
                                 if assignment_result.success:
                                     logger.info(f"Assigned Workspace Admin role to user {user_id}")
                                 else:
@@ -1018,17 +1207,17 @@ class WorkspaceService(BaseService):
                             logger.warning(f"Failed to create role {role_data['name']}: {role_result.errors}")
                     except Exception as e:
                         logger.warning(f"Failed to create role {role_data['name']}: {e}")
-                        
+
             elif domain == "hr":
                 # Create HR workflow templates
                 # TODO: Add HR-specific templates (leave approval, onboarding, etc.)
                 pass
-                
+
             elif domain == "it":
                 # Create IT workflow templates
                 # TODO: Add IT-specific templates (access request, incident management, etc.)
                 pass
-            
+
             # Update workspace settings to track enabled domains
             current_settings = workspace.settings or {}
             enabled_domains = current_settings.get("enabled_domains", [])
@@ -1047,11 +1236,11 @@ class WorkspaceService(BaseService):
                 workspace_id,
                 settings=current_settings
             )
-            
+
             await self.session.flush()
-            
+
             logger.info(f"Workspace {workspace_id} setup completed for {domain} domain")
-            
+
             return ServiceResult(
                 success=True,
                 message=f"Workspace setup completed for {domain} domain",
@@ -1070,7 +1259,7 @@ class WorkspaceService(BaseService):
                     }
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error setting up workspace domain: {e}", exc_info=True)
             await self.session.rollback()
@@ -1236,11 +1425,11 @@ class WorkspaceService(BaseService):
         except Exception as e:
             logger.error(f"Error getting workspace members: {e}", exc_info=True)
             return []
-    
+
     # ========================================================================
     # IQ Module Operations
     # ========================================================================
-    
+
     async def _create_iq_templates(self, workspace_id: UUID, iq_modules: List[str]) -> None:
         """
         Create templates and configurations for enabled IQ modules.
@@ -1251,12 +1440,12 @@ class WorkspaceService(BaseService):
         """
         logger.info(f"[IQ SETUP] Starting IQ module setup for workspace {workspace_id}")
         logger.info(f"[IQ SETUP] Modules to configure: {iq_modules}")
-        
+
         for module_id in iq_modules:
             try:
                 # Handle both formats: with and without "_iq" suffix
                 module_normalized = module_id.replace("_iq", "") if "_iq" in module_id else module_id
-                
+
                 if module_normalized == "knowledge":
                     logger.info(f"[IQ SETUP] Setting up Knowledge IQ")
                     await self._setup_knowledge_iq(workspace_id)
@@ -1279,16 +1468,16 @@ class WorkspaceService(BaseService):
                 logger.error(f"Failed to set up {module_id}: {e}", exc_info=True)
                 # Re-raise to ensure transaction rollback - workspace creation should be atomic
                 raise DatabaseException(f"Failed to set up IQ module '{module_id}': {str(e)}")
-    
+
     async def _setup_knowledge_iq(self, workspace_id: UUID) -> None:
         """Set up KnowledgeIQ foundation module."""
         # TODO: Create document libraries, RAG configuration, etc.
         logger.info(f"Setting up KnowledgeIQ for workspace {workspace_id}")
-    
+
     async def _setup_capex_iq(self, workspace_id: UUID) -> None:
         """
         Set up CapEx IQ module with templates and workflows.
-        
+
         Creates:
         1. Workflow templates for CapEx approvals
         2. Default workflow definitions
@@ -1350,31 +1539,31 @@ class WorkspaceService(BaseService):
             logger.info(f"[CAPEX SETUP] ✓ Approval matrices configured")
 
             logger.info(f"[CAPEX SETUP] ✅ Successfully completed CapEx IQ setup for workspace {workspace_id}")
-            
+
         except Exception as e:
             logger.error(f"Failed to set up CapEx IQ for workspace {workspace_id}: {e}", exc_info=True)
             # Re-raise to ensure transaction rollback - workspace creation should be atomic
             raise DatabaseException(f"Failed to set up CapEx IQ: {str(e)}")
-    
+
     async def _setup_field_iq(self, workspace_id: UUID) -> None:
         """Set up Field IQ module."""
         # TODO: Create field report templates, asset tracking, etc.
         logger.info(f"Setting up Field IQ for workspace {workspace_id}")
-    
+
     async def _setup_workflow_iq(self, workspace_id: UUID) -> None:
         """Set up Workflow IQ module."""
         # TODO: Create workflow templates, automation rules, etc.
         logger.info(f"Setting up Workflow IQ for workspace {workspace_id}")
-    
+
     async def _setup_safety_iq(self, workspace_id: UUID) -> None:
         """Set up Safety IQ module."""
         # TODO: Create safety checklists, incident templates, etc.
         logger.info(f"Setting up Safety IQ for workspace {workspace_id}")
-    
+
     # ========================================================================
     # CapEx IQ Helper Methods
     # ========================================================================
-    
+
     async def _create_capex_workflow_templates(self, account_id: UUID, workspace_id: UUID) -> None:
         """Create CapEx workflow templates using WorkflowTemplateService."""
         from core_platform.services.workflow.management.template_service import WorkflowTemplateService
@@ -1401,7 +1590,7 @@ class WorkspaceService(BaseService):
         except Exception as e:
             logger.error(f"[CAPEX WORKFLOW TEMPLATES] ❌ Exception during template creation: {e}")
             raise  # Re-raise to trigger rollback
-    
+
     async def _create_capex_workflow_definitions(self, account_id: UUID, workspace_id: UUID) -> None:
         """Create default CapEx workflow definitions using WorkflowDefinitionService."""
         from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
@@ -1433,7 +1622,7 @@ class WorkspaceService(BaseService):
         except Exception as e:
             logger.error(f"Failed to create workflow definitions: {e}")
             raise  # Re-raise to trigger rollback
-    
+
     async def _create_capex_document_templates(self, workspace_id: UUID) -> None:
         """Create CapEx document templates."""
         # TODO: Implement document template creation
@@ -1443,11 +1632,11 @@ class WorkspaceService(BaseService):
         # - ROI calculation template
         # - Vendor comparison template
         logger.debug(f"Creating CapEx document templates for workspace {workspace_id}")
-    
+
     async def _setup_capex_approval_matrix(self, workspace_id: UUID) -> None:
         """
         Set up CapEx approval matrix with roles and thresholds.
-        
+
         Creates:
         1. Approval roles (GM, VP, EVP, Deputy CEO, CEO)
         2. CapEx-specific permissions
@@ -1455,7 +1644,7 @@ class WorkspaceService(BaseService):
         4. Role-to-threshold mappings
         """
         logger.info(f"[APPROVAL MATRIX] Starting approval matrix setup for workspace {workspace_id}")
-        
+
         try:
             # Get workspace for account_id
             workspace_repo = await self._get_workspace_repo()
@@ -1463,33 +1652,33 @@ class WorkspaceService(BaseService):
             if not workspace:
                 logger.error(f"Workspace {workspace_id} not found for approval matrix setup")
                 return
-            
+
             account_id = workspace.account_id
-            
+
             # 1. Create CapEx approval roles
             await self._create_capex_approval_roles(account_id)
-            
+
             # 2. Create CapEx approval permissions
             await self._create_capex_approval_permissions(account_id)
-            
+
             # 3. Assign permissions to roles
             await self._assign_capex_permissions_to_roles(account_id)
-            
+
             # 4. Create approval threshold configurations
             await self._create_approval_thresholds(account_id, workspace_id)
-            
+
             logger.info(f"Successfully set up CapEx approval matrix for workspace {workspace_id}")
-            
+
         except Exception as e:
             logger.error(f"Failed to set up approval matrix: {e}", exc_info=True)
-    
+
     async def _create_capex_approval_roles(self, account_id: UUID) -> None:
         """Create CapEx approval roles."""
         from core_platform.entities.core.rbac import Role
         from core_platform.repositories.core.role import RoleRepository
-        
+
         role_repo = RoleRepository(self.session)
-        
+
         roles_to_create = [
             {
                 "slug": "gm",
@@ -1517,7 +1706,7 @@ class WorkspaceService(BaseService):
                 "description": "Chief Executive Officer - CapEx approver for amounts above 20L"
             }
         ]
-        
+
         for role_data in roles_to_create:
             try:
                 # Check if role already exists - note: get_by_slug expects (slug, account_id)
@@ -1536,14 +1725,14 @@ class WorkspaceService(BaseService):
                     logger.debug(f"Role already exists: {role_data['approval_title']}")
             except Exception as e:
                 logger.error(f"Failed to create role {role_data.get('approval_title', role_data.get('slug'))}: {e}")
-    
+
     async def _create_capex_approval_permissions(self, account_id: UUID) -> None:
         """Create CapEx approval permissions."""
         from core_platform.entities.core.rbac import Permission
         from core_platform.repositories.core.permission import PermissionRepository
-        
+
         permission_repo = PermissionRepository(self.session)
-        
+
         permissions_to_create = [
             {
                 "key": "capex.approve.level1",
@@ -1574,7 +1763,7 @@ class WorkspaceService(BaseService):
                 "description": "Escalate CapEx proposals to higher authority"
             }
         ]
-        
+
         for perm_data in permissions_to_create:
             try:
                 # Check if permission already exists
@@ -1591,16 +1780,16 @@ class WorkspaceService(BaseService):
                     logger.debug(f"Permission already exists: {perm_data['key']}")
             except Exception as e:
                 logger.error(f"Failed to create permission {perm_data['key']}: {e}")
-    
+
     async def _assign_capex_permissions_to_roles(self, account_id: UUID) -> None:
         """Assign CapEx permissions to approval roles."""
         from core_platform.entities.core.rbac import RolePermission
         from core_platform.repositories.core.role import RoleRepository
         from core_platform.repositories.core.permission import PermissionRepository
-        
+
         role_repo = RoleRepository(self.session)
         permission_repo = PermissionRepository(self.session)
-        
+
         # Define role-permission mappings
         role_permission_mappings = [
             # GM gets level 1 approval and delegation
@@ -1608,7 +1797,7 @@ class WorkspaceService(BaseService):
             # VP gets level 1-2 approval, delegation, and escalation
             ("vp", ["capex.approve.level1", "capex.approve.level2", "capex.delegate", "capex.escalate"]),
             # EVP gets level 1-3 approval, delegation, and escalation
-            ("evp", ["capex.approve.level1", "capex.approve.level2", "capex.approve.level3", 
+            ("evp", ["capex.approve.level1", "capex.approve.level2", "capex.approve.level3",
                     "capex.delegate", "capex.escalate"]),
             # Deputy CEO gets level 1-4 approval, delegation, and escalation
             ("deputy-ceo", ["capex.approve.level1", "capex.approve.level2", "capex.approve.level3",
@@ -1617,7 +1806,7 @@ class WorkspaceService(BaseService):
             ("ceo", ["capex.approve.level1", "capex.approve.level2", "capex.approve.level3",
                     "capex.approve.level4", "capex.approve.level5", "capex.delegate", "capex.escalate"])
         ]
-        
+
         for role_slug, permission_keys in role_permission_mappings:
             try:
                 role = await role_repo.get_by_slug(role_slug, account_id)
@@ -1644,7 +1833,7 @@ class WorkspaceService(BaseService):
                     logger.warning(f"Role not found: {role_slug}")
             except Exception as e:
                 logger.error(f"Failed to assign permissions to {role_slug}: {e}")
-    
+
     async def _create_approval_thresholds(self, account_id: UUID, workspace_id: UUID) -> None:
         """
         Create CapEx approval threshold configurations using ApprovalThresholdService.
@@ -1668,59 +1857,59 @@ class WorkspaceService(BaseService):
             raise Exception(f"Failed to create approval thresholds: {result.errors[0] if result.errors else 'Unknown error'}")
 
         logger.info(f"✅ Created approval thresholds for workspace")
-    
+
     async def _setup_audit_iq(self, workspace_id: UUID) -> None:
         """Set up Audit IQ module."""
         # TODO: Create audit templates, compliance checklists, etc.
         logger.info(f"Setting up Audit IQ for workspace {workspace_id}")
-    
+
     async def _setup_resource_iq(self, workspace_id: UUID) -> None:
         """Set up Resource IQ module."""
         # TODO: Create resource allocation templates, capacity planning, etc.
         logger.info(f"Setting up Resource IQ for workspace {workspace_id}")
-    
+
     async def _setup_finops_iq(self, workspace_id: UUID) -> None:
         """Set up FinOps IQ module."""
         # TODO: Create financial operations templates, cost tracking, etc.
         logger.info(f"Setting up FinOps IQ for workspace {workspace_id}")
-    
+
     async def _setup_compliance_iq(self, workspace_id: UUID) -> None:
         """Set up Compliance IQ module."""
         # TODO: Create compliance templates, regulatory tracking, etc.
         logger.info(f"Setting up Compliance IQ for workspace {workspace_id}")
-    
+
     # ========================================================================
     # Metadata Operations
     # ========================================================================
-    
+
     async def get_workspace_metadata(
         self,
         account_id: UUID
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get comprehensive metadata for workspace configuration.
-        
+
         Args:
             account_id: Account UUID
-            
+
         Returns:
             ServiceResult with metadata including workspace types, limits, and statistics
         """
         logger.info(f"Getting workspace metadata for account {account_id}")
-        
+
         try:
             workspace_repo = await self._get_workspace_repo()
-            
+
             # Get workspace statistics
             workspaces = await workspace_repo.find_by_account(account_id)
             active_workspaces = [w for w in workspaces if not w.deleted_at]
-            
+
             # Count active IQ modules across all workspaces
             active_iq_modules = set()
             for workspace in active_workspaces:
                 if workspace.metadata and 'iq_modules' in workspace.metadata:
                     active_iq_modules.update(workspace.metadata['iq_modules'])
-            
+
             metadata = {
                 "workspace_types": [
                     {"id": "default", "name": "Standard Workspace", "description": "General purpose workspace"},
@@ -1748,13 +1937,13 @@ class WorkspaceService(BaseService):
                     "storage_used_gb": 0  # TODO: Calculate actual storage
                 }
             }
-            
+
             return ServiceResult(
                 success=True,
                 data=metadata,
                 message="Settings info retrieved successfully"
             )
-            
+
         except Exception as e:
             logger.error(f"Error getting workspace settings info: {e}", exc_info=True)
             return ServiceResult(

@@ -17,7 +17,6 @@ from api_gateway.mappers.core.workspace import WorkspaceMapper
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.contracts.v1.core.workspace import (
     WorkspaceCreateRequest,
-    WorkspaceSetupRequest,
     WorkspaceUpdateRequest,
     WorkspaceMemberAddRequest,
     WorkspaceMemberUpdateRequest
@@ -27,6 +26,9 @@ from core_platform.exceptions.business import (
     ValidationException,
     DuplicateResourceException
 )
+
+from core_platform.services.core.deletion_guardrails import DeletionGuardrailsService
+
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -197,53 +199,6 @@ async def list_workspaces(
 
 
 # ============================================================================
-# Available IQ Modules - MUST BE BEFORE /{workspace_id} routes
-# ============================================================================
-@router.get(
-    "/iq-modules",
-    summary="Get Available IQ Modules",
-    description="Get list of available IQ modules with their metadata."
-)
-async def get_available_iq_modules(
-    _: bool = Depends(PermissionChecker("workspace.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get available IQ modules from centralized configuration.
-
-    Returns:
-    - List of available IQ modules with features and pricing
-    - Current workspace's enabled modules
-    """
-    from core_platform.configuration.iq_modules import get_iq_modules
-
-    handler = ServiceHandler(session, current_user)
-
-    # Get current workspace to check enabled modules
-    enabled_modules = []
-    if current_user.workspace_id:
-        workspace_service = WorkspaceService(session)
-        workspace = await workspace_service.get_workspace(current_user.workspace_id)
-
-        if workspace:
-            if hasattr(workspace, 'settings') and workspace.settings:
-                enabled_modules = workspace.settings.get('iq_modules', [])
-
-    # Get all available modules from configuration
-    available_modules = get_iq_modules()
-
-    return handler.success_response(
-        data={
-            "available_modules": available_modules,
-            "enabled_modules": enabled_modules,
-            "total_available": len(available_modules)
-        },
-        message="IQ modules retrieved successfully"
-    )
-
-
-# ============================================================================
 # Get Workspace Details
 # ============================================================================
 @router.get("/{workspace_id}")
@@ -304,7 +259,8 @@ async def create_workspace(
             "description": request_data.description,
             "is_default": request_data.is_default,
             "settings": request_data.settings.model_dump() if request_data.settings else None,
-            "created_by": current_user.id  # Pass current user as creator
+            "created_by": current_user.id,  # Pass current user as creator
+            "type": request_data.type
         }
 
         # Execute service (services manage their own transactions)
@@ -338,7 +294,6 @@ async def create_workspace(
             code="WORKSPACE_CREATE_ERROR",
             status_code=500
         )
-
 
 
 
@@ -394,7 +349,6 @@ async def validate_workspace_deletion(
 
     Returns impact analysis showing what will be affected.
     """
-    from core_platform.services.core.deletion_guardrails import DeletionGuardrailsService
 
     handler = ServiceHandler(session, current_user)
     guardrails = DeletionGuardrailsService(session)
@@ -408,14 +362,20 @@ async def validate_workspace_deletion(
 
     # Simplify response structure for frontend
     if not can_delete:
-        # For errors, put key info at top level
+        # Prefer a clear, user-friendly message for common cases
+        blockers = impact_analysis.get("blockers", [])
+        friendly = None
+        for b in blockers:
+            if "last workspace" in b.lower():
+                friendly = "Cannot delete the last workspace in this account. Please create another workspace or contact an administrator."
+                break
         return handler.error_response(
-            message=impact_analysis.get("blockers", ["Cannot delete workspace"])[0] if impact_analysis.get("blockers") else "Cannot delete workspace",
+            message=friendly or (blockers[0] if blockers else "Cannot delete workspace"),
             code="DELETION_BLOCKED",
             status_code=400,
             details={
                 "can_delete": False,
-                "blockers": impact_analysis.get("blockers", []),
+                "blockers": blockers,
                 "warnings": impact_analysis.get("warnings", [])
             }
         )
@@ -464,8 +424,14 @@ async def delete_workspace(
     )
 
     if not can_delete:
+        blockers = impact_analysis.get("blockers", [])
+        friendly = None
+        for b in blockers:
+            if "last workspace" in b.lower():
+                friendly = "Cannot delete the last workspace in this account. Please create another workspace or contact an administrator."
+                break
         return handler.error_response(
-            message="Workspace cannot be deleted",
+            message=friendly or "Workspace cannot be deleted",
             code="DELETION_BLOCKED",
             status_code=400,
             details=impact_analysis
@@ -715,155 +681,3 @@ async def remove_workspace_member(
     return handler.success_response(
         message="Member removed from workspace successfully"
     )
-
-
-# ============================================================================
-# Workspace Settings
-# ============================================================================
-@router.get("/{workspace_id}/settings")
-async def get_workspace_settings(
-    workspace_id: UUID,
-    _: bool = Depends(PermissionChecker("workspace.settings.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get workspace settings."""
-
-    handler = ServiceHandler(session, current_user)
-
-    service_result = await handler.execute_service(
-        service_class=WorkspaceService,
-        method_name="get_workspace_settings",
-        workspace_id=workspace_id,
-        account_id=current_user.account_id
-    )
-
-    # Handle ServiceResult - check if it was successful
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "SETTINGS_ERROR",
-            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
-        )
-
-    if not service_result.data:
-        return handler.not_found("Workspace", workspace_id)
-
-    return handler.success_response(
-        data=transform_settings_to_response(service_result.data),
-        message="Settings retrieved successfully"
-    )
-
-
-# ============================================================================
-# Update Workspace Settings
-# ============================================================================
-@router.patch("/{workspace_id}/settings")
-async def update_workspace_settings(
-    workspace_id: UUID,
-    request_data: WorkspaceUpdateRequest,
-    _: bool = Depends(PermissionChecker("workspace.settings.update")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Update workspace settings."""
-
-    handler = ServiceHandler(session, current_user)
-
-    # Convert Pydantic model to dict
-    settings_data = request_data.model_dump()
-
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkspaceService,
-            method_name="update_workspace_settings",
-            workspace_id=workspace_id,
-            account_id=current_user.account_id,
-            **settings_data
-        )
-
-    # Handle ServiceResult - check if it was successful
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "UPDATE_SETTINGS_ERROR",
-            status_code=422 if "VALIDATION" in str(service_result.errors) else 500
-        )
-
-    if not service_result.data:
-        return handler.not_found("Workspace", workspace_id)
-
-    return handler.success_response(
-        data=transform_settings_to_response(service_result.data),
-        message="Settings updated successfully"
-    )
-
-
-# ============================================================================
-# Workspace Activity
-# ============================================================================
-@router.get("/{workspace_id}/activity")
-async def get_workspace_activity(
-    workspace_id: UUID,
-    days: int = Query(30, ge=1, le=365, description="Number of days"),
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    _: bool = Depends(PermissionChecker("workspace.activity.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get workspace activity history."""
-
-    handler = ServiceHandler(session, current_user)
-
-    return await handler.paginated_response(
-        service_class=WorkspaceService,
-        method_name="get_workspace_activity",
-        page=page,
-        page_size=page_size,
-        workspace_id=workspace_id,
-        account_id=current_user.account_id,
-        days=days
-    )
-
-
-# ============================================================================
-# Workspace Statistics
-# ============================================================================
-@router.get("/{workspace_id}/statistics")
-async def get_workspace_statistics(
-    workspace_id: UUID,
-    _: bool = Depends(PermissionChecker("workspace.analytics")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get workspace statistics and metrics."""
-
-    handler = ServiceHandler(session, current_user)
-
-    service_result = await handler.execute_service(
-        service_class=WorkspaceService,
-        method_name="get_workspace_statistics",
-        workspace_id=workspace_id,
-        account_id=current_user.account_id
-    )
-
-    # Handle ServiceResult - check if it was successful
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "STATISTICS_ERROR",
-            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
-        )
-
-    if not service_result.data:
-        return handler.not_found("Workspace", workspace_id)
-
-    return handler.success_response(
-        data=service_result.data,
-        message="Statistics retrieved successfully"
-    )
-
-
-

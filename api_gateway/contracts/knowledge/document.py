@@ -118,6 +118,7 @@ class DocumentListResponse(BaseModel):
     total_count: int = Field(..., description="Total number of documents")
     page: int = Field(..., description="Current page number")
     page_size: int = Field(..., description="Page size")
+    total_pages: int = Field(..., description="Total number of pages")
     has_next: bool = Field(..., description="Whether there are more pages")
 
 
@@ -262,3 +263,55 @@ class UpdateTopicsResponse(BaseModel):
     doc_id: UUID = Field(..., description="Document ID")
     topics: List[str] = Field(..., description="Updated list of topics")
     message: str = Field(..., description="Status message")
+
+
+# Global Tags/Topics/FAQs Endpoints
+class GlobalTagsRequest(BaseModel):
+    """Request to get all tags with optional topic filtering."""
+    filter_topics: Optional[List[str]] = Field(None, description="Filter documents by these topics to get their tags")
+
+
+class GlobalTagsResponse(BaseModel):
+    """Response for getting all tags."""
+    tags: List[str] = Field(..., description="All unique tags across user's documents")
+    total_documents: int = Field(..., description="Total number of documents")
+    filtered_documents: int = Field(..., description="Number of documents matching filters")
+    message: str = Field(..., description="Status message")
+
+
+class GlobalTopicsRequest(BaseModel):
+    """Request to get all topics with optional tag filtering."""
+    filter_tags: Optional[List[str]] = Field(None, description="Filter documents by these tags to get their topics")
+
+
+class GlobalTopicsResponse(BaseModel):
+    """Response for getting all topics."""
+    topics: List[str] = Field(..., description="All unique topics across user's documents")
+    total_documents: int = Field(..., description="Total number of documents")
+    filtered_documents: int = Field(..., description="Number of documents matching filters")
+    message: str = Field(..., description="Status message")
+
+
+class GlobalFAQsRequest(BaseModel):
+    """Request to get all FAQs with optional filtering."""
+    filter_tags: Optional[List[str]] = Field(None, description="Filter documents by these tags")
+    filter_topics: Optional[List[str]] = Field(None, description="Filter documents by these topics")
+
+
+class GlobalFAQsResponse(BaseModel):
+    """Response for getting all FAQs."""
+    faqs: List[str] = Field(..., description="All unique FAQs across user's documents")
+    total_documents: int = Field(..., description="Total number of documents")
+    filtered_documents: int = Field(..., description="Number of documents matching filters")
+    message: str = Field(..., description="Status message")
+
+
+class DocumentListRequest(BaseModel):
+    """Request to list documents with filtering."""
+    page: int = Field(1, ge=1, description="Page number")
+    page_size: int = Field(20, ge=1, le=100, description="Page size")
+    status_filter: Optional[str] = Field(None, description="Filter by status")
+    type_filter: Optional[str] = Field(None, description="Filter by type")
+    search_query: Optional[str] = Field(None, description="Search in title and summary")
+    topics: Optional[List[str]] = Field(None, description="Filter by topics")
+    tags: Optional[List[str]] = Field(None, description="Filter by tags")

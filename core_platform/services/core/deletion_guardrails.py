@@ -14,7 +14,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_
 
 from core_platform.utils.logging import get_logger
-from core_platform.exceptions.business import ValidationException
+from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+from core_platform.repositories.core.workspace import WorkspaceRepository
+from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+from core_platform.repositories.core.account import AccountRepository
+from core_platform.repositories.core.workspace import WorkspaceRepository
+from core_platform.repositories.core.user import UserRepository
+from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+import secrets
+import json
+from datetime import datetime, timezone, timedelta
+
+
 
 logger = get_logger(__name__)
 
@@ -74,7 +85,6 @@ class DeletionGuardrailsService:
 
         try:
             # 1. Check if workspace exists and belongs to account
-            from core_platform.repositories.core.workspace import WorkspaceRepository
             workspace_repo = WorkspaceRepository(self.session)
             workspace = await workspace_repo.get_by_id(workspace_id)
 
@@ -98,7 +108,6 @@ class DeletionGuardrailsService:
                 return False, impact_analysis
 
             # 4. Check active members
-            from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
             membership_repo = WorkspaceMembershipRepository(self.session)
             member_count = await membership_repo.count_users(workspace_id)
 
@@ -108,7 +117,7 @@ class DeletionGuardrailsService:
 
             # 5. Check active projects/proposals (if CapEx module is enabled)
             if workspace.settings and "capex" in workspace.settings.get("iq_modules", []):
-                from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+
                 proposal_repo = CapExProposalRepository(self.session)
 
                 # Count active proposals
@@ -216,7 +225,6 @@ class DeletionGuardrailsService:
 
         try:
             # 1. Check if account exists
-            from core_platform.repositories.core.account import AccountRepository
             account_repo = AccountRepository(self.session)
             account = await account_repo.get_by_id(account_id)
 
@@ -228,8 +236,6 @@ class DeletionGuardrailsService:
             # This service focuses on business logic validation only
 
             # 3. Count all resources that will be deleted
-            from core_platform.repositories.core.workspace import WorkspaceRepository
-            from core_platform.repositories.core.user import UserRepository
 
             workspace_repo = WorkspaceRepository(self.session)
             user_repo = UserRepository(self.session)
@@ -253,7 +259,7 @@ class DeletionGuardrailsService:
 
             for workspace in workspaces:
                 if workspace.settings and "capex" in workspace.settings.get("iq_modules", []):
-                    from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+
                     proposal_repo = CapExProposalRepository(self.session)
 
                     active_proposals_stmt = select(func.count()).select_from(
@@ -334,7 +340,6 @@ class DeletionGuardrailsService:
             confirmed: Whether deletion was confirmed and executed
         """
         try:
-            from core_platform.entities.core.audit_log import AuditLog
 
             audit_log = AuditLog(
                 entity_type=deletion_type.value,
@@ -379,10 +384,6 @@ class DeletionGuardrailsService:
         Returns:
             Deletion confirmation token
         """
-        import secrets
-        import json
-        from datetime import datetime, timezone, timedelta
-
         token_data = {
             "token": secrets.token_urlsafe(32),
             "type": deletion_type.value,

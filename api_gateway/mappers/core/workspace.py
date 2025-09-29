@@ -60,7 +60,10 @@ class WorkspaceMapper:
             'updated_at': workspace.updated_at.isoformat() if workspace.updated_at else None,
 
             # Audit fields (from BaseEntity)
-            'created_by': workspace.created_by if hasattr(workspace, 'created_by') and workspace.created_by else None
+            'created_by': workspace.created_by if hasattr(workspace, 'created_by') and workspace.created_by else None,
+
+            # Workspace type (optional)
+            'type': getattr(workspace, 'type', None)
         }
 
 
@@ -155,7 +158,10 @@ class WorkspaceMapper:
             'default': 'Default',
             'project': 'Project',
             'department': 'Department',
-            'regional': 'Regional'
+            'regional': 'Regional',
+            'personal': 'Personal',
+            'location': 'Location',
+            'business_unit': 'Business Unit'
         }
 
         status_labels = {

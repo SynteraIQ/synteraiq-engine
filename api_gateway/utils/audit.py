@@ -4,12 +4,13 @@ Audit Logging Utility - Track all state changes for compliance
 Provides structured audit logging for security and compliance.
 """
 
-import logging
-import json
-from typing import Any, Dict, Optional, Type
 from datetime import datetime, timezone
-from uuid import UUID
 from enum import Enum
+import json
+import logging
+from typing import Any, Dict, Optional, Type
+import asyncio
+from uuid import UUID
 
 
 class AuditAction(Enum):
@@ -18,13 +19,16 @@ class AuditAction(Enum):
     ACCOUNT_CREATE = "account.create"
     ACCOUNT_UPDATE = "account.update"
     ACCOUNT_DELETE = "account.delete"
-    
+
     # Authentication actions
     AUTH_LOGIN = "auth.login"
     AUTH_LOGOUT = "auth.logout"
     AUTH_FAILED = "auth.failed"
     AUTH_TOKEN_REFRESH = "auth.token_refresh"
-    
+    AUTH_PASSWORD_RESET_REQUEST = "auth.password_reset_request"
+    AUTH_PASSWORD_RESET_CONFIRM = "auth.password_reset_confirm"
+    AUTH_WORKSPACE_SWITCH = "auth.workspace_switch"
+
     # Proposal actions
     PROPOSAL_CREATE = "proposal.create"
     PROPOSAL_UPDATE = "proposal.update"
@@ -32,19 +36,19 @@ class AuditAction(Enum):
     PROPOSAL_SUBMIT = "proposal.submit"
     PROPOSAL_APPROVE = "proposal.approve"
     PROPOSAL_REJECT = "proposal.reject"
-    
+
     # Workflow actions
     WORKFLOW_START = "workflow.start"
     WORKFLOW_COMPLETE = "workflow.complete"
     WORKFLOW_CANCEL = "workflow.cancel"
     WORKFLOW_PAUSE = "workflow.pause"
     WORKFLOW_RESUME = "workflow.resume"
-    
+
     # File actions
     FILE_UPLOAD = "file.upload"
     FILE_DOWNLOAD = "file.download"
     FILE_DELETE = "file.delete"
-    
+
     # Permission actions
     PERMISSION_GRANT = "permission.grant"
     PERMISSION_REVOKE = "permission.revoke"
@@ -55,7 +59,7 @@ class AuditAction(Enum):
     ROLE_DELETE = "role.delete"
     ROLE_ASSIGN = "role.assign"
     ROLE_REMOVE = "role.remove"
-    
+
     # Data export actions
     DATA_EXPORT = "data.export"
     DATA_IMPORT = "data.import"
@@ -64,7 +68,7 @@ class AuditAction(Enum):
 class AuditLogger:
     """
     Structured audit logger for compliance and security tracking.
-    
+
     Usage:
         audit = AuditLogger()
         audit.log(
@@ -75,11 +79,11 @@ class AuditLogger:
             details={"amount": proposal.amount}
         )
     """
-    
+
     def __init__(self, logger_name: str = "audit"):
         """
         Initialize audit logger.
-        
+
         Args:
             logger_name: Name for the logger instance
         """
@@ -95,7 +99,7 @@ class AuditLogger:
             )
             self.logger.addHandler(handler)
             self.logger.setLevel(logging.INFO)
-    
+
     def log(
         self,
         action: AuditAction,
@@ -112,7 +116,7 @@ class AuditLogger:
     ):
         """
         Log an audit event with structured data.
-        
+
         Args:
             action: The action being performed
             user_id: ID of user performing action
@@ -140,13 +144,13 @@ class AuditLogger:
             "details": details or {},
             "error_message": error_message
         }
-        
+
         # Remove None values for cleaner logs
         audit_entry = {k: v for k, v in audit_entry.items() if v is not None}
-        
+
         # Log as structured JSON
         self.logger.info(json.dumps(audit_entry))
-    
+
     def log_success(
         self,
         action: AuditAction,
@@ -155,7 +159,7 @@ class AuditLogger:
     ):
         """
         Log a successful action.
-        
+
         Args:
             action: The action performed
             message: Success message
@@ -167,7 +171,7 @@ class AuditLogger:
             details={"message": message},
             **kwargs
         )
-    
+
     def log_failure(
         self,
         action: AuditAction,
@@ -176,7 +180,7 @@ class AuditLogger:
     ):
         """
         Log a failed action.
-        
+
         Args:
             action: The action attempted
             error: Error message
@@ -188,34 +192,55 @@ class AuditLogger:
             error_message=error,
             **kwargs
         )
-    
+
     def log_authentication(
         self,
         success: bool,
         email: str,
         ip_address: str,
-        user_agent: str = None,
-        error: str = None
+        user_agent: Optional[str] = None,
+        error: Optional[str] = None,
+        user_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
+        request_id: Optional[str] = None
     ):
-        """
-        Log authentication attempts.
-        
-        Args:
-            success: Whether authentication succeeded
-            email: Email attempting to authenticate
-            ip_address: Client IP
-            user_agent: Client user agent
-            error: Error message if failed
-        """
+        """Log authentication attempts."""
         self.log(
             action=AuditAction.AUTH_LOGIN if success else AuditAction.AUTH_FAILED,
             success=success,
+            user_id=user_id,
+            account_id=account_id,
+            request_id=request_id,
             details={"email": email},
             ip_address=ip_address,
             user_agent=user_agent,
             error_message=error
         )
-    
+
+    async def log_authentication_async(
+        self,
+        success: bool,
+        email: str,
+        ip_address: str,
+        user_agent: Optional[str] = None,
+        error: Optional[str] = None,
+        user_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
+        request_id: Optional[str] = None
+    ):
+        """Async wrapper to log authentication without blocking request path."""
+        await asyncio.to_thread(
+            self.log_authentication,
+            success,
+            email,
+            ip_address,
+            user_agent,
+            error,
+            user_id,
+            account_id,
+            request_id
+        )
+
     def log_data_access(
         self,
         user_id: UUID,
@@ -225,22 +250,8 @@ class AuditLogger:
         fields_accessed: Optional[list] = None,
         **kwargs
     ):
-        """
-        Log data access for privacy compliance (GDPR, etc).
-        
-        Args:
-            user_id: User accessing data
-            entity_type: Type[Any]of data accessed
-            entity_id: ID of data accessed
-            action: Action performed (read, update, delete)
-            fields_accessed: Specific fields accessed
-            **kwargs: Additional context
-        """
-        details = {
-            "access_type": action,
-            "fields": fields_accessed
-        }
-        
+        """Log data access for privacy compliance (GDPR, etc)."""
+        details = {"access_type": action, "fields": fields_accessed}
         self.log(
             action=AuditAction.DATA_EXPORT if action == "export" else AuditAction.ACCOUNT_UPDATE,
             user_id=user_id,
@@ -258,7 +269,7 @@ audit_logger = AuditLogger()
 def audit_action(action: AuditAction):
     """
     Decorator to automatically audit function calls.
-    
+
     Usage:
         @audit_action(AuditAction.PROPOSAL_CREATE)
         async def create_proposal(...):
@@ -269,10 +280,10 @@ def audit_action(action: AuditAction):
             # Extract context from kwargs
             request_id = kwargs.get('request_id')
             current_user = kwargs.get('current_user')
-            
+
             try:
                 result = await func(*args, **kwargs)
-                
+
                 # Log success
                 audit_logger.log_success(
                     action=action,
@@ -280,9 +291,9 @@ def audit_action(action: AuditAction):
                     user_id=current_user.id if current_user else None,
                     request_id=request_id
                 )
-                
+
                 return result
-                
+
             except Exception as e:
                 # Log failure
                 audit_logger.log_failure(
@@ -292,6 +303,6 @@ def audit_action(action: AuditAction):
                     request_id=request_id
                 )
                 raise
-        
+
         return wrapper
     return decorator

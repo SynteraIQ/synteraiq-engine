@@ -1,43 +1,54 @@
 """
-Auth Router - Clean Architecture
+Auth Router
 
 Uses Pydantic models for request validation to generate proper Swagger documentation.
 All database operations through service layer.
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
+from fastapi import Query
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status, Body, Request
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from fastapi.security import HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.dependencies.auth import get_current_user, CurrentUser, get_user_default_workspace
-from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
+from api_gateway.contracts.v1.core.auth import (
+    DirectPasswordResetRequest,
+    LoginRequest,
+    PasswordResetConfirmRequest,
+    PasswordResetRequest,
+    RefreshTokenRequest,
+)
+from api_gateway.dependencies.auth import (
+    CurrentUser,
+    get_current_user,
+    get_user_default_workspace,
+)
+from api_gateway.dependencies.common import (
+    get_client_ip,
+    get_request_id,
+    get_user_agent,
+)
 from api_gateway.dependencies.service_handler import ServiceHandler
-from core_platform.db.async_session import get_async_session
-from api_gateway.validators.core import AuthValidator
 from api_gateway.mappers.core.auth import AuthMapper
-from api_gateway.utils.audit import audit_logger, AuditAction
 from api_gateway.middleware.rate_limit import limiter
-from core_platform.services.auth_service import AuthService
-from core_platform.services.core.user_service import UserService
+from api_gateway.middleware.authorization import PermissionChecker
+from api_gateway.utils.audit import AuditAction, audit_logger
+from api_gateway.validators.core import AuthValidator
+from core_platform.db.async_session import get_async_session
 from core_platform.exceptions.business import (
     AuthenticationException,
-    ValidationException
+    ValidationException,
 )
-from api_gateway.contracts.v1.core.auth import (
-    LoginRequest,
-    RefreshTokenRequest,
-    PasswordResetRequest,
-    PasswordResetConfirmRequest,
-    DirectPasswordResetRequest
-)
+from core_platform.services.auth_service import AuthService
+from core_platform.services.core.user_service import UserService
+from core_platform.services.token_service import decode_token
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 security = HTTPBearer()
-
 
 # ============================================================================
 # Auth Endpoints
@@ -103,7 +114,7 @@ async def login(
             logger.warning(f"Login failed for: {validated_data['email']}")
 
             # Audit failed login attempt
-            audit_logger.log_authentication(
+            await audit_logger.log_authentication_async(
                 success=False,
                 email=validated_data['email'],
                 ip_address=client_ip,
@@ -122,27 +133,27 @@ async def login(
         logger.info(f"Login successful for: {validated_data['email']}")
 
         # Audit successful login
-        audit_logger.log(
-            action=AuditAction.AUTH_LOGIN,
-            user_id=auth_result["user"]["id"],
-            account_id=auth_result["account"]["id"],
+        await audit_logger.log_authentication_async(
+            success=True,
+            email=validated_data['email'],
             ip_address=client_ip,
             user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "email": validated_data['email'],
-                "account_slug": auth_result["account"].get("slug")
-            }
+            user_id=auth_result["user"]["id"],
+            account_id=auth_result["account"]["id"],
+            request_id=request_id
         )
 
-        # Transform to response using mapper
+        # Extract user permissions from the auth result
+        token_payload = decode_token(auth_result["access_token"])
+
+        # Transform to response using mapper with IQ modules
         return AuthMapper.to_login_response(
             access_token=auth_result["access_token"],
             refresh_token=auth_result.get("refresh_token", ""),
             user_data=auth_result["user"],
             account_data=auth_result["account"],
             workspace_data=auth_result["workspace"],
-            account_status=auth_result.get("account_status")
+            account_status=auth_result.get("account_status"),
         )
 
     except HTTPException:
@@ -246,32 +257,15 @@ async def get_current_user_info(
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
-    Get current user information.
+    Get current user information
 
-    Returns user profile and account memberships.
+    Returns user profile, account memberships, and IQ modules catalog.
     """
-    handler = ServiceHandler(session, current_user)
-
-    # Get user info through service
-    user_info = await handler.execute_service(
-        service_class=AuthService,
-        method_name="get_user_info",
-        user_id=current_user.id
-    )
-
-    # Extract data from user_info for mapper
-    default_workspace_id = user_info.get("default_workspace_id")
-    roles = user_info.get("roles")  # Don't default to [], let mapper handle it
-    account_info = user_info.get("account")
-
     # Use mapper for transformation
     response_data = AuthMapper.to_user_info_response(
-        current_user=current_user,
-        user_info=user_info,
-        default_workspace_id=default_workspace_id,
-        roles=roles,
-        account_info=account_info
+        current_user=current_user
     )
+    handler = ServiceHandler(session, current_user)
 
     return handler.success_response(
         data=response_data,
@@ -350,7 +344,6 @@ async def request_password_reset(
     try:
         # Get email from validated request
         email = request_body.email
-
         logger.info(
             f"Password reset requested",
             extra={"email": email, "request_id": request_id, "ip": client_ip}
@@ -519,32 +512,14 @@ async def direct_password_reset(
         result = await user_service.direct_password_reset(email, new_password)
 
         if result["success"]:
-            # Log successful password reset
-            audit_logger.log(
-                action=AuditAction.AUTH_LOGIN,  # Use existing auth action
-                user_id=result.get("user_id"),
-                account_id=None,
-                ip_address=client_ip,
-                request_id=request_id,
-                details={"method": "direct_password_reset", "email": email, "success": True}
-            )
-
+            # TODO: AuditLog successful password reset
             return {
                 "success": True,
                 "message": result["message"],
                 "login_required": True
             }
         else:
-            # Log failed attempt
-            audit_logger.log(
-                action=AuditAction.AUTH_FAILED,  # Use existing auth failed action
-                user_id=None,
-                account_id=None,
-                ip_address=client_ip,
-                request_id=request_id,
-                details={"method": "direct_password_reset", "email": email, "error": result["message"]}
-            )
-
+            # TODO: AuditLog failed attempt
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
@@ -565,5 +540,250 @@ async def direct_password_reset(
                 "code": "RESET_ERROR"
             }
         )
+
+
+
+# ============================================================================
+# Available IQ Modules Catalog
+# ============================================================================
+@router.get(
+    "/iq-modules",
+    summary="Get IQ Modules Catalog",
+    description="Get comprehensive catalog of available IQ modules with metadata, permissions, and quick actions."
+)
+async def get_iq_modules_catalog(
+    _: bool = Depends(PermissionChecker("account.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user),
+    workspace_slug: Optional[str] = Query(None, description="Workspace slug to scope catalog")
+) -> Dict[str, Any]:
+    """
+    Get the complete IQ modules catalog from centralized configuration.
+
+    Returns:
+    - Complete catalog of IQ modules with detailed metadata
+    - Module categories (product/platform)
+    - Required permissions for each module
+    - Quick actions available for each module
+    - Workspace requirements and setup status
+    - Which workspaces have each module enabled
+
+    Note: The full catalog is returned without filtering by user permissions.
+    Frontend handles filtering based on required_permissions field.
+    """
+    from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
+    from core_platform.services.core.workspace_service import WorkspaceService
+    from core_platform.repositories.core.workspace import WorkspaceRepository
+
+    handler = ServiceHandler(session, current_user)
+
+    # Get all workspaces for this account to check module deployment
+    workspace_repo = WorkspaceRepository(session)
+    all_workspaces, _, _ = await workspace_repo.find_by_account_with_pagination(
+        current_user.account_id,
+        page=1,
+        page_size=100  # Get up to 100 workspaces
+    )
+
+    # Track module deployment across workspaces
+    # Key by both possible identifiers (module id or slug found in settings)
+    module_deployments: Dict[str, list] = {}
+    workspace_exists = len(all_workspaces) > 0
+
+    # Get current workspace details if user is in a workspace context or via slug
+    current_workspace = None
+    workspace_enabled_modules = []
+    workspace_settings = {}
+
+    workspace_service = WorkspaceService(session)
+    if workspace_slug:
+        try:
+            current_workspace = await workspace_service.get_workspace_by_slug(current_user.account_id, workspace_slug)
+        except Exception:
+            current_workspace = None
+        # Populate workspace settings and enabled modules when resolving by slug
+        if current_workspace and hasattr(current_workspace, 'settings') and current_workspace.settings:
+            enabled_entries = current_workspace.settings.get('iq_modules', []) or []
+            if isinstance(enabled_entries, list):
+                workspace_enabled_modules = [str(e) for e in enabled_entries]
+            else:
+                workspace_enabled_modules = []
+            workspace_settings = dict(current_workspace.settings)
+    elif current_user.workspace_id:
+        current_workspace = await workspace_service.get_workspace(current_user.workspace_id)
+        if current_workspace:
+            if hasattr(current_workspace, 'settings') and current_workspace.settings:
+                enabled_entries = current_workspace.settings.get('iq_modules', []) or []
+                # Normalize enabled modules for current workspace (accept IDs or slugs)
+                if isinstance(enabled_entries, list):
+                    workspace_enabled_modules = [str(e) for e in enabled_entries]
+                else:
+                    workspace_enabled_modules = []
+                workspace_settings = dict(current_workspace.settings)
+
+    # Check all workspaces for module deployments
+    for workspace in all_workspaces:
+        if hasattr(workspace, 'settings') and workspace.settings:
+            enabled_entries = workspace.settings.get('iq_modules', []) or []
+            if not isinstance(enabled_entries, list):
+                enabled_entries = []
+            # Accept both module ids and slugs recorded in settings
+            for key in [str(e) for e in enabled_entries]:
+                if key not in module_deployments:
+                    module_deployments[key] = []
+
+                # Get setup status for this module in this workspace
+                from core_platform.configuration.module_setup_tracking import get_module_setup_status
+                setup_status = get_module_setup_status(workspace.settings, key)
+
+                module_deployments[key].append({
+                    "workspace_id": str(workspace.id),
+                    "workspace_name": workspace.name,
+                    "workspace_slug": workspace.slug,
+                    "is_current": workspace.id == current_user.workspace_id,
+                    "setup_complete": setup_status.get("is_complete", False),
+                    "setup_progress": setup_status.get("progress_percentage", 0),
+                    "next_step": setup_status.get("next_step")  # Include next step info
+                })
+
+    # Get user permissions from current_user
+    user_permissions = getattr(current_user, 'permissions', [])
+
+    # Debug level logging
+    logger.debug(f"[IQ MODULES API] User: {current_user.email}")
+    logger.debug(f"[IQ MODULES API] Account ID: {current_user.account_id}")
+    logger.debug(f"[IQ MODULES API] Workspace ID: {current_user.workspace_id}")
+    logger.debug(f"[IQ MODULES API] User permissions count: {len(user_permissions)}")
+    logger.debug(f"[IQ MODULES API] User permissions: {user_permissions}")
+    logger.debug(f"[IQ MODULES API] Has workspace.create: {'workspace.create' in user_permissions}")
+    logger.debug(f"[IQ MODULES API] Has workspace.update: {'workspace.update' in user_permissions}")
+
+    # Get the complete modules catalog with access control fields
+    catalog = get_iq_modules_catalog(
+        user_permissions=user_permissions,
+        workspace_settings=workspace_settings
+    )
+
+    # Enhance catalog with deployment information
+    for module in catalog["modules"]:
+        module_id = module["id"]
+        module_slug = module.get("slug")
+
+        # Use catalog-provided category and domain as authoritative
+
+        # Add workspace requirement for product modules
+        if module["category"] == "product":
+            module["requires_workspace"] = True
+            module["workspace_prerequisite"] = {
+                "required": True,
+                "exists": workspace_exists,
+                "message": "Workspace required for Product IQ modules" if not workspace_exists else None
+            }
+        else:
+            module["requires_workspace"] = False
+            module["workspace_prerequisite"] = None
+
+        # Add deployment information
+        # Merge deployments found under id or slug
+        deployments_by_id = module_deployments.get(module_id, [])
+        deployments_by_slug = module_deployments.get(module_slug, []) if module_slug else []
+        merged_deployments = deployments_by_id + [d for d in deployments_by_slug if d not in deployments_by_id]
+        module["deployments"] = merged_deployments
+        module["deployment_count"] = len(merged_deployments)
+        module["is_deployed"] = bool(merged_deployments)
+
+        # For current workspace context, compute enabled_in_current_workspace correctly:
+        # - Platform modules: never workspace-enabled (not workspace-scoped)
+        # - Product modules: true only if present in workspace settings or deployments for current workspace
+        if current_workspace:
+            if module.get("category") == "product":
+                module["enabled_in_current_workspace"] = (
+                    (module_id in workspace_enabled_modules) or
+                    (module_slug in workspace_enabled_modules if module_slug else False)
+                )
+            else:
+                module["enabled_in_current_workspace"] = False
+
+        # Compute access-related flags used by landing
+        required_perms = module.get("required_permissions", []) or []
+        has_any_required = any(p in user_permissions for p in required_perms)
+        has_read = any((p.endswith(".read") and p in user_permissions) for p in required_perms)
+        has_write = any(((p.endswith(".create") or p.endswith(".update") or p.endswith(".delete")) and p in user_permissions) for p in required_perms)
+
+        # Simplified flags:
+        # - Platform modules: enabled should not imply workspace enablement; set to False to avoid green dots in UI
+        # - Product modules: enabled reflects active status in catalog, but UI should use enabled_in_current_workspace in workspace context
+        if module.get("category") == "platform":
+            module["enabled"] = False
+        else:
+            module["enabled"] = module.get("status") == "active"
+        module["setup_required"] = False
+        module["can_access"] = True
+        module["can_setup"] = False
+        module["can_activate"] = False
+        module["required_permissions"] = required_perms
+
+        # Domain now provided by configuration; keep as-is if present
+
+    # If a specific workspace is requested, filter product modules to those enabled for that workspace
+    if workspace_slug and current_workspace:
+        filtered_modules = []
+        for module in catalog["modules"]:
+            try:
+                if module.get("category") != "product":
+                    filtered_modules.append(module)
+                    continue
+                # Product module: include only if enabled in current workspace
+                enabled_in_current = module.get("enabled_in_current_workspace") is True
+                if not enabled_in_current:
+                    # Fallback check via deployments list or settings keys
+                    deployments = module.get("deployments", []) or []
+                    has_deployment_here = any(d.get("workspace_slug") == workspace_slug or str(d.get("workspace_id")) == str(current_workspace.id) for d in deployments)
+                    module_id = str(module.get("id"))
+                    module_slug_str = str(module.get("slug")) if module.get("slug") else None
+                    in_settings = (module_id in workspace_enabled_modules) or (module_slug_str in workspace_enabled_modules if module_slug_str else False)
+                    if has_deployment_here or in_settings:
+                        filtered_modules.append(module)
+                else:
+                    filtered_modules.append(module)
+            except Exception:
+                # Be safe: if any error in filtering, exclude the product module
+                pass
+        catalog["modules"] = filtered_modules
+
+    # Remove the Account module from platform tiles; Account is handled via Account Management section in UI
+    catalog["modules"] = [m for m in catalog["modules"] if str(m.get("id")) != "account"]
+
+    # Add comprehensive workspace context
+    # Account status derivation for landing
+    account_status = "active"
+    try:
+        # If system attached a status on account in token context, prefer that via current_user
+        # Fallback to 'active'
+        if hasattr(current_user, 'account_status') and current_user.account_status:
+            account_status = current_user.account_status
+    except Exception:
+        pass
+
+    catalog["workspace_context"] = {
+        "account_has_workspaces": workspace_exists,
+        "total_workspaces": len(all_workspaces),
+        "current_workspace": {
+            "id": str(current_user.workspace_id) if current_user.workspace_id else None,
+            "name": current_workspace.name if current_workspace else None,
+            "slug": current_workspace.slug if current_workspace else None,
+            "enabled_modules": workspace_enabled_modules
+        } if current_workspace else None,
+        "account_slug": current_user.account_slug if hasattr(current_user, 'account_slug') else None,
+        "account_status": account_status
+    }
+
+    # User context is already added by the catalog function
+
+    return handler.success_response(
+        data=catalog,
+        message="IQ modules catalog retrieved successfully"
+    )
+
 
 

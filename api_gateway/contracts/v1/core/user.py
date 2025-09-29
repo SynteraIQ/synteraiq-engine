@@ -69,9 +69,12 @@ class UserUpdateRequest(BaseModel):
     is_active: Optional[bool] = Field(None, description="Whether user is active")
 
     # Organizational assignment updates (all many-to-many relationships)
-    role_ids: Optional[List[UUID]] = Field(None, description="List of role IDs to update for the user")
-    department_ids: Optional[List[UUID]] = Field(None, description="List of department IDs to update for the user")
-    workspace_ids: Optional[List[UUID]] = Field(None, description="List of workspace IDs to update for the user")
+    role_ids: Optional[List[UUID]] = Field(None, description="Desired list of role IDs to assign (replaces existing)")
+    department_ids: Optional[List[UUID]] = Field(None, description="Desired list of department IDs (replaces existing)")
+    workspace_ids: Optional[List[UUID]] = Field(None, description="Desired list of workspace IDs (replaces existing)")
+
+    # Preferences
+    default_workspace_id: Optional[UUID] = Field(None, description="Preferred default workspace for the user")
 
     # Additional fields
     phone: Optional[str] = Field(None, max_length=20, description="User's phone number")
@@ -83,7 +86,7 @@ class PasswordChangeRequest(BaseModel):
     """Request model for changing password"""
     current_password: str = Field(..., description="Current password")
     new_password: str = Field(..., min_length=8, max_length=128, description="New password")
-    
+
     @validator('new_password')
     def validate_new_password(cls, v) -> Any:
         """Ensure new password meets requirements"""
@@ -101,7 +104,7 @@ class PasswordChangeRequest(BaseModel):
 class AdminPasswordResetRequest(BaseModel):
     """Request model for admin password reset."""
     new_password: str = Field(..., min_length=8, max_length=128, description="New password for the user")
-    
+
     @validator('new_password')
     def validate_admin_password(cls, v) -> Any:
         """Ensure new password meets requirements"""
