@@ -1026,7 +1026,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     logger.error(f"Failed to create content blob: {e}")
                     raise
                 
-                # Store chunks with embeddings using repository
+                chunk_tasks = []
+
                 for idx, embedding_data in enumerate(embeddings):
                     # Get the corresponding chunk from chunk_result for page information
                     chunk_entity = chunk_result.chunks[idx] if idx < len(chunk_result.chunks) else None
@@ -1047,13 +1048,25 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                         }
                     }
                     
-                    try:
-                        chunk = await self.chunk_repo.create_from_dict(chunk_data)
-                        logger.info(f"Successfully created chunk {idx}: {chunk.id}")
-                    except Exception as e:
-                        logger.error(f"Failed to create chunk {idx}: {e}")
-                        raise
-                
+                    # Create task for each chunk creation
+                    task = self.chunk_repo.create_from_dict(chunk_data)
+                    chunk_tasks.append((idx, task))
+
+                # Execute all chunk storage operations in parallel
+                logger.info(f"Storing {len(chunk_tasks)} chunks in parallel for document {doc_id}")
+                try:
+                    await asyncio.gather(*[task for _, task in chunk_tasks], return_exceptions=True)
+                    
+                    # Check for any exceptions and log them
+                    for idx, result in enumerate(chunk_tasks):
+                        if isinstance(result, Exception):
+                            logger.error(f"Chunk storage failed for index {idx}: {result}")
+                            raise result
+                        
+                except Exception as e:
+                    logger.error(f"Failed to store chunks in parallel: {e}")
+                    raise
+                           
                 # Step 5: Store embeddings in Pinecone (batch processing)
                 logger.info(f"Storing {len(embeddings)} embeddings in Pinecone for document {doc_id}")
                 try:
