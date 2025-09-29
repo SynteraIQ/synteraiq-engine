@@ -159,12 +159,19 @@ class BaseStorage(ABC):
         Returns:
             Tuple of (is_valid, error_message)
         """
+        # Check if filename is provided
+        if not filename:
+            return False, "Filename is required"
+        
         # Check file size
         if len(file_content) > self.max_file_size:
             return False, f"File size {len(file_content)} exceeds maximum {self.max_file_size}"
         
         # Check file extension
         file_ext = os.path.splitext(filename)[1].lower()
+        if not file_ext:
+            return False, f"File extension is missing from filename: {filename}"
+        
         if file_ext not in self.allowed_extensions:
             return False, f"File extension {file_ext} not allowed. Allowed: {self.allowed_extensions}"
         

@@ -38,6 +38,7 @@ DEFAULT_REQUEST_TIMEOUT = 30
 FILE_UPLOAD_TIMEOUT = 120
 EXPORT_TIMEOUT = 300
 BACKGROUND_TASK_TIMEOUT = 600
+LARGE_FILE_PROCESSING_TIMEOUT = 1800  # 30 minutes for large file processing
 
 # Cache TTL (seconds)
 CACHE_TTL_SHORT = 60  # 1 minute - for frequently changing data

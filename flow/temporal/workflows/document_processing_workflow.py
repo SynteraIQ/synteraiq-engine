@@ -90,7 +90,7 @@ class DocumentProcessingWorkflow:
                     "metadata": input_data["metadata"],
                     "workspace_id": input_data["workspace_id"]
                 },
-                start_to_close_timeout=timedelta(minutes=5),
+                start_to_close_timeout=timedelta(minutes=10),  # Increased for large files
                 retry_policy=retry_policy
             )
             
@@ -118,7 +118,7 @@ class DocumentProcessingWorkflow:
                     "filename": input_data["filename"],
                     "workspace_id": input_data["workspace_id"]
                 },
-                start_to_close_timeout=timedelta(minutes=10),
+                start_to_close_timeout=timedelta(minutes=20),  # Increased for large files like 9.9MB PDFs
                 retry_policy=retry_policy
             )
             
@@ -146,7 +146,7 @@ class DocumentProcessingWorkflow:
                     "metadata": input_data["metadata"],
                     "workspace_id": input_data["workspace_id"]
                 },
-                start_to_close_timeout=timedelta(minutes=5),
+                start_to_close_timeout=timedelta(minutes=10),  # Increased for large documents
                 retry_policy=retry_policy
             )
             
@@ -173,7 +173,7 @@ class DocumentProcessingWorkflow:
                     "chunks": chunks,
                     "workspace_id": input_data["workspace_id"]
                 },
-                start_to_close_timeout=timedelta(minutes=15),
+                start_to_close_timeout=timedelta(minutes=20),  # Increased for large number of chunks
                 retry_policy=retry_policy
             )
             
@@ -202,7 +202,7 @@ class DocumentProcessingWorkflow:
                     "metadata": input_data["metadata"],
                     "workspace_id": input_data["workspace_id"]
                 },
-                start_to_close_timeout=timedelta(minutes=10),
+                start_to_close_timeout=timedelta(minutes=15),  # Increased for large number of vectors
                 retry_policy=retry_policy
             )
             

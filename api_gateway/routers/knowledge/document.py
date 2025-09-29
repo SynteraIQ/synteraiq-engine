@@ -184,11 +184,13 @@ async def upload_document(
             
             # Start Temporal workflow
             from flow.temporal.workflows.document_processing_workflow import DocumentProcessingWorkflow
+            from datetime import timedelta
             workflow_handle = await temporal_client.start_workflow(
                 DocumentProcessingWorkflow.run,
                 workflow_input.to_dict(),
                 id=f"document-processing-{knowledge_item.id}",
-                task_queue="workflow-queue"
+                task_queue="workflow-queue",
+                execution_timeout=timedelta(hours=2)  # 2 hour timeout for large file processing
             )
             
             logger.info(f"Started Temporal workflow for document {knowledge_item.id}: {workflow_handle.id}")
@@ -550,11 +552,36 @@ async def start_document_ingestion(
                 except Exception as e:
                     logger.warning(f"Failed to download file for ingestion: {e}")
             
+            # Get original filename from attributes or fallback to title with extension
+            original_filename = "document"
+            if doc_data.get("attributes"):
+                # Try to get original filename from attributes
+                original_filename = doc_data["attributes"].get("filename", doc_data.get("title", "document"))
+            else:
+                original_filename = doc_data.get("title", "document")
+            
+            # Ensure filename has an extension if it doesn't already
+            if not "." in original_filename and doc_data.get("attributes"):
+                # Try to infer extension from content_type or file_type
+                content_type = doc_data["attributes"].get("content_type", "")
+                file_type = doc_data["attributes"].get("file_type", "")
+                
+                if "pdf" in content_type.lower() or "pdf" in file_type.lower():
+                    original_filename += ".pdf"
+                elif "word" in content_type.lower() or "docx" in content_type.lower() or "docx" in file_type.lower():
+                    original_filename += ".docx"
+                elif "text" in content_type.lower() or "txt" in file_type.lower():
+                    original_filename += ".txt"
+                elif "csv" in content_type.lower() or "csv" in file_type.lower():
+                    original_filename += ".csv"
+                elif "excel" in content_type.lower() or "xlsx" in file_type.lower():
+                    original_filename += ".xlsx"
+            
             # Prepare workflow input
             workflow_input = DocumentProcessingInput(
                 doc_id=str(doc_id),
                 file_content=file_content_b64,
-                filename=doc_data.get("title", "document"),
+                filename=original_filename,
                 metadata={
                     "title": doc_data.get("title"),
                     "tags": doc_data.get("tags", []),
@@ -568,11 +595,13 @@ async def start_document_ingestion(
             
             # Start Temporal workflow
             from flow.temporal.workflows.document_processing_workflow import DocumentProcessingWorkflow
+            from datetime import timedelta
             workflow_handle = await temporal_client.start_workflow(
                 DocumentProcessingWorkflow.run,
                 workflow_input.to_dict(),
                 id=workflow_id,
-                task_queue="workflow-queue"
+                task_queue="workflow-queue",
+                execution_timeout=timedelta(hours=2)  # 2 hour timeout for large file processing
             )
             
             logger.info(f"Started Temporal ingestion workflow for document {doc_id}: {workflow_handle.id}")
