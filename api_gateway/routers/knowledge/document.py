@@ -163,32 +163,73 @@ async def upload_document(
         )
         s3_url = f"s3://{storage.bucket_name}/{s3_key}"
         
-        # Trigger async upload (non-blocking)
-        from core_platform.services.knowledge.async_upload_service import AsyncUploadService
-        async_upload_service = AsyncUploadService(
-            session=session,
-            current_user_id=current_user.id,
-            workspace_id=current_workspace.id
-        )
+        # Start Temporal workflow for document processing
+        from flow.temporal.client import get_temporal_client
+        from flow.temporal.workflows.document_processing_workflow import DocumentProcessingInput
+        import base64
         
-        # Trigger async upload process
-        async_upload_service.trigger_async_upload(
-            doc_id=knowledge_item.id,
-            file=file,
-            file_content=file_content,
-            metadata=document_metadata
-        )
+        try:
+            # Get Temporal client
+            temporal_client = await get_temporal_client()
+            
+            # Prepare workflow input
+            workflow_input = DocumentProcessingInput(
+                doc_id=str(knowledge_item.id),
+                file_content=base64.b64encode(file_content).decode('utf-8'),
+                filename=file.filename,
+                metadata=document_metadata,
+                workspace_id=str(current_workspace.id),
+                user_id=str(current_user.id)
+            )
+            
+            # Start Temporal workflow
+            from flow.temporal.workflows.document_processing_workflow import DocumentProcessingWorkflow
+            workflow_handle = await temporal_client.start_workflow(
+                DocumentProcessingWorkflow.run,
+                workflow_input.to_dict(),
+                id=f"document-processing-{knowledge_item.id}",
+                task_queue="workflow-queue"
+            )
+            
+            logger.info(f"Started Temporal workflow for document {knowledge_item.id}: {workflow_handle.id}")
+            
+        except Exception as temporal_error:
+            logger.error(f"Failed to start Temporal workflow for document {knowledge_item.id}: {temporal_error}")
+            # Fall back to async upload service if Temporal is not available
+            from core_platform.services.knowledge.async_upload_service import AsyncUploadService
+            async_upload_service = AsyncUploadService(
+                session=session,
+                current_user_id=current_user.id,
+                workspace_id=current_workspace.id
+            )
+            
+            # Trigger async upload process as fallback
+            async_upload_service.trigger_async_upload(
+                doc_id=knowledge_item.id,
+                file=file,
+                file_content=file_content,
+                metadata=document_metadata
+            )
         
         # Return success response immediately
+        response_data = {
+            "doc_id": str(knowledge_item.id),
+            "filename": file.filename,
+            "s3_url": s3_url,
+            "file_size": len(file_content),
+            "status": "uploading"
+        }
+        
+        # Add workflow ID if Temporal workflow was started successfully
+        try:
+            if 'workflow_handle' in locals():
+                response_data["workflow_id"] = workflow_handle.id
+        except:
+            pass  # Ignore if workflow_handle is not available
+        
         return {
             "success": True,
-            "data": {
-                "doc_id": str(knowledge_item.id),
-                "filename": file.filename,
-                "s3_url": s3_url,
-                "file_size": len(file_content),
-                "status": "uploading"
-            },
+            "data": response_data,
             "message": "Document upload initiated successfully",
             "timestamp": datetime.now().isoformat()
         }
@@ -268,36 +309,110 @@ async def get_document_status(
                 detail="Access denied to this document"
             )
         
-        # Determine progress percentage based on status
-        progress = 0
-        message = ""
+        # Try to get Temporal workflow status first
+        workflow_status = None
+        workflow_id = f"document-processing-{doc_id}"
         
-        if knowledge_item.status == "uploading":
-            progress = 25
-            message = "Uploading file to S3..."
-        elif knowledge_item.status == "embedding":
-            progress = 75
-            message = "Processing document (chunking, embedding, indexing)..."
-        elif knowledge_item.status == "finished":
-            progress = 100
-            message = "Document processing completed successfully"
-        elif knowledge_item.status == "failed":
-            progress = 0
-            message = "Document processing failed"
+        try:
+            from flow.temporal.client import get_temporal_client
+            temporal_client = await get_temporal_client()
+            workflow_handle = temporal_client.get_workflow_handle(workflow_id)
+            workflow_info = await workflow_handle.describe()
+            
+            # Map Temporal workflow status to our status
+            if workflow_info.status.name == "RUNNING":
+                # Try to get current activity from workflow history
+                try:
+                    # Get workflow history to determine current step
+                    history = workflow_handle.fetch_history()
+                    current_activity = None
+                    async for event in history:
+                        if hasattr(event, 'activity_task_scheduled_event_attributes'):
+                            activity_name = event.activity_task_scheduled_event_attributes.activity_type.name
+                            if activity_name:
+                                current_activity = activity_name
+                    
+                    # Map activity to status
+                    if current_activity:
+                        if "upload" in current_activity:
+                            workflow_status = {"status": "uploading", "progress": 20, "message": "Uploading file to S3..."}
+                        elif "parse" in current_activity:
+                            workflow_status = {"status": "parsing", "progress": 40, "message": "Extracting text from document..."}
+                        elif "chunk" in current_activity:
+                            workflow_status = {"status": "chunking", "progress": 60, "message": "Splitting text into semantic chunks..."}
+                        elif "embedding" in current_activity:
+                            workflow_status = {"status": "embedding", "progress": 80, "message": "Generating vector embeddings..."}
+                        elif "index" in current_activity:
+                            workflow_status = {"status": "indexing", "progress": 90, "message": "Adding to search index..."}
+                    
+                    if not workflow_status:
+                        workflow_status = {"status": "processing", "progress": 50, "message": "Processing document..."}
+                        
+                except Exception:
+                    workflow_status = {"status": "processing", "progress": 50, "message": "Processing document..."}
+                    
+            elif workflow_info.status.name == "COMPLETED":
+                workflow_status = {"status": "finished", "progress": 100, "message": "Document processing completed successfully"}
+            elif workflow_info.status.name == "FAILED":
+                workflow_status = {"status": "failed", "progress": 0, "message": "Document processing failed"}
+            elif workflow_info.status.name == "CANCELED":
+                workflow_status = {"status": "failed", "progress": 0, "message": "Document processing was canceled"}
+                
+        except Exception as e:
+            logger.debug(f"Could not get Temporal workflow status for {doc_id}: {e}")
+            # Fall back to database status
+            workflow_status = None
+        
+        # Use Temporal status if available, otherwise fall back to database status
+        if workflow_status:
+            progress = workflow_status["progress"]
+            message = workflow_status["message"]
+            status_value = workflow_status["status"]
         else:
+            # Determine progress percentage based on database status
             progress = 0
-            message = f"Document status: {knowledge_item.status}"
+            message = ""
+            status_value = knowledge_item.status
+            
+            if knowledge_item.status == "uploading":
+                progress = 25
+                message = "Uploading file to S3..."
+            elif knowledge_item.status == "parsing":
+                progress = 40
+                message = "Extracting text from document..."
+            elif knowledge_item.status == "chunking":
+                progress = 60
+                message = "Splitting text into semantic chunks..."
+            elif knowledge_item.status == "embedding":
+                progress = 75
+                message = "Generating vector embeddings..."
+            elif knowledge_item.status == "indexing":
+                progress = 90
+                message = "Adding to search index..."
+            elif knowledge_item.status == "finished":
+                progress = 100
+                message = "Document processing completed successfully"
+            elif knowledge_item.status == "failed":
+                progress = 0
+                message = "Document processing failed"
+            else:
+                progress = 0
+                message = f"Document status: {knowledge_item.status}"
         
         # Prepare response
         response_data = {
             "doc_id": str(knowledge_item.id),
-            "status": knowledge_item.status,
+            "status": status_value,  # Use workflow status if available
             "progress": progress,
             "message": message,
             "filename": knowledge_item.title,
             "created_at": knowledge_item.created_at.isoformat() if knowledge_item.created_at else None,
             "updated_at": knowledge_item.updated_at.isoformat() if knowledge_item.updated_at else None
         }
+        
+        # Add workflow ID if available
+        if workflow_status:
+            response_data["workflow_id"] = workflow_id
         
         # Add file URL if available
         if knowledge_item.source_uri:
@@ -367,7 +482,7 @@ async def start_document_ingestion(
     **Permissions:** User must own the document or have admin rights
     """
     try:
-        # Create KnowledgeIQ service
+        # Check if document exists and get its details
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
@@ -375,25 +490,121 @@ async def start_document_ingestion(
             workspace_id=current_workspace.id
         )
         
-        # Start ingestion using KnowledgeIQ
-        result = await knowledge_iq.start_ingestion(
-            doc_id=doc_id,
-            force_reprocess=request_data.force_reprocess or False
-        )
+        # Get document details
+        doc_result = await knowledge_iq.get_document(doc_id=doc_id)
+        if not doc_result.success:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found"
+            )
         
-        if result.success:
-            # Extract status from the ingestion result
-            ingestion_data = result.data
+        doc_data = doc_result.data
+        
+        # Check if we should start a new Temporal workflow or if one is already running
+        from flow.temporal.client import get_temporal_client
+        
+        try:
+            # Get Temporal client
+            temporal_client = await get_temporal_client()
+            
+            # Check if workflow is already running
+            workflow_id = f"document-processing-{doc_id}"
+            
+            try:
+                # Try to get existing workflow handle
+                workflow_handle = temporal_client.get_workflow_handle(workflow_id)
+                workflow_status = await workflow_handle.describe()
+                
+                if workflow_status.status.name in ["RUNNING", "CONTINUED_AS_NEW"]:
+                    # Workflow is already running
+                    return DocumentIngestResponse(
+                        doc_id=doc_id,
+                        status="processing",
+                        workflow_id=workflow_id
+                    )
+                elif workflow_status.status.name == "COMPLETED":
+                    if not request_data.force_reprocess:
+                        # Already completed, don't reprocess unless forced
+                        return DocumentIngestResponse(
+                            doc_id=doc_id,
+                            status="completed",
+                            workflow_id=workflow_id
+                        )
+            except Exception:
+                # Workflow doesn't exist, we'll start a new one
+                pass
+            
+            # Start new Temporal workflow for ingestion
+            from flow.temporal.workflows.document_processing_workflow import DocumentProcessingInput
+            import base64
+            
+            # Get file content from S3 if available
+            file_content_b64 = ""
+            if doc_data.get("source_uri"):
+                try:
+                    storage = await knowledge_iq._get_storage_instance()
+                    if storage:
+                        download_result = await storage.get_file(doc_data["source_uri"])
+                        if download_result.success:
+                            file_content_b64 = base64.b64encode(download_result.content).decode('utf-8')
+                except Exception as e:
+                    logger.warning(f"Failed to download file for ingestion: {e}")
+            
+            # Prepare workflow input
+            workflow_input = DocumentProcessingInput(
+                doc_id=str(doc_id),
+                file_content=file_content_b64,
+                filename=doc_data.get("title", "document"),
+                metadata={
+                    "title": doc_data.get("title"),
+                    "tags": doc_data.get("tags", []),
+                    "attributes": doc_data.get("attributes", {}),
+                    "created_by": str(current_user.id),
+                    "force_reprocess": request_data.force_reprocess or False
+                },
+                workspace_id=str(current_workspace.id),
+                user_id=str(current_user.id)
+            )
+            
+            # Start Temporal workflow
+            from flow.temporal.workflows.document_processing_workflow import DocumentProcessingWorkflow
+            workflow_handle = await temporal_client.start_workflow(
+                DocumentProcessingWorkflow.run,
+                workflow_input.to_dict(),
+                id=workflow_id,
+                task_queue="workflow-queue"
+            )
+            
+            logger.info(f"Started Temporal ingestion workflow for document {doc_id}: {workflow_handle.id}")
+            
             return DocumentIngestResponse(
                 doc_id=doc_id,
-                status=ingestion_data.get("status", "completed"),
-                workflow_id=ingestion_data.get("workflow_id", f"workflow_{doc_id}")
+                status="processing",
+                workflow_id=workflow_handle.id
             )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Ingestion failed: {result.message}"
+            
+        except Exception as temporal_error:
+            logger.error(f"Failed to start Temporal workflow for ingestion {doc_id}: {temporal_error}")
+            
+            # Fall back to original KnowledgeIQ ingestion
+            result = await knowledge_iq.start_ingestion(
+                doc_id=doc_id,
+                force_reprocess=request_data.force_reprocess or False
             )
+            
+            if result.success:
+                # Extract status from the ingestion result
+                ingestion_data = result.data
+                return DocumentIngestResponse(
+                    doc_id=doc_id,
+                    status=ingestion_data.get("status", "completed"),
+                    workflow_id=ingestion_data.get("workflow_id", f"fallback_workflow_{doc_id}")
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Ingestion failed: {result.message}"
+                )
             
     except HTTPException:
         raise

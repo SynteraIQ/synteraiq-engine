@@ -37,6 +37,12 @@ from flow.temporal.workflows.group_workflow import (
     StepDefinition as GroupStepDefinition
 )
 
+from flow.temporal.workflows.document_processing_workflow import (
+    DocumentProcessingWorkflow,
+    DocumentProcessingInput,
+    DocumentProcessingResult
+)
+
 __all__ = [
     # Main workflows
     "ConductorWorkflow",
@@ -44,6 +50,7 @@ __all__ = [
     "GroupWorkflow",
     "SimpleStepWorkflow",
     "SimpleGroupWorkflow",
+    "DocumentProcessingWorkflow",
     
     # Input/Output models
     "ConductorInput",
@@ -52,6 +59,8 @@ __all__ = [
     "StepResult",
     "GroupInput",
     "GroupResult",
+    "DocumentProcessingInput",
+    "DocumentProcessingResult",
     
     # Definition models
     "StepDefinition",

@@ -18,8 +18,8 @@ tasks:
         ./venv/bin/python run_api_gateway.py
 
   dev:
-    desc: "Start development server (auto-runs migrations)"
-    deps: [services:up]
+    desc: "Start development server with Temporal worker (auto-runs migrations)"
+    deps: [services:up, temporal:check]
     cmds:
       - |
         # Check if virtual environment exists
@@ -46,11 +46,35 @@ tasks:
         fi
       - docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} 2>/dev/null || true
       - |
-        echo "🚀 Starting API Gateway..."
-        echo "📚 Docs: http://localhost:8000/docs"
+        echo "🚀 Starting development environment..."
+        echo "📚 API Docs: http://localhost:8000/docs"
+        echo "🌐 Temporal Web UI: http://localhost:8233"
         echo "🔐 Test: test@example.com / Test@123"
         echo "🐍 Python: $(./venv/bin/python --version)"
         echo ""
+        
+        # Start Temporal worker in background with sandbox disabled
+        echo "⚡ Starting DocumentProcessing worker..."
+        export TEMPORAL_WORKFLOW_SANDBOX=false
+        TEMPORAL_WORKFLOW_SANDBOX=false ./venv/bin/python -m flow.temporal.worker &
+        WORKER_PID=$!
+        echo "✅ DocumentProcessing worker started (PID: $WORKER_PID)"
+        echo ""
+        
+        # Cleanup function
+        stop_worker() {
+          if [ ! -z "$WORKER_PID" ]; then
+            echo "🔧 Stopping DocumentProcessing worker..."
+            kill $WORKER_PID 2>/dev/null || true
+          fi
+        }
+        
+        # Set trap to cleanup on exit
+        trap stop_worker EXIT
+        
+        # Start API Gateway (this will block)
+        echo "🚀 Starting API Gateway..."
+        echo "Press Ctrl+C to stop all services"
         ./venv/bin/python run_api_gateway.py
   
   compile:
@@ -411,6 +435,112 @@ tasks:
           sleep 2
         done
 
+  # Temporal services
+  temporal:check:
+    desc: "Check if Temporal server is running and healthy"
+    cmds:
+      - |
+        echo "🔍 Checking Temporal server status..."
+        
+        # Wait for Temporal server to be ready
+        max_attempts=30
+        attempt=0
+        
+        while [ $attempt -lt $max_attempts ]; do
+          if docker compose ps temporal | grep -q "healthy\|Up"; then
+            echo "✅ Temporal server is running"
+            
+            # Test connection
+            if ./venv/bin/python -c "
+        import asyncio
+        from flow.temporal.client import get_temporal_client
+        async def test():
+            try:
+                client = await get_temporal_client()
+                # Test connection by trying to list workflows (don't await the iterator)
+                workflows_iter = client.list_workflows()
+                # Just check if we can create the iterator without errors
+                print('✅ Temporal connection successful')
+                return True
+            except Exception as e:
+                print(f'❌ Temporal connection failed: {e}')
+                return False
+        print('🔗 Testing Temporal connection...')
+        result = asyncio.run(test())
+        exit(0 if result else 1)
+        "; then
+              echo "✅ Temporal is ready for document processing"
+              break
+            else
+              echo "⚠️  Temporal server running but connection failed"
+            fi
+          fi
+          
+          attempt=$((attempt + 1))
+          echo "⏳ Waiting for Temporal server... (attempt $attempt/$max_attempts)"
+          sleep 2
+        done
+        
+        if [ $attempt -eq $max_attempts ]; then
+          echo "❌ Temporal server not ready after $max_attempts attempts"
+          echo "💡 Try: docker compose logs temporal"
+          exit 1
+        fi
+
+  temporal:worker:
+    desc: "Start DocumentProcessing worker independently"
+    cmds:
+      - |
+        echo "⚡ Starting DocumentProcessing worker..."
+        echo "🌐 Monitor workflows at: http://localhost:8233"
+        echo "🛑 Press Ctrl+C to stop"
+        echo ""
+        export TEMPORAL_WORKFLOW_SANDBOX=false
+        ./venv/bin/python -m flow.temporal.worker
+
+  temporal:status:
+    desc: "Show Temporal services status"
+    cmds:
+      - |
+        echo "🔍 Temporal Services Status:"
+        echo ""
+        echo "Docker containers:"
+        docker compose ps temporal temporal-web
+        echo ""
+        echo "Temporal Web UI: http://localhost:8233"
+        echo "Temporal Server: localhost:7233"
+
+  temporal:logs:
+    desc: "Show Temporal server logs"
+    cmds:
+      - docker compose logs -f temporal
+
+  temporal:web:
+    desc: "Open Temporal Web UI"
+    cmds:
+      - |
+        echo "🌐 Opening Temporal Web UI..."
+        echo "URL: http://localhost:8233"
+        if command -v open >/dev/null 2>&1; then
+          open http://localhost:8233
+        elif command -v xdg-open >/dev/null 2>&1; then
+          xdg-open http://localhost:8233
+        else
+          echo "Please open http://localhost:8233 in your browser"
+        fi
+
+  temporal:test:
+    desc: "Test Temporal document processing workflow"
+    deps: [temporal:check]
+    cmds:
+      - |
+        echo "🧪 Testing Temporal document processing..."
+        echo "Make sure the worker is running in another terminal:"
+        echo "  task temporal:worker"
+        echo ""
+        ./venv/bin/python scripts/test_temporal_document.py
+
+
   check:
     desc: "Run all validation checks (types, imports)"
     deps: [check:types, check:imports]
@@ -651,3 +781,36 @@ tasks:
         echo "  task test:specific tests/api/test_health.py"
         echo "  task test:specific tests/api/test_health.py::test_basic_health_check"
         echo "  task test:cov"
+
+  help:temporal:
+    desc: "Show all Temporal commands"
+    cmds:
+      - |
+        echo "Temporal Commands:"
+        echo ""
+        echo "  🚀 Main Commands:"
+        echo "  task dev               - Start API + DocumentProcessing worker (recommended)"
+        echo "  task temporal:worker   - Start DocumentProcessing worker only"
+        echo ""
+        echo "  📊 Monitoring:"
+        echo "  task temporal:status   - Show Temporal services status"
+        echo "  task temporal:web      - Open Temporal Web UI"
+        echo "  task temporal:logs     - Show Temporal server logs"
+        echo ""
+        echo "  🔧 Utilities:"
+        echo "  task temporal:check    - Check Temporal server health"
+        echo "  task temporal:test     - Test document processing workflow"
+        echo ""
+        echo "  🌐 Web Interfaces:"
+        echo "  API Docs:      http://localhost:8000/docs"
+        echo "  Temporal UI:   http://localhost:8233"
+        echo ""
+        echo "Document Processing Workflow:"
+        echo "  1. Upload document via API (starts Temporal workflow)"
+        echo "  2. Monitor progress in Temporal Web UI"
+        echo "  3. Check status via API polling"
+        echo ""
+        echo "Examples:"
+        echo "  task dev                    # Start everything"
+        echo "  task temporal:status        # Check if running"
+        echo "  task temporal:web           # Open monitoring UI"

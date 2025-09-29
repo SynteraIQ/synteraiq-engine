@@ -1,27 +1,11 @@
 """
-Temporal worker process management.
+DocumentProcessing Temporal worker for KnowledgeIQ.
 
-This module runs the actual workflow and activity executions. A worker process
-must be running for workflows to execute. The worker:
-- Polls Temporal server for work
-- Executes workflow and activity code
-- Reports results back to Temporal server
-- Manages concurrency and threading
-
-The worker is a separate process from your application. Typical deployment:
-1. Application servers use client.py to submit workflows
-2. Worker processes (using this module) execute the workflows
-
-To run a worker:
-    # From command line:
-    python -m flow.temporal.worker
-    
-    # Or programmatically:
-    from flow.temporal.worker import start_worker
-    await start_worker()
-
-Note: At least one worker must be running for workflows to execute.
-Without workers, submitted workflows will queue but never run.
+This worker handles document upload and processing workflows:
+- Document upload to S3
+- Document parsing (PDF, Word, etc.)
+- Text chunking and embedding generation
+- Vector database indexing
 """
 import asyncio
 import logging
@@ -33,47 +17,22 @@ from temporalio.worker import Worker
 from temporalio import workflow, activity
 
 # Import workflows
-from flow.temporal.workflows.conductor_workflow import ConductorWorkflow
+from flow.temporal.workflows.document_processing_workflow import DocumentProcessingWorkflow
 
-# Import activities
-from flow.temporal.activities.execution import (
-    run_step_activity,
-    validate_step_activity,
-    get_agent_info_activity
-)
-from flow.temporal.activities.persistence import (
-    create_workflow_run_activity,
-    update_step_status_activity,
-    complete_workflow_run_activity
-)
-from flow.temporal.activities.notifications import (
-    send_notification_activity
-)
-from flow.temporal.activities.rules import (
-    evaluate_step_rules_activity
-)
+# Activities will be imported dynamically to avoid sandbox issues during workflow validation
 
 logger = logging.getLogger(__name__)
 
 
-class WorkflowWorker:
+class DocumentProcessingWorker:
     """
-    Manages Temporal worker lifecycle for executing workflows and activities.
+    Temporal worker for document processing workflows.
     
-    The WorkflowWorker is responsible for:
-    - Registering available workflows and activities with Temporal
-    - Polling the task queue for work
-    - Executing workflow and activity code when work is available
-    - Managing concurrency and resource limits
-    - Graceful shutdown and cleanup
-    
-    This is the execution side of Temporal - it runs the actual workflow code.
-    Compare with client.py which only submits workflows for execution.
-    
-    Deployment note: You typically run multiple worker instances for:
-    - High availability (if one crashes, others continue)
-    - Scalability (handle more concurrent workflows)
-    - Different task queues (route specific work to specific workers)
+    Handles the complete document processing pipeline:
+    - File upload and storage
+    - Document parsing and text extraction
+    - Semantic chunking and embedding generation
+    - Vector database indexing
     """
     
     def __init__(
@@ -100,33 +59,58 @@ class WorkflowWorker:
         self.executor = ThreadPoolExecutor(max_workers=max_concurrent_activities)
     
     async def start(self):
-        """Start the worker."""
-        logger.info(f"Starting Temporal worker on task queue: {self.task_queue}")
+        """Start the document processing worker."""
+        logger.info(f"Starting DocumentProcessing worker on task queue: {self.task_queue}")
         
-        # Create worker with all workflows and activities
-        self.worker = Worker(
-            self.client,
-            task_queue=self.task_queue,
-            workflows=[
-                ConductorWorkflow,
-                # Add more workflows here as needed
-            ],
-            activities=[
-                execute_step_activity,
-                validate_step_activity,
-                create_approval_request_activity,
-                check_approval_status_activity,
-                update_approval_activity,
-                send_notification_activity,
-                send_email_activity,
-                # Add more activities here as needed
-            ],
-            activity_executor=self.executor,
-            max_concurrent_activities=self.max_concurrent_activities,
-            max_concurrent_workflow_tasks=self.max_concurrent_workflows
+        # Import activities dynamically to avoid sandbox issues during workflow validation
+        # This prevents importing modules with restricted functions during worker setup
+        logger.info("Importing activities...")
+        from flow.temporal.activities.document_processing import (
+            upload_file_to_s3_activity,
+            parse_document_activity,
+            chunk_document_activity,
+            generate_embeddings_activity,
+            index_document_activity,
+            update_document_status_activity,
+            cleanup_temp_files_activity
         )
+        logger.info("Activities imported successfully")
         
-        logger.info("Worker started successfully")
+        # Create worker for document processing workflows and activities
+        # Check if sandbox should be disabled
+        import os
+        disable_sandbox = os.getenv("TEMPORAL_WORKFLOW_SANDBOX", "true").lower() == "false"
+        
+        # Configure worker with separate executors to avoid sandbox issues
+        worker_kwargs = {
+            "workflows": [DocumentProcessingWorkflow],
+            "activities": [
+                upload_file_to_s3_activity,
+                parse_document_activity,
+                chunk_document_activity,
+                generate_embeddings_activity,
+                index_document_activity,
+                update_document_status_activity,
+                cleanup_temp_files_activity,
+            ],
+            "activity_executor": self.executor,
+            "max_concurrent_activities": self.max_concurrent_activities,
+            "max_concurrent_workflow_tasks": self.max_concurrent_workflows
+        }
+        
+        # For development, use a separate workflow task executor to avoid sandbox restrictions
+        if disable_sandbox:
+            logger.info("⚠️  Using separate workflow executor for development")
+            # Create a separate executor for workflow tasks to bypass sandbox
+            workflow_executor = ThreadPoolExecutor(max_workers=self.max_concurrent_workflows)
+            worker_kwargs["workflow_task_executor"] = workflow_executor
+            logger.info("✅ Separate workflow executor configured")
+        else:
+            logger.info("Using default workflow execution")
+        
+        self.worker = Worker(self.client, task_queue=self.task_queue, **worker_kwargs)
+        
+        logger.info("DocumentProcessing worker started successfully")
         await self.worker.run()
     
     async def stop(self):
@@ -152,35 +136,23 @@ async def start_worker(
     task_queue: str = "workflow-queue"
 ) -> None:
     """
-    Start a Temporal worker process to execute workflows.
+    Start the DocumentProcessing worker process.
     
-    This is the main entry point for running a worker process that will:
-    1. Connect to the Temporal server
-    2. Register all workflows and activities
-    3. Start polling for work on the specified task queue
-    4. Execute workflows/activities as they are assigned
-    5. Run until interrupted (Ctrl+C)
-    
-    IMPORTANT: At least one worker must be running for workflows to execute.
-    Without workers, submitted workflows will be queued but never processed.
+    This worker handles document upload and processing workflows:
+    - Connects to Temporal server
+    - Registers DocumentProcessingWorkflow and activities
+    - Processes document upload, parsing, chunking, embedding, and indexing
     
     Args:
-        temporal_host: Temporal server address (default: localhost:7233)
-        namespace: Temporal namespace (default: default)
-        task_queue: Task queue to listen on (default: workflow-queue)
-    
-    Example:
-        # Run directly
-        await start_worker()
-        
-        # Or from command line
-        python -m flow.temporal.worker
+        temporal_host: Temporal server address
+        namespace: Temporal namespace
+        task_queue: Task queue for document processing
     """
     # Connect to Temporal
     client = await Client.connect(temporal_host, namespace=namespace)
     
-    # Create and start worker
-    worker = WorkflowWorker(
+    # Create and start document processing worker
+    worker = DocumentProcessingWorker(
         client=client,
         task_queue=task_queue
     )
@@ -188,36 +160,14 @@ async def start_worker(
     try:
         await worker.start()
     except KeyboardInterrupt:
-        logger.info("Worker interrupted by user")
+        logger.info("DocumentProcessing worker interrupted by user")
     finally:
         await worker.stop()
-        logger.info("Worker shutdown complete")
+        logger.info("DocumentProcessing worker shutdown complete")
 
 
 def run_worker():
-    """
-    Run worker in asyncio event loop (synchronous entry point).
-    
-    This is a convenience function for running a worker from the command line
-    or from synchronous code. It:
-    1. Reads configuration from environment variables
-    2. Sets up logging
-    3. Creates an event loop
-    4. Runs the async start_worker function
-    
-    Usage:
-        # From command line:
-        python -m flow.temporal.worker
-        
-        # From Python script:
-        from flow.temporal.worker import run_worker
-        run_worker()
-    
-    Environment variables:
-        TEMPORAL_HOST: Temporal server (default: localhost:7233)
-        TEMPORAL_NAMESPACE: Namespace (default: default)
-        TEMPORAL_TASK_QUEUE: Task queue (default: workflow-queue)
-    """
+    """Run DocumentProcessing worker from command line."""
     import os
     
     # Get configuration from environment
@@ -231,7 +181,7 @@ def run_worker():
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     )
     
-    # Run worker
+    # Run DocumentProcessing worker
     asyncio.run(start_worker(temporal_host, namespace, task_queue))
 
 

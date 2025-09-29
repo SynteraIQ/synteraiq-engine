@@ -56,31 +56,13 @@ Application Servers          Worker Processes
 from flow.temporal.client import get_temporal_client
 
 # Worker
-from flow.temporal.worker import WorkflowWorker, start_worker, run_worker
+from flow.temporal.worker import DocumentProcessingWorker, start_worker, run_worker
 
 # Workflows
-from flow.temporal.workflows.conductor_workflow import (
-    ConductorWorkflow,
-    WorkflowInput,
-    WorkflowResult
-)
-
-# Activities
-from flow.temporal.activities.execution import (
-    run_step_activity,
-    validate_step_activity,
-    get_agent_info_activity
-)
-from flow.temporal.activities.persistence import (
-    create_workflow_run_activity,
-    update_step_status_activity,
-    complete_workflow_run_activity
-)
-from flow.temporal.activities.notifications import (
-    send_notification_activity
-)
-from flow.temporal.activities.rules import (
-    evaluate_step_rules_activity
+from flow.temporal.workflows.document_processing_workflow import (
+    DocumentProcessingWorkflow,
+    DocumentProcessingInput,
+    DocumentProcessingResult
 )
 
 __all__ = [
@@ -88,21 +70,12 @@ __all__ = [
     "get_temporal_client",
     
     # Worker
-    "WorkflowWorker",
+    "DocumentProcessingWorker",
     "start_worker",
     "run_worker",
     
     # Workflows
-    "ConductorWorkflow",
-    "WorkflowInput",
-    "WorkflowResult",
-    
-    # Activities
-    "execute_step_activity",
-    "validate_step_activity",
-    "create_approval_request_activity",
-    "check_approval_status_activity",
-    "update_approval_activity",
-    "send_notification_activity",
-    "send_email_activity"
+    "DocumentProcessingWorkflow",
+    "DocumentProcessingInput",
+    "DocumentProcessingResult"
 ]

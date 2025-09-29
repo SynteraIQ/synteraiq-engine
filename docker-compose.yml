@@ -36,6 +36,7 @@ services:
       - POSTGRES_USER=postgres
       - POSTGRES_PWD=postgres
       - POSTGRES_SEEDS=postgres
+      - POSTGRES_DB=synteraiq_engine
       - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
     ports:
       - "7233:7233"
@@ -47,6 +48,8 @@ services:
       test: ["CMD", "tctl", "--address", "temporal:7233", "workflow", "list"]
       interval: 30s
       timeout: 10s
+      retries: 3
+      start_period: 30s
   # temporal:
   #   image: temporalio/auto-setup:1.22.7
   #   container_name: synteraiq_temporal
