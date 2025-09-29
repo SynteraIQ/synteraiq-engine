@@ -22,7 +22,7 @@ from core_platform.entities.mixins.audit import AuditAction
 class UserRoleRepository(AuditedRepository[UserRole]):
     """
     Repository for user-role assignments.
-    
+
     Features:
     - Scoped role assignments (global, account, workspace)
     - Role conflict detection
@@ -30,7 +30,7 @@ class UserRoleRepository(AuditedRepository[UserRole]):
     - Full audit trail for compliance
     - Soft delete for assignment recovery
     """
-    
+
     def __init__(
         self,
         session: AsyncSession,
@@ -47,7 +47,7 @@ class UserRoleRepository(AuditedRepository[UserRole]):
         self.current_user_id = current_user_id
         self.request_id = request_id
         self.session_id = session_id
-    
+
     async def assign_role(
         self,
         user_id: UUID,
@@ -58,24 +58,24 @@ class UserRoleRepository(AuditedRepository[UserRole]):
     ) -> UserRole:
         """
         Assign a role to a user with proper scope.
-        
+
         Args:
             user_id: User to assign role to
             role_id: Role to assign
             account_id: Account scope (optional)
             workspace_id: Workspace scope (optional)
             reason: Reason for assignment (for audit)
-            
+
         Returns:
             Created UserRole assignment
-            
+
         Raises:
             ValueError: If assignment is invalid or conflicts exist
         """
         # Validate scope (can't have both account and workspace)
         if account_id and workspace_id:
             raise ValueError("Cannot assign role with both account and workspace scope")
-        
+
         # Check if assignment already exists
         existing = await self.get_user_role(
             user_id=user_id,
@@ -83,34 +83,49 @@ class UserRoleRepository(AuditedRepository[UserRole]):
             account_id=account_id,
             workspace_id=workspace_id
         )
-        
+
         if existing:
             if existing.deleted_at:
                 # Restore soft-deleted assignment
                 return await self.restore(existing.id, reason or "Role reassigned")
             else:
                 raise ValueError("Role assignment already exists")
-        
-        # Create new assignment
+
+        # Derive scope fields
+        if account_id and not workspace_id:
+            scope_type = "account"
+            scope_id = account_id
+        elif workspace_id and not account_id:
+            scope_type = "workspace"
+            scope_id = workspace_id
+        else:
+            # Default to account scope if only role_id/user_id provided without explicit scope
+            # In practice, callers must pass one of account_id or workspace_id
+            scope_type = "account"
+            scope_id = account_id
+
+        # Create new assignment (populate both new scope fields and legacy fields)
         user_role = await self.create(
             user_id=user_id,
             role_id=role_id,
+            scope_type=scope_type,
+            scope_id=scope_id,
             account_id=account_id,
             workspace_id=workspace_id,
             created_by=self.current_user_id,
             updated_by=self.current_user_id
         )
-        
+
         # TODO: Implement audit logging
         # audit_logger.log(action=AuditAction.CREATE, entity_type="user_role", entity_id=user_role.id)
-        
+
         self.logger.info(
             f"Assigned role {role_id} to user {user_id} "
             f"(scope: {self._get_scope_string(account_id, workspace_id)})"
         )
-        
+
         return user_role
-    
+
     async def remove_role(
         self,
         user_id: UUID,
@@ -122,7 +137,7 @@ class UserRoleRepository(AuditedRepository[UserRole]):
     ) -> bool:
         """
         Remove a role from a user.
-        
+
         Args:
             user_id: User to remove role from
             role_id: Role to remove
@@ -130,7 +145,7 @@ class UserRoleRepository(AuditedRepository[UserRole]):
             workspace_id: Workspace scope
             reason: Reason for removal (for audit)
             hard_delete: Permanently delete (True) or soft delete (False)
-            
+
         Returns:
             True if removed, False if not found
         """
@@ -140,24 +155,24 @@ class UserRoleRepository(AuditedRepository[UserRole]):
             account_id=account_id,
             workspace_id=workspace_id
         )
-        
+
         if not user_role:
             return False
-        
+
         if hard_delete:
             await self.session.delete(user_role)
         else:
             await self.soft_delete(user_role.id, reason or "Role removed")
-        
+
         await self.flush()
-        
+
         self.logger.info(
             f"Removed role {role_id} from user {user_id} "
             f"(scope: {self._get_scope_string(account_id, workspace_id)})"
         )
-        
+
         return True
-    
+
     async def get_user_role(
         self,
         user_id: UUID,
@@ -168,14 +183,14 @@ class UserRoleRepository(AuditedRepository[UserRole]):
     ) -> Optional[UserRole]:
         """
         Get a specific user-role assignment.
-        
+
         Args:
             user_id: User ID
             role_id: Role ID
             account_id: Account scope
             workspace_id: Workspace scope
             include_deleted: Include soft-deleted assignments
-            
+
         Returns:
             UserRole or None
         """
@@ -183,26 +198,26 @@ class UserRoleRepository(AuditedRepository[UserRole]):
             UserRole.user_id == user_id,
             UserRole.role_id == role_id
         ]
-        
+
         # Handle NULL comparisons properly
         if account_id:
             conditions.append(UserRole.account_id == account_id)
         else:
             conditions.append(UserRole.account_id.is_(None))
-        
+
         if workspace_id:
             conditions.append(UserRole.workspace_id == workspace_id)
         else:
             conditions.append(UserRole.workspace_id.is_(None))
-        
+
         stmt = select(UserRole).where(and_(*conditions))
-        
+
         if not include_deleted:
             stmt = self._apply_soft_delete_filter(stmt)
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def get_user_roles(
         self,
         user_id: UUID,
@@ -212,18 +227,18 @@ class UserRoleRepository(AuditedRepository[UserRole]):
     ) -> List[Role]:
         """
         Get all roles for a user.
-        
+
         Args:
             user_id: User ID
             account_id: Filter by account (optional)
             workspace_id: Filter by workspace (optional)
             include_inherited: Include higher-scope roles
-            
+
         Returns:
             List of roles
         """
         conditions = [UserRole.user_id == user_id]
-        
+
         if workspace_id and include_inherited:
             # Include workspace, account, and global roles
             conditions.append(
@@ -254,7 +269,7 @@ class UserRoleRepository(AuditedRepository[UserRole]):
             conditions.append(UserRole.workspace_id == workspace_id)
         elif account_id:
             conditions.append(UserRole.account_id == account_id)
-        
+
         stmt = (
             select(Role)
             .join(UserRole)
@@ -263,15 +278,15 @@ class UserRoleRepository(AuditedRepository[UserRole]):
                 selectinload(Role.role_permissions).selectinload(RolePermission.permission)
             )
         )
-        
+
         # Apply soft delete filters
         stmt = stmt.where(UserRole.deleted_at.is_(None))
         if hasattr(Role, "deleted_at"):
             stmt = stmt.where(Role.deleted_at.is_(None))
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().unique().all())
-    
+
     async def get_user_permissions(
         self,
         user_id: UUID,
@@ -280,12 +295,12 @@ class UserRoleRepository(AuditedRepository[UserRole]):
     ) -> List[Permission]:
         """
         Get all permissions for a user (aggregated from all roles).
-        
+
         Args:
             user_id: User ID
             account_id: Account context
             workspace_id: Workspace context
-            
+
         Returns:
             List of unique permissions
         """
@@ -296,16 +311,16 @@ class UserRoleRepository(AuditedRepository[UserRole]):
             workspace_id=workspace_id,
             include_inherited=True
         )
-        
+
         # Aggregate permissions from all roles
         permissions = set()
         for role in roles:
             for rp in role.role_permissions:
                 if rp.permission and not getattr(rp.permission, "deleted_at", None):
                     permissions.add(rp.permission)
-        
+
         return list(permissions)
-    
+
     async def has_permission(
         self,
         user_id: UUID,
@@ -315,13 +330,13 @@ class UserRoleRepository(AuditedRepository[UserRole]):
     ) -> bool:
         """
         Check if a user has a specific permission.
-        
+
         Args:
             user_id: User ID
             permission_key: Permission key to check
             account_id: Account context
             workspace_id: Workspace context
-            
+
         Returns:
             True if user has permission
         """
@@ -330,7 +345,7 @@ class UserRoleRepository(AuditedRepository[UserRole]):
             account_id=account_id,
             workspace_id=workspace_id
         )
-        
+
         # Check exact match or wildcard
         permission_key_lower = permission_key.lower()
         for perm in permissions:
@@ -341,9 +356,9 @@ class UserRoleRepository(AuditedRepository[UserRole]):
                 prefix = perm.key[:-2]
                 if permission_key_lower.startswith(prefix + "."):
                     return True
-        
+
         return False
-    
+
     async def get_users_by_role(
         self,
         role_id: UUID,
@@ -352,36 +367,36 @@ class UserRoleRepository(AuditedRepository[UserRole]):
     ) -> List[User]:
         """
         Get all users with a specific role.
-        
+
         Args:
             role_id: Role ID
             account_id: Filter by account
             workspace_id: Filter by workspace
-            
+
         Returns:
             List of users
         """
         conditions = [UserRole.role_id == role_id]
-        
+
         if account_id:
             conditions.append(UserRole.account_id == account_id)
         if workspace_id:
             conditions.append(UserRole.workspace_id == workspace_id)
-        
+
         stmt = (
             select(User)
             .join(UserRole)
             .where(and_(*conditions))
         )
-        
+
         # Apply soft delete filters
         stmt = stmt.where(UserRole.deleted_at.is_(None))
         if hasattr(User, "deleted_at"):
             stmt = stmt.where(User.deleted_at.is_(None))
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().unique().all())
-    
+
     async def bulk_assign_role(
         self,
         user_ids: List[UUID],
@@ -392,19 +407,19 @@ class UserRoleRepository(AuditedRepository[UserRole]):
     ) -> List[UserRole]:
         """
         Assign a role to multiple users at once.
-        
+
         Args:
             user_ids: List of user IDs
             role_id: Role to assign
             account_id: Account scope
             workspace_id: Workspace scope
             reason: Reason for assignment
-            
+
         Returns:
             List of created assignments
         """
         assignments = []
-        
+
         for user_id in user_ids:
             try:
                 assignment = await self.assign_role(
@@ -417,13 +432,13 @@ class UserRoleRepository(AuditedRepository[UserRole]):
                 assignments.append(assignment)
             except ValueError as e:
                 self.logger.warning(f"Failed to assign role to user {user_id}: {e}")
-        
+
         if assignments:
             await self.flush()
             self.logger.info(f"Bulk assigned role {role_id} to {len(assignments)} users")
-        
+
         return assignments
-    
+
     async def transfer_roles(
         self,
         from_user_id: UUID,
@@ -434,14 +449,14 @@ class UserRoleRepository(AuditedRepository[UserRole]):
     ) -> int:
         """
         Transfer all roles from one user to another.
-        
+
         Args:
             from_user_id: Source user
             to_user_id: Target user
             account_id: Limit to account scope
             workspace_id: Limit to workspace scope
             reason: Reason for transfer
-            
+
         Returns:
             Number of roles transferred
         """
@@ -450,16 +465,16 @@ class UserRoleRepository(AuditedRepository[UserRole]):
             UserRole.user_id == from_user_id,
             UserRole.deleted_at.is_(None)
         ]
-        
+
         if account_id:
             conditions.append(UserRole.account_id == account_id)
         if workspace_id:
             conditions.append(UserRole.workspace_id == workspace_id)
-        
+
         stmt = select(UserRole).where(and_(*conditions))
         result = await self.session.execute(stmt)
         source_roles = result.scalars().all()
-        
+
         transferred = 0
         for user_role in source_roles:
             # Check if target already has this role
@@ -469,7 +484,7 @@ class UserRoleRepository(AuditedRepository[UserRole]):
                 account_id=user_role.account_id,
                 workspace_id=user_role.workspace_id
             )
-            
+
             if not existing:
                 # Assign to target
                 await self.assign_role(
@@ -480,19 +495,19 @@ class UserRoleRepository(AuditedRepository[UserRole]):
                     reason=reason or f"Transferred from user {from_user_id}"
                 )
                 transferred += 1
-            
+
             # Remove from source
             await self.soft_delete(
                 user_role.id,
                 reason=reason or f"Transferred to user {to_user_id}"
             )
-        
+
         if transferred:
             await self.flush()
             self.logger.info(f"Transferred {transferred} roles from {from_user_id} to {to_user_id}")
-        
+
         return transferred
-    
+
     def _get_scope_string(
         self,
         account_id: Optional[UUID],
