@@ -44,6 +44,7 @@ class BaseStorage(ABC):
         # Storage settings
         self.base_path = self.config.get("base_path", "./public")
         self.max_file_size = self.config.get("max_file_size", 100 * 1024 * 1024)  # 100MB
+        self.bucket_name = self.config.get("bucket_name", "synteraiq")  # Default bucket name
         self.allowed_extensions = self.config.get("allowed_extensions", [
             ".pdf", ".docx", ".txt", ".md", ".json", ".csv", ".xlsx", 
             ".png", ".jpg", ".jpeg", ".gif", ".svg", ".mp4", ".mp3"
@@ -180,6 +181,16 @@ class BaseStorage(ABC):
             return False, f"MIME type {mime_type} not allowed. Allowed: {self.allowed_mime_types}"
         
         return True, None
+    
+    def generate_s3_key(
+        self,
+        filename: str,
+        workspace_id: UUID,
+        knowledge_item_id: Optional[UUID] = None,
+        service_type: Optional[str] = None
+    ) -> str:
+        """Alias for generate_file_path for S3 compatibility."""
+        return self.generate_file_path(filename, workspace_id, knowledge_item_id, service_type)
     
     def generate_file_path(
         self,

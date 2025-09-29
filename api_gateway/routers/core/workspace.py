@@ -362,14 +362,20 @@ async def validate_workspace_deletion(
 
     # Simplify response structure for frontend
     if not can_delete:
-        # For errors, put key info at top level
+        # Prefer a clear, user-friendly message for common cases
+        blockers = impact_analysis.get("blockers", [])
+        friendly = None
+        for b in blockers:
+            if "last workspace" in b.lower():
+                friendly = "Cannot delete the last workspace in this account. Please create another workspace or contact an administrator."
+                break
         return handler.error_response(
-            message=impact_analysis.get("blockers", ["Cannot delete workspace"])[0] if impact_analysis.get("blockers") else "Cannot delete workspace",
+            message=friendly or (blockers[0] if blockers else "Cannot delete workspace"),
             code="DELETION_BLOCKED",
             status_code=400,
             details={
                 "can_delete": False,
-                "blockers": impact_analysis.get("blockers", []),
+                "blockers": blockers,
                 "warnings": impact_analysis.get("warnings", [])
             }
         )
@@ -418,8 +424,14 @@ async def delete_workspace(
     )
 
     if not can_delete:
+        blockers = impact_analysis.get("blockers", [])
+        friendly = None
+        for b in blockers:
+            if "last workspace" in b.lower():
+                friendly = "Cannot delete the last workspace in this account. Please create another workspace or contact an administrator."
+                break
         return handler.error_response(
-            message="Workspace cannot be deleted",
+            message=friendly or "Workspace cannot be deleted",
             code="DELETION_BLOCKED",
             status_code=400,
             details=impact_analysis

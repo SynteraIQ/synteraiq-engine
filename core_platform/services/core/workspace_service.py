@@ -229,6 +229,18 @@ class WorkspaceService(BaseService):
             logger.info(f"[WORKSPACE CREATION] Creating default workspace roles")
             await self._create_default_workspace_roles(account_id, workspace.id, workspace.name, created_by)
 
+            # Seed account-scoped workspace roles and workspace-scoped product roles
+            try:
+                await self._seed_workspace_and_product_roles(
+                    account_id=account_id,
+                    workspace=workspace,
+                    modules_to_enable=modules_to_enable,
+                    creator_user_id=created_by
+                )
+            except Exception as seed_err:
+                logger.error(f"[WORKSPACE CREATION] Error seeding workspace/product roles: {seed_err}", exc_info=True)
+                # Don't fail workspace creation if seeding fails
+
             # Create templates for each IQ module
             if modules_to_enable:
                 logger.info(f"[WORKSPACE CREATION] Setting up IQ modules for workspace {workspace.id}")
@@ -257,6 +269,158 @@ class WorkspaceService(BaseService):
             logger.error(f"Unexpected error creating workspace: {e}", exc_info=True)
             await self.session.rollback()
             raise DatabaseException(f"Failed to create workspace: {str(e)}")
+
+    async def _seed_workspace_and_product_roles(
+        self,
+        *,
+        account_id: UUID,
+        workspace: Workspace,
+        modules_to_enable: List[str],
+        creator_user_id: Optional[UUID]
+    ) -> None:
+        """
+        Seed account-scoped workspace roles and workspace-scoped product roles.
+
+        - Account-scoped: "{slug} Admin", "{slug} Viewer"
+        - Workspace-scoped product roles (per enabled module): "{slug} {Product} Admin", "{slug} {Product} Viewer"
+
+        Idempotent: skips existing roles and assignments.
+        """
+        from core_platform.repositories.core.role import RoleRepository
+        from core_platform.repositories.core.user_role import UserRoleRepository
+        from core_platform.repositories.core.permission import PermissionRepository
+        from core_platform.entities.core.rbac import Role, Permission, RolePermission
+        from sqlalchemy import text
+
+        role_repo = await self._get_role_repo()
+        permission_repo = PermissionRepository(self.session)
+        user_role_repo = UserRoleRepository(self.session, current_user_id=self.current_user_id)
+
+        def _to_slug(text_value: str) -> str:
+            return str(text_value).lower().replace(' ', '-').replace('/', '-')
+
+        async def ensure_role_with_permissions(
+            *,
+            name: str,
+            slug: str,
+            workspace_id: Optional[UUID],
+            permissions: List[str],
+            description: Optional[str] = None,
+            is_system: bool = False
+        ) -> Role:
+            existing = await role_repo.get_by_slug(slug, account_id=account_id, workspace_id=workspace_id)
+            if existing:
+                return existing
+
+            role = Role(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                name=name,
+                slug=slug,
+                description=description or name,
+                role_level="custom",
+                is_system=is_system,
+                created_by=self.current_user_id
+            )
+            await role_repo.create_entity(role)
+
+            # Ensure permissions exist and attach
+            for perm_key in permissions:
+                if not perm_key:
+                    continue
+                perm = await permission_repo.get_by_key(perm_key, account_id)
+                if not perm:
+                    perm = Permission(
+                        account_id=account_id,
+                        key=perm_key,
+                        description=f"Permission for {perm_key}",
+                        created_by=self.current_user_id
+                    )
+                    await permission_repo.create_entity(perm)
+
+                # Attach if not already
+                stmt = text("SELECT 1 FROM role_permissions WHERE role_id = :rid AND permission_id = :pid")
+                res = await self.session.execute(stmt, {"rid": str(role.id), "pid": str(perm.id)})
+                if not res.scalar():
+                    self.session.add(RolePermission(role_id=role.id, permission_id=perm.id))
+
+            await self.session.flush()
+            return role
+
+        # Account-scoped workspace roles
+        ws_slug = str(getattr(workspace, 'slug', 'workspace'))
+        ws_name = str(getattr(workspace, 'name', 'Workspace'))
+
+        ws_admin_role = await ensure_role_with_permissions(
+            name=f"{ws_name} Admin",
+            slug=f"{_to_slug(ws_slug)}-admin",
+            workspace_id=None,
+            permissions=[
+                "workspace.read", "workspace.create", "workspace.update", "workspace.delete",
+                "workspace.members.read", "workspace.members.create", "workspace.members.update", "workspace.members.delete",
+            ],
+            description=f"Administrative role for {ws_name}"
+        )
+        ws_viewer_role = await ensure_role_with_permissions(
+            name=f"{ws_name} Viewer",
+            slug=f"{_to_slug(ws_slug)}-viewer",
+            workspace_id=None,
+            permissions=["workspace.read"],
+            description=f"Read-only role for {ws_name}"
+        )
+
+        # Assign workspace admin to creator at account scope
+        if creator_user_id and getattr(ws_admin_role, 'id', None):
+            try:
+                await user_role_repo.assign_role(
+                    user_id=creator_user_id,
+                    role_id=ws_admin_role.id,
+                    account_id=account_id,
+                    workspace_id=None,
+                    reason="Workspace creator assigned workspace admin"
+                )
+            except Exception:
+                pass
+
+        # Workspace-scoped product roles for enabled modules
+        product_name_map = {
+            'capex': 'CapEx',
+            'capexiq': 'CapEx',
+            'field': 'Field',
+            'fieldiq': 'Field'
+        }
+        for module_id in modules_to_enable or []:
+            pid = str(module_id).lower()
+            product_name = product_name_map.get(pid, pid.capitalize())
+            # Admin
+            prod_admin_role = await ensure_role_with_permissions(
+                name=f"{ws_name} {product_name} Admin",
+                slug=f"{_to_slug(ws_slug)}-{_to_slug(pid)}-admin",
+                workspace_id=workspace.id,
+                permissions=[f"{pid}.read", f"{pid}.create", f"{pid}.update", f"{pid}.delete"],
+                description=f"Administrative role for {product_name} in {ws_name}"
+            )
+            # Viewer
+            await ensure_role_with_permissions(
+                name=f"{ws_name} {product_name} Viewer",
+                slug=f"{_to_slug(ws_slug)}-{_to_slug(pid)}-viewer",
+                workspace_id=workspace.id,
+                permissions=[f"{pid}.read"],
+                description=f"Read-only role for {product_name} in {ws_name}"
+            )
+
+            # Assign product admin to creator within workspace
+            if creator_user_id and getattr(prod_admin_role, 'id', None):
+                try:
+                    await user_role_repo.assign_role(
+                        user_id=creator_user_id,
+                        role_id=prod_admin_role.id,
+                        account_id=None,
+                        workspace_id=workspace.id,
+                        reason=f"Workspace creator assigned {product_name} admin"
+                    )
+                except Exception:
+                    pass
 
     async def get_workspace(self, workspace_id: UUID) -> Optional[Workspace]:
         """

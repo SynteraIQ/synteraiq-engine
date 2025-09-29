@@ -9,6 +9,7 @@ from .base_parser import BaseParser
 from .pdf_parser import PDFParser
 from .word_parser import WordParser
 from .text_parser import TextParser
+from .excel_parser import ExcelParser
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,14 @@ class ParserFactory:
         "doc": WordParser,
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document": WordParser,
         "application/msword": WordParser,
+        "excel": ExcelParser,
+        "xlsx": ExcelParser,
+        "xls": ExcelParser,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ExcelParser,
+        "application/vnd.ms-excel": ExcelParser,
+        "application/excel": ExcelParser,
+        "application/x-excel": ExcelParser,
+        "application/x-msexcel": ExcelParser,
         "text": TextParser,
         "txt": TextParser,
         "md": TextParser,
@@ -220,16 +229,30 @@ class ParserFactory:
             if file_signature.startswith(b'%PDF-'):
                 return self.create_parser("pdf", config)
             
-            # ZIP-based formats (.docx, etc.)
+            # ZIP-based formats (.docx, .xlsx, etc.)
             elif file_signature.startswith(b'PK\x03\x04'):
                 # Could be .docx, .xlsx, .pptx, etc.
-                # For now, assume .docx
-                return self.create_parser("docx", config)
+                # Try to detect based on filename if available
+                if hasattr(content_blob, 'filename') and content_blob.filename:
+                    filename_lower = content_blob.filename.lower()
+                    if filename_lower.endswith('.xlsx'):
+                        return self.create_parser("xlsx", config)
+                    elif filename_lower.endswith('.docx'):
+                        return self.create_parser("docx", config)
+                # Default to Excel for ZIP-based formats
+                return self.create_parser("xlsx", config)
             
             # OLE-based formats (.doc, .xls, etc.)
             elif file_signature.startswith(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'):
                 # Could be .doc, .xls, .ppt, etc.
-                # For now, assume .doc
+                # Try to detect based on filename if available
+                if hasattr(content_blob, 'filename') and content_blob.filename:
+                    filename_lower = content_blob.filename.lower()
+                    if filename_lower.endswith('.xls'):
+                        return self.create_parser("xls", config)
+                    elif filename_lower.endswith('.doc'):
+                        return self.create_parser("doc", config)
+                # Default to Word for OLE-based formats
                 return self.create_parser("doc", config)
             
             # Try to detect text content
