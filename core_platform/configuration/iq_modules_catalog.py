@@ -710,9 +710,58 @@ def get_iq_modules_catalog(
 
         modules_with_access.append(module_response)
 
+    # Account Management tiles (backend-provided so UI doesn't hard-code)
+    account_management_tiles = [
+        {
+            "id": "workspaces",
+            "label": "Workspaces",
+            "icon": "briefcase",
+            "href": "/{slug}/account/workspaces",
+            "required_permission": "workspace.read",
+        },
+        {
+            "id": "departments",
+            "label": "Departments",
+            "icon": "grid3x3",
+            "href": "/{slug}/account/departments",
+            "required_permission": "department.read",
+        },
+        {
+            "id": "users",
+            "label": "Users",
+            "icon": "users",
+            "href": "/{slug}/account/users",
+            "required_permission": "user.read",
+        },
+    ]
+
     return {
         "modules": modules_with_access,
         "platform_features": [],  # Can be extended for platform-specific features
+        "account_management": account_management_tiles,
+        "workspace_management": [
+            {
+                "id": "workspace-settings",
+                "label": "Settings",
+                "icon": "settings",
+                "href": "/{slug}/account/workspaces/{workspace_slug}/settings",
+                "required_permission": "workspace.update",
+            },
+            {
+                "id": "workspace-members",
+                "label": "Members",
+                "icon": "users",
+                "href": "/{slug}/account/workspaces/{workspace_slug}/members",
+                "required_permission": "workspace.read",
+            },
+            {
+                "id": "workspace-departments",
+                "label": "Departments",
+                "icon": "grid3x3",
+                "href": "/{slug}/account/workspaces/{workspace_slug}/departments",
+                "required_permission": "department.read",
+            },
+        ],
         "metadata": {
             "version": "1.0.0",
             "last_updated": datetime.now(timezone.utc).isoformat(),
