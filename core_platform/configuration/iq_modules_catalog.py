@@ -163,7 +163,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "governance",
         "name": "Governance",
-        "description": "Roles, permissions, policies, and compliance",
+        "description": "Policies, and compliance",
         "slug": "account/governance",
         "icon": "shield-check",
         "status": ModuleStatus.ACTIVE,
@@ -732,6 +732,13 @@ def get_iq_modules_catalog(
             "icon": "users",
             "href": "/{slug}/account/users",
             "required_permission": "user.read",
+        },
+        {
+            "id": "roles",
+            "label": "Roles & Permissions",
+            "icon": "shield-check",
+            "href": "/{slug}/account/roles",
+            "required_permission": "role.read",
         },
     ]
 
