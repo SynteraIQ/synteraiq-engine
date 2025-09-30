@@ -1026,9 +1026,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     logger.error(f"Failed to create content blob: {e}")
                     raise
                 
-                chunk_tasks = []
-
-                for idx, embedding_data in enumerate(embeddings):
+                async def process_chunk_storage(idx, embedding_data):
+                    """Process and store a single chunk asynchronously"""
                     # Get the corresponding chunk from chunk_result for page information
                     chunk_entity = chunk_result.chunks[idx] if idx < len(chunk_result.chunks) else None
                     
@@ -1048,20 +1047,25 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                         }
                     }
                     
-                    # Create task for each chunk creation
-                    task = self.chunk_repo.create_from_dict(chunk_data)
-                    chunk_tasks.append((idx, task))
+                    # Create chunk without flush to avoid session conflicts
+                    entity = self.chunk_repo.model(**chunk_data)
+                    self.chunk_repo.session.add(entity)
+                    return entity
 
                 # Execute all chunk storage operations in parallel
-                logger.info(f"Storing {len(chunk_tasks)} chunks in parallel for document {doc_id}")
+                logger.info(f"Storing {len(embeddings)} chunks in parallel for document {doc_id}")
                 try:
-                    await asyncio.gather(*[task for _, task in chunk_tasks], return_exceptions=True)
+                    chunk_tasks = [process_chunk_storage(idx, embedding_data) for idx, embedding_data in enumerate(embeddings)]
+                    chunk_results = await asyncio.gather(*chunk_tasks, return_exceptions=True)
                     
                     # Check for any exceptions and log them
-                    for idx, result in enumerate(chunk_tasks):
+                    for idx, result in enumerate(chunk_results):
                         if isinstance(result, Exception):
                             logger.error(f"Chunk storage failed for index {idx}: {result}")
                             raise result
+                    
+                    # Single flush after all chunks are added to session
+                    await self.chunk_repo.flush()
                         
                 except Exception as e:
                     logger.error(f"Failed to store chunks in parallel: {e}")
