@@ -82,6 +82,15 @@ class KnowledgeItem(BaseEntity):
         comment="SHA-256 hash of original file"
     )
     
+    # Department association
+    department_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("departments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Department this document belongs to"
+    )
+
     # RBACIQ fields
     owner_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -175,8 +184,13 @@ class KnowledgeItem(BaseEntity):
     )
     
     # Relationships
+    department = relationship(
+        "Department",
+        foreign_keys=[department_id],
+        lazy="selectin"
+    )
     content_blobs = relationship(
-        "ContentBlob", 
+        "ContentBlob",
         back_populates="knowledge_item",
         cascade="all, delete-orphan"
     )

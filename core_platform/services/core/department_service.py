@@ -420,6 +420,58 @@ class DepartmentService(BaseService):
             logger.error(f"Failed to list departments: {str(e)}", exc_info=True)
             return ServiceResult.error_result("Failed to list departments")
 
+    async def find_by_account(
+        self,
+        account_id: UUID,
+        department_id: UUID
+    ) -> ServiceResult[Optional[Department]]:
+        """
+        Find a specific department within an account.
+
+        Args:
+            account_id: Account ID
+            department_id: Department ID to find
+
+        Returns:
+            ServiceResult containing the department or None if not found
+        """
+        try:
+            # Use repository method with department_id filter
+            departments, _, _ = await self._repo.find_by_account_with_pagination(
+                account_id=account_id,
+                department_id=department_id,
+                page=1,
+                page_size=1
+            )
+
+            # Return first result or None
+            department = departments[0] if departments else None
+
+            if department:
+                logger.info(f"Found department {department_id} in account {account_id}", extra={
+                    "department_id": str(department_id),
+                    "account_id": str(account_id)
+                })
+                return ServiceResult.success_result("Department found", department)
+            else:
+                logger.info(f"Department {department_id} not found in account {account_id}", extra={
+                    "department_id": str(department_id),
+                    "account_id": str(account_id)
+                })
+                return ServiceResult.error_result("Department not found in this account")
+
+        except Exception as e:
+            logger.error(f"Failed to find department by account: {str(e)}", exc_info=True, extra={
+                "department_id": str(department_id),
+                "account_id": str(account_id),
+                "error_type": type(e).__name__
+            })
+            return ServiceResult.error_result(
+                message="Failed to find department",
+                errors=["SYSTEM_ERROR"],
+                metadata={"department_id": str(department_id), "error_type": type(e).__name__}
+            )
+
     async def get_department_hierarchy(self, account_id: UUID) -> ServiceResult[List[Department]]:
         """
         Get all departments for an account in hierarchical order.

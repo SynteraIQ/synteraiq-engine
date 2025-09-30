@@ -37,7 +37,8 @@ from api_gateway.contracts.knowledge.document import (
     RemoveTopicResponse, UpdateTopicsRequest, UpdateTopicsResponse,
     GlobalTagsRequest, GlobalTagsResponse,
     GlobalTopicsRequest, GlobalTopicsResponse,
-    GlobalFAQsRequest, GlobalFAQsResponse
+    GlobalFAQsRequest, GlobalFAQsResponse,
+    DocumentUpdateRequest
 )
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.entities.core.user import User
@@ -1832,4 +1833,67 @@ async def get_all_faqs(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to get all FAQs: {str(e)}"
+        )
+
+
+@router.patch("/{doc_id}", response_model=DocumentResponse)
+@limiter.limit("20 per minute")
+async def update_document(
+    request: Request,
+    doc_id: UUID,
+    update_request: DocumentUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> DocumentResponse:
+    """
+    Update document metadata.
+
+    Currently supports:
+    - department_id: Assign document to a department
+
+    More fields can be added to DocumentUpdateRequest as needed.
+    """
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"update_document_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+
+        # Call the update_document method (to be implemented in KnowledgeIQ service)
+        result = await knowledge_iq.update_document(
+            doc_id=doc_id,
+            account_id=current_workspace.account_id,
+            department_id=update_request.department_id
+        )
+
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            elif result.status == ServiceResultStatus.FORBIDDEN:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+
+        # DocumentResponse has from_attributes=True, so it can convert directly
+        return DocumentResponse.model_validate(result.data)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update document: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to update document: {str(e)}"
         )
