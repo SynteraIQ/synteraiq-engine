@@ -6,12 +6,13 @@ import os
 import subprocess
 import tempfile
 import shutil
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Any
 import logging
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-def docx_to_pdf(input_path: str, output_dir: str = None) -> Optional[str]:
+def docx_to_pdf(input_path: str, output_dir: str = '') -> Optional[str]:
     """
     Convert DOCX to PDF using LibreOffice (Linux/macOS/Windows).
 
@@ -23,7 +24,7 @@ def docx_to_pdf(input_path: str, output_dir: str = None) -> Optional[str]:
     Returns:
         str: Path to the converted PDF file, or None if conversion failed
     """
-    if output_dir is None:
+    if not output_dir:
         output_dir = os.path.dirname(os.path.abspath(input_path))
 
     try:
@@ -32,7 +33,7 @@ def docx_to_pdf(input_path: str, output_dir: str = None) -> Optional[str]:
         output_path = os.path.join(output_dir, f"{base_name}.pdf")
         
         # Run LibreOffice conversion - try both libreoffice and soffice commands
-        libreoffice_cmd = None
+        libreoffice_cmd: Optional[str] = None
         for cmd in ["libreoffice", "soffice"]:
             try:
                 subprocess.run([cmd, "--version"], check=True, capture_output=True)
@@ -44,7 +45,7 @@ def docx_to_pdf(input_path: str, output_dir: str = None) -> Optional[str]:
         if not libreoffice_cmd:
             raise FileNotFoundError("Neither 'libreoffice' nor 'soffice' command found")
         
-        result = subprocess.run([
+        subprocess.run([
             libreoffice_cmd, "--headless", "--convert-to", "pdf",
             "--outdir", output_dir, input_path
         ], check=True, capture_output=True, text=True)
@@ -104,7 +105,7 @@ def convert_doc_to_pdf_for_processing(file_path: str) -> Tuple[Optional[str], bo
             shutil.rmtree(temp_dir, ignore_errors=True)
         return None, False
 
-def convert_contentblob_doc_to_pdf(content_blob, filename: str = None) -> Tuple[Optional[bytes], Optional[str]]:
+def convert_contentblob_doc_to_pdf(content_blob: Any, filename: str = "") -> Tuple[Optional[bytes], Optional[str]]:
     """
     Convert a ContentBlob containing DOC/DOCX content to PDF bytes.
     
@@ -119,8 +120,8 @@ def convert_contentblob_doc_to_pdf(content_blob, filename: str = None) -> Tuple[
                           - If conversion failed: (None, None)
     """
     # Determine file type from content blob or filename
-    content_type = getattr(content_blob, 'content_type', None) or getattr(content_blob, 'mime_type', '')
-    file_extension = None
+    content_type: str = getattr(content_blob, 'content_type', None) or getattr(content_blob, 'mime_type', '') or ''
+    file_extension: Optional[str] = None
     
     if filename:
         file_extension = os.path.splitext(filename)[1].lower()
@@ -144,7 +145,7 @@ def convert_contentblob_doc_to_pdf(content_blob, filename: str = None) -> Tuple[
     
     try:
         # Write DOCX content to temporary file
-        temp_docx_path = os.path.join(temp_dir, f"input.{file_extension or 'docx'}")
+        temp_docx_path = os.path.join(temp_dir, f"input.{file_extension.lstrip('.') if file_extension else 'docx'}")
         with open(temp_docx_path, 'wb') as f:
             f.write(content_blob.content_data)
         
@@ -168,7 +169,7 @@ def convert_contentblob_doc_to_pdf(content_blob, filename: str = None) -> Tuple[
         logger.error(f"Error during ContentBlob DOCX to PDF conversion: {e}")
         return None, None
 
-def cleanup_temp_file(file_path: str, is_temporary: bool) -> None:
+def cleanup_temp_file(file_path: Optional[str], is_temporary: bool) -> None:
     """
     Clean up temporary files created during conversion.
     
@@ -185,7 +186,7 @@ def cleanup_temp_file(file_path: str, is_temporary: bool) -> None:
         except Exception as e:
             logger.warning(f"Failed to clean up temporary file {file_path}: {e}")
 
-def cleanup_temp_directory(temp_dir: str) -> None:
+def cleanup_temp_directory(temp_dir: Optional[str]) -> None:
     """
     Clean up temporary directory created during ContentBlob conversion.
     
