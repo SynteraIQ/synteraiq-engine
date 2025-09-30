@@ -527,12 +527,12 @@ async def update_document_status_activity(input_data: Dict[str, Any]) -> Dict[st
                 knowledge_item = await knowledge_item_repo.get_by_id(UUID(doc_id))
                 
                 if knowledge_item:
-                    # Map status strings to enum values
+                    # Map status strings to enum values - use more specific statuses
                     status_mapping = {
                         "uploading": KnowledgeItemStatus.UPLOADING,
-                        "parsing": KnowledgeItemStatus.EMBEDDING,  # Use EMBEDDING for parsing phase
-                        "chunking": KnowledgeItemStatus.EMBEDDING,  # Use EMBEDDING for chunking phase
-                        "embedding": KnowledgeItemStatus.EMBEDDING,
+                        "parsing": KnowledgeItemStatus.PARSED,  # Use PARSED for parsing phase
+                        "chunking": KnowledgeItemStatus.CHUNKED,  # Use CHUNKED for chunking phase
+                        "embedding": KnowledgeItemStatus.EMBEDDING,  # Use EMBEDDING for embedding phase
                         "indexing": KnowledgeItemStatus.EMBEDDING,  # Use EMBEDDING for indexing phase
                         "finished": KnowledgeItemStatus.FINISHED,
                         "failed": KnowledgeItemStatus.FAILED
@@ -544,16 +544,19 @@ async def update_document_status_activity(input_data: Dict[str, Any]) -> Dict[st
                     else:
                         knowledge_item.status = status
                     
-                    # Update attributes with status message if provided
+                    # Update attributes with detailed status information
+                    if not knowledge_item.attributes:
+                        knowledge_item.attributes = {}
+                    
+                    # Store the current processing step and message
+                    knowledge_item.attributes["processing_step"] = status
                     if message:
-                        if not knowledge_item.attributes:
-                            knowledge_item.attributes = {}
                         knowledge_item.attributes["status_message"] = message
-                        knowledge_item.attributes["last_updated"] = datetime.now().isoformat()
-                        
-                        # Mark the attributes field as modified for SQLAlchemy
-                        from sqlalchemy.orm import attributes
-                        attributes.flag_modified(knowledge_item, 'attributes')
+                    knowledge_item.attributes["last_updated"] = datetime.now().isoformat()
+                    
+                    # Mark the attributes field as modified for SQLAlchemy
+                    from sqlalchemy.orm import attributes
+                    attributes.flag_modified(knowledge_item, 'attributes')
                     
                     # Ensure the changes are committed by explicitly calling session methods
                     session.add(knowledge_item)

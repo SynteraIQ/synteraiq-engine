@@ -416,102 +416,98 @@ async def get_document_status(
                 detail="Access denied to this document"
             )
         
-        # Try to get Temporal workflow status first
+        # First, check database status for detailed processing information
+        # Check if we have detailed processing step in attributes
+        processing_step = None
+        stored_message = ""
+        if knowledge_item.attributes and isinstance(knowledge_item.attributes, dict):
+            processing_step = knowledge_item.attributes.get("processing_step")
+            stored_message = knowledge_item.attributes.get("status_message", "")
+        
+        # Log for debugging
+        logger.info(f"Document {doc_id} status check - DB status: {knowledge_item.status}, processing_step: {processing_step}, stored_message: {stored_message}")
+        
+        # Determine if we should use database status (has detailed info) or Temporal status
+        use_database_status = processing_step is not None or knowledge_item.status in ["uploading", "parsed", "chunked", "embedding", "finished", "failed"]
+        
         workflow_status = None
         workflow_id = f"document-processing-{doc_id}"
         
-        try:
-            from flow.temporal.client import get_temporal_client
-            temporal_client = await get_temporal_client()
-            
-            # Check if this is a mock client (when Temporal is not available)
-            if hasattr(temporal_client, '__class__') and 'Mock' in temporal_client.__class__.__name__:
-                logger.debug(f"Using mock Temporal client, falling back to database status for {doc_id}")
-                workflow_status = None
-            else:
-                workflow_handle = temporal_client.get_workflow_handle(workflow_id)
-                workflow_info = await workflow_handle.describe()
+        # Only try to get Temporal status if database doesn't have detailed info
+        if not use_database_status:
+            try:
+                from flow.temporal.client import get_temporal_client
+                temporal_client = await get_temporal_client()
                 
-                # Map Temporal workflow status to our status
-                if workflow_info.status.name == "RUNNING":
-                    # Try to get current activity from workflow history
-                    try:
-                        # Get workflow history to determine current step
-                        history = workflow_handle.fetch_history()
-                        current_activity = None
-                        async for event in history:
-                            if hasattr(event, 'activity_task_scheduled_event_attributes'):
-                                activity_name = event.activity_task_scheduled_event_attributes.activity_type.name
-                                if activity_name:
-                                    current_activity = activity_name
-                        
-                        # Map activity to status
-                        if current_activity:
-                            if "upload" in current_activity.lower():
-                                workflow_status = {"status": "uploading", "progress": 20, "message": "Uploading file to S3..."}
-                            elif "parse" in current_activity.lower():
-                                workflow_status = {"status": "parsing", "progress": 40, "message": "Extracting text from document..."}
-                            elif "chunk" in current_activity.lower():
-                                workflow_status = {"status": "chunking", "progress": 60, "message": "Splitting text into semantic chunks..."}
-                            elif "embedding" in current_activity.lower():
-                                workflow_status = {"status": "embedding", "progress": 80, "message": "Generating vector embeddings..."}
-                            elif "index" in current_activity.lower():
-                                workflow_status = {"status": "indexing", "progress": 90, "message": "Adding to search index..."}
-                        
-                        if not workflow_status:
-                            workflow_status = {"status": "processing", "progress": 50, "message": "Processing document..."}
-                            
-                    except Exception as history_error:
-                        logger.debug(f"Could not get workflow history for {doc_id}: {history_error}")
-                        workflow_status = {"status": "processing", "progress": 50, "message": "Processing document..."}
-                        
-                elif workflow_info.status.name == "COMPLETED":
-                    workflow_status = {"status": "finished", "progress": 100, "message": "Document processing completed successfully"}
-                elif workflow_info.status.name == "FAILED":
-                    workflow_status = {"status": "failed", "progress": 0, "message": "Document processing failed"}
-                elif workflow_info.status.name == "CANCELED":
-                    workflow_status = {"status": "failed", "progress": 0, "message": "Document processing was canceled"}
+                # Check if this is a mock client (when Temporal is not available)
+                if hasattr(temporal_client, '__class__') and 'Mock' in temporal_client.__class__.__name__:
+                    logger.debug(f"Using mock Temporal client, falling back to database status for {doc_id}")
+                    workflow_status = None
+                else:
+                    workflow_handle = temporal_client.get_workflow_handle(workflow_id)
+                    workflow_info = await workflow_handle.describe()
                     
-        except Exception as e:
-            logger.debug(f"Could not get Temporal workflow status for {doc_id}: {e}")
-            # Fall back to database status
-            workflow_status = None
+                    # Map Temporal workflow status to our status
+                    if workflow_info.status.name == "RUNNING":
+                        workflow_status = {"status": "processing", "progress": 50, "message": "Processing document..."}
+                    elif workflow_info.status.name == "COMPLETED":
+                        workflow_status = {"status": "finished", "progress": 100, "message": "Document processing completed successfully"}
+                    elif workflow_info.status.name == "FAILED":
+                        workflow_status = {"status": "failed", "progress": 0, "message": "Document processing failed"}
+                    elif workflow_info.status.name == "CANCELED":
+                        workflow_status = {"status": "failed", "progress": 0, "message": "Document processing was canceled"}
+                        
+            except Exception as e:
+                logger.debug(f"Could not get Temporal workflow status for {doc_id}: {e}")
+                # Fall back to database status
+                workflow_status = None
         
-        # Use Temporal status if available, otherwise fall back to database status
-        if workflow_status:
+        # Use database status when we have detailed processing info, otherwise use Temporal status
+        if workflow_status and not use_database_status:
+            # Use Temporal status (only when database doesn't have detailed info)
             progress = workflow_status["progress"]
             message = workflow_status["message"]
             status_value = workflow_status["status"]
         else:
-            # Determine progress percentage based on database status
+            # Use database status (has detailed processing step information)
             progress = 0
             message = ""
             status_value = knowledge_item.status
             
-            if knowledge_item.status == "uploading":
-                progress = 25
-                message = "Uploading file to S3..."
-            elif knowledge_item.status == "parsing":
+            # Map the status to user-friendly display status and message
+            # Use processing_step if available for more granular status
+            if processing_step == "uploading" or knowledge_item.status == "uploading":
+                progress = 20
+                message = stored_message or "Uploading file to S3..."
+                status_value = "uploading"
+            elif processing_step == "parsing" or knowledge_item.status == "parsed":
                 progress = 40
-                message = "Extracting text from document..."
-            elif knowledge_item.status == "chunking":
+                message = stored_message or "Extracting text from document..."
+                status_value = "parsing"
+            elif processing_step == "chunking" or knowledge_item.status == "chunked":
                 progress = 60
-                message = "Splitting text into semantic chunks..."
-            elif knowledge_item.status == "embedding":
-                progress = 75
-                message = "Generating vector embeddings..."
-            elif knowledge_item.status == "indexing":
+                message = stored_message or "Splitting text into semantic chunks..."
+                status_value = "chunking"
+            elif processing_step == "embedding" or knowledge_item.status == "embedding":
+                progress = 80
+                message = stored_message or "Generating vector embeddings..."
+                status_value = "embedding"
+            elif processing_step == "indexing":
                 progress = 90
-                message = "Adding to search index..."
+                message = stored_message or "Adding to search index..."
+                status_value = "indexing"
             elif knowledge_item.status == "finished":
                 progress = 100
                 message = "Document processing completed successfully"
+                status_value = "finished"
             elif knowledge_item.status == "failed":
                 progress = 0
-                message = "Document processing failed"
+                message = stored_message or "Document processing failed"
+                status_value = "failed"
             else:
                 progress = 0
                 message = f"Document status: {knowledge_item.status}"
+                status_value = knowledge_item.status
         
         # Prepare response
         response_data = {
