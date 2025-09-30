@@ -130,7 +130,10 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
 
         stmt = stmt.order_by(desc(KnowledgeItem.created_at))
         stmt = stmt.limit(limit).offset(offset)
-        
+
+        # Load department relationship
+        stmt = stmt.options(selectinload(KnowledgeItem.department))
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
     

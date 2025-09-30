@@ -90,6 +90,8 @@ class DocumentResponse(BaseModel):
     """Document information response."""
     id: UUID = Field(..., description="Document ID")
     workspace_id: UUID = Field(..., description="Workspace ID")
+    department_id: Optional[UUID] = Field(None, description="Department ID")
+    department_name: Optional[str] = Field(None, description="Department name")
     type: str = Field(..., description="Document type")
     status: str = Field(..., description="Current status")
     title: str = Field(..., description="Document title")
@@ -304,6 +306,12 @@ class GlobalFAQsResponse(BaseModel):
     total_documents: int = Field(..., description="Total number of documents")
     filtered_documents: int = Field(..., description="Number of documents matching filters")
     message: str = Field(..., description="Status message")
+
+
+class DocumentUpdateRequest(BaseModel):
+    """Request to update document metadata."""
+    department_id: Optional[UUID] = Field(None, description="Department ID to assign to the document. Set to null to remove department assignment.")
+    # Additional fields can be added here for other updatable properties
 
 
 class DocumentListRequest(BaseModel):

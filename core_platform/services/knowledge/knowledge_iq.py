@@ -1181,14 +1181,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             #     self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
             # )
             # logger.info(f"Authorization result: {auth_result.success}, message: {auth_result.message}")
-            
+
             # if not auth_result.success:
             #     logger.error(f"Authorization failed: {auth_result.message}")
             #     return ServiceResult.error_result("Insufficient permissions to get document")
-            
-            # Get document from database using repository
-            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
-            
+
+            # Get document from database using repository with department relationship
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id, load_relationships=["department"])
+
             if not knowledge_item:
                 logger.error(f"Document not found: {doc_id}")
                 return ServiceResult.error_result("Document not found")
@@ -1207,6 +1207,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             document_data = {
                 "id": knowledge_item.id,
                 "workspace_id": knowledge_item.workspace_id,
+                "department_id": knowledge_item.department_id,
+                "department_name": knowledge_item.department.name if knowledge_item.department else None,
                 "type": knowledge_item.type,
                 "status": status,
                 "title": knowledge_item.title,
@@ -1234,7 +1236,123 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         except Exception as e:
             logger.error(f"Error getting document: {e}")
             return ServiceResult.error_result("Failed to get document")
-    
+
+    async def update_document(
+        self,
+        doc_id: UUID,
+        account_id: UUID,
+        department_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Update document metadata.
+
+        Args:
+            doc_id: Document ID to update
+            account_id: Account ID for department validation
+            department_id: Department ID to assign (None to remove assignment)
+
+        Returns:
+            ServiceResult with updated document data
+        """
+        try:
+            update_data = {}
+            logger.info(f"update_document called for doc_id: {doc_id}, department_id: {department_id}")
+            logger.info(f"Current user: {self.current_user_id}, Workspace: {self.workspace_id}")
+
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+
+            if not knowledge_item:
+                logger.error(f"Document not found: {doc_id}")
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+
+            # Check if session is available
+            if self.session is None:
+                logger.error("Database session is not available")
+                return self._error_result_with_status("Database session not available", ServiceResultStatus.ERROR)
+
+
+            # Handle department_id update
+            if department_id is None:
+                # Explicitly set to None to remove department assignment
+                update_data['department_id'] = None
+                logger.info("Removing department assignment from document")
+            else:
+                # Validate the department exists and is accessible
+                from core_platform.services.core.department_service import DepartmentService
+
+                department_service = DepartmentService(self.session)
+                dept_result = await department_service.find_by_account(
+                    account_id=account_id,
+                    department_id=department_id
+                )
+
+                if not dept_result.success or not dept_result.data:
+                    logger.error(f"Department {department_id} not found or not accessible in account {account_id}")
+                    return self._error_result_with_status(
+                        "Department not found or not accessible",
+                        ServiceResultStatus.NOT_FOUND
+                    )
+                # Valid department, add to update data
+                update_data['department_id'] = department_id
+                logger.info(f"Department {department_id} validated successfully")
+
+            # Update the document using repository
+            updated_item = await self.knowledge_item_repo.update_by_id(
+                doc_id,
+                current_user_id=self.current_user_id,
+                **update_data
+            )
+
+            if not updated_item:
+                logger.error(f"Failed to update document {doc_id}")
+                return ServiceResult.error_result("Failed to update document")
+
+            # Commit the changes
+            await self.session.commit()
+
+            logger.info(f"Document {doc_id} updated successfully")
+
+            # Reload the item with department relationship to get department name
+            updated_item = await self.knowledge_item_repo.get_by_id(doc_id, load_relationships=["department"])
+
+            # Build complete document data matching DocumentResponse
+            # Handle status as either string or enum
+            status = updated_item.status.value if hasattr(updated_item.status, 'value') else updated_item.status
+
+            document_data = {
+                "id": updated_item.id,
+                "workspace_id": updated_item.workspace_id,
+                "department_id": updated_item.department_id,
+                "department_name": updated_item.department.name if updated_item.department else None,
+                "type": updated_item.type,
+                "status": status,
+                "title": updated_item.title,
+                "summary": updated_item.summary or "",
+                "source": updated_item.source,
+                "source_uri": updated_item.source_uri,
+                "file_hash": updated_item.file_hash,
+                "owner_id": updated_item.owner_id,
+                "visibility": updated_item.visibility,
+                "version": updated_item.version,
+                "revision_no": updated_item.revision_no,
+                "effective_date": updated_item.effective_date.isoformat() if updated_item.effective_date else None,
+                "tags": updated_item.tags or [],
+                "attributes": updated_item.attributes or {},
+                "published_at": updated_item.published_at.isoformat() if updated_item.published_at else None,
+                "created_at": updated_item.created_at.isoformat(),
+                "updated_at": updated_item.updated_at.isoformat()
+            }
+
+            return ServiceResult.success_result(
+                message="Document updated successfully",
+                data=document_data
+            )
+
+        except Exception as e:
+            logger.error(f"Error updating document: {e}", exc_info=True)
+            return ServiceResult.error_result(f"Failed to update document: {str(e)}")
+
     async def get_document_status(
         self,
         doc_id: UUID
@@ -1678,6 +1796,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 documents.append({
                     "id": item.id,  # Changed from doc_id to id
                     "workspace_id": item.workspace_id,
+                    "department_id": item.department_id,
+                    "department_name": item.department.name if item.department else None,
                     "type": item.type,
                     "status": status,
                     "title": item.title,
