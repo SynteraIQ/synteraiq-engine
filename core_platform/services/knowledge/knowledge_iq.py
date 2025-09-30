@@ -968,40 +968,70 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 if not embedder:
                     return ServiceResult.error_result("No embedder available")
                 
-                # Generate embeddings for all chunks in parallel
+                # Generate embeddings for all chunks using batch processing
                 embeddings = []
-                logger.info(f"Processing {len(chunk_result.chunks)} chunks for embedding generation")
+                logger.info(f"Processing {len(chunk_result.chunks)} chunks for embedding generation using batch processing")
                 
-                # Process chunks in parallel using asyncio.gather
-                import asyncio
+                # Prepare all chunk texts for batch embedding
+                chunk_texts = [chunk.text for chunk in chunk_result.chunks]
+                # chunk_metadata = [chunk.chunk_metadata for chunk in chunk_result.chunks]
+                # chunk_ids = [chunk.id for chunk in chunk_result.chunks]
                 
-                async def process_chunk(idx, chunk):
-                    logger.info(f"Processing chunk {idx}: {chunk.text[:100]}...")
-                    
-                    embed_result = await embedder.embed_text(chunk.text, {
-                        "doc_id": str(doc_id),
-                        "chunk_id": chunk.id
-                    })
-                    
-                    if embed_result.success and embed_result.embeddings:
-                        return {
+                # Use batch embedding for much better performance
+                embed_result = await embedder.embed_batch(chunk_texts, {
+                    "doc_id": str(doc_id),
+                    "batch_size": len(chunk_texts)
+                })
+                
+                if embed_result.success and embed_result.embeddings:
+                    # Combine chunks with their embeddings
+                    for idx, (chunk, embedding) in enumerate(zip(chunk_result.chunks, embed_result.embeddings)):
+                        embeddings.append({
                             "chunk_id": chunk.id,
                             "text": chunk.text,
-                            "embedding": embed_result.embeddings[0],  # Get first embedding
+                            "embedding": embedding,
                             "metadata": chunk.chunk_metadata
-                        }
-                    else:
-                        logger.warning(f"Failed to generate embedding for chunk {idx}: {embed_result.error if hasattr(embed_result, 'error') else 'Unknown error'}")
-                        return None
-                
-                # Run all chunk processing in parallel
-                chunk_tasks = [process_chunk(idx, chunk) for idx, chunk in enumerate(chunk_result.chunks)]
-                chunk_results = await asyncio.gather(*chunk_tasks, return_exceptions=True)
-                
-                # Filter out None results and exceptions
-                for result in chunk_results:
-                    if result is not None and not isinstance(result, Exception):
-                        embeddings.append(result)
+                        })
+                    logger.info(f"Successfully generated {len(embeddings)} embeddings in batch")
+                else:
+                    logger.error(f"Batch embedding failed: {embed_result.error if hasattr(embed_result, 'error') else 'Unknown error'}")
+                    # Fallback to individual processing if batch fails
+                    logger.info("Falling back to individual chunk processing...")
+                    import asyncio
+                    
+                    async def process_chunk(idx, chunk):
+                        logger.info(f"Processing chunk {idx}: {chunk.text[:100]}...")
+                        
+                        embed_result = await embedder.embed_text(chunk.text, {
+                            "doc_id": str(doc_id),
+                            "chunk_id": chunk.id
+                        })
+                        
+                        if embed_result.success and embed_result.embeddings:
+                            return {
+                                "chunk_id": chunk.id,
+                                "text": chunk.text,
+                                "embedding": embed_result.embeddings[0],  # Get first embedding
+                                "metadata": chunk.chunk_metadata
+                            }
+                        else:
+                            logger.warning(f"Failed to generate embedding for chunk {idx}: {embed_result.error if hasattr(embed_result, 'error') else 'Unknown error'}")
+                            return None
+                    
+                    # Run all chunk processing in parallel with concurrency limit
+                    semaphore = asyncio.Semaphore(10)  # Limit concurrent requests
+                    
+                    async def process_chunk_with_limit(idx, chunk):
+                        async with semaphore:
+                            return await process_chunk(idx, chunk)
+                    
+                    chunk_tasks = [process_chunk_with_limit(idx, chunk) for idx, chunk in enumerate(chunk_result.chunks)]
+                    chunk_results = await asyncio.gather(*chunk_tasks, return_exceptions=True)
+                    
+                    # Filter out None results and exceptions
+                    for result in chunk_results:
+                        if result is not None and not isinstance(result, Exception):
+                            embeddings.append(result)
                 
                 # Step 4: Store chunks and embeddings in database using repositories
                 from core_platform.entities.enums import ContentBlobKind
@@ -1026,49 +1056,42 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     logger.error(f"Failed to create content blob: {e}")
                     raise
                 
-                async def process_chunk_storage(idx, embedding_data):
-                    """Process and store a single chunk asynchronously"""
-                    # Get the corresponding chunk from chunk_result for page information
-                    chunk_entity = chunk_result.chunks[idx] if idx < len(chunk_result.chunks) else None
-                    
-                    chunk_data = {
-                        "knowledge_item_id": doc_id,
-                        "chunk_index": idx,
-                        "text": embedding_data["text"],
-                        "embedding_vector": embedding_data["embedding"],  # Store as vector
-                        "embedding_dim": len(embedding_data["embedding"]),
-                        "page": chunk_entity.page if chunk_entity else None,  # Preserve page information
-                        "section": chunk_entity.section if chunk_entity else None,  # Preserve section information
-                        "chunk_metadata": {
-                            "chunk_id": embedding_data["chunk_id"],
-                            **embedding_data.get("metadata", {}),
-                            # Preserve page information from chunk entity
-                            **({"page_info": chunk_entity.chunk_metadata.get("page_info")} if chunk_entity and chunk_entity.chunk_metadata else {})
-                        }
-                    }
-                    
-                    # Create chunk without flush to avoid session conflicts
-                    entity = self.chunk_repo.model(**chunk_data)
-                    self.chunk_repo.session.add(entity)
-                    return entity
-
-                # Execute all chunk storage operations in parallel
-                logger.info(f"Storing {len(embeddings)} chunks in parallel for document {doc_id}")
+                # Store all chunks in batch for better performance
+                logger.info(f"Storing {len(embeddings)} chunks in batch for document {doc_id}")
                 try:
-                    chunk_tasks = [process_chunk_storage(idx, embedding_data) for idx, embedding_data in enumerate(embeddings)]
-                    chunk_results = await asyncio.gather(*chunk_tasks, return_exceptions=True)
-                    
-                    # Check for any exceptions and log them
-                    for idx, result in enumerate(chunk_results):
-                        if isinstance(result, Exception):
-                            logger.error(f"Chunk storage failed for index {idx}: {result}")
-                            raise result
+                    # Prepare all chunk data at once
+                    chunk_entities = []
+                    for idx, embedding_data in enumerate(embeddings):
+                        # Get the corresponding chunk from chunk_result for page information
+                        chunk_entity = chunk_result.chunks[idx] if idx < len(chunk_result.chunks) else None
+                        
+                        chunk_data = {
+                            "knowledge_item_id": doc_id,
+                            "chunk_index": idx,
+                            "text": embedding_data["text"],
+                            "embedding_vector": embedding_data["embedding"],  # Store as vector
+                            "embedding_dim": len(embedding_data["embedding"]),
+                            "page": chunk_entity.page if chunk_entity else None,  # Preserve page information
+                            "section": chunk_entity.section if chunk_entity else None,  # Preserve section information
+                            "chunk_metadata": {
+                                "chunk_id": embedding_data["chunk_id"],
+                                **embedding_data.get("metadata", {}),
+                                # Preserve page information from chunk entity
+                                **({"page_info": chunk_entity.chunk_metadata.get("page_info")} if chunk_entity and chunk_entity.chunk_metadata else {})
+                            }
+                        }
+                        
+                        # Create chunk entity and add to session
+                        entity = self.chunk_repo.model(**chunk_data)
+                        self.chunk_repo.session.add(entity)
+                        chunk_entities.append(entity)
                     
                     # Single flush after all chunks are added to session
                     await self.chunk_repo.flush()
+                    logger.info(f"Successfully stored {len(chunk_entities)} chunks in batch")
                         
                 except Exception as e:
-                    logger.error(f"Failed to store chunks in parallel: {e}")
+                    logger.error(f"Failed to store chunks in batch: {e}")
                     raise
                            
                 # Step 5: Store embeddings in Pinecone (batch processing)
