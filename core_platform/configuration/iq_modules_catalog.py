@@ -80,28 +80,33 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "id": "field",
         "name": "FieldIQ",
         "description": "AI Field Engineer",
-        "slug": "knowledge/ask",
+        "slug": "engineering/field",
         "icon": "map-pin",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PRODUCT,
         "domain": "Engineering",
         "layer": None,
         "features": [
-            "Real-time troubleshooting",
+            "Upload (Ingest)",
+            "Ask (Knowledge Ask)",
             "Field operations guidance",
-            "Equipment diagnostics",
-            "Safety protocol assistance",
-            "Offline mode support",
-            "Voice-enabled queries"
+            "Equipment diagnostics"
         ],
-        "required_permissions": [],  # Available to all users
+        "required_permissions": [],
         "quick_actions": [
             {
-                "id": "ask-ai",
-                "label": "Ask AI Assistant",
+                "id": "field-ask",
+                "label": "Ask FieldIQ",
                 "icon": "message-square",
-                "href": "/{slug}/knowledge/ask",
-                "required_permission": None  # No permission required
+                "href": "/{slug}/engineering/field/ask",
+                "required_permission": None
+            },
+            {
+                "id": "field-upload",
+                "label": "Upload (Ingest)",
+                "icon": "upload",
+                "href": "/{slug}/engineering/field/upload",
+                "required_permission": "knowledge.manage"
             }
         ]
     },
