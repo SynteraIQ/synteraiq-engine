@@ -40,7 +40,7 @@ def transform_approval_entity_to_response(entity: Any) -> Dict[str, Any]:
     """
     if entity is None:
         return None
-    
+
     # Check if it's already enriched data (dict with 'workflow_run' key) or raw entity
     if isinstance(entity, dict) and 'workflow_run' in entity:
         # Already enriched from service - use to_list_item_response
@@ -68,12 +68,12 @@ def transform_approval_entities_to_response(entities: List[Any]) -> List[Dict[st
     Ensures consistency between list and search endpoints.
     """
     transformed_items = []
-    
+
     for entity in entities:
         transformed = transform_approval_entity_to_response(entity)
         if transformed:
             transformed_items.append(transformed)
-    
+
     return transformed_items
 
 
@@ -91,9 +91,15 @@ async def list_all_approvals(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List all approvals for the current user's workspace with filters and pagination."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+    if not current_user.workspace_id:
+        return handler.error_response(
+            message="Workspace context is required for ProductIQ endpoints",
+            code="WORKSPACE_REQUIRED",
+            status_code=400
+        )
+
     service_result = await handler.execute_service(
         service_class=ApprovalService,
         method_name="list_user_approvals",
@@ -104,18 +110,18 @@ async def list_all_approvals(
         limit=pagination.limit,
         offset=pagination.offset
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
-    
+
     # Transform items using consistent helper
     items = transform_approval_entities_to_response(service_result.data.get("approvals", []))
-    
+
     total = service_result.data.get("total_count", 0)
-    
+
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} approvals",
@@ -146,9 +152,15 @@ async def list_pending_approvals(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List pending approvals for the current user."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+    if not current_user.workspace_id:
+        return handler.error_response(
+            message="Workspace context is required for ProductIQ endpoints",
+            code="WORKSPACE_REQUIRED",
+            status_code=400
+        )
+
     # Validate filters
     if amount_min and amount_max and amount_min > amount_max:
         handler.error_response(
@@ -156,7 +168,7 @@ async def list_pending_approvals(
             code="INVALID_FILTER",
             status_code=400
         )
-    
+
     service_result = await handler.execute_service(
         service_class=ApprovalService,
         method_name="get_approval_requests",
@@ -168,18 +180,18 @@ async def list_pending_approvals(
         limit=pagination.limit,
         offset=pagination.offset
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "PENDING_ERROR"
         )
-    
+
     # Transform items using consistent helper
     items = transform_approval_entities_to_response(service_result.data.get("items", []))
-    
+
     total = service_result.data.get("total", 0)
-    
+
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} pending approvals",
@@ -226,9 +238,9 @@ async def search_approvals_get(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Search approvals with query parameters."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Use service to build search request - no business logic in router
     search_req = ApprovalSearchService.build_search_request_from_params(
         account_id=current_user.account_id,
@@ -246,24 +258,24 @@ async def search_approvals_get(
         page=page,
         page_size=page_size
     )
-    
+
     # Execute search
     search_service = ApprovalSearchService(session)
     service_result = await search_service.search(search_req)
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
         )
-    
+
     # Transform results using common helper
     items = transform_approval_entities_to_response(service_result.data.get("items", []))
-    
+
     # Get total count properly
     total = service_result.data.get("total_count", 0)
     total_pages = service_result.data.get("total_pages", 1)
-    
+
     # Build response with metadata
     return handler.success_response(
         data=items,
@@ -294,7 +306,7 @@ async def search_approvals(
 ) -> Dict[str, Any]:
     """
     Search approvals with advanced filtering and text search.
-    
+
     Request body example:
     {
         "search_term": "budget",
@@ -309,33 +321,33 @@ async def search_approvals(
         "page_size": 20
     }
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Use service to build search request - no business logic in router
     search_req = ApprovalSearchService.build_search_request_from_body(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
         search_body=search_request
     )
-    
+
     # Execute search
     search_service = ApprovalSearchService(session)
     service_result = await search_service.search(search_req)
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
         )
-    
+
     # Transform results using common helper
     items = transform_approval_entities_to_response(service_result.data.get("items", []))
-    
+
     # Get total count properly
     total = service_result.data.get("total_count", 0)
     total_pages = service_result.data.get("total_pages", 1)
-    
+
     # Build response with metadata
     return handler.success_response(
         data=items,
@@ -368,26 +380,26 @@ async def approve_workflow_step(
 ) -> Dict[str, Any]:
     """
     Approve the current pending step in a workflow.
-    
+
     The workflow engine handles:
     - Finding the current pending step
     - Validating user permissions for that step
     - Moving to the next step or completing the workflow
     - Updating the proposal status accordingly
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Validate request
     is_valid, validated_data, error_msg = ApprovalValidator.validate_approve_proposal(request_body)
-    
+
     if not is_valid:
         return handler.error_response(
             message=error_msg,
             code="VALIDATION_ERROR",
             status_code=400
         )
-    
+
     # Execute workflow step approval through ApprovalService
     service_result = await handler.execute_service(
         service_class=ApprovalService,
@@ -397,16 +409,16 @@ async def approve_workflow_step(
         comment=validated_data.get("reason", "Approved"),
         metadata=validated_data.get("metadata", {})
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "APPROVE_ERROR"
         )
-    
+
     # Transform using consistent helper
     transformed_data = transform_approval_entity_to_response(service_result.data)
-    
+
     return handler.success_response(
         data=transformed_data,
         message="Proposal approved successfully",
@@ -430,28 +442,28 @@ async def reject_workflow_step(
 ) -> Dict[str, Any]:
     """
     Reject the current pending step in a workflow.
-    
+
     When a step is rejected, the workflow engine handles:
     - Marking the step as rejected
     - Stopping the workflow
     - Updating the proposal status to 'rejected'
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Validate - reason is required for rejection
     is_valid, validated_data, error_msg = ApprovalValidator.validate_reject_proposal(request_body)
-    
+
     if not is_valid:
         return handler.error_response(
             message=error_msg,
             code="VALIDATION_ERROR",
             status_code=400
         )
-    
+
     # Reason is optional but pass empty string if not provided
     rejection_reason = validated_data.get("reason", "")
-    
+
     # Execute workflow step rejection through ApprovalService
     service_result = await handler.execute_service(
         service_class=ApprovalService,
@@ -461,16 +473,16 @@ async def reject_workflow_step(
         reason=rejection_reason,
         metadata=validated_data.get("metadata", {})
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "REJECT_ERROR"
         )
-    
+
     # Transform using consistent helper
     transformed_data = transform_approval_entity_to_response(service_result.data)
-    
+
     return handler.success_response(
         data=transformed_data,
         message="Proposal rejected",
@@ -493,16 +505,16 @@ async def bulk_approve_proposals(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Approve multiple proposals at once."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     results = {
         "total": len(proposal_ids),
         "succeeded": 0,
         "failed": 0,
         "errors": []
     }
-    
+
     # Process each proposal
     # ServiceHandler manages transactions
     for proposal_id in proposal_ids:
@@ -513,7 +525,7 @@ async def bulk_approve_proposals(
             user_id=current_user.id,
             reason=reason
         )
-        
+
         if service_result.success:
             results["succeeded"] += 1
         else:
@@ -522,7 +534,7 @@ async def bulk_approve_proposals(
                 "proposal_id": str(proposal_id),
                 "error": service_result.message
             })
-    
+
     return handler.success_response(
         data=results,
         message=f"Bulk approval completed: {results['succeeded']}/{results['total']} approved"
@@ -542,18 +554,18 @@ async def hold_workflow(
 ) -> Dict[str, Any]:
     """
     Put a workflow on hold (pause it).
-    
+
     This pauses the workflow execution and updates the proposal status to 'on_hold'.
     The workflow can be resumed later with the release endpoint.
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Extract reason from request body
     reason = None
     if request and isinstance(request, dict):
         reason = request.get("reason")
-    
+
     # Execute workflow hold through ApprovalService
     service_result = await handler.execute_service(
         service_class=ApprovalService,
@@ -562,16 +574,16 @@ async def hold_workflow(
         user_id=current_user.id,
         reason=reason
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "HOLD_ERROR"
         )
-    
+
     # Transform using consistent helper
     transformed_data = transform_approval_entity_to_response(service_result.data)
-    
+
     return handler.success_response(
         data=transformed_data,
         message="Workflow put on hold",
@@ -595,17 +607,17 @@ async def release_workflow(
 ) -> Dict[str, Any]:
     """
     Release a workflow from hold (resume it).
-    
+
     This resumes the workflow execution and updates the proposal status back to 'pending_approval'.
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Extract reason from request body
     reason = None
     if request and isinstance(request, dict):
         reason = request.get("reason")
-    
+
     # Execute workflow release through ApprovalService
     service_result = await handler.execute_service(
         service_class=ApprovalService,
@@ -614,16 +626,16 @@ async def release_workflow(
         user_id=current_user.id,
         reason=reason
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "RELEASE_ERROR"
         )
-    
+
     # Transform using consistent helper
     transformed_data = transform_approval_entity_to_response(service_result.data)
-    
+
     return handler.success_response(
         data=transformed_data,
         message="Workflow released from hold",
@@ -646,9 +658,9 @@ async def get_approval_history(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get approval history with performance metrics."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=ApprovalService,
         method_name="get_approval_history",
@@ -658,18 +670,18 @@ async def get_approval_history(
         limit=pagination.limit,
         offset=pagination.offset
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "HISTORY_ERROR"
         )
-    
+
     # Transform items using consistent helper (history items are also approval-related)
     items = transform_approval_entities_to_response(service_result.data.get("items", []))
-    
+
     total = service_result.data.get("total", 0)
-    
+
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} history items",
@@ -699,9 +711,9 @@ async def delegate_approval(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Delegate approval to another user with full transaction safety."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Use transaction for complex operation
     # ServiceHandler manages transactions
     # Step 1: Verify proposal exists and user has approval rights
@@ -711,14 +723,14 @@ async def delegate_approval(
         proposal_id=proposal_id,
         user_id=current_user.id
     )
-    
+
     if not check_result.success or not check_result.data:
         handler.error_response(
             message=f"Approval not found for proposal {proposal_id}",
             code="NOT_FOUND",
             status_code=404
         )
-    
+
     # Step 2: Delegate the approval
     service_result = await handler.execute_service(
         service_class=ApprovalService,
@@ -728,13 +740,13 @@ async def delegate_approval(
         to_user_id=delegate_to,
         note=note
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "DELEGATE_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Approval delegated successfully",
@@ -755,9 +767,9 @@ async def get_approval_matrix(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get approval matrix configuration."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Note: Matrix management moved to WorkflowDefinitionService
     return handler.success_response(
         data={
@@ -780,12 +792,12 @@ async def update_approval_matrix(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Update approval matrix configuration."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Validate matrix data
     validated_data = ApprovalValidator.validate_matrix_update(matrix_data)
-    
+
     # Note: Matrix management moved to WorkflowDefinitionService
     return handler.success_response(
         data={
@@ -809,9 +821,9 @@ async def get_approval_analytics(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get approval analytics with complex aggregations."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Get various metrics
     stats_result = await handler.execute_service(
         service_class=ApprovalService,
@@ -819,38 +831,38 @@ async def get_approval_analytics(
         workspace_id=current_user.workspace_id,
         period=period
     )
-    
+
     if not stats_result.success:
         handler.error_response(
             message=stats_result.message,
             code=stats_result.errors[0] if stats_result.errors else "STATS_ERROR"
         )
-    
+
     trends_result = await handler.execute_service(
         service_class=ApprovalService,
         method_name="get_approval_trends",
         workspace_id=current_user.workspace_id,
         period=period
     )
-    
+
     if not trends_result.success:
         handler.error_response(
             message=trends_result.message,
             code=trends_result.errors[0] if trends_result.errors else "TRENDS_ERROR"
         )
-    
+
     bottlenecks_result = await handler.execute_service(
         service_class=ApprovalService,
         method_name="identify_bottlenecks",
         workspace_id=current_user.workspace_id
     )
-    
+
     if not bottlenecks_result.success:
         handler.error_response(
             message=bottlenecks_result.message,
             code=bottlenecks_result.errors[0] if bottlenecks_result.errors else "BOTTLENECK_ERROR"
         )
-    
+
     return handler.success_response(
         data={
             "period": period,
@@ -876,26 +888,26 @@ async def get_approval_search_metadata(
 ) -> Dict[str, Any]:
     """
     Get search metadata for approvals.
-    
+
     Returns available filter options, field mappings, and statistics
     that can be used to build search interfaces.
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Get metadata from search service
     search_service = ApprovalSearchService(session)
     service_result = await search_service.get_search_metadata(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Search metadata retrieved successfully",
@@ -915,21 +927,21 @@ async def get_approval_metadata(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get approval metadata including filter options and summary statistics."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=ApprovalService,
         method_name="get_approval_metadata",
         workspace_id=current_user.workspace_id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Approval metadata retrieved successfully",
@@ -949,15 +961,15 @@ async def approval_service_health(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Check approval service health and dependencies."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     health_status = {
         "service": "healthy",
         "database": "unknown",
         "timestamp": datetime.now().isoformat()
     }
-    
+
     # Check database
     try:
         # Simple query to check database connection
@@ -966,7 +978,7 @@ async def approval_service_health(
             method_name="get_approval_metadata",
             workspace_id=current_user.workspace_id
         )
-        
+
         if service_result.success:
             health_status["database"] = "healthy"
         else:
@@ -976,7 +988,7 @@ async def approval_service_health(
         health_status["database"] = "unhealthy"
         health_status["service"] = "degraded"
         health_status["error"] = str(e)
-    
+
     return handler.success_response(
         data=health_status,
         message=f"Service status: {health_status['service']}"

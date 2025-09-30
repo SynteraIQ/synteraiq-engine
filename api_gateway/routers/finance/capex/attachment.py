@@ -50,9 +50,15 @@ async def download_attachment(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> FileResponse:
     """Download an attachment file."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+    if not current_user.workspace_id:
+        return handler.error_response(
+            message="Workspace context is required for ProductIQ endpoints",
+            code="WORKSPACE_REQUIRED",
+            status_code=400
+        )
+
     service_result = await handler.execute_service(
         service_class=AttachmentService,
         method_name="get_attachment_file",
@@ -60,23 +66,23 @@ async def download_attachment(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not service_result.success:
         raise HTTPException(
             status_code=404,
             detail={"message": "Attachment not found", "code": "NOT_FOUND"}
         )
-    
+
     file_path = service_result.data.get("file_path")
     filename = service_result.data.get("filename", "attachment")
     content_type = service_result.data.get("content_type", "application/octet-stream")
-    
+
     if not os.path.exists(file_path):
         raise HTTPException(
             status_code=404,
             detail={"message": "File not found on disk", "code": "FILE_NOT_FOUND"}
         )
-    
+
     return FileResponse(
         path=file_path,
         filename=filename,
@@ -95,9 +101,15 @@ async def get_attachment_info(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get attachment metadata without downloading the file."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+    if not current_user.workspace_id:
+        return handler.error_response(
+            message="Workspace context is required for ProductIQ endpoints",
+            code="WORKSPACE_REQUIRED",
+            status_code=400
+        )
+
     service_result = await handler.execute_service(
         service_class=AttachmentService,
         method_name="get_attachment",
@@ -105,14 +117,14 @@ async def get_attachment_info(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=f"Attachment {attachment_id} not found",
             code="NOT_FOUND",
             status_code=404
         )
-    
+
     return handler.success_response(
         data=transform_attachment_to_response(service_result.data),
         message="Attachment info retrieved"
@@ -134,9 +146,15 @@ async def list_attachments(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List attachments with pagination and filtering."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+    if not current_user.workspace_id:
+        return handler.error_response(
+            message="Workspace context is required for ProductIQ endpoints",
+            code="WORKSPACE_REQUIRED",
+            status_code=400
+        )
+
     # Build filters
     filters = {}
     if entity_type:
@@ -145,10 +163,10 @@ async def list_attachments(
         filters["entity_id"] = entity_id
     if file_type:
         filters["file_type"] = file_type
-    
+
     # Calculate offset
     offset = (page - 1) * page_size
-    
+
     service_result = await handler.execute_service(
         service_class=AttachmentService,
         method_name="list_attachments_paginated",
@@ -158,21 +176,21 @@ async def list_attachments(
         offset=offset,
         **filters
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
-    
+
     # Transform items
     items = []
     for attachment in service_result.data.get("items", []):
         items.append(transform_attachment_to_response(attachment))
-    
+
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-    
+
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} attachments",
@@ -204,9 +222,9 @@ async def upload_attachment(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Upload a new attachment."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Validate file
     if not file.filename:
         handler.error_response(
@@ -214,7 +232,7 @@ async def upload_attachment(
             code="INVALID_FILE",
             status_code=400
         )
-    
+
     # Check file size (10MB limit)
     content = await file.read()
     if len(content) > 10 * 1024 * 1024:
@@ -223,10 +241,10 @@ async def upload_attachment(
             code="FILE_TOO_LARGE",
             status_code=400
         )
-    
+
     # Reset file position for service to read
     await file.seek(0)
-    
+
     # Validate form data
     form_data = {
         "entity_type": entity_type,
@@ -236,9 +254,9 @@ async def upload_attachment(
         "filename": file.filename,
         "content_type": file.content_type
     }
-    
+
     validated_data = AttachmentValidator.validate_upload_attachment(form_data)
-    
+
     # Upload file (session already manages transaction via dependency)
     service_result = await handler.execute_service(
         service_class=AttachmentService,
@@ -251,13 +269,13 @@ async def upload_attachment(
         description=description,
         category=category
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "UPLOAD_ERROR"
         )
-    
+
     return handler.success_response(
         data=transform_attachment_to_response(service_result.data),
         message="File uploaded successfully",
@@ -278,9 +296,9 @@ async def upload_multiple_attachments(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Upload multiple attachments at once."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Validate files
     if not files:
         handler.error_response(
@@ -288,17 +306,17 @@ async def upload_multiple_attachments(
             code="NO_FILES",
             status_code=400
         )
-    
+
     if len(files) > 10:
         handler.error_response(
             message="Maximum 10 files allowed at once",
             code="TOO_MANY_FILES",
             status_code=400
         )
-    
+
     uploaded = []
     failed = []
-    
+
     # Process files (session already manages transaction via dependency)
     for upload_file in files:
             if not upload_file.filename:
@@ -307,7 +325,7 @@ async def upload_multiple_attachments(
                     "error": "File must have a filename"
                 })
                 continue
-            
+
             # Check file size
             content = await upload_file.read()
             if len(content) > 10 * 1024 * 1024:
@@ -316,10 +334,10 @@ async def upload_multiple_attachments(
                     "error": "File size exceeds 10MB limit"
                 })
                 continue
-            
+
             # Reset file position
             await upload_file.seek(0)
-            
+
             # Upload file
             service_result = await handler.execute_service(
                 service_class=AttachmentService,
@@ -331,7 +349,7 @@ async def upload_multiple_attachments(
                 workspace_id=current_user.workspace_id,
                 description=f"Bulk upload: {upload_file.filename}"
             )
-            
+
             if service_result.success:
                 uploaded.append(transform_attachment_to_response(service_result.data))
             else:
@@ -339,7 +357,7 @@ async def upload_multiple_attachments(
                     "filename": upload_file.filename,
                     "error": service_result.message
                 })
-    
+
     return handler.success_response(
         data={
             "uploaded": uploaded,
@@ -362,9 +380,9 @@ async def delete_attachment(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Delete an attachment."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Execute deletion (session already manages transaction via dependency)
     service_result = await handler.execute_service(
         service_class=AttachmentService,
@@ -374,7 +392,7 @@ async def delete_attachment(
         workspace_id=current_user.workspace_id,
         deleted_by=current_user.id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -387,7 +405,7 @@ async def delete_attachment(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "DELETE_ERROR"
             )
-    
+
     return handler.success_response(
         message="Attachment deleted successfully"
     )
@@ -404,9 +422,9 @@ async def get_attachment_analysis(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get AI analysis of an attachment."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=AttachmentService,
         method_name="get_attachment_analysis",
@@ -414,7 +432,7 @@ async def get_attachment_analysis(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -427,7 +445,7 @@ async def get_attachment_analysis(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "ANALYSIS_ERROR"
             )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Analysis retrieved successfully"

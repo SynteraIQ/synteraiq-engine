@@ -207,9 +207,9 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "slug": "knowledge",
         "icon": "book-open",
         "status": ModuleStatus.ACTIVE,
-        "category": ModuleCategory.PLATFORM,
-        "domain": "Platform",
-        "layer": PlatformLayer.ESSENTIALS,
+        "category": ModuleCategory.PRODUCT,
+        "domain": "Knowledge",
+        "layer": None,
         "features": [
             "Document ingestion and processing",
             "Knowledge graph creation",
