@@ -978,6 +978,9 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 # chunk_ids = [chunk.id for chunk in chunk_result.chunks]
                 
                 # Use batch embedding for much better performance
+                import time
+                overall_start_time = time.time()
+                
                 embed_result = await embedder.embed_batch(chunk_texts, {
                     "doc_id": str(doc_id),
                     "batch_size": len(chunk_texts)
@@ -1032,6 +1035,11 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     for result in chunk_results:
                         if result is not None and not isinstance(result, Exception):
                             embeddings.append(result)
+                    
+                # Log overall timing for fallback processing
+                overall_end_time = time.time()
+                overall_duration = overall_end_time - overall_start_time
+                logger.info(f"🏁 Completed  embedding processing in {overall_duration:.2f}s - Generated {len(embeddings)} embeddings")
                 
                 # Step 4: Store chunks and embeddings in database using repositories
                 from core_platform.entities.enums import ContentBlobKind
