@@ -114,7 +114,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "account",
         "name": "Account",
-        "description": "Account settings, workspaces, users and departments",
+        "description": "Account settings, workspaces and users",
         "slug": "account",
         "icon": "building",
         "status": ModuleStatus.ACTIVE,
@@ -124,14 +124,12 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "features": [
             "Account (tenant) isolation and settings",
             "Workspace creation and management",
-            "Department hierarchy and structure",
             "User invitations and onboarding",
             "Organizational structure management"
         ],
         "required_permissions": [
             "account.read",
             "workspace.read",
-            "department.read",
             "user.read"
         ],
         "quick_actions": [
@@ -148,13 +146,6 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
                 "icon": "briefcase",
                 "href": "/{slug}/account/workspaces",
                 "required_permission": "workspace.read"
-            },
-            {
-                "id": "manage-departments",
-                "label": "Departments",
-                "icon": "users",
-                "href": "/{slug}/account/departments",
-                "required_permission": "department.read"
             },
             {
                 "id": "manage-users",
@@ -723,13 +714,6 @@ def get_iq_modules_catalog(
             "icon": "briefcase",
             "href": "/{slug}/account/workspaces",
             "required_permission": "workspace.read",
-        },
-        {
-            "id": "departments",
-            "label": "Departments",
-            "icon": "grid3x3",
-            "href": "/{slug}/account/departments",
-            "required_permission": "department.read",
         },
         {
             "id": "users",
