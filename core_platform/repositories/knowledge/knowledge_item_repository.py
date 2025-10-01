@@ -61,6 +61,7 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         tags_filter: Optional[List[str]] = None,
         topics_filter: Optional[List[str]] = None,
         search_query: Optional[str] = None,
+        department_ids_filter: Optional[List[UUID]] = None,
         limit: int = 100,
         offset: int = 0
     ) -> List[KnowledgeItem]:
@@ -75,6 +76,7 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
             tags_filter: Optional tags filter (array of tag strings)
             topics_filter: Optional topics filter (array of topic strings)
             search_query: Optional search query for title, summary, and tags
+            department_ids_filter: Optional department IDs filter (array of UUIDs)
             limit: Maximum results
             offset: Result offset
 
@@ -105,7 +107,11 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
                 )
             if tag_conditions:
                 stmt = stmt.where(or_(*tag_conditions))
-        
+
+        # Add department_ids filtering
+        if department_ids_filter:
+            stmt = stmt.where(KnowledgeItem.department_id.in_(department_ids_filter))
+
         # Add topics filtering
         if topics_filter:
             # Filter by topics using PostgreSQL array operations
@@ -483,7 +489,8 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         type_filter: Optional[KnowledgeItemType] = None,
         tags_filter: Optional[List[str]] = None,
         topics_filter: Optional[List[str]] = None,
-        search_query: Optional[str] = None
+        search_query: Optional[str] = None,
+        department_ids_filter: Optional[List[UUID]] = None
     ) -> int:
         """
         Count knowledge items in a workspace with filters.
@@ -495,6 +502,7 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
             tags_filter: Optional tags filter (array of tag strings)
             topics_filter: Optional topics filter (array of topic strings)
             search_query: Optional search query for title, summary, and tags
+            department_ids_filter: Optional department IDs filter (array of UUIDs)
 
         Returns:
             Count of knowledge items
@@ -521,6 +529,10 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
                 )
             if tag_conditions:
                 stmt = stmt.where(or_(*tag_conditions))
+
+        # Add department_ids filtering
+        if department_ids_filter:
+            stmt = stmt.where(KnowledgeItem.department_id.in_(department_ids_filter))
 
         # Add topics filtering
         if topics_filter:

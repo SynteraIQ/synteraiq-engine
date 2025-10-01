@@ -1738,7 +1738,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         status_filter: Optional[str] = None,
         tags_filter: Optional[List[str]] = None,
         topics_filter: Optional[List[str]] = None,
-        search_query: Optional[str] = None
+        search_query: Optional[str] = None,
+        department_ids_filter: Optional[List[UUID]] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List documents with filtering and pagination.
@@ -1750,6 +1751,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             tags_filter: Filter by tags
             topics_filter: Filter by topics
             search_query: Optional search query for title, summary, and tags
+            department_ids_filter: Filter by department IDs
 
         Returns:
             ServiceResult with document list
@@ -1776,7 +1778,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 status_filter=status_enum,
                 tags_filter=tags_filter,
                 topics_filter=topics_filter,
-                search_query=search_query
+                search_query=search_query,
+                department_ids_filter=department_ids_filter
             )
 
             # Get total count for pagination with all filters
@@ -1785,7 +1788,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 status_filter=status_enum,
                 tags_filter=tags_filter,
                 topics_filter=topics_filter,
-                search_query=search_query
+                search_query=search_query,
+                department_ids_filter=department_ids_filter
             )
 
             # Format results - include all required fields for DocumentResponse
