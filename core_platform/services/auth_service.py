@@ -106,7 +106,7 @@ class AuthService(BaseService):
             # Find user by email
             stmt = select(User).where(User.email == email.lower())
             logger.debug(f"[AUTH DEBUG] Finding user with email: {email.lower()}")
-            result = await self.session.execute(stmt)
+            result = await session.execute(stmt)
             user = result.scalar_one_or_none()
 
             if not user:
@@ -173,15 +173,22 @@ class AuthService(BaseService):
                 roles=[]  # Can be populated with actual roles if needed
             )
 
-            # Update last login
-            user.last_login_at = _utcnow()
-            await self.session.commit()
+            # Update last login using update statement
+            from sqlalchemy import update
+            await session.execute(
+                update(User)
+                .where(User.id == user.id)
+                .values(last_login_at=_utcnow())
+            )
+            await session.commit()
 
             logger.info(f"Authentication successful for: {email}")
 
             # Derive account_status for frontend UX
             try:
-                raw_status = str(getattr(account_membership.account, "status", "")).lower()
+                # Get account membership to access account status
+                account_membership = await self._get_user_account_membership(user.id, account_slug)
+                raw_status = str(getattr(account_membership.account, "status", "")).lower() if account_membership else ""
             except Exception:
                 raw_status = ""
 
@@ -207,6 +214,136 @@ class AuthService(BaseService):
             return {
                 "success": False,
                 "message": "Authentication failed. Please try again."
+            }
+
+    @transactional()
+    async def authenticate_sso_user(
+        self,
+        session: AsyncSession,
+        email: str,
+        account_slug: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Authenticate SSO user without password verification.
+        Used for Azure SSO users who don't have passwords in our system.
+
+        Args:
+            email: User's email address
+            account_slug: Optional account slug for multi-tenant
+
+        Returns:
+            Dictionary with success status, access_token, and user/account/workspace data
+            Same structure as authenticate() method
+
+        Raises:
+            AuthenticationException: If authentication fails
+        """
+        logger.info(f"SSO authentication attempt for: {email}")
+
+        try:
+            # Find user by email
+            stmt = select(User).where(User.email == email.lower())
+            logger.debug(f"[SSO AUTH DEBUG] Finding user with email: {email.lower()}")
+            result = await session.execute(stmt)
+            user = result.scalar_one_or_none()
+
+            if not user:
+                logger.warning(f"SSO authentication failed - user not found: {email}")
+                return {
+                    "success": False,
+                    "message": "User not found"
+                }
+
+            # Get user's authentication context (validates status, account, workspace)
+            logger.debug(f"[SSO AUTH DEBUG] Getting auth context for user: {user.email}, account_slug: {account_slug}")
+            auth_context = await self._get_user_auth_context(user, account_slug)
+            if not auth_context:
+                logger.warning(f"SSO authentication failed - invalid context for: {email}")
+                return {
+                    "success": False,
+                    "message": "Account is not active or no valid account membership"
+                }
+
+            # Get user roles and permissions for token
+            logger.info(f"Fetching roles/permissions for SSO user {auth_context['user']['email']} in account {auth_context['account']['slug']}")
+            roles_and_perms = await self._get_user_roles_and_permissions(
+                user_id=auth_context["user"]["id"],
+                account_id=auth_context["account"]["id"]
+            )
+
+            # Create access token with complete user context including roles/permissions
+            token_data = {
+                "sub": str(auth_context["user"]["id"]),
+                "email": auth_context["user"]["email"],
+                "first_name": auth_context["user"]["first_name"],
+                "last_name": auth_context["user"]["last_name"],
+                "account_id": str(auth_context["account"]["id"]),
+                "account_slug": auth_context["account"]["slug"],
+                "roles": roles_and_perms["roles"],
+                "permissions": roles_and_perms["permissions"]
+            }
+
+            logger.info(f"Token for SSO user {auth_context['user']['email']} includes roles: {roles_and_perms['roles'][:3]}..." if roles_and_perms['roles'] else f"Token for SSO user {auth_context['user']['email']} has NO roles")
+
+            # Add workspace info to token only if workspace exists
+            if auth_context["workspace"]:
+                token_data["workspace_id"] = str(auth_context["workspace"]["id"])
+                token_data["workspace_slug"] = auth_context["workspace"]["slug"]
+            else:
+                token_data["workspace_id"] = None
+                token_data["workspace_slug"] = None
+
+            access_token = create_access_token(token_data)
+
+            # Create refresh token with longer expiration (7 days)
+            refresh_token = create_refresh_token(
+                user_id=str(auth_context["user"]["id"]),
+                email=auth_context["user"]["email"],
+                username=auth_context["user"]["email"],  # Using email as username
+                roles=[]  # Can be populated with actual roles if needed
+            )
+
+            # Update last login using update statement
+            from sqlalchemy import update
+            await session.execute(
+                update(User)
+                .where(User.id == user.id)
+                .values(last_login_at=_utcnow())
+            )
+            await session.commit()
+
+            logger.info(f"SSO authentication successful for: {email}")
+
+            # Derive account_status for frontend UX (same logic as regular authenticate)
+            try:
+                # Get account membership to access account status
+                account_membership = await self._get_user_account_membership(user.id, account_slug)
+                raw_status = str(getattr(account_membership.account, "status", "")).lower() if account_membership else ""
+            except Exception:
+                raw_status = ""
+
+            suspended_like_statuses = {"suspended", "inactive", "cancelled"}
+            if raw_status in suspended_like_statuses:
+                derived_account_status = "suspended"
+            elif not roles_and_perms.get("roles"):
+                # No roles assigned → treat as setup incomplete (minimal signup flow)
+                derived_account_status = "setup_incomplete"
+            else:
+                derived_account_status = "active"
+
+            return {
+                "success": True,
+                "access_token": access_token,
+                "refresh_token": refresh_token,
+                "account_status": derived_account_status,
+                **auth_context  # Include user, account, workspace dicts
+            }
+
+        except Exception as e:
+            logger.error(f"Unexpected error during SSO authentication for {email}: {str(e)}")
+            return {
+                "success": False,
+                "message": "SSO authentication failed. Please try again."
             }
 
     async def refresh_token(

@@ -35,6 +35,7 @@ logging.getLogger("uvicorn.error").setLevel(logging.INFO)
 # Routers
 from api_gateway.routers.core.account import router as account_router
 from api_gateway.routers.core.auth import router as auth_router
+from api_gateway.routers.core.otp import router as otp_router
 from api_gateway.routers.core.workspace import router as workspace_router
 from api_gateway.routers.core.user import router as user_router
 from api_gateway.routers.core.role import router as role_router
@@ -454,6 +455,7 @@ API_V1_STR = os.getenv("API_V1_STR", "/api/v1")
 
 app.include_router(health_router,     prefix=API_V1_STR)
 app.include_router(auth_router,       prefix=API_V1_STR)
+app.include_router(otp_router,        prefix=f"{API_V1_STR}/core")
 app.include_router(account_router,    prefix=f"{API_V1_STR}/core")
 app.include_router(workspace_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(user_router,       prefix=f"{API_V1_STR}/core")

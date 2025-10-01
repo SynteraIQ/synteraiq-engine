@@ -896,30 +896,39 @@ async def azure_sso_callback(
             
             # Get IQ modules with deployment information
             from core_platform.services.token_service import decode_token
+            from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
+            
             token_payload = decode_token(auth_result["access_token"])
             user_permissions = token_payload.get("permissions", []) if token_payload else []
             
-            iq_modules = await get_iq_modules_with_deployments(
-                session=session,
-                account_id=str(auth_result["account"]["id"]),
-                workspace_id=str(auth_result["workspace"]["id"]) if auth_result.get("workspace") else None,
-                user_permissions=user_permissions
+            # Get IQ modules catalog (simplified for Azure SSO)
+            iq_modules = get_iq_modules_catalog(
+                user_permissions=user_permissions,
+                workspace_settings={}
             )
             
-            # Set account slug in workspace context
-            if iq_modules.get("workspace_context"):
-                iq_modules["workspace_context"]["account_slug"] = auth_result["account"].get("slug")
+            # Add workspace context
+            iq_modules["workspace_context"] = {
+                "account_slug": auth_result["account"].get("slug"),
+                "current_workspace": {
+                    "id": str(auth_result["workspace"]["id"]) if auth_result.get("workspace") else None,
+                    "name": auth_result["workspace"]["name"] if auth_result.get("workspace") else None,
+                    "slug": auth_result["workspace"]["slug"] if auth_result.get("workspace") else None,
+                }
+            }
             
-            # Transform to response using mapper with IQ modules
+            # Transform to response using mapper
             login_response = AuthMapper.to_login_response(
                 access_token=auth_result["access_token"],
                 refresh_token=auth_result.get("refresh_token", ""),
                 user_data=auth_result["user"],
                 account_data=auth_result["account"],
                 workspace_data=auth_result["workspace"],
-                account_status=auth_result.get("account_status"),
-                iq_modules_data=iq_modules
+                account_status=auth_result.get("account_status")
             )
+            
+            # Add IQ modules data to the response
+            login_response["iq_modules"] = iq_modules
             
             # Add the required user_exists field for Azure SSO response
             login_response["user_exists"] = True
@@ -945,15 +954,94 @@ async def azure_sso_callback(
                 }
             )
             
-            # Return registration needed response
-            return {
-                "success": True,
-                "user_exists": False,
-                "message": auth_result.get("message", "User not registered. Please complete registration."),
-                "user_details": auth_result.get("user_details", {}),
-                "azure_verified": True,
-                "registration_required": True
-            }
+            # Automatically send OTP for registration
+            try:
+                from core_platform.services.otp_service import OTPService, OTPType
+                
+                otp_service = OTPService(session=session)
+                user_details = auth_result.get("user_details", {})
+                
+                # Extract user name from Azure details or email
+                user_name = (
+                    user_details.get("displayName") or 
+                    user_details.get("name") or 
+                    f"{user_details.get('givenName', '')} {user_details.get('surname', '')}".strip() or
+                    request_body.user_info.email.split('@')[0].title()
+                )
+                
+                # Send OTP with Azure context
+                otp_result = await otp_service.generate_and_send_otp(
+                    email=request_body.user_info.email,
+                    user_name=user_name,
+                    otp_type=OTPType.AZURE_SSO_SIGNUP,
+                    context={
+                        "azure_verified": True,
+                        "tenant_id": request_body.user_info.tenantId,
+                        "azure_id": user_details.get("id"),
+                        "user_details": user_details
+                    }
+                )
+                
+                if otp_result.get("success"):
+                    logger.info(f"OTP sent automatically for Azure SSO registration: {request_body.user_info.email}")
+                    
+                    # Return registration needed response with OTP sent confirmation
+                    return {
+                        "success": True,
+                        "user_exists": False,
+                        "message": f"OTP sent to {request_body.user_info.email}. Please verify to complete registration.",
+                        "user_details": user_details,
+                        "azure_verified": True,
+                        "registration_required": True,
+                        "otp_sent": True,
+                        "expires_in_minutes": otp_result.get("expires_in_minutes", 10),
+                        "next_steps": {
+                            "step": "verify_otp",
+                            "endpoint": "/api/v1/core/auth/signup-with-otp",
+                            "description": "Enter the OTP code sent to your email to complete registration"
+                        }
+                    }
+                else:
+                    logger.error(f"Failed to send OTP for Azure SSO registration: {otp_result.get('message')}")
+                    
+                    # Fallback to manual OTP request flow
+                    return {
+                        "success": True,
+                        "user_exists": False,
+                        "message": "Email verification required. Please request an OTP to complete registration.",
+                        "user_details": user_details,
+                        "azure_verified": True,
+                        "registration_required": True,
+                        "otp_sent": False,
+                        "otp_error": otp_result.get("message"),
+                        "next_steps": {
+                            "step": "request_otp",
+                            "endpoint": "/api/v1/core/otp/send",
+                            "otp_type": "azure_sso_signup",
+                            "description": "Send OTP to email for verification before completing signup"
+                        }
+                    }
+                    
+            except Exception as e:
+                logger.error(f"Error sending OTP for Azure SSO registration: {str(e)}")
+                
+                # Fallback to manual OTP request flow
+                return {
+                    "success": True,
+                    "user_exists": False,
+                    "message": "Email verification required. Please request an OTP to complete registration.",
+                    "user_details": auth_result.get("user_details", {}),
+                    "azure_verified": True,
+                    "registration_required": True,
+                    "otp_sent": False,
+                    "otp_error": "Failed to send OTP automatically",
+                    "next_steps": {
+                        "step": "request_otp",
+                        "endpoint": "/api/v1/core/otp/send",
+                        "otp_type": "azure_sso_signup",
+                        "description": "Send OTP to email for verification before completing signup"
+                    }
+                }
         
     except HTTPException:
         raise
