@@ -121,61 +121,61 @@ jobs:
           echo "**Tag chosen for deploy:** \`${{ steps.picktag.outputs.tag }}\`" >> $GITHUB_STEP_SUMMARY
 
       # ---- Deploy directly from GHCR on the droplet ----
-      - name: Deploy on droplet (pull from GHCR)
-        uses: appleboy/ssh-action@master
-        with:
-          host: ${{ secrets.DOCKER_SSH_HOST }}
-          username: ${{ secrets.DOCKER_SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          port: 22
-          script: |
-            set -euo pipefail
+      # - name: Deploy on droplet (pull from GHCR)
+      #   uses: appleboy/ssh-action@master
+      #   with:
+      #     host: ${{ secrets.DOCKER_SSH_HOST }}
+      #     username: ${{ secrets.DOCKER_SSH_USER }}
+      #     key: ${{ secrets.SSH_PRIVATE_KEY }}
+      #     port: 22
+      #     script: |
+      #       set -euo pipefail
 
-            OWNER="${{ steps.lc.outputs.owner }}"
-            TAG="${{ steps.picktag.outputs.tag }}"
-            COMPOSE_FILE="./docker-compose.yml"
+      #       OWNER="${{ steps.lc.outputs.owner }}"
+      #       TAG="${{ steps.picktag.outputs.tag }}"
+      #       COMPOSE_FILE="./docker-compose.yml"
 
-            # --- Back up compose with timestamp ---
-            TS="$(date +'%Y-%m-%d_%H-%M-%S')"
-            BACKUP_DIR="/backups/${TS}"
-            mkdir -p "$BACKUP_DIR"
-            if [ -f "$COMPOSE_FILE" ]; then
-              cp "$COMPOSE_FILE" "$BACKUP_DIR/docker-compose.yml.bak"
-              echo "Backed up docker-compose.yml to $BACKUP_DIR"
-            else
-              echo "ERROR: compose file not found at $COMPOSE_FILE"
-              exit 1
-            fi
+      #       # --- Back up compose with timestamp ---
+      #       TS="$(date +'%Y-%m-%d_%H-%M-%S')"
+      #       BACKUP_DIR="/backups/${TS}"
+      #       mkdir -p "$BACKUP_DIR"
+      #       if [ -f "$COMPOSE_FILE" ]; then
+      #         cp "$COMPOSE_FILE" "$BACKUP_DIR/docker-compose.yml.bak"
+      #         echo "Backed up docker-compose.yml to $BACKUP_DIR"
+      #       else
+      #         echo "ERROR: compose file not found at $COMPOSE_FILE"
+      #         exit 1
+      #       fi
 
-            # --- Login Docker to GHCR on the droplet ---
-            # Requires secrets: GHCR_USERNAME (GitHub username of the PAT owner), GHCR_PAT (PAT with read:packages)
-            echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME }}" --password-stdin
+      #       # --- Login Docker to GHCR on the droplet ---
+      #       # Requires secrets: GHCR_USERNAME (GitHub username of the PAT owner), GHCR_PAT (PAT with read:packages)
+      #       echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME }}" --password-stdin
 
-            # --- Pre-pull the image to surface auth/pull errors early ---
-            docker pull "ghcr.io/${OWNER}/engine:${TAG}"
+      #       # --- Pre-pull the image to surface auth/pull errors early ---
+      #       docker pull "ghcr.io/${OWNER}/engine:${TAG}"
 
-            # --- Update image line in compose to the new GHCR tag (works whether it was DOCR or GHCR before) ---
-            # Replace any existing engine image reference to our new GHCR one
-            echo "Updating docker-compose.yml with new image: ghcr.io/${OWNER}/engine:${TAG}"
+      #       # --- Update image line in compose to the new GHCR tag (works whether it was DOCR or GHCR before) ---
+      #       # Replace any existing engine image reference to our new GHCR one
+      #       echo "Updating docker-compose.yml with new image: ghcr.io/${OWNER}/engine:${TAG}"
             
-            # More robust approach: replace any line containing engine image
-            sed -i.bak -E "s|image: +(ghcr\.io\|registry\.digitalocean\.com)/[^/]+/engine:[^ ]+|image: ghcr.io/${OWNER}/engine:${TAG}|g" "$COMPOSE_FILE"
+      #       # More robust approach: replace any line containing engine image
+      #       sed -i.bak -E "s|image: +(ghcr\.io\|registry\.digitalocean\.com)/[^/]+/engine:[^ ]+|image: ghcr.io/${OWNER}/engine:${TAG}|g" "$COMPOSE_FILE"
             
-            # Verify the change
-            echo "Updated compose file:"
-            grep "image.*engine" "$COMPOSE_FILE" || echo "No engine image found in compose file"
+      #       # Verify the change
+      #       echo "Updated compose file:"
+      #       grep "image.*engine" "$COMPOSE_FILE" || echo "No engine image found in compose file"
 
-            # --- Restart stack ---
-            if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
-              docker compose -f "$COMPOSE_FILE" down --remove-orphans
-              docker compose -f "$COMPOSE_FILE" up -d
-            else
-              docker-compose -f "$COMPOSE_FILE" down --remove-orphans
-              docker-compose -f "$COMPOSE_FILE" up -d
-            fi
+      #       # --- Restart stack ---
+      #       if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
+      #         docker compose -f "$COMPOSE_FILE" down --remove-orphans
+      #         docker compose -f "$COMPOSE_FILE" up -d
+      #       else
+      #         docker-compose -f "$COMPOSE_FILE" down --remove-orphans
+      #         docker-compose -f "$COMPOSE_FILE" up -d
+      #       fi
 
-            # Optional cleanup
-            docker image prune -f || true
+      #       # Optional cleanup
+      #       docker image prune -f || true
 
-            # Show status
-            docker ps -a
+      #       # Show status
+      #       docker ps -a
