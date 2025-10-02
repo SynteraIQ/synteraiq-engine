@@ -1,0 +1,16 @@
+[
+    {
+      "asset_id": "A12",
+      "model": "Breaker-200",
+      "type": "breaker",
+      "zone": "North Substation",
+      "sub_zone": "Zone 3",
+      "latitude": 37.7749,
+      "longitude": -122.4194,
+      "sop_refs": [
+        "sop://breaker/reset-trip",
+        "sop://breaker/lockout-tagout"
+      ]
+    }
+  ]
+  

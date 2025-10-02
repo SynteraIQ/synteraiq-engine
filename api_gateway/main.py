@@ -57,6 +57,7 @@ from api_gateway.routers.workflow.definition import router as workflow_definitio
 # Other routers
 from api_gateway.routers.chat import router as chat_router
 from api_gateway.routers.health import router as health_router
+from api_gateway.routers.assets import router as assets_router
 
 # Settings removed - reading directly from environment
 
@@ -475,6 +476,7 @@ app.include_router(workflow_definition_router, prefix=API_V1_STR, tags=["Workflo
 # Other routers
 # Analytics router removed - will implement insights properly later
 app.include_router(chat_router,       prefix=API_V1_STR, tags=["Chat"])
+app.include_router(assets_router,     prefix=API_V1_STR, tags=["Assets"])
 
 
 # ----------------------------------------------------------------------------
