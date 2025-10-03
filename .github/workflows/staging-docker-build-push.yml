@@ -120,7 +120,7 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
           echo "**Tag chosen for deploy:** \`${{ steps.picktag.outputs.tag }}\`" >> $GITHUB_STEP_SUMMARY
 
-      # ---- Deploy directly from GHCR on the droplet ----
+      # ---- Deploy directly from GHCR on the droplet ---- 
       - name: Deploy on droplet (pull from GHCR)
         uses: appleboy/ssh-action@master
         with:
