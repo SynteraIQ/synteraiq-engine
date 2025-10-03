@@ -297,10 +297,37 @@ class S3Storage(BaseStorage):
             file_hash = hashlib.sha256(file_content).hexdigest()
             logger.info(f"File hash generated: {file_hash}")
             
-            # Prepare S3 metadata
+            # Helper function to sanitize metadata values to ASCII
+            def sanitize_metadata_value(value: str) -> str:
+                """Convert non-ASCII characters to ASCII equivalents for S3 metadata."""
+                import unicodedata
+                # Normalize unicode characters and convert to ASCII
+                # NFKD normalization separates characters from their accents
+                normalized = unicodedata.normalize('NFKD', value)
+                # Encode to ASCII, replacing non-ASCII chars, then decode back
+                ascii_value = normalized.encode('ascii', 'ignore').decode('ascii')
+                # If result is empty or too different, use a safe fallback
+                if not ascii_value or len(ascii_value) < len(value) * 0.5:
+                    # Try replacing common unicode chars
+                    replacements = {
+                        '\u2019': "'",  # Right single quotation mark
+                        '\u2018': "'",  # Left single quotation mark
+                        '\u201c': '"',  # Left double quotation mark
+                        '\u201d': '"',  # Right double quotation mark
+                        '\u2013': '-',  # En dash
+                        '\u2014': '--', # Em dash
+                        '\u2026': '...',# Horizontal ellipsis
+                    }
+                    for unicode_char, ascii_char in replacements.items():
+                        value = value.replace(unicode_char, ascii_char)
+                    # Try again after replacements
+                    ascii_value = value.encode('ascii', 'ignore').decode('ascii')
+                return ascii_value or 'unknown'
+            
+            # Prepare S3 metadata (all values must be ASCII)
             s3_metadata = {
                 'workspace-id': str(workspace_id),
-                'original-filename': filename,
+                'original-filename': sanitize_metadata_value(filename),
                 'file-hash': file_hash,
                 'uploaded-at': datetime.now(timezone.utc).isoformat(),
                 'service-type': service_type or 'knowledge'
@@ -315,7 +342,7 @@ class S3Storage(BaseStorage):
                     # S3 metadata keys must be lowercase and use hyphens
                     safe_key = key.lower().replace('_', '-').replace(' ', '-')
                     if isinstance(value, (str, int, float)):
-                        s3_metadata[f'custom-{safe_key}'] = str(value)
+                        s3_metadata[f'custom-{safe_key}'] = sanitize_metadata_value(str(value))
             
             # Determine content type
             content_type = self._get_content_type(filename)
@@ -379,7 +406,6 @@ class S3Storage(BaseStorage):
             
             # Use the high-level upload_fileobj method which is optimized for performance
             from io import BytesIO
-            file_obj = BytesIO(file_content)
             
             # Upload with optimized configuration and retry logic
             upload_start_time = datetime.now(timezone.utc)
@@ -390,6 +416,9 @@ class S3Storage(BaseStorage):
             
             for attempt in range(max_retries):
                 try:
+                    # Create fresh BytesIO object for each attempt to avoid closed file issues
+                    file_obj = BytesIO(file_content)
+                    
                     # For small files, force single-part upload using put_object directly
                     if file_size_mb < 64:
                         logger.info(f"🔄 Upload attempt {attempt + 1}/{max_retries} using put_object (FORCED SINGLE-PART)")
@@ -409,9 +438,6 @@ class S3Storage(BaseStorage):
                     elif transfer_config:
                         # Use optimized upload with TransferConfig for larger files
                         logger.info(f"🔄 Upload attempt {attempt + 1}/{max_retries} using TransferConfig")
-                        
-                        # Reset file position for retry
-                        file_obj.seek(0)
                         
                         self.s3_client.upload_fileobj(
                             file_obj, 

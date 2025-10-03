@@ -286,9 +286,15 @@ class GlobalTopicsRequest(BaseModel):
     filter_tags: Optional[List[str]] = Field(None, description="Filter documents by these tags to get their topics")
 
 
+class TopicWithDocuments(BaseModel):
+    """Topic with associated document IDs."""
+    topic: str = Field(..., description="The topic name")
+    document_ids: List[UUID] = Field(..., description="List of document IDs that have this topic")
+
+
 class GlobalTopicsResponse(BaseModel):
     """Response for getting all topics."""
-    topics: List[str] = Field(..., description="All unique topics across user's documents")
+    topics: List[TopicWithDocuments] = Field(..., description="All unique topics across user's documents with their associated document IDs")
     total_documents: int = Field(..., description="Total number of documents")
     filtered_documents: int = Field(..., description="Number of documents matching filters")
     message: str = Field(..., description="Status message")

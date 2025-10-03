@@ -2790,23 +2790,30 @@ Format each FAQ as a complete question. Return only the questions, one per line,
                 
                 filtered_documents.append(doc)
             
-            # Collect all unique topics
-            all_topics = set()
+            # Collect all unique topics with their associated document IDs
+            topics_map = {}  # Map of topic -> list of document IDs
             for doc in filtered_documents:
                 if doc.topics:
-                    all_topics.update(doc.topics)
-            
-            unique_topics = sorted(list(all_topics))
-            
-            logger.info(f"Retrieved {len(unique_topics)} unique topics from {len(filtered_documents)} documents")
-            
+                    for topic in doc.topics:
+                        if topic not in topics_map:
+                            topics_map[topic] = []
+                        topics_map[topic].append(doc.id)
+
+            # Convert to list of objects with sorted topics
+            topics_with_docs = [
+                {"topic": topic, "document_ids": doc_ids}
+                for topic, doc_ids in sorted(topics_map.items())
+            ]
+
+            logger.info(f"Retrieved {len(topics_with_docs)} unique topics from {len(filtered_documents)} documents")
+
             return ServiceResult.success_result(
                 "Topics retrieved successfully",
                 data={
-                    "topics": unique_topics,
+                    "topics": topics_with_docs,
                     "total_documents": len(documents),
                     "filtered_documents": len(filtered_documents),
-                    "message": f"Found {len(unique_topics)} unique topics from {len(filtered_documents)} documents"
+                    "message": f"Found {len(topics_with_docs)} unique topics from {len(filtered_documents)} documents"
                 }
             )
             

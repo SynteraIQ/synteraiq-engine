@@ -46,17 +46,52 @@ class BaseStorage(ABC):
         self.max_file_size = self.config.get("max_file_size", 100 * 1024 * 1024)  # 100MB
         self.bucket_name = self.config.get("bucket_name", "synteraiq")  # Default bucket name
         self.allowed_extensions = self.config.get("allowed_extensions", [
-            ".pdf", ".docx", ".txt", ".md", ".json", ".csv", ".xlsx", 
-            ".png", ".jpg", ".jpeg", ".gif", ".svg", ".mp4", ".mp3"
+            # Documents
+            ".pdf", ".doc", ".docx", ".txt", ".md", ".rtf", ".odt",
+            # Spreadsheets
+            ".csv", ".xlsx", ".xls", ".ods",
+            # Presentations
+            ".ppt", ".pptx", ".odp",
+            # Data formats
+            ".json", ".xml", ".yaml", ".yml",
+            # Images
+            ".png", ".jpg", ".jpeg", ".gif", ".svg", ".bmp", ".webp", ".tiff", ".tif",
+            # Audio/Video
+            ".mp4", ".mp3", ".wav", ".avi", ".mov", ".mkv", ".flv",
+            # Archives
+            ".zip", ".tar", ".gz", ".rar", ".7z"
         ])
         self.allowed_mime_types = self.config.get("allowed_mime_types", [
+            # Documents
             "application/pdf",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/msword",  # .doc
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",  # .docx
+            "application/rtf",
+            "application/vnd.oasis.opendocument.text",  # .odt
             "text/plain", "text/markdown", "text/csv",
-            "application/json", "application/vnd.ms-excel",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            # Spreadsheets
+            "application/vnd.ms-excel",  # .xls
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",  # .xlsx
+            "application/vnd.oasis.opendocument.spreadsheet",  # .ods
+            # Presentations
+            "application/vnd.ms-powerpoint",  # .ppt
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",  # .pptx
+            "application/vnd.oasis.opendocument.presentation",  # .odp
+            # Data formats
+            "application/json",
+            "application/xml", "text/xml",
+            "application/x-yaml", "text/yaml",
+            # Images
             "image/png", "image/jpeg", "image/gif", "image/svg+xml",
-            "video/mp4", "audio/mpeg"
+            "image/bmp", "image/webp", "image/tiff",
+            # Audio/Video
+            "video/mp4", "video/x-msvideo", "video/quicktime", "video/x-matroska",
+            "audio/mpeg", "audio/wav", "audio/x-wav",
+            # Archives
+            "application/zip", "application/x-tar", "application/gzip",
+            "application/x-rar-compressed", "application/x-7z-compressed",
+            # Octet stream (generic binary)
+            "application/octet-stream"
         ])
         
         # Performance settings
