@@ -1,11 +1,8 @@
-name: Build, Push Docker Image, and Deploy to DigitalOcean (GHCR)
+name: Staging - Build, Push Docker Image, and Deploy to DigitalOcean
 
 on:
-  push:
-    branches: [ dev ]
-    tags: [ 'v*', '*.*.*' ]
-  pull_request:
-    branches: [ dev ]
+  # push:
+  #   branches: [ staging ]
   workflow_dispatch:
     inputs:
       tag:
@@ -17,7 +14,7 @@ on:
 env:
   REGISTRY: ghcr.io
   DOCKER_SSH_HOST: ${{ secrets.DOCKER_SSH_HOST_PRO }}
-  DOCKER_SSH_USER: ${{ secrets.SSH_USERNAME }}
+  DOCKER_SSH_USER: ${{ secrets.DOCKER_SSH_USER }}
 
 jobs:
   build-and-deploy:
@@ -76,7 +73,7 @@ jobs:
           build-args: |
             BUILDKIT_CONTEXT_KEEP_GIT_DIR=true
 
-      - name: Choose tag to deploy (prefer branch-sha like main-abcdef0)
+      - name: Choose tag to deploy (prefer branch-sha like staging-143c857)
         id: picktag
         shell: bash
         run: |
@@ -84,10 +81,16 @@ jobs:
           OWNER='${{ steps.lc.outputs.owner }}'
           REF="${GITHUB_REF_NAME}"
           echo '${{ steps.meta.outputs.tags }}' | tr ' ' '\n' > tags.txt
+          
+          echo "Available tags:"
+          cat tags.txt
+          echo "Looking for branch: ${REF}"
+          
           # Prefer a branch-sha tag (from type=sha,prefix=${{ github.ref_name }}-)
           CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}-[0-9a-f]{7}$" tags.txt | head -n1 || true)
           if [ -n "$CANDIDATE" ]; then
             TAG="${CANDIDATE##*:}"
+            echo "Found branch-SHA tag: $TAG"
           else
             echo "No branch-SHA tag found, checking for branch name tag..."
             # Fallback to branch name tag
@@ -115,7 +118,7 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
           echo "**Tag chosen for deploy:** \`${{ steps.picktag.outputs.tag }}\`" >> $GITHUB_STEP_SUMMARY
 
-      # ---- Deploy directly from GHCR on the droplet ----
+      # ---- Deploy directly from GHCR on the droplet ---- 
       - name: Deploy on droplet (pull from GHCR)
         uses: appleboy/ssh-action@master
         with:
@@ -143,8 +146,8 @@ jobs:
             fi
 
             # --- Login Docker to GHCR on the droplet ---
-            # Using GITHUB_TOKEN from the workflow context
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            # Requires secrets: GHCR_USERNAME (GitHub username of the PAT owner), GHCR_PAT (PAT with read:packages)
+            echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME }}" --password-stdin
 
             # --- Pre-pull the image to surface auth/pull errors early ---
             docker pull "ghcr.io/${OWNER}/engine:${TAG}"
