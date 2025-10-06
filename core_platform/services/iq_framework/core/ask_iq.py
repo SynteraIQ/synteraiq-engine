@@ -238,7 +238,7 @@ class AskIQ(BaseIQService):
                 workspace_id=str(workspace_id),
                 knowledge_item_ids=document_ids,
                 top_k=self.max_retrieval_results,
-                similarity_threshold=0.3
+                similarity_threshold=0.7
             )
 
             # Check if we have any results
