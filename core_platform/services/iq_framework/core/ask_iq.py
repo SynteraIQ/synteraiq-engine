@@ -181,6 +181,7 @@ class AskIQ(BaseIQService):
 
             # Check if we're searching specific documents or all documents
             document_ids = query_context.get("document_ids", [])
+            manual_ids = query_context.get("manual_ids", [])  # New: Manual IDs for prioritized retrieval
             workspace_id = context.workspace_id
 
             if not workspace_id:
@@ -211,71 +212,112 @@ class AskIQ(BaseIQService):
 
             query_embedding = embed_result.embeddings[0]
 
-            # Build search filters
-            filters = {
-                "workspace_id": workspace_id,
-                "limit": self.max_retrieval_results
-            }
-
-            # Add document-specific filter if provided
-            if document_ids:
-                filters["knowledge_item_ids"] = document_ids
-
-            logger.info(
-                f"Vector search filters set: workspace={workspace_id}, "
-                f"limit={self.max_retrieval_results}, "
-                f"document_ids={'provided' if document_ids else 'none'}"
-            )
-
-            # Perform vector similarity search using Pinecone
+            # Import Pinecone service
             from core_platform.services.vector import PineconeVectorService
-
             pinecone_service = PineconeVectorService()
 
-            # Search Pinecone for similar vectors
-            pinecone_results = await pinecone_service.search_chunks(
-                query_vector=query_embedding,
-                workspace_id=str(workspace_id),
-                knowledge_item_ids=document_ids,
-                top_k=self.max_retrieval_results,
-                similarity_threshold=0.7
-            )
+            # Phase 1: Retrieve from manuals (PRIORITY - must be included)
+            manual_chunks = []
+            if manual_ids:
+                logger.info(f"Phase 1: Retrieving from {len(manual_ids)} prioritized manuals")
+                
+                manual_results = await pinecone_service.search_chunks(
+                    query_vector=query_embedding,
+                    workspace_id=str(workspace_id),
+                    knowledge_item_ids=manual_ids,
+                    top_k = 2,  # At least 3 chunks, or half of max
+                    similarity_threshold=0.3  # Lower threshold for manuals (more permissive)
+                )
+                
+                # Format manual chunks with priority flag
+                for result in manual_results or []:
+                    formatted_chunk = {
+                        "id": result.metadata.get("chunk_id", result.id),
+                        "text": result.metadata.get("text", ""),
+                        "score": result.score,
+                        "metadata": {
+                            "chunk_index": result.metadata.get("chunk_index"),
+                            "page": result.metadata.get("page"),
+                            "section": result.metadata.get("section"),
+                            "knowledge_item_id": result.metadata.get("knowledge_item_id"),
+                            "chunk_metadata": {},
+                            "is_manual": True,  # Mark as manual for guaranteed citation
+                            "priority": "high"   # High priority flag
+                        }
+                    }
+                    manual_chunks.append(formatted_chunk)
+                
+                logger.info(f"Retrieved {len(manual_chunks)} chunks from manuals (priority)")
+
+            # Phase 2: Retrieve from other documents
+            document_chunks = []
+            # remaining_slots = self.max_retrieval_results - len(manual_chunks)
+            remaining_slots = self.max_retrieval_results
+            
+            if remaining_slots > 0:
+                logger.info(f"Phase 2: Retrieving {remaining_slots} chunks from other documents")
+                
+                # Search other documents (excluding manuals to avoid duplicates)
+                search_document_ids = document_ids if document_ids else []
+                
+                # If we have manuals, exclude them from regular document search
+                if manual_ids and search_document_ids:
+                    search_document_ids = [doc_id for doc_id in search_document_ids if doc_id not in manual_ids]
+                
+                document_results = await pinecone_service.search_chunks(
+                    query_vector=query_embedding,
+                    workspace_id=str(workspace_id),
+                    knowledge_item_ids=search_document_ids if search_document_ids else None,
+                    top_k=remaining_slots,
+                    similarity_threshold=0.3
+                )
+                
+                # Format document chunks
+                for result in document_results or []:
+                    formatted_chunk = {
+                        "id": result.metadata.get("chunk_id", result.id),
+                        "text": result.metadata.get("text", ""),
+                        "score": result.score,
+                        "metadata": {
+                            "chunk_index": result.metadata.get("chunk_index"),
+                            "page": result.metadata.get("page"),
+                            "section": result.metadata.get("section"),
+                            "knowledge_item_id": result.metadata.get("knowledge_item_id"),
+                            "chunk_metadata": {},
+                            "is_manual": False,
+                            "priority": "normal"
+                        }
+                    }
+                    document_chunks.append(formatted_chunk)
+                
+                logger.info(f"Retrieved {len(document_chunks)} chunks from documents")
+
+            # Combine: Manuals first (priority), then documents
+            formatted_chunks = manual_chunks + document_chunks
 
             # Check if we have any results
-            if not pinecone_results:
+            if not formatted_chunks:
                 logger.warning("No embeddings found in vector database")
                 return IQResult.error_result(
                     "No documents have been processed yet. Please upload and ingest documents first before asking questions."
                 )
 
-            # Format chunks for RAG
-            formatted_chunks = []
-            for result in pinecone_results:
-                formatted_chunk = {
-                    "id": result.metadata.get("chunk_id", result.id),
-                    "text": result.metadata.get("text", ""),
-                    "score": result.score,
-                    "metadata": {
-                        "chunk_index": result.metadata.get("chunk_index"),
-                        "page": result.metadata.get("page"),
-                        "section": result.metadata.get("section"),
-                        "knowledge_item_id": result.metadata.get("knowledge_item_id"),
-                        "chunk_metadata": {}
-                    }
-                }
-                formatted_chunks.append(formatted_chunk)
-
             retrieval_data = {
                 "chunks": formatted_chunks,
                 "total_found": len(formatted_chunks),
-                "retrieval_method": "vector_similarity",
+                "manual_chunks": len(manual_chunks),
+                "document_chunks": len(document_chunks),
+                "retrieval_method": "two_phase_prioritized" if manual_ids else "vector_similarity",
                 "query_embedding_dim": len(query_embedding)
             }
 
-            logger.info(f"Retrieved {len(formatted_chunks)} chunks for query")
+            logger.info(
+                f"Retrieved {len(formatted_chunks)} total chunks "
+                f"({len(manual_chunks)} from manuals, {len(document_chunks)} from documents)"
+            )
             return IQResult.success_result(
                 retrieval_data,
-                message="Content retrieved successfully"
+                message="Content retrieved successfully with manual prioritization" if manual_ids else "Content retrieved successfully"
             )
 
         except Exception as e:
