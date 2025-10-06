@@ -180,12 +180,24 @@ class AskIQ(BaseIQService):
             query_context = query_data.get("context", {})
 
             # Check if we're searching specific documents or all documents
-            document_ids = query_context.get("document_ids", [])
-            manual_ids = query_context.get("manual_ids", [])  # New: Manual IDs for prioritized retrieval
+            document_ids = query_context.get("document_ids", []) or []
+            manual_ids = query_context.get("manual_ids", []) or []  # New: Manual IDs for prioritized retrieval
             workspace_id = context.workspace_id
 
             if not workspace_id:
                 return IQResult.error_result("Workspace ID is required for content retrieval")
+            
+            # Validate: At least one of manual_ids or document_ids must be provided
+            if not manual_ids and not document_ids:
+                return IQResult.error_result(
+                    "At least one of manual_ids or document_ids must be provided. "
+                    "Cannot search without specifying target documents."
+                )
+            
+            logger.info(
+                f"Retrieval scope: manual_ids={len(manual_ids)}, "
+                f"document_ids={len(document_ids)}"
+            )
 
             # Import here to avoid circular imports
             from core_platform.repositories.knowledge.chunk_repository import ChunkRepository
@@ -249,28 +261,36 @@ class AskIQ(BaseIQService):
                 
                 logger.info(f"Retrieved {len(manual_chunks)} chunks from manuals (priority)")
 
-            # Phase 2: Retrieve from other documents
+            # Phase 2: Retrieve from other documents (if document_ids provided)
             document_chunks = []
-            # remaining_slots = self.max_retrieval_results - len(manual_chunks)
-            remaining_slots = self.max_retrieval_results
+            remaining_slots = self.max_retrieval_results - len(manual_chunks)
             
-            if remaining_slots > 0:
-                logger.info(f"Phase 2: Retrieving {remaining_slots} chunks from other documents")
+            # Scenarios handled:
+            # 1. manual_ids + document_ids → search specified documents (excluding manuals)
+            # 2. manual_ids only (document_ids empty) → ONLY use manual chunks
+            # 3. document_ids only (manual_ids empty) → search specified documents
+            # 4. both empty → error (already validated above)
+            
+            if remaining_slots > 0 and document_ids:
+                logger.info(f"Phase 2: Retrieving {remaining_slots} chunks from specified documents")
                 
-                # Search other documents (excluding manuals to avoid duplicates)
-                search_document_ids = document_ids if document_ids else []
+                # Search specific documents (excluding manuals to avoid duplicates)
+                search_document_ids = [doc_id for doc_id in document_ids if doc_id not in manual_ids]
                 
-                # If we have manuals, exclude them from regular document search
-                if manual_ids and search_document_ids:
-                    search_document_ids = [doc_id for doc_id in search_document_ids if doc_id not in manual_ids]
-                
-                document_results = await pinecone_service.search_chunks(
-                    query_vector=query_embedding,
-                    workspace_id=str(workspace_id),
-                    knowledge_item_ids=search_document_ids if search_document_ids else None,
-                    top_k=remaining_slots,
-                    similarity_threshold=0.3
-                )
+                if search_document_ids:
+                    logger.info(f"Searching {len(search_document_ids)} specific documents (excluding {len(manual_ids)} manuals)")
+                    
+                    document_results = await pinecone_service.search_chunks(
+                        query_vector=query_embedding,
+                        workspace_id=str(workspace_id),
+                        knowledge_item_ids=search_document_ids,
+                        top_k=remaining_slots,
+                        similarity_threshold=0.3
+                    )
+                else:
+                    # All specified documents were manuals - already retrieved in Phase 1
+                    document_results = None
+                    logger.info("All specified documents were manuals - already retrieved in Phase 1")
                 
                 # Format document chunks
                 for result in document_results or []:
