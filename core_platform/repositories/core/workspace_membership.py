@@ -104,6 +104,27 @@ class WorkspaceMembershipRepository:
         await self.session.flush()
         return row
 
+    async def add_user_to_workspace(
+        self,
+        *,
+        workspace_id: UUID,
+        user_id: UUID,
+        role: str = "member",
+        created_by: Optional[UUID] = None,
+    ) -> WorkspaceMembership:
+        """
+        Convenience helper to add a user to a workspace with defaults,
+        mirroring department repository ergonomics.
+        """
+        meta: Dict[str, Any] = {"role": role} if role else {}
+        return await self.add(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            status="active",
+            meta=meta,
+            created_by=created_by,
+        )
+
     async def remove(self, workspace_id: UUID, user_id: UUID, *, hard: bool = False) -> bool:
         """Soft remove (status=SUSPENDED) or hard delete the row."""
         if hard:

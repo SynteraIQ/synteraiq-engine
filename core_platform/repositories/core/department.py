@@ -76,7 +76,8 @@ class DepartmentRepository(BaseRepository[Department]):
         page_size: int = 20,
         search: Optional[str] = None,
         is_active: Optional[bool] = None,
-        parent_id: Optional[UUID] = None
+        parent_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None
     ) -> Tuple[List[Department], int, int]:
         """
         Get departments by account with pagination.
@@ -88,6 +89,7 @@ class DepartmentRepository(BaseRepository[Department]):
             search: Search by name or code
             is_active: Filter by active status
             parent_id: Filter by parent department
+            department_id: Filter by specific department ID
 
         Returns:
             Tuple of (departments, total_count, total_pages)
@@ -109,6 +111,9 @@ class DepartmentRepository(BaseRepository[Department]):
 
         if parent_id is not None:
             base_stmt = base_stmt.where(Department.parent_id == parent_id)
+
+        if department_id is not None:
+            base_stmt = base_stmt.where(Department.id == department_id)
 
         if search:
             search_term = f"%{search.lower()}%"

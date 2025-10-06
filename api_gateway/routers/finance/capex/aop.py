@@ -97,6 +97,13 @@ async def list_aop_projects(
     """List AOP projects with pagination and filtering."""
 
     handler = ServiceHandler(session, current_user)
+    # Enforce workspace context for ProductIQ endpoints
+    if not current_user.workspace_id:
+        return handler.error_response(
+            message="Workspace context is required for ProductIQ endpoints",
+            code="WORKSPACE_REQUIRED",
+            status_code=400
+        )
 
     service_result = await handler.execute_service(
         service_class=AOPProjectService,

@@ -80,28 +80,33 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "id": "field",
         "name": "FieldIQ",
         "description": "AI Field Engineer",
-        "slug": "knowledge/ask",
+        "slug": "engineering/field",
         "icon": "map-pin",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PRODUCT,
         "domain": "Engineering",
         "layer": None,
         "features": [
-            "Real-time troubleshooting",
+            "Upload (Ingest)",
+            "Ask (Knowledge Ask)",
             "Field operations guidance",
-            "Equipment diagnostics",
-            "Safety protocol assistance",
-            "Offline mode support",
-            "Voice-enabled queries"
+            "Equipment diagnostics"
         ],
-        "required_permissions": [],  # Available to all users
+        "required_permissions": [],
         "quick_actions": [
             {
-                "id": "ask-ai",
-                "label": "Ask AI Assistant",
+                "id": "field-ask",
+                "label": "Ask FieldIQ",
                 "icon": "message-square",
-                "href": "/{slug}/knowledge/ask",
-                "required_permission": None  # No permission required
+                "href": "/{slug}/engineering/field/ask",
+                "required_permission": None
+            },
+            {
+                "id": "field-upload",
+                "label": "Upload (Ingest)",
+                "icon": "upload",
+                "href": "/{slug}/engineering/field/upload",
+                "required_permission": "knowledge.manage"
             }
         ]
     },
@@ -109,7 +114,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "account",
         "name": "Account",
-        "description": "Account settings, workspaces, users and departments",
+        "description": "Account settings, workspaces and users",
         "slug": "account",
         "icon": "building",
         "status": ModuleStatus.ACTIVE,
@@ -119,14 +124,12 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "features": [
             "Account (tenant) isolation and settings",
             "Workspace creation and management",
-            "Department hierarchy and structure",
             "User invitations and onboarding",
             "Organizational structure management"
         ],
         "required_permissions": [
             "account.read",
             "workspace.read",
-            "department.read",
             "user.read"
         ],
         "quick_actions": [
@@ -145,13 +148,6 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
                 "required_permission": "workspace.read"
             },
             {
-                "id": "manage-departments",
-                "label": "Departments",
-                "icon": "users",
-                "href": "/{slug}/account/departments",
-                "required_permission": "department.read"
-            },
-            {
                 "id": "manage-users",
                 "label": "Users",
                 "icon": "user-plus",
@@ -163,7 +159,7 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "governance",
         "name": "Governance",
-        "description": "Roles, permissions, policies, and compliance",
+        "description": "Policies, and compliance",
         "slug": "account/governance",
         "icon": "shield-check",
         "status": ModuleStatus.ACTIVE,
@@ -207,9 +203,9 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         "slug": "knowledge",
         "icon": "book-open",
         "status": ModuleStatus.ACTIVE,
-        "category": ModuleCategory.PLATFORM,
-        "domain": "Platform",
-        "layer": PlatformLayer.ESSENTIALS,
+        "category": ModuleCategory.PRODUCT,
+        "domain": "Knowledge",
+        "layer": None,
         "features": [
             "Document ingestion and processing",
             "Knowledge graph creation",
@@ -720,18 +716,18 @@ def get_iq_modules_catalog(
             "required_permission": "workspace.read",
         },
         {
-            "id": "departments",
-            "label": "Departments",
-            "icon": "grid3x3",
-            "href": "/{slug}/account/departments",
-            "required_permission": "department.read",
-        },
-        {
             "id": "users",
             "label": "Users",
             "icon": "users",
             "href": "/{slug}/account/users",
             "required_permission": "user.read",
+        },
+        {
+            "id": "roles",
+            "label": "Roles & Permissions",
+            "icon": "shield-check",
+            "href": "/{slug}/account/roles",
+            "required_permission": "role.read",
         },
     ]
 

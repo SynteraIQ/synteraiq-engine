@@ -49,6 +49,7 @@ from api_gateway.routers.finance.budget import router as budget_router  # Budget
 
 # KnowledgeIQ routers
 from api_gateway.routers.knowledge import knowledge_router
+from api_gateway.routers.engineering import router as engineering_router
 
 # Workflow routers
 from api_gateway.routers.workflow.execution import router as workflow_execution_router
@@ -467,6 +468,7 @@ app.include_router(budget_router,     prefix=f"{API_V1_STR}/finance")
 
 # KnowledgeIQ routers
 app.include_router(knowledge_router,  prefix=API_V1_STR, tags=["KnowledgeIQ"])
+app.include_router(engineering_router, prefix=f"{API_V1_STR}", tags=["Engineering"])
 
 # Workflow routers
 app.include_router(workflow_execution_router,  prefix=API_V1_STR, tags=["Workflow Execution"])

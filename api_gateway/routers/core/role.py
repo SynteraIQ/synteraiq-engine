@@ -100,7 +100,8 @@ async def list_roles(
         roles = await service.list_roles(
             account_id=current_user.account_id,
             workspace_id=filter_workspace_id,
-            include_parent_roles=include_parent_roles if filter_workspace_id else True,
+            # Enforce strict workspace-only when filtering by workspace
+            include_parent_roles=False if filter_workspace_id else True,
             include_system=include_system,
             include_user_counts=True  # Include user count for each role
         )

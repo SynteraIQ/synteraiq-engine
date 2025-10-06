@@ -37,7 +37,8 @@ from api_gateway.contracts.knowledge.document import (
     RemoveTopicResponse, UpdateTopicsRequest, UpdateTopicsResponse,
     GlobalTagsRequest, GlobalTagsResponse,
     GlobalTopicsRequest, GlobalTopicsResponse,
-    GlobalFAQsRequest, GlobalFAQsResponse
+    GlobalFAQsRequest, GlobalFAQsResponse,
+    DocumentUpdateRequest
 )
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.entities.core.user import User
@@ -88,7 +89,20 @@ async def upload_document(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid JSON in 'data' field: {str(e)}"
             )
-        
+
+        # Extract and parse department_id if provided (check both top-level and attributes)
+        department_id = None
+        department_id_str = request_data.get("department_id") or request_data.get("attributes", {}).get("department_id")
+
+        if department_id_str:
+            try:
+                department_id = UUID(department_id_str)
+            except (ValueError, TypeError) as e:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid department_id format: {str(e)}"
+                )
+
         # Validate file
         if not file.filename:
             raise HTTPException(
@@ -179,7 +193,23 @@ async def upload_document(
             request_id=request.headers.get("x-request-id", "unknown"),
             workspace_id=current_workspace.id
         )
-        
+
+        # Validate department_id if provided
+        if department_id is not None:
+            from core_platform.services.core.department_service import DepartmentService
+
+            department_service = DepartmentService(session)
+            dept_result = await department_service.find_by_account(
+                account_id=current_workspace.account_id,
+                department_id=department_id
+            )
+
+            if not dept_result.success or not dept_result.data:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Department not found or not accessible"
+                )
+
         # Determine the final filename and content type
         final_filename = pdf_filename if converted_to_pdf else file.filename
         final_content_type = "application/pdf" if converted_to_pdf else file.content_type
@@ -218,7 +248,8 @@ async def upload_document(
             "owner_id": current_user.id,
             "visibility": document_metadata.get("visibility", "workspace"),
             "tags": document_metadata.get("tags", []),
-            "attributes": document_metadata.get("attributes", {})
+            "attributes": document_metadata.get("attributes", {}),
+            "department_id": department_id  # Will be None if not provided
         }
         
         # Create knowledge item using repository
@@ -579,6 +610,7 @@ class DocumentListRequest(BaseModel):
     search_query: Optional[str] = Field(None, description="Search in title and summary")
     topics: Optional[List[str]] = Field(None, description="Filter by topics")
     tags: Optional[List[str]] = Field(None, description="Filter by tags")
+    department_ids: Optional[List[UUID]] = Field(None, description="Filter by department IDs")
 
 
 @router.post("/list", response_model=DocumentListResponse)
@@ -607,7 +639,8 @@ async def list_documents(
             status_filter=request_data.status_filter,
             tags_filter=request_data.tags,
             topics_filter=request_data.topics,
-            search_query=request_data.search_query
+            search_query=request_data.search_query,
+            department_ids_filter=request_data.department_ids
         )
         
         if result.success:
@@ -1832,4 +1865,67 @@ async def get_all_faqs(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to get all FAQs: {str(e)}"
+        )
+
+
+@router.patch("/{doc_id}", response_model=DocumentResponse)
+@limiter.limit("20 per minute")
+async def update_document(
+    request: Request,
+    doc_id: UUID,
+    update_request: DocumentUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> DocumentResponse:
+    """
+    Update document metadata.
+
+    Currently supports:
+    - department_id: Assign document to a department
+
+    More fields can be added to DocumentUpdateRequest as needed.
+    """
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"update_document_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+
+        # Call the update_document method (to be implemented in KnowledgeIQ service)
+        result = await knowledge_iq.update_document(
+            doc_id=doc_id,
+            account_id=current_workspace.account_id,
+            department_id=update_request.department_id
+        )
+
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            elif result.status == ServiceResultStatus.FORBIDDEN:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+
+        # DocumentResponse has from_attributes=True, so it can convert directly
+        return DocumentResponse.model_validate(result.data)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update document: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to update document: {str(e)}"
         )

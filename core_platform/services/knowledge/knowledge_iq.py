@@ -968,40 +968,70 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 if not embedder:
                     return ServiceResult.error_result("No embedder available")
                 
-                # Generate embeddings for all chunks in parallel
+                # Generate embeddings for all chunks using batch processing
                 embeddings = []
-                logger.info(f"Processing {len(chunk_result.chunks)} chunks for embedding generation")
+                logger.info(f"📊 Processing {len(chunk_result.chunks)} chunks for embedding generation")
                 
-                # Process chunks in parallel using asyncio.gather
+                # Process chunks in batches for efficient embedding generation
                 import asyncio
+                import time
                 
-                async def process_chunk(idx, chunk):
-                    logger.info(f"Processing chunk {idx}: {chunk.text[:100]}...")
+                BATCH_SIZE = 50  # Process 50 chunks at a time
+                chunks = chunk_result.chunks
+                total_chunks = len(chunks)
+                
+                async def process_batch(batch_idx, chunk_batch):
+                    """Process a batch of chunks by calling embed_batch once."""
+                    start_idx = batch_idx * BATCH_SIZE
+                    batch_size = len(chunk_batch)
+                    batch_start_time = time.time()
                     
-                    embed_result = await embedder.embed_text(chunk.text, {
-                        "doc_id": str(doc_id),
-                        "chunk_id": chunk.id
-                    })
+                    logger.info(f"🚀 [BATCH {batch_idx + 1}] STARTED - Processing chunks {start_idx}-{start_idx + batch_size - 1} of {total_chunks}")
+                    
+                    # Extract texts from chunks
+                    texts = [chunk.text for chunk in chunk_batch]
+                    
+                    # Call embed_batch once for the entire batch
+                    embed_result = await embedder.embed_batch(texts)
+                    
+                    batch_duration = time.time() - batch_start_time
                     
                     if embed_result.success and embed_result.embeddings:
-                        return {
-                            "chunk_id": chunk.id,
-                            "text": chunk.text,
-                            "embedding": embed_result.embeddings[0],  # Get first embedding
-                            "metadata": chunk.chunk_metadata
-                        }
+                        # Map embeddings back to chunks
+                        batch_results = []
+                        for idx, (chunk, embedding) in enumerate(zip(chunk_batch, embed_result.embeddings)):
+                            batch_results.append({
+                                "chunk_id": chunk.id,
+                                "text": chunk.text,
+                                "embedding": embedding,
+                                "metadata": chunk.chunk_metadata
+                            })
+                        logger.info(f"✅ [BATCH {batch_idx + 1}] COMPLETED - Generated {len(batch_results)} embeddings in {batch_duration:.2f}s")
+                        return batch_results
                     else:
-                        logger.warning(f"Failed to generate embedding for chunk {idx}: {embed_result.error if hasattr(embed_result, 'error') else 'Unknown error'}")
-                        return None
+                        logger.warning(f"❌ [BATCH {batch_idx + 1}] FAILED after {batch_duration:.2f}s - {embed_result.error if hasattr(embed_result, 'error') else 'Unknown error'}")
+                        return []
                 
-                # Run all chunk processing in parallel
-                chunk_tasks = [process_chunk(idx, chunk) for idx, chunk in enumerate(chunk_result.chunks)]
-                chunk_results = await asyncio.gather(*chunk_tasks, return_exceptions=True)
+                # Split chunks into batches
+                batches = [chunks[i:i + BATCH_SIZE] for i in range(0, total_chunks, BATCH_SIZE)]
+                logger.info(f"📦 Split {total_chunks} chunks into {len(batches)} batches of up to {BATCH_SIZE} chunks each")
                 
-                # Filter out None results and exceptions
-                for result in chunk_results:
-                    if result is not None and not isinstance(result, Exception):
-                        embeddings.append(result)
+                # Process all batches in parallel
+                logger.info(f"⏱️  [EMBEDDING START] Beginning parallel batch processing at {time.strftime('%H:%M:%S')}")
+                overall_start_time = time.time()
+                
+                batch_tasks = [process_batch(idx, batch) for idx, batch in enumerate(batches)]
+                batch_results = await asyncio.gather(*batch_tasks, return_exceptions=True)
+                
+                overall_duration = time.time() - overall_start_time
+                
+                # Flatten batch results and filter out exceptions
+                for batch_result in batch_results:
+                    if batch_result is not None and not isinstance(batch_result, Exception):
+                        embeddings.extend(batch_result)
+                
+                logger.info(f"🏁 [EMBEDDING COMPLETE] Successfully generated {len(embeddings)} embeddings from {total_chunks} chunks")
+                logger.info(f"⏱️  [TIMING] Total embedding time: {overall_duration:.2f}s | Avg per chunk: {overall_duration/total_chunks:.3f}s | Avg per batch: {overall_duration/len(batches):.2f}s")
                 
                 # Step 4: Store chunks and embeddings in database using repositories
                 from core_platform.entities.enums import ContentBlobKind
@@ -1055,7 +1085,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                         raise
                 
                 # Step 5: Store embeddings in Pinecone (batch processing)
-                logger.info(f"Storing {len(embeddings)} embeddings in Pinecone for document {doc_id}")
+                logger.info(f"📊 Storing {len(embeddings)} embeddings in Pinecone for document {doc_id}")
                 try:
                     from core_platform.services.vector import PineconeVectorService
                     
@@ -1065,7 +1095,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     # Get all chunks from database in one query
                     chunks = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
                     
-                    # Prepare chunk data for Pinecone in batch
+                    # Prepare chunk data for Pinecone
                     pinecone_chunks = []
                     for idx, embedding_data in enumerate(embeddings):
                         if chunks and len(chunks) > idx:
@@ -1080,32 +1110,78 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                                 'created_at': chunk_obj.created_at.isoformat() if chunk_obj.created_at else None
                             })
                     
-                    # Batch upsert to Pinecone
+                    # Batch upsert to Pinecone with detailed logging
                     if pinecone_chunks:
-                        # Use batch upsert if available, otherwise fall back to single upsert
-                        if hasattr(pinecone_service, 'upsert_chunk_vectors_batch'):
-                            pinecone_success = await pinecone_service.upsert_chunk_vectors_batch(
-                                chunks=pinecone_chunks,
-                                workspace_id=str(self.workspace_id),
-                                knowledge_item_id=str(doc_id),
-                                batch_size=100
-                            )
-                        else:
-                            pinecone_success = await pinecone_service.upsert_chunk_vectors(
-                                chunks=pinecone_chunks,
-                                workspace_id=str(self.workspace_id),
-                                knowledge_item_id=str(doc_id)
-                            )
+                        PINECONE_BATCH_SIZE = 100  # Pinecone optimal batch size
+                        total_pinecone_chunks = len(pinecone_chunks)
                         
-                        if pinecone_success:
-                            logger.info(f"Successfully stored {len(pinecone_chunks)} embeddings in Pinecone")
+                        # Split into batches
+                        pinecone_batches = [
+                            pinecone_chunks[i:i + PINECONE_BATCH_SIZE] 
+                            for i in range(0, total_pinecone_chunks, PINECONE_BATCH_SIZE)
+                        ]
+                        logger.info(f"📦 Split {total_pinecone_chunks} vectors into {len(pinecone_batches)} batches of up to {PINECONE_BATCH_SIZE} vectors each")
+                        
+                        # Process batches sequentially with timing
+                        logger.info(f"⏱️  [PINECONE START] Beginning vector upload at {time.strftime('%H:%M:%S')}")
+                        pinecone_start_time = time.time()
+                        
+                        successful_batches = 0
+                        failed_batches = 0
+                        total_uploaded = 0
+                        
+                        for batch_idx, batch in enumerate(pinecone_batches):
+                            batch_start_time = time.time()
+                            batch_size = len(batch)
+                            start_idx = batch_idx * PINECONE_BATCH_SIZE
+                            
+                            logger.info(f"🚀 [PINECONE BATCH {batch_idx + 1}/{len(pinecone_batches)}] STARTED - Uploading vectors {start_idx}-{start_idx + batch_size - 1} of {total_pinecone_chunks}")
+                            
+                            try:
+                                # Use batch upsert if available
+                                if hasattr(pinecone_service, 'upsert_chunk_vectors_batch'):
+                                    batch_success = await pinecone_service.upsert_chunk_vectors_batch(
+                                        chunks=batch,
+                                        workspace_id=str(self.workspace_id),
+                                        knowledge_item_id=str(doc_id),
+                                        batch_size=PINECONE_BATCH_SIZE
+                                    )
+                                else:
+                                    batch_success = await pinecone_service.upsert_chunk_vectors(
+                                        chunks=batch,
+                                        workspace_id=str(self.workspace_id),
+                                        knowledge_item_id=str(doc_id)
+                                    )
+                                
+                                batch_duration = time.time() - batch_start_time
+                                
+                                if batch_success:
+                                    successful_batches += 1
+                                    total_uploaded += batch_size
+                                    logger.info(f"✅ [PINECONE BATCH {batch_idx + 1}/{len(pinecone_batches)}] COMPLETED - Uploaded {batch_size} vectors in {batch_duration:.2f}s")
+                                else:
+                                    failed_batches += 1
+                                    logger.warning(f"❌ [PINECONE BATCH {batch_idx + 1}/{len(pinecone_batches)}] FAILED after {batch_duration:.2f}s")
+                                    
+                            except Exception as batch_error:
+                                failed_batches += 1
+                                batch_duration = time.time() - batch_start_time
+                                logger.error(f"❌ [PINECONE BATCH {batch_idx + 1}/{len(pinecone_batches)}] ERROR after {batch_duration:.2f}s: {batch_error}")
+                        
+                        pinecone_duration = time.time() - pinecone_start_time
+                        
+                        # Summary
+                        if successful_batches == len(pinecone_batches):
+                            logger.info(f"🏁 [PINECONE COMPLETE] Successfully uploaded {total_uploaded} vectors to Pinecone")
                         else:
-                            logger.warning(f"Failed to store embeddings in Pinecone for document {doc_id}")
+                            logger.warning(f"⚠️  [PINECONE PARTIAL] Uploaded {total_uploaded}/{total_pinecone_chunks} vectors ({successful_batches}/{len(pinecone_batches)} batches succeeded, {failed_batches} failed)")
+                        
+                        logger.info(f"⏱️  [TIMING] Total Pinecone upload time: {pinecone_duration:.2f}s | Avg per vector: {pinecone_duration/total_pinecone_chunks:.3f}s | Avg per batch: {pinecone_duration/len(pinecone_batches):.2f}s")
                     else:
-                        logger.warning(f"No chunks to store in Pinecone for document {doc_id}")
+                        logger.warning(f"⚠️  No chunks to store in Pinecone for document {doc_id}")
                         
                 except Exception as e:
-                    logger.error(f"Failed to store embeddings in Pinecone: {e}")
+                    logger.error(f"❌ Failed to store embeddings in Pinecone: {e}")
                     # Don't fail the entire ingestion if Pinecone fails
                 
                 # Step 6: Indexing (skipped for now)
@@ -1181,14 +1257,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             #     self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
             # )
             # logger.info(f"Authorization result: {auth_result.success}, message: {auth_result.message}")
-            
+
             # if not auth_result.success:
             #     logger.error(f"Authorization failed: {auth_result.message}")
             #     return ServiceResult.error_result("Insufficient permissions to get document")
-            
-            # Get document from database using repository
-            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
-            
+
+            # Get document from database using repository with department relationship
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id, load_relationships=["department"])
+
             if not knowledge_item:
                 logger.error(f"Document not found: {doc_id}")
                 return ServiceResult.error_result("Document not found")
@@ -1207,6 +1283,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             document_data = {
                 "id": knowledge_item.id,
                 "workspace_id": knowledge_item.workspace_id,
+                "department_id": knowledge_item.department_id,
+                "department_name": knowledge_item.department.name if knowledge_item.department else None,
                 "type": knowledge_item.type,
                 "status": status,
                 "title": knowledge_item.title,
@@ -1234,7 +1312,123 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         except Exception as e:
             logger.error(f"Error getting document: {e}")
             return ServiceResult.error_result("Failed to get document")
-    
+
+    async def update_document(
+        self,
+        doc_id: UUID,
+        account_id: UUID,
+        department_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Update document metadata.
+
+        Args:
+            doc_id: Document ID to update
+            account_id: Account ID for department validation
+            department_id: Department ID to assign (None to remove assignment)
+
+        Returns:
+            ServiceResult with updated document data
+        """
+        try:
+            update_data = {}
+            logger.info(f"update_document called for doc_id: {doc_id}, department_id: {department_id}")
+            logger.info(f"Current user: {self.current_user_id}, Workspace: {self.workspace_id}")
+
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+
+            if not knowledge_item:
+                logger.error(f"Document not found: {doc_id}")
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+
+            # Check if session is available
+            if self.session is None:
+                logger.error("Database session is not available")
+                return self._error_result_with_status("Database session not available", ServiceResultStatus.ERROR)
+
+
+            # Handle department_id update
+            if department_id is None:
+                # Explicitly set to None to remove department assignment
+                update_data['department_id'] = None
+                logger.info("Removing department assignment from document")
+            else:
+                # Validate the department exists and is accessible
+                from core_platform.services.core.department_service import DepartmentService
+
+                department_service = DepartmentService(self.session)
+                dept_result = await department_service.find_by_account(
+                    account_id=account_id,
+                    department_id=department_id
+                )
+
+                if not dept_result.success or not dept_result.data:
+                    logger.error(f"Department {department_id} not found or not accessible in account {account_id}")
+                    return self._error_result_with_status(
+                        "Department not found or not accessible",
+                        ServiceResultStatus.NOT_FOUND
+                    )
+                # Valid department, add to update data
+                update_data['department_id'] = department_id
+                logger.info(f"Department {department_id} validated successfully")
+
+            # Update the document using repository
+            updated_item = await self.knowledge_item_repo.update_by_id(
+                doc_id,
+                current_user_id=self.current_user_id,
+                **update_data
+            )
+
+            if not updated_item:
+                logger.error(f"Failed to update document {doc_id}")
+                return ServiceResult.error_result("Failed to update document")
+
+            # Commit the changes
+            await self.session.commit()
+
+            logger.info(f"Document {doc_id} updated successfully")
+
+            # Reload the item with department relationship to get department name
+            updated_item = await self.knowledge_item_repo.get_by_id(doc_id, load_relationships=["department"])
+
+            # Build complete document data matching DocumentResponse
+            # Handle status as either string or enum
+            status = updated_item.status.value if hasattr(updated_item.status, 'value') else updated_item.status
+
+            document_data = {
+                "id": updated_item.id,
+                "workspace_id": updated_item.workspace_id,
+                "department_id": updated_item.department_id,
+                "department_name": updated_item.department.name if updated_item.department else None,
+                "type": updated_item.type,
+                "status": status,
+                "title": updated_item.title,
+                "summary": updated_item.summary or "",
+                "source": updated_item.source,
+                "source_uri": updated_item.source_uri,
+                "file_hash": updated_item.file_hash,
+                "owner_id": updated_item.owner_id,
+                "visibility": updated_item.visibility,
+                "version": updated_item.version,
+                "revision_no": updated_item.revision_no,
+                "effective_date": updated_item.effective_date.isoformat() if updated_item.effective_date else None,
+                "tags": updated_item.tags or [],
+                "attributes": updated_item.attributes or {},
+                "published_at": updated_item.published_at.isoformat() if updated_item.published_at else None,
+                "created_at": updated_item.created_at.isoformat(),
+                "updated_at": updated_item.updated_at.isoformat()
+            }
+
+            return ServiceResult.success_result(
+                message="Document updated successfully",
+                data=document_data
+            )
+
+        except Exception as e:
+            logger.error(f"Error updating document: {e}", exc_info=True)
+            return ServiceResult.error_result(f"Failed to update document: {str(e)}")
+
     async def get_document_status(
         self,
         doc_id: UUID
@@ -1620,7 +1814,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         status_filter: Optional[str] = None,
         tags_filter: Optional[List[str]] = None,
         topics_filter: Optional[List[str]] = None,
-        search_query: Optional[str] = None
+        search_query: Optional[str] = None,
+        department_ids_filter: Optional[List[UUID]] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List documents with filtering and pagination.
@@ -1632,6 +1827,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             tags_filter: Filter by tags
             topics_filter: Filter by topics
             search_query: Optional search query for title, summary, and tags
+            department_ids_filter: Filter by department IDs
 
         Returns:
             ServiceResult with document list
@@ -1658,7 +1854,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 status_filter=status_enum,
                 tags_filter=tags_filter,
                 topics_filter=topics_filter,
-                search_query=search_query
+                search_query=search_query,
+                department_ids_filter=department_ids_filter
             )
 
             # Get total count for pagination with all filters
@@ -1667,7 +1864,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 status_filter=status_enum,
                 tags_filter=tags_filter,
                 topics_filter=topics_filter,
-                search_query=search_query
+                search_query=search_query,
+                department_ids_filter=department_ids_filter
             )
 
             # Format results - include all required fields for DocumentResponse
@@ -1678,6 +1876,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 documents.append({
                     "id": item.id,  # Changed from doc_id to id
                     "workspace_id": item.workspace_id,
+                    "department_id": item.department_id,
+                    "department_name": item.department.name if item.department else None,
                     "type": item.type,
                     "status": status,
                     "title": item.title,
