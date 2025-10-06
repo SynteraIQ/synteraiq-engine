@@ -1,4 +1,4 @@
-name: Staging - Build, Push Docker Image, and Deploy to DigitalOcean
+name: Development - Build, Push Docker Image, and Deploy to DigitalOcean
 
 on:
   # push:
