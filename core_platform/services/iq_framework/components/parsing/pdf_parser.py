@@ -148,7 +148,8 @@ class PDFParser(BaseParser):
                 
                 # Extract text blocks for structure analysis
                 if options.get("include_structure", True):
-                    blocks = page.get_text("dict")
+                    page_dict = page.get_text("dict")
+                    blocks = page_dict.get("blocks", []) if isinstance(page_dict, dict) else []
                     page_info["blocks"] = blocks
                     
                     # Extract sections from text blocks
@@ -333,15 +334,41 @@ class PDFParser(BaseParser):
         sections = []
         
         for block in blocks:
-            if block.get("type") == "text":
-                text = block.get("text", "").strip()
+            # Skip if block is not a dict (defensive programming)
+            if not isinstance(block, dict):
+                continue
+                
+            # PyMuPDF uses type: 0 for text blocks, 1 for image blocks
+            if block.get("type") == 0:  # Text block
+                # Extract text from lines within the block
+                lines = block.get("lines", [])
+                block_text = ""
+                
+                for line in lines:
+                    if isinstance(line, dict):
+                        spans = line.get("spans", [])
+                        for span in spans:
+                            if isinstance(span, dict):
+                                block_text += span.get("text", "") + " "
+                
+                text = block_text.strip()
+                
                 if text and len(text) > 10:  # Filter out very short text
+                    # Get font info from first span if available
+                    font_size = 0
+                    font_name = ""
+                    if lines and isinstance(lines[0], dict):
+                        spans = lines[0].get("spans", [])
+                        if spans and isinstance(spans[0], dict):
+                            font_size = spans[0].get("size", 0)
+                            font_name = spans[0].get("font", "")
+                    
                     # Simple heuristic to detect headers
                     is_header = (
                         len(text) < 100 and  # Short text
-                        text.isupper() or  # All caps
-                        text.endswith(":") or  # Ends with colon
-                        any(keyword in text.lower() for keyword in ["chapter", "section", "part"])
+                        (text.isupper() or  # All caps
+                         text.endswith(":") or  # Ends with colon
+                         any(keyword in text.lower() for keyword in ["chapter", "section", "part"]))
                     )
                     
                     sections.append({
@@ -349,8 +376,8 @@ class PDFParser(BaseParser):
                         "text": text,
                         "is_header": is_header,
                         "bbox": block.get("bbox"),
-                        "font_size": block.get("size", 0),
-                        "font_name": block.get("font", "")
+                        "font_size": font_size,
+                        "font_name": font_name
                     })
         
         return sections
