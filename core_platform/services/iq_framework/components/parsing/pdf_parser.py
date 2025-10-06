@@ -87,17 +87,10 @@ class PDFParser(BaseParser):
         content_blob,
         options: Dict[str, Any]
     ) -> ParsedContent:
-        """Parse PDF content using appropriate library."""
-        try:
-            # Try PyMuPDF (fitz) first - fastest and most reliable
-            return await self._parse_with_pymupdf(content_blob, options)
-        except ImportError:
-            logger.warning("PyMuPDF not available, trying pdfplumber")
-            try:
-                return await self._parse_with_pdfplumber(content_blob, options)
-            except ImportError:
-                logger.warning("pdfplumber not available, trying pypdf")
-                return await self._parse_with_pypdf(content_blob, options)
+        """Parse PDF content using PyMuPDF (fitz)."""
+        # Use PyMuPDF - if it's not installed, fail fast
+        # Import errors should not be caught - they indicate missing dependencies
+        return await self._parse_with_pymupdf(content_blob, options)
     
     async def _parse_with_pymupdf(self, content_blob, options: Dict[str, Any]) -> ParsedContent:
         """Parse PDF using PyMuPDF (fitz)."""
