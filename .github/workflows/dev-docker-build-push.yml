@@ -1,0 +1,182 @@
+name: Development - Build, Push Docker Image, and Deploy to DigitalOcean
+
+on:
+  push:
+    branches: [ dev ]
+  pull_request:
+    branches: [ dev ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Docker image tag'
+        required: false
+        default: 'latest'
+        type: string
+
+
+env:
+  REGISTRY: ghcr.io
+  DOCKER_SSH_HOST: ${{ secrets.DOCKER_SSH_HOST_PRO }}
+  DOCKER_SSH_USER: ${{ secrets.DOCKER_SSH_USER }}
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Always use lowercase for owner/org in image refs
+      - name: Lowercase owner/repo
+        id: lc
+        run: |
+          echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+          echo "repo=$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ steps.lc.outputs.owner }}/engine
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
+            type=sha,prefix=${{ github.ref_name }}-
+
+      - name: Build & push to GHCR
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            BUILDKIT_CONTEXT_KEEP_GIT_DIR=true
+
+      - name: Choose tag to deploy (prefer branch-sha like staging-143c857)
+        id: picktag
+        shell: bash
+        run: |
+          set -euo pipefail
+          OWNER='${{ steps.lc.outputs.owner }}'
+          REF="${GITHUB_REF_NAME}"
+          echo '${{ steps.meta.outputs.tags }}' | tr ' ' '\n' > tags.txt
+          
+          echo "Available tags:"
+          cat tags.txt
+          echo "Looking for branch: ${REF}"
+          
+          # Prefer a branch-sha tag (from type=sha,prefix=${{ github.ref_name }}-)
+          CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}-[0-9a-f]{7}$" tags.txt | head -n1 || true)
+          if [ -n "$CANDIDATE" ]; then
+            TAG="${CANDIDATE##*:}"
+            echo "Found branch-SHA tag: $TAG"
+          else
+            echo "No branch-SHA tag found, checking for branch name tag..."
+            # Fallback to branch name tag
+            BRANCH_TAG=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}$" tags.txt | head -n1 || true)
+            if [ -n "$BRANCH_TAG" ]; then
+              TAG="${REF}"
+              echo "Found branch name tag: $TAG"
+            else
+              echo "No branch tag found, using latest as fallback"
+              TAG="latest"
+            fi
+          fi
+          echo "Deploying tag: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "## Docker Image Published 🐳" >> $GITHUB_STEP_SUMMARY
+          echo "**Registry:** ${{ env.REGISTRY }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Image:** ${{ env.REGISTRY }}/${{ steps.lc.outputs.owner }}/engine" >> $GITHUB_STEP_SUMMARY
+          echo "### All Tags Pushed:" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "**Tag chosen for deploy:** \`${{ steps.picktag.outputs.tag }}\`" >> $GITHUB_STEP_SUMMARY
+
+      # ---- Deploy directly from GHCR on the droplet ---- 
+      - name: Deploy on droplet (pull from GHCR)
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.DOCKER_SSH_HOST_PRO }}
+          username: ${{ secrets.DOCKER_SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY_PRO }}
+          port: 22
+          script: |
+            set -euo pipefail
+
+            OWNER="${{ steps.lc.outputs.owner }}"
+            TAG="${{ steps.picktag.outputs.tag }}"
+            COMPOSE_FILE="./docker-compose.yml"
+
+            # --- Back up compose with timestamp ---
+            TS="$(date +'%Y-%m-%d_%H-%M-%S')"
+            BACKUP_DIR="/backups/${TS}"
+            mkdir -p "$BACKUP_DIR"
+            if [ -f "$COMPOSE_FILE" ]; then
+              cp "$COMPOSE_FILE" "$BACKUP_DIR/docker-compose.yml.bak"
+              echo "Backed up docker-compose.yml to $BACKUP_DIR"
+            else
+              echo "ERROR: compose file not found at $COMPOSE_FILE"
+              exit 1
+            fi
+
+            # --- Login Docker to GHCR on the droplet ---
+            # Requires secrets: GHCR_USERNAME (GitHub username of the PAT owner), GHCR_PAT (PAT with read:packages)
+            echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME }}" --password-stdin
+
+            # --- Pre-pull the image to surface auth/pull errors early ---
+            docker pull "ghcr.io/${OWNER}/engine:${TAG}"
+
+            # --- Update image line in compose to the new GHCR tag (works whether it was DOCR or GHCR before) ---
+            # Replace any existing engine image reference to our new GHCR one
+            echo "Updating docker-compose.yml with new image: ghcr.io/${OWNER}/engine:${TAG}"
+            
+            # More robust approach: replace any line containing engine image
+            sed -i.bak -E "s|image: +(ghcr\.io\|registry\.digitalocean\.com)/[^/]+/engine:[^ ]+|image: ghcr.io/${OWNER}/engine:${TAG}|g" "$COMPOSE_FILE"
+            
+            # Verify the change
+            echo "Updated compose file:"
+            grep "image.*engine" "$COMPOSE_FILE" || echo "No engine image found in compose file"
+
+            # --- Restart stack ---
+            if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
+              docker compose -f "$COMPOSE_FILE" down --remove-orphans
+              docker compose -f "$COMPOSE_FILE" up -d
+            else
+              docker-compose -f "$COMPOSE_FILE" down --remove-orphans
+              docker-compose -f "$COMPOSE_FILE" up -d
+            fi
+
+            # Optional cleanup
+            docker image prune -f || true
+
+            # Show status
+            docker ps -a
