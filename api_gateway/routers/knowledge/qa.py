@@ -9,7 +9,7 @@ Handles question answering with RAG (Retrieval-Augmented Generation):
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from api_gateway.dependencies.auth import get_current_user
 from api_gateway.dependencies.workspace import get_current_workspace
@@ -33,10 +33,17 @@ class QuestionRequest(BaseModel):
 class DocumentQuestionRequest(BaseModel):
     """Request to ask a question about specific documents."""
     question: str = Field(..., min_length=1, max_length=1000, description="Question to ask")
-    document_ids: List[UUID] = Field(..., min_items=1, description="Document IDs to search in")
+    document_ids: Optional[List[UUID]] = Field(None, description="Document IDs to search in")
     manual_ids: Optional[List[UUID]] = Field(None, description="Manual/reference document IDs for prioritized retrieval")
     context: Optional[Dict[str, Any]] = Field(None, description="Additional context for the question")
     max_results: int = Field(5, ge=1, le=20, description="Maximum number of results to return")
+    
+    @model_validator(mode='after')
+    def validate_document_or_manual_ids(self):
+        """Validate that at least one of document_ids or manual_ids is provided."""
+        if not self.document_ids and not self.manual_ids:
+            raise ValueError("At least one of document_ids or manual_ids must be provided")
+        return self
 
 
 class QuestionResponse(BaseModel):
@@ -222,7 +229,8 @@ async def ask_question_to_documents(
         
         # Prepare context with document IDs and manual IDs
         context = question_request.context or {}
-        context["document_ids"] = [str(doc_id) for doc_id in question_request.document_ids]
+        if question_request.document_ids:
+            context["document_ids"] = [str(doc_id) for doc_id in question_request.document_ids]
         if question_request.manual_ids:
             context["manual_ids"] = [str(manual_id) for manual_id in question_request.manual_ids]
         
