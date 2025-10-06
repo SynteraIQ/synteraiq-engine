@@ -143,8 +143,8 @@ jobs:
             fi
 
             # --- Login Docker to GHCR on the droplet ---
-            # Requires secrets: GHCR_USERNAME (GitHub username of the PAT owner), GHCR_PAT (PAT with read:packages)
-            echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME }}" --password-stdin
+            # Using GITHUB_TOKEN from the workflow context
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
             # --- Pre-pull the image to surface auth/pull errors early ---
             docker pull "ghcr.io/${OWNER}/engine:${TAG}"
