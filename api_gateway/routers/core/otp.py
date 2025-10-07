@@ -114,11 +114,9 @@ async def send_otp(
         
         return {
             "success": True,
-            "data": {
-                "message": result["message"],
-                "expires_in_minutes": result["expires_in_minutes"],
-                "otp_type": result["otp_type"]
-            }
+            "message": result["message"],
+            "expires_in_minutes": result["expires_in_minutes"],
+            "otp_type": result["otp_type"]
         }
         
     except HTTPException:

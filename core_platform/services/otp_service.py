@@ -61,7 +61,7 @@ class OTPService(BaseService):
         # OTP configuration
         self.otp_length = 6
         self.default_expiry_minutes = 10
-        self.max_attempts = 3
+        self.max_attempts = 2
         self.rate_limit_window_minutes = 15
         self.max_sends_per_hour = 5
     
@@ -285,7 +285,7 @@ class OTPService(BaseService):
             if otp_data["code"] != otp_code:
                 # Increment attempts
                 await self.redis_client.incr(attempts_key)
-                remaining_attempts = self.max_attempts - current_attempts - 1
+                remaining_attempts = self.max_attempts - current_attempts
                 
                 logger.warning(f"OTP verification failed - invalid code for {email} ({remaining_attempts} attempts remaining)")
                 
