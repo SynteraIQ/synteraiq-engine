@@ -207,6 +207,41 @@ class PineconeVectorService:
             logger.error(f"Failed to delete vectors from Pinecone: {e}")
             return False
     
+    async def delete_by_knowledge_item(
+        self,
+        workspace_id: str,
+        knowledge_item_id: str
+    ) -> bool:
+        """
+        Delete all vectors for a knowledge item using metadata filter.
+        
+        Args:
+            workspace_id: Workspace ID
+            knowledge_item_id: Knowledge item ID
+            
+        Returns:
+            True if successful
+        """
+        try:
+            index = self.get_index()
+            
+            # Delete using metadata filter
+            # This is more efficient than fetching all chunks and deleting by ID
+            index.delete(
+                filter={
+                    "workspace_id": workspace_id,
+                    "knowledge_item_id": knowledge_item_id
+                },
+                namespace=workspace_id
+            )
+            
+            logger.info(f"Successfully deleted all vectors for knowledge item {knowledge_item_id} in workspace {workspace_id}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"Failed to delete vectors by knowledge item: {e}")
+            return False
+    
     async def upsert_chunk_vectors(
         self,
         chunks: List[Dict[str, Any]],

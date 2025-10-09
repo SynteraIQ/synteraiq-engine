@@ -302,22 +302,37 @@ class IngestIQ(BaseIQService):
             
             # Generate embeddings for chunks
             chunks = chunked_data.get("chunks", [])
-            chunk_texts = [chunk.get("text", "") for chunk in chunks]
+            # Chunks are Chunk entities, access fields directly
+            chunk_texts = [chunk.text if hasattr(chunk, 'text') else chunk.get("text", "") for chunk in chunks]
             
             embed_result = await embedder.embed_batch(chunk_texts)
             
             if not embed_result.success:
                 return IQResult.error_result(f"Embedding generation failed: {embed_result.error}")
             
-            # Combine chunks with embeddings
+            # Combine chunks with embeddings - preserve page numbers!
             embeddings = []
             for i, (chunk, embedding) in enumerate(zip(chunks, embed_result.embeddings)):
-                embeddings.append({
-                    "chunk_id": chunk.get("id", f"chunk_{i}"),
-                    "text": chunk.get("text", ""),
-                    "vector": embedding,
-                    "metadata": chunk.get("metadata", {})
-                })
+                # Handle both Chunk entities and dict chunks
+                if hasattr(chunk, 'id'):  # Chunk entity
+                    embeddings.append({
+                        "chunk_id": str(chunk.id),
+                        "text": chunk.text,
+                        "vector": embedding,
+                        "metadata": {
+                            "page": chunk.page,  # ← Page number preserved!
+                            "section": chunk.section,
+                            "chunk_index": chunk.chunk_index,
+                            "chunk_metadata": chunk.chunk_metadata or {}
+                        }
+                    })
+                else:  # Dict chunk (fallback)
+                    embeddings.append({
+                        "chunk_id": chunk.get("id", f"chunk_{i}"),
+                        "text": chunk.get("text", ""),
+                        "vector": embedding,
+                        "metadata": chunk.get("metadata", {})
+                    })
             
             embedding_data = {
                 "embeddings": embeddings,
@@ -368,12 +383,19 @@ class IngestIQ(BaseIQService):
             chunks = []
             
             for embedding_data_item in embeddings:
-                # Create a mock chunk object for indexing
+                # Extract metadata with page and section
+                metadata = embedding_data_item.get("metadata", {})
+                
+                # Create chunk object for indexing with page info preserved
                 chunk_data = {
                     "id": embedding_data_item["chunk_id"],
                     "text": embedding_data_item["text"],
                     "embedding_vector": embedding_data_item["vector"],
-                    "metadata": embedding_data_item.get("metadata", {})
+                    "page": metadata.get("page"),  # ← Extract page from metadata
+                    "section": metadata.get("section"),  # ← Extract section from metadata
+                    "chunk_index": metadata.get("chunk_index"),
+                    "chunk_metadata": metadata.get("chunk_metadata", {}),
+                    "metadata": metadata  # Keep full metadata too
                 }
                 chunks.append(chunk_data)
             
