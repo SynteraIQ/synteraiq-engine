@@ -3,6 +3,11 @@ Authorization Middleware and Decorators for FastAPI
 
 Provides decorators and middleware for consistent authorization
 across all API endpoints.
+
+Default Permissions:
+- All authenticated users get basic read permissions by default
+- Write operations require explicit role-based permissions
+- Security comes from workspace/product scoping, not account-level read restrictions
 """
 
 from typing import Any, Callable, List, Optional, Type, Union
@@ -19,6 +24,7 @@ from core_platform.services.core.permission_service import PermissionService
 from core_platform.services.core.role_service import RoleService
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from core_platform.configuration.default_permissions import is_default_permission
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -27,7 +33,7 @@ logger = get_logger(__name__)
 class PermissionChecker:
     """
     Dependency class for permission checking.
-    
+
     Usage:
         @router.get("/endpoint")
         async def endpoint(
@@ -35,7 +41,7 @@ class PermissionChecker:
         ):
             ...
     """
-    
+
     def __init__(
         self,
         permission_keys: Union[str, List[str]],
@@ -44,19 +50,19 @@ class PermissionChecker:
     ):
         """
         Initialize permission checker.
-        
+
         Args:
             permission_keys: Required permission(s)
             require_all: Require all permissions (AND) vs any permission (OR)
             check_resource_owner: Also allow resource owner access
         """
         self.permission_keys = (
-            [permission_keys] if isinstance(permission_keys, str) 
+            [permission_keys] if isinstance(permission_keys, str)
             else permission_keys
         )
         self.require_all = require_all
         self.check_resource_owner = check_resource_owner
-    
+
     async def __call__(
         self,
         current_user: CurrentUser = Depends(get_current_user),
@@ -64,17 +70,33 @@ class PermissionChecker:
     ) -> bool:
         """
         Check permissions for current user.
-        
+
+        Default Permissions:
+        - All authenticated users automatically have default read permissions
+        - No need to check roles for default permissions
+        - Only check roles for elevated/restricted permissions
+
         Args:
             current_user: Current authenticated user
             session: Database session
-            
+
         Returns:
             True if authorized
-            
+
         Raises:
             HTTPException: If not authorized
         """
+        # Fast path: Check if all required permissions are default permissions
+        # If so, grant access immediately without database query
+        all_default = all(is_default_permission(key) for key in self.permission_keys)
+
+        if all_default:
+            logger.debug(
+                f"User {current_user.id} granted default permissions: {self.permission_keys}"
+            )
+            return True
+
+        # Some permissions are not default - need to check user's roles
         permission_service = PermissionService(session)
 
         # Check permissions in batch
@@ -85,27 +107,32 @@ class PermissionChecker:
             account_id=current_user.account_id,
             workspace_id=current_user.workspace_id  # Pass user's current workspace
         )
-        
+
         if not permissions_result.success:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to check permissions"
             )
-        
+
         permissions_dict = permissions_result.data
-        has_permissions = [permissions_dict.get(key, False) for key in self.permission_keys]
-        
+
+        # For each permission, check if it's default OR user has it through roles
+        has_permissions = [
+            is_default_permission(key) or permissions_dict.get(key, False)
+            for key in self.permission_keys
+        ]
+
         # Evaluate based on require_all flag
         if self.require_all:
             authorized = all(has_permissions)
             missing_perms = [
-                perm for perm, has in zip(self.permission_keys, has_permissions) 
+                perm for perm, has in zip(self.permission_keys, has_permissions)
                 if not has
             ]
         else:
             authorized = any(has_permissions)
             missing_perms = self.permission_keys if not authorized else []
-        
+
         if not authorized:
             logger.warning(
                 f"Permission denied for user {current_user.email}",
@@ -115,7 +142,7 @@ class PermissionChecker:
                     "missing_permissions": missing_perms
                 }
             )
-            
+
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={
@@ -125,7 +152,7 @@ class PermissionChecker:
                     "missing_permissions": missing_perms
                 }
             )
-        
+
         return True
 
 
@@ -135,13 +162,13 @@ def require_permission(
 ):
     """
     Decorator for requiring permissions on endpoints.
-    
+
     Usage:
         @router.get("/endpoint")
         @require_permission("resource.read")
         async def endpoint(...):
             ...
-    
+
     Args:
         permission_keys: Required permission(s)
         require_all: Require all permissions vs any permission
@@ -152,32 +179,32 @@ def require_permission(
             # Extract dependencies from kwargs
             current_user = None
             session = None
-            
+
             for key, value in kwargs.items():
                 if isinstance(value, CurrentUser):
                     current_user = value
                 elif isinstance(value, AsyncSession):
                     session = value
-            
+
             if not current_user:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Authentication required"
                 )
-            
+
             if not session:
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Database session required"
                 )
-            
+
             # Check permissions
             checker = PermissionChecker(permission_keys, require_all)
             await checker(current_user, session)
-            
+
             # Call the original function
             return await func(*args, **kwargs)
-        
+
         return wrapper
     return decorator
 
@@ -185,7 +212,7 @@ def require_permission(
 def require_any_permission(*permission_keys: str):
     """
     Decorator requiring any of the specified permissions.
-    
+
     Usage:
         @router.get("/endpoint")
         @require_any_permission("resource.read", "resource.admin")
@@ -198,7 +225,7 @@ def require_any_permission(*permission_keys: str):
 def require_all_permissions(*permission_keys: str):
     """
     Decorator requiring all of the specified permissions.
-    
+
     Usage:
         @router.get("/endpoint")
         @require_all_permissions("resource.read", "resource.export")
@@ -211,7 +238,7 @@ def require_all_permissions(*permission_keys: str):
 class ResourceOwnerChecker:
     """
     Check if user owns a resource or has override permission.
-    
+
     Usage:
         @router.get("/resource/{resource_id}")
         async def get_resource(
@@ -222,7 +249,7 @@ class ResourceOwnerChecker:
         ):
             ...
     """
-    
+
     def __init__(
         self,
         resource_type: str,
@@ -231,7 +258,7 @@ class ResourceOwnerChecker:
     ):
         """
         Initialize resource owner checker.
-        
+
         Args:
             resource_type: Type[Any]of resource (for logging)
             override_permission: Permission that overrides ownership check
@@ -240,7 +267,7 @@ class ResourceOwnerChecker:
         self.resource_type = resource_type
         self.override_permission = override_permission
         self.owner_field = owner_field
-    
+
     async def __call__(
         self,
         resource_id: UUID,
@@ -249,15 +276,15 @@ class ResourceOwnerChecker:
     ) -> bool:
         """
         Check if user owns resource or has override permission.
-        
+
         Args:
             resource_id: Resource ID
             current_user: Current user
             session: Database session
-            
+
         Returns:
             True if authorized
-            
+
         Raises:
             HTTPException: If not authorized
         """
@@ -271,14 +298,14 @@ class ResourceOwnerChecker:
                 account_id=current_user.account_id,
                 workspace_id=current_user.workspace_id  # Include workspace context
             )
-            
+
             if override_result.success and override_result.data:
                 return True
-        
+
         # Check resource ownership
         # This would need to be implemented based on resource type
         # For now, return the override check result
-        
+
         logger.warning(
             f"Access denied to {self.resource_type} {resource_id}",
             extra={
@@ -287,7 +314,7 @@ class ResourceOwnerChecker:
                 "resource_id": str(resource_id)
             }
         )
-        
+
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
@@ -302,7 +329,7 @@ class ResourceOwnerChecker:
 class RoleChecker:
     """
     Check if user has specific role(s).
-    
+
     Usage:
         @router.get("/admin-endpoint")
         async def admin_endpoint(
@@ -310,7 +337,7 @@ class RoleChecker:
         ):
             ...
     """
-    
+
     def __init__(
         self,
         role_slugs: Union[str, List[str]],
@@ -318,7 +345,7 @@ class RoleChecker:
     ):
         """
         Initialize role checker.
-        
+
         Args:
             role_slugs: Required role slug(s)
             require_all: Require all roles vs any role
@@ -328,7 +355,7 @@ class RoleChecker:
             else role_slugs
         )
         self.require_all = require_all
-    
+
     async def __call__(
         self,
         current_user: CurrentUser = Depends(get_current_user),
@@ -336,39 +363,39 @@ class RoleChecker:
     ) -> bool:
         """
         Check if user has required role(s).
-        
+
         Args:
             current_user: Current user
             session: Database session
-            
+
         Returns:
             True if has required role(s)
-            
+
         Raises:
             HTTPException: If doesn't have required role(s)
         """
         role_service = RoleService(session)
-        
+
         # Get user roles
         roles_result = await role_service.get_user_roles_data(
             user_id=current_user.id
         )
-        
+
         if not roles_result.success:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to check user roles"
             )
-        
+
         user_roles = roles_result.data.get("roles", [])
         user_role_slugs = {role["slug"] for role in user_roles}
-        
+
         # Check required roles
         has_roles = [
-            role_slug in user_role_slugs 
+            role_slug in user_role_slugs
             for role_slug in self.role_slugs
         ]
-        
+
         if self.require_all:
             authorized = all(has_roles)
             missing_roles = [
@@ -378,7 +405,7 @@ class RoleChecker:
         else:
             authorized = any(has_roles)
             missing_roles = self.role_slugs if not authorized else []
-        
+
         if not authorized:
             logger.warning(
                 f"Role check failed for user {current_user.email}",
@@ -389,7 +416,7 @@ class RoleChecker:
                     "missing_roles": missing_roles
                 }
             )
-            
+
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={
@@ -399,7 +426,7 @@ class RoleChecker:
                     "missing_roles": missing_roles
                 }
             )
-        
+
         return True
 
 
@@ -414,7 +441,7 @@ RequireViewer = PermissionChecker("capex.proposal.read")
 class AuthorizationChecker:
     """
     Combined authorization checker for complex requirements.
-    
+
     Usage:
         @router.get("/complex-endpoint")
         async def complex_endpoint(
@@ -428,7 +455,7 @@ class AuthorizationChecker:
         ):
             ...
     """
-    
+
     def __init__(
         self,
         permissions: Optional[List[str]] = None,
@@ -438,7 +465,7 @@ class AuthorizationChecker:
     ):
         """
         Initialize combined authorization checker.
-        
+
         Args:
             permissions: Required permissions
             roles: Required roles
@@ -449,7 +476,7 @@ class AuthorizationChecker:
         self.roles = roles or []
         self.require_any = require_any
         self.custom_check = custom_check
-    
+
     async def __call__(
         self,
         current_user: CurrentUser = Depends(get_current_user),
@@ -457,19 +484,19 @@ class AuthorizationChecker:
     ) -> bool:
         """
         Perform combined authorization check.
-        
+
         Args:
             current_user: Current user
             session: Database session
-            
+
         Returns:
             True if authorized
-            
+
         Raises:
             HTTPException: If not authorized
         """
         checks = []
-        
+
         # Check permissions
         if self.permissions:
             try:
@@ -481,7 +508,7 @@ class AuthorizationChecker:
                 checks.append(True)
             except HTTPException:
                 checks.append(False)
-        
+
         # Check roles
         if self.roles:
             try:
@@ -493,7 +520,7 @@ class AuthorizationChecker:
                 checks.append(True)
             except HTTPException:
                 checks.append(False)
-        
+
         # Custom check
         if self.custom_check:
             try:
@@ -501,13 +528,13 @@ class AuthorizationChecker:
                 checks.append(bool(result))
             except Exception:
                 checks.append(False)
-        
+
         # Evaluate results
         if not checks:
             return True  # No checks required
-        
+
         authorized = any(checks) if self.require_any else all(checks)
-        
+
         if not authorized:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -518,5 +545,5 @@ class AuthorizationChecker:
                     "required_roles": self.roles
                 }
             )
-        
+
         return True

@@ -10,13 +10,13 @@ from .memberships import AccountMembership
 from .rbac import Role, Permission, UserRole, RolePermission
 
 __all__ = [
-    "Account", 
-    "User", 
-    "Workspace", 
-    "Department", 
+    "Account",
+    "User",
+    "Workspace",
+    "Department",
     "AccountMembership",
     "Role",
-    "Permission", 
-    "UserRole", 
+    "Permission",
+    "UserRole",
     "RolePermission"
 ]

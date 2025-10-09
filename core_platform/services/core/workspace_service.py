@@ -225,17 +225,14 @@ class WorkspaceService(BaseService):
             workspace = await workspace_repo.create_entity(workspace)
             logger.info(f"[WORKSPACE CREATION] Workspace created with ID: {workspace.id}")
 
-            # Create default roles for the workspace
-            logger.info(f"[WORKSPACE CREATION] Creating default workspace roles")
-            await self._create_default_workspace_roles(account_id, workspace.id, workspace.name, created_by)
-
             # Seed account-scoped workspace roles and workspace-scoped product roles
+            # This includes comprehensive workspace admin role with department/user/role management
+            # Note: Roles are created but NOT automatically assigned - they must be explicitly assigned
             try:
                 await self._seed_workspace_and_product_roles(
                     account_id=account_id,
                     workspace=workspace,
-                    modules_to_enable=modules_to_enable,
-                    creator_user_id=created_by
+                    modules_to_enable=modules_to_enable
                 )
             except Exception as seed_err:
                 logger.error(f"[WORKSPACE CREATION] Error seeding workspace/product roles: {seed_err}", exc_info=True)
@@ -275,8 +272,7 @@ class WorkspaceService(BaseService):
         *,
         account_id: UUID,
         workspace: Workspace,
-        modules_to_enable: List[str],
-        creator_user_id: Optional[UUID]
+        modules_to_enable: List[str]
     ) -> None:
         """
         Seed account-scoped workspace roles and workspace-scoped product roles.
@@ -284,17 +280,17 @@ class WorkspaceService(BaseService):
         - Account-scoped: "{slug} Admin", "{slug} Viewer"
         - Workspace-scoped product roles (per enabled module): "{slug} {Product} Admin", "{slug} {Product} Viewer"
 
-        Idempotent: skips existing roles and assignments.
+        Note: Roles are created but NOT automatically assigned. They must be explicitly assigned by an account admin.
+
+        Idempotent: skips existing roles.
         """
         from core_platform.repositories.core.role import RoleRepository
-        from core_platform.repositories.core.user_role import UserRoleRepository
         from core_platform.repositories.core.permission import PermissionRepository
         from core_platform.entities.core.rbac import Role, Permission, RolePermission
         from sqlalchemy import text
 
         role_repo = await self._get_role_repo()
         permission_repo = PermissionRepository(self.session)
-        user_role_repo = UserRoleRepository(self.session, current_user_id=self.current_user_id)
 
         def _to_slug(text_value: str) -> str:
             return str(text_value).lower().replace(' ', '-').replace('/', '-')
@@ -351,36 +347,43 @@ class WorkspaceService(BaseService):
         ws_slug = str(getattr(workspace, 'slug', 'workspace'))
         ws_name = str(getattr(workspace, 'name', 'Workspace'))
 
-        ws_admin_role = await ensure_role_with_permissions(
+        # Create workspace admin role but do NOT auto-assign to creator
+        # The appropriate workspace admin should be explicitly assigned by account admin
+        await ensure_role_with_permissions(
             name=f"{ws_name} Admin",
             slug=f"{_to_slug(ws_slug)}-admin",
             workspace_id=None,
             permissions=[
+                # Workspace management
                 "workspace.read", "workspace.create", "workspace.update", "workspace.delete",
+                "workspace.manage", "workspace.admin",
                 "workspace.members.read", "workspace.members.create", "workspace.members.update", "workspace.members.delete",
+
+                # Department management
+                "department.read", "department.create", "department.update", "department.delete",
+
+                # User management
+                "user.read", "user.create", "user.update", "user.delete",
+
+                # Role management
+                "role.read", "role.create", "role.update", "role.delete", "role.assign",
+
+                # Workflow management
+                "workflow.read", "workflow.create", "workflow.update", "workflow.delete",
+                "workflow.execute", "workflow.manage",
+
+                # Audit access
+                "audit.read",
             ],
-            description=f"Administrative role for {ws_name}"
+            description=f"Full administrative role for {ws_name} workspace including department, user, and role management"
         )
-        ws_viewer_role = await ensure_role_with_permissions(
+        await ensure_role_with_permissions(
             name=f"{ws_name} Viewer",
             slug=f"{_to_slug(ws_slug)}-viewer",
             workspace_id=None,
             permissions=["workspace.read"],
             description=f"Read-only role for {ws_name}"
         )
-
-        # Assign workspace admin to creator at account scope
-        if creator_user_id and getattr(ws_admin_role, 'id', None):
-            try:
-                await user_role_repo.assign_role(
-                    user_id=creator_user_id,
-                    role_id=ws_admin_role.id,
-                    account_id=account_id,
-                    workspace_id=None,
-                    reason="Workspace creator assigned workspace admin"
-                )
-            except Exception:
-                pass
 
         # Workspace-scoped product roles for enabled modules
         product_name_map = {
@@ -389,16 +392,55 @@ class WorkspaceService(BaseService):
             'field': 'Field',
             'fieldiq': 'Field'
         }
+
+        # Define comprehensive permissions for each product
+        def get_product_permissions(product_id: str) -> List[str]:
+            """Get comprehensive admin permissions for a product."""
+            pid = product_id.lower()
+
+            if pid in ['capex', 'capexiq']:
+                return [
+                    # Basic CRUD
+                    "capex.read", "capex.create", "capex.update", "capex.delete",
+
+                    # Proposal management
+                    "capex.proposal.read", "capex.proposal.create", "capex.proposal.update",
+                    "capex.proposal.delete", "capex.proposal.submit",
+
+                    # Approval management
+                    "capex.approval.read", "capex.approval.approve", "capex.approval.reject",
+                    "capex.approval.hold", "capex.approval.release",
+
+                    # AOP/Project management
+                    "capex.project.read", "capex.project.create", "capex.project.update",
+                    "capex.project.delete", "capex.project.upload",
+
+                    # Budget management
+                    "capex.budget.read", "capex.budget.create", "capex.budget.update",
+                    "capex.budget.delete", "capex.budget.approve",
+                ]
+            elif pid in ['field', 'fieldiq']:
+                return [
+                    "field.read", "field.create", "field.update", "field.delete",
+                    "knowledge.read", "knowledge.upload", "knowledge.update", "knowledge.delete",
+                ]
+            else:
+                # Generic product permissions
+                return [f"{pid}.read", f"{pid}.create", f"{pid}.update", f"{pid}.delete"]
+
         for module_id in modules_to_enable or []:
             pid = str(module_id).lower()
             product_name = product_name_map.get(pid, pid.capitalize())
-            # Admin
-            prod_admin_role = await ensure_role_with_permissions(
+
+            # Admin with comprehensive permissions
+            # Note: This role is created but NOT automatically assigned to the workspace creator
+            # It should be assigned to the appropriate functional owner/manager
+            await ensure_role_with_permissions(
                 name=f"{ws_name} {product_name} Admin",
                 slug=f"{_to_slug(ws_slug)}-{_to_slug(pid)}-admin",
                 workspace_id=workspace.id,
-                permissions=[f"{pid}.read", f"{pid}.create", f"{pid}.update", f"{pid}.delete"],
-                description=f"Administrative role for {product_name} in {ws_name}"
+                permissions=get_product_permissions(pid),
+                description=f"Full administrative role for {product_name} in {ws_name} workspace"
             )
             # Viewer
             await ensure_role_with_permissions(
@@ -408,19 +450,6 @@ class WorkspaceService(BaseService):
                 permissions=[f"{pid}.read"],
                 description=f"Read-only role for {product_name} in {ws_name}"
             )
-
-            # Assign product admin to creator within workspace
-            if creator_user_id and getattr(prod_admin_role, 'id', None):
-                try:
-                    await user_role_repo.assign_role(
-                        user_id=creator_user_id,
-                        role_id=prod_admin_role.id,
-                        account_id=None,
-                        workspace_id=workspace.id,
-                        reason=f"Workspace creator assigned {product_name} admin"
-                    )
-                except Exception:
-                    pass
 
     async def get_workspace(self, workspace_id: UUID) -> Optional[Workspace]:
         """
@@ -766,196 +795,6 @@ class WorkspaceService(BaseService):
             logger.error(f"Error deleting workspace {workspace_id}: {e}", exc_info=True)
             await self.session.rollback()
             return False
-
-    async def _create_default_workspace_roles(
-        self,
-        account_id: UUID,
-        workspace_id: UUID,
-        workspace_name: str,
-        created_by: Optional[UUID] = None
-    ) -> None:
-        """
-        Create default workspace-specific roles.
-
-        Creates standard roles like Admin, Manager, Member, and Viewer
-        for the workspace with appropriate permissions.
-
-        Args:
-            account_id: Account UUID
-            workspace_id: Workspace UUID
-            workspace_name: Name of the workspace
-            created_by: User ID creating the roles
-        """
-        try:
-            logger.info(f"[WORKSPACE ROLES] Creating default roles for workspace {workspace_id}")
-
-            role_repo = await self._get_role_repo()
-
-            # Create only Workspace Admin role with full permissions
-            default_roles = [
-                {
-                    "name": f"{workspace_name} Workspace Admin",
-                    "slug": f"{workspace_name.lower().replace(' ', '-')}-workspace-admin",
-                    "description": f"Full administrative access to {workspace_name} workspace with all permissions",
-                    "role_level": "admin",
-                    "is_system": False,  # Custom role, not system
-                    "permissions": [
-                        # Workspace permissions
-                        "workspace.read",
-                        "workspace.create",
-                        "workspace.update",
-                        "workspace.delete",
-                        "workspace.manage",
-                        "workspace.admin",
-                        "workspace.members.read",
-                        "workspace.members.create",
-                        "workspace.members.update",
-                        "workspace.members.delete",
-
-                        # Department permissions
-                        "department.read",
-                        "department.create",
-                        "department.update",
-                        "department.delete",
-
-                        # User management
-                        "user.read",
-                        "user.create",
-                        "user.update",
-                        "user.delete",
-
-                        # Role management
-                        "role.read",
-                        "role.create",
-                        "role.update",
-                        "role.delete",
-                        "role.assign",
-
-                        # CapEx permissions
-                        "capex.proposal.read",
-                        "capex.proposal.create",
-                        "capex.proposal.update",
-                        "capex.proposal.delete",
-                        "capex.proposal.submit",
-                        "capex.proposal.approve",
-                        "capex.proposal.reject",
-                        "capex.proposal.delegate",
-
-                        # Project permissions
-                        "capex.project.read",
-                        "capex.project.create",
-                        "capex.project.update",
-                        "capex.project.delete",
-                        "capex.project.import",
-                        "capex.project.export",
-
-                        # Budget permissions
-                        "capex.budget.read",
-                        "capex.budget.create",
-                        "capex.budget.update",
-                        "capex.budget.delete",
-
-                        # Approval permissions
-                        "capex.approval.read",
-                        "capex.approval.admin",
-                        "capex.approval.analytics",
-
-                        # Workflow permissions
-                        "workflow.read",
-                        "workflow.create",
-                        "workflow.update",
-                        "workflow.delete",
-                        "workflow.execute",
-                        "workflow.manage"
-                    ]
-                }
-            ]
-
-            # Create each role with workspace scope
-            for role_def in default_roles:
-                try:
-                    # Check if role already exists for this workspace
-                    existing = await role_repo.get_by_slug(
-                        account_id=account_id,
-                        slug=role_def["slug"],
-                        workspace_id=workspace_id
-                    )
-
-                    if not existing:
-                        from core_platform.entities.core.rbac import Role, Permission, RolePermission
-                        from core_platform.repositories.core.permission import PermissionRepository
-
-                        role = Role(
-                            account_id=account_id,
-                            workspace_id=workspace_id,  # Workspace-specific role
-                            name=role_def["name"],
-                            slug=role_def["slug"],
-                            description=role_def["description"],
-                            role_level=role_def["role_level"],
-                            is_system=role_def["is_system"],
-                            created_by=created_by
-                        )
-
-                        await role_repo.create_entity(role)
-                        logger.info(f"[WORKSPACE ROLES] Created role: {role_def['name']} for workspace {workspace_id}")
-
-                        # Attach permissions to the role
-                        if "permissions" in role_def:
-                            permission_repo = PermissionRepository(self.session)
-                            for perm_key in role_def["permissions"]:
-                                try:
-                                    # Get or create the permission
-                                    permission = await permission_repo.get_by_key(perm_key, account_id)
-                                    if not permission:
-                                        # Create the permission if it doesn't exist
-                                        permission = Permission(
-                                            account_id=account_id,
-                                            name=perm_key.replace(".", " ").title(),
-                                            key=perm_key,
-                                            description=f"Permission for {perm_key}",
-                                            resource=perm_key.split(".")[0] if "." in perm_key else "general",
-                                            action=perm_key.split(".")[-1] if "." in perm_key else perm_key,
-                                            is_system=True,
-                                            created_by=created_by
-                                        )
-                                        await permission_repo.create_entity(permission)
-                                        logger.debug(f"[WORKSPACE ROLES] Created permission: {perm_key}")
-
-                                    # Check if assignment already exists
-                                    from sqlalchemy import select, text
-                                    stmt = text(
-                                        "SELECT 1 FROM role_permissions WHERE role_id = :role_id AND permission_id = :perm_id"
-                                    )
-                                    result = await self.session.execute(
-                                        stmt, {"role_id": str(role.id), "perm_id": str(permission.id)}
-                                    )
-                                    if not result.scalar():
-                                        # Attach permission to role
-                                        role_permission = RolePermission(
-                                            role_id=role.id,
-                                            permission_id=permission.id
-                                        )
-                                        self.session.add(role_permission)
-                                        logger.debug(f"[WORKSPACE ROLES] Assigned {perm_key} to {role_def['name']}")
-                                except Exception as perm_error:
-                                    logger.warning(f"[WORKSPACE ROLES] Could not attach permission {perm_key}: {perm_error}")
-
-                            # Flush to ensure all permissions are attached
-                            await self.session.flush()
-                            logger.info(f"[WORKSPACE ROLES] Attached {len(role_def['permissions'])} permissions to {role_def['name']}")
-                    else:
-                        logger.info(f"[WORKSPACE ROLES] Role already exists: {role_def['name']} for workspace {workspace_id}")
-
-                except Exception as role_error:
-                    logger.error(f"[WORKSPACE ROLES] Error creating role {role_def['name']}: {role_error}")
-                    # Continue with other roles even if one fails
-
-            logger.info(f"[WORKSPACE ROLES] ✅ Default roles creation completed for workspace {workspace_id}")
-
-        except Exception as e:
-            logger.error(f"[WORKSPACE ROLES] Error creating default workspace roles: {e}", exc_info=True)
-            # Don't fail workspace creation if role creation fails
-            # Roles can be created later if needed
 
     async def _unset_other_default_workspaces(
         self,
@@ -1635,13 +1474,18 @@ class WorkspaceService(BaseService):
 
     async def _setup_capex_approval_matrix(self, workspace_id: UUID) -> None:
         """
-        Set up CapEx approval matrix with roles and thresholds.
+        Set up CapEx approval matrix with configurable thresholds.
 
-        Creates:
-        1. Approval roles (GM, VP, EVP, Deputy CEO, CEO)
-        2. CapEx-specific permissions
-        3. Approval threshold configurations
-        4. Role-to-threshold mappings
+        Creates approval threshold configurations (amount-based routing).
+
+        Note: Approval roles and user authority should be configured through UI/API, not pre-created.
+        This allows flexible, per-organization approval hierarchies without hard-coded limits.
+
+        Design Decision:
+        - User approval authority is independent of job title/role
+        - Each user can be granted specific approval limits
+        - Limits can vary by approval type (capex, opex, etc.)
+        - Authority can be temporary with expiration dates
         """
         logger.info(f"[APPROVAL MATRIX] Starting approval matrix setup for workspace {workspace_id}")
 
@@ -1655,184 +1499,16 @@ class WorkspaceService(BaseService):
 
             account_id = workspace.account_id
 
-            # 1. Create CapEx approval roles
-            await self._create_capex_approval_roles(account_id)
-
-            # 2. Create CapEx approval permissions
-            await self._create_capex_approval_permissions(account_id)
-
-            # 3. Assign permissions to roles
-            await self._assign_capex_permissions_to_roles(account_id)
-
-            # 4. Create approval threshold configurations
+            # Create approval threshold configurations (flexible, configurable routing)
+            # These define workflow routing based on proposal amounts
+            # Actual approval authority is granted per-user through UserApprovalAuthority
             await self._create_approval_thresholds(account_id, workspace_id)
 
             logger.info(f"Successfully set up CapEx approval matrix for workspace {workspace_id}")
+            logger.info(f"Note: Approval roles and user authority should be configured via UI/API")
 
         except Exception as e:
             logger.error(f"Failed to set up approval matrix: {e}", exc_info=True)
-
-    async def _create_capex_approval_roles(self, account_id: UUID) -> None:
-        """Create CapEx approval roles."""
-        from core_platform.entities.core.rbac import Role
-        from core_platform.repositories.core.role import RoleRepository
-
-        role_repo = RoleRepository(self.session)
-
-        roles_to_create = [
-            {
-                "slug": "gm",
-                "approval_title": "General Manager",
-                "description": "General Manager - CapEx approver for amounts up to 5L"
-            },
-            {
-                "slug": "vp",
-                "approval_title": "Vice President",
-                "description": "Vice President - CapEx approver for amounts 5L-10L"
-            },
-            {
-                "slug": "evp",
-                "approval_title": "Executive VP",
-                "description": "Executive Vice President - CapEx approver for amounts 10L-15L"
-            },
-            {
-                "slug": "deputy-ceo",
-                "approval_title": "Deputy CEO",
-                "description": "Deputy CEO - CapEx approver for amounts 15L-20L"
-            },
-            {
-                "slug": "ceo",
-                "approval_title": "CEO",
-                "description": "Chief Executive Officer - CapEx approver for amounts above 20L"
-            }
-        ]
-
-        for role_data in roles_to_create:
-            try:
-                # Check if role already exists - note: get_by_slug expects (slug, account_id)
-                existing_role = await role_repo.get_by_slug(role_data["slug"], account_id)
-                if not existing_role:
-                    role = Role(
-                        account_id=account_id,
-                        slug=role_data["slug"],
-                        name=role_data["approval_title"],  # Use approval_title as name
-                        description=role_data["description"],
-                        is_system=False
-                    )
-                    self.session.add(role)
-                    logger.info(f"Created CapEx approval role: {role_data['approval_title']}")
-                else:
-                    logger.debug(f"Role already exists: {role_data['approval_title']}")
-            except Exception as e:
-                logger.error(f"Failed to create role {role_data.get('approval_title', role_data.get('slug'))}: {e}")
-
-    async def _create_capex_approval_permissions(self, account_id: UUID) -> None:
-        """Create CapEx approval permissions."""
-        from core_platform.entities.core.rbac import Permission
-        from core_platform.repositories.core.permission import PermissionRepository
-
-        permission_repo = PermissionRepository(self.session)
-
-        permissions_to_create = [
-            {
-                "key": "capex.approve.level1",
-                "description": "Approve CapEx proposals up to 5L (GM level)"
-            },
-            {
-                "key": "capex.approve.level2",
-                "description": "Approve CapEx proposals 5L-10L (VP level)"
-            },
-            {
-                "key": "capex.approve.level3",
-                "description": "Approve CapEx proposals 10L-15L (EVP level)"
-            },
-            {
-                "key": "capex.approve.level4",
-                "description": "Approve CapEx proposals 15L-20L (Deputy CEO level)"
-            },
-            {
-                "key": "capex.approve.level5",
-                "description": "Approve CapEx proposals above 20L (CEO level)"
-            },
-            {
-                "key": "capex.delegate",
-                "description": "Delegate CapEx approval authority"
-            },
-            {
-                "key": "capex.escalate",
-                "description": "Escalate CapEx proposals to higher authority"
-            }
-        ]
-
-        for perm_data in permissions_to_create:
-            try:
-                # Check if permission already exists
-                existing_perm = await permission_repo.get_by_key(perm_data["key"], account_id)
-                if not existing_perm:
-                    permission = Permission(
-                        account_id=account_id,
-                        key=perm_data["key"],
-                        description=perm_data["description"]
-                    )
-                    self.session.add(permission)
-                    logger.info(f"Created CapEx permission: {perm_data['key']}")
-                else:
-                    logger.debug(f"Permission already exists: {perm_data['key']}")
-            except Exception as e:
-                logger.error(f"Failed to create permission {perm_data['key']}: {e}")
-
-    async def _assign_capex_permissions_to_roles(self, account_id: UUID) -> None:
-        """Assign CapEx permissions to approval roles."""
-        from core_platform.entities.core.rbac import RolePermission
-        from core_platform.repositories.core.role import RoleRepository
-        from core_platform.repositories.core.permission import PermissionRepository
-
-        role_repo = RoleRepository(self.session)
-        permission_repo = PermissionRepository(self.session)
-
-        # Define role-permission mappings
-        role_permission_mappings = [
-            # GM gets level 1 approval and delegation
-            ("gm", ["capex.approve.level1", "capex.delegate"]),
-            # VP gets level 1-2 approval, delegation, and escalation
-            ("vp", ["capex.approve.level1", "capex.approve.level2", "capex.delegate", "capex.escalate"]),
-            # EVP gets level 1-3 approval, delegation, and escalation
-            ("evp", ["capex.approve.level1", "capex.approve.level2", "capex.approve.level3",
-                    "capex.delegate", "capex.escalate"]),
-            # Deputy CEO gets level 1-4 approval, delegation, and escalation
-            ("deputy-ceo", ["capex.approve.level1", "capex.approve.level2", "capex.approve.level3",
-                           "capex.approve.level4", "capex.delegate", "capex.escalate"]),
-            # CEO gets all levels
-            ("ceo", ["capex.approve.level1", "capex.approve.level2", "capex.approve.level3",
-                    "capex.approve.level4", "capex.approve.level5", "capex.delegate", "capex.escalate"])
-        ]
-
-        for role_slug, permission_keys in role_permission_mappings:
-            try:
-                role = await role_repo.get_by_slug(role_slug, account_id)
-                if role:
-                    for perm_key in permission_keys:
-                        permission = await permission_repo.get_by_key(perm_key, account_id)
-                        if permission:
-                            # Check if assignment already exists
-                            from sqlalchemy import select, text
-                            stmt = text(
-                                "SELECT 1 FROM role_permissions WHERE role_id = :role_id AND permission_id = :perm_id"
-                            )
-                            result = await self.session.execute(
-                                stmt, {"role_id": str(role.id), "perm_id": str(permission.id)}
-                            )
-                            if not result.scalar():
-                                role_permission = RolePermission(
-                                    role_id=role.id,
-                                    permission_id=permission.id
-                                )
-                                self.session.add(role_permission)
-                                logger.debug(f"Assigned {perm_key} to {role_slug}")
-                else:
-                    logger.warning(f"Role not found: {role_slug}")
-            except Exception as e:
-                logger.error(f"Failed to assign permissions to {role_slug}: {e}")
 
     async def _create_approval_thresholds(self, account_id: UUID, workspace_id: UUID) -> None:
         """

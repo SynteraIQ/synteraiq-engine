@@ -467,6 +467,10 @@ class AuthService(BaseService):
         """
         Get user's roles and permissions for token inclusion.
 
+        Includes:
+        - Default permissions (granted to all authenticated users)
+        - Role-based permissions (from user's assigned roles)
+
         Args:
             user_id: User's UUID
             account_id: Account's UUID
@@ -476,6 +480,7 @@ class AuthService(BaseService):
         """
         try:
             from core_platform.repositories.core.user_role import UserRoleRepository
+            from core_platform.configuration.default_permissions import get_default_permissions
 
             # Get user roles and permissions
             user_role_repo = UserRoleRepository(self.session)
@@ -487,7 +492,7 @@ class AuthService(BaseService):
                 include_inherited=True
             )
 
-            # Get permissions
+            # Get role-based permissions
             permissions = await user_role_repo.get_user_permissions(
                 user_id=user_id,
                 account_id=account_id
@@ -496,25 +501,37 @@ class AuthService(BaseService):
             role_names = [role.slug for role in roles]
             permission_keys = [perm.key for perm in permissions]
 
+            # Add default permissions that all authenticated users get
+            default_permissions = get_default_permissions()
+
+            # Combine role-based + default permissions (remove duplicates)
+            all_permissions = list(set(permission_keys + default_permissions))
+
             # Log at INFO level for better visibility
             if role_names:
                 logger.info(f"User {user_id} has roles: {role_names}")
             else:
                 logger.warning(f"User {user_id} has NO roles assigned for account {account_id}")
 
-            logger.debug(f"User {user_id} permissions: {permission_keys}")
+            logger.info(
+                f"User {user_id} permissions: {len(all_permissions)} total "
+                f"({len(default_permissions)} default + {len(permission_keys)} role-based)"
+            )
+            logger.debug(f"Default permissions: {default_permissions}")
+            logger.debug(f"Role-based permissions: {permission_keys}")
 
             return {
                 "roles": role_names,
-                "permissions": permission_keys
+                "permissions": all_permissions
             }
 
         except Exception as e:
             logger.error(f"Error fetching user roles/permissions for {user_id}: {e}")
-            # Return empty lists if error occurs - don't break authentication
+            # Even on error, return default permissions so user can navigate
+            from core_platform.configuration.default_permissions import get_default_permissions
             return {
                 "roles": [],
-                "permissions": []
+                "permissions": get_default_permissions()
             }
 
     # Private helper methods
