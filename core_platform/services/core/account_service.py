@@ -238,8 +238,10 @@ class AccountService(BaseService):
             # Use UserService for user creation
             logger.info(f"Creating user for email: {email}")
             user_service = UserService(self.session)
+
+            # Extract name from email if not provided
             fn = first_name or email.split("@")[0]
-            ln = last_name or ""
+            ln = last_name or "User"  # Default last name if not provided
 
             # create_user returns a tuple of (user, temp_password)
             user, temp_password = await user_service.create_user(
