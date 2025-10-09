@@ -145,9 +145,17 @@ class PDFParser(BaseParser):
                     blocks = page_dict.get("blocks", []) if isinstance(page_dict, dict) else []
                     page_info["blocks"] = blocks
                     
-                    # Extract sections from text blocks
-                    page_sections = self._extract_sections_from_blocks(blocks, page_num + 1)
-                    sections.extend(page_sections)
+                    # Create ONE section per page containing all text (not separate blocks)
+                    # This preserves all text for the page as a single unified section
+                    if page_text.strip():  # Only if page has text
+                        page_section = {
+                            "page_number": page_num + 1,
+                            "text": page_text.strip(),
+                            "is_header": False,
+                            "is_page_section": True,  # Mark as unified page section
+                            "text_length": len(page_text.strip())
+                        }
+                        sections.append(page_section)
                 
                 # Extract tables if requested
                 if options.get("include_tables", self.extract_tables):

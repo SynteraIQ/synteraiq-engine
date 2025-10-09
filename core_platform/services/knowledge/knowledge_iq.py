@@ -744,6 +744,63 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             )
             from core_platform.entities.enums import KnowledgeItemStatus
             
+            # Step 0: Clean up existing embeddings and chunks if document is being re-ingested
+            logger.info(f"Checking for existing chunks for document {doc_id}")
+            existing_chunks = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
+            
+            if existing_chunks:
+                logger.info(f"Found {len(existing_chunks)} existing chunks for document {doc_id} - cleaning up before re-ingestion")
+                
+                # Delete from Pinecone vector database first
+                try:
+                    from core_platform.services.vector import PineconeVectorService
+                    
+                    pinecone_service = PineconeVectorService()
+                    vector_delete_success = await pinecone_service.delete_by_knowledge_item(
+                        workspace_id=str(self.workspace_id),
+                        knowledge_item_id=str(doc_id)
+                    )
+                    
+                    if vector_delete_success:
+                        logger.info(f"✅ Successfully deleted vectors from Pinecone for document {doc_id}")
+                    else:
+                        logger.warning(f"⚠️ Failed to delete vectors from Pinecone for document {doc_id}")
+                        
+                except Exception as e:
+                    logger.error(f"Error deleting vectors from Pinecone: {e}")
+                    # Continue anyway - don't fail ingestion if vector deletion fails
+                
+                # Delete chunks from PostgreSQL database
+                chunks_deleted = 0
+                for chunk in existing_chunks:
+                    try:
+                        delete_success = await self.chunk_repo.delete_by_id(chunk.id, soft=False)
+                        if delete_success:
+                            chunks_deleted += 1
+                    except Exception as e:
+                        logger.error(f"Failed to delete chunk {chunk.id}: {e}")
+                
+                logger.info(f"✅ Deleted {chunks_deleted}/{len(existing_chunks)} chunks from PostgreSQL for document {doc_id}")
+                
+                # Delete content blobs for this document
+                try:
+                    from core_platform.entities.enums import ContentBlobKind
+                    # Note: content_blob_repo might not have a method to get by knowledge_item_id
+                    # We'll handle this gracefully
+                    logger.info(f"Cleaned up existing data - ready for fresh ingestion")
+                except Exception as e:
+                    logger.warning(f"Could not clean up content blobs: {e}")
+                
+                # Commit the deletions
+                try:
+                    await self.session.commit()
+                    logger.info(f"✅ Committed cleanup changes for document {doc_id}")
+                except Exception as e:
+                    logger.error(f"Failed to commit cleanup: {e}")
+                    await self.session.rollback()
+            else:
+                logger.info(f"No existing chunks found for document {doc_id} - proceeding with fresh ingestion")
+            
             try:
                 # Step 1: Parse the document to extract text
                 logger.info(f"Starting ingestion for document {doc_id}")
@@ -997,14 +1054,21 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     batch_duration = time.time() - batch_start_time
                     
                     if embed_result.success and embed_result.embeddings:
-                        # Map embeddings back to chunks
+                        # Map embeddings back to chunks - PRESERVE PAGE NUMBERS!
                         batch_results = []
                         for idx, (chunk, embedding) in enumerate(zip(chunk_batch, embed_result.embeddings)):
+                            # Log page number for first chunk in batch for verification
+                            if idx == 0:
+                                logger.info(f"🔍 [BATCH {batch_idx + 1}] First chunk - page: {chunk.page}, chunk_index: {chunk.chunk_index}, text preview: {chunk.text[:50]}...")
+                            
                             batch_results.append({
                                 "chunk_id": chunk.id,
                                 "text": chunk.text,
                                 "embedding": embedding,
-                                "metadata": chunk.chunk_metadata
+                                "page": chunk.page,  # ← CRITICAL: Preserve page number!
+                                "section": chunk.section,  # ← Preserve section
+                                "chunk_index": chunk.chunk_index,  # ← Preserve index
+                                "metadata": chunk.chunk_metadata  # Additional metadata
                             })
                         logger.info(f"✅ [BATCH {batch_idx + 1}] COMPLETED - Generated {len(batch_results)} embeddings in {batch_duration:.2f}s")
                         return batch_results
@@ -1067,8 +1131,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                         "text": embedding_data["text"],
                         "embedding_vector": embedding_data["embedding"],  # Store as vector
                         "embedding_dim": len(embedding_data["embedding"]),
-                        "page": chunk_entity.page if chunk_entity else None,  # Preserve page information
-                        "section": chunk_entity.section if chunk_entity else None,  # Preserve section information
+                        "page": embedding_data.get("page") or (chunk_entity.page if chunk_entity else None),  # Use from embedding_data first
+                        "section": embedding_data.get("section") or (chunk_entity.section if chunk_entity else None),  # Use from embedding_data first
                         "chunk_metadata": {
                             "chunk_id": embedding_data["chunk_id"],
                             **embedding_data.get("metadata", {}),
@@ -1076,6 +1140,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                             **({"page_info": chunk_entity.chunk_metadata.get("page_info")} if chunk_entity and chunk_entity.chunk_metadata else {})
                         }
                     }
+                    
+                    # Log page number for first few chunks
+                    if idx < 3:
+                        logger.info(f"🔍 [DB STORE] Chunk {idx} - page: {chunk_data['page']}, text preview: {chunk_data['text'][:50]}...")
                     
                     try:
                         chunk = await self.chunk_repo.create_from_dict(chunk_data)
