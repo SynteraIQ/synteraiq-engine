@@ -333,6 +333,25 @@ class SignupRequest(BaseRequest):
         description="Optional client version for analytics"
     )
 
+    @field_validator('password')
+    @classmethod
+    def validate_password_strength(cls, v: Optional[str]) -> Optional[str]:
+        """Validate password strength if provided."""
+        if v is not None and len(v) < 8:
+            raise ValueError("Password must be at least 8 characters long")
+        return v
+
+    @model_validator(mode='after')
+    def validate_password_or_azure(self) -> 'SignupRequest':
+        """Validate that either password or Azure SSO fields are provided."""
+        if self.password is None:
+            # If no password, all Azure SSO fields must be provided
+            if not self.azure_token or not self.azure_id or not self.tenant_id:
+                raise ValueError(
+                    'Either password or all Azure SSO fields (azure_token, azure_id, tenant_id) must be provided'
+                )
+        return self
+
     model_config = ConfigDict(
         json_schema_extra={
             "examples": [

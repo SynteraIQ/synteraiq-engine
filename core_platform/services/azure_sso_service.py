@@ -354,17 +354,27 @@ class AzureSSOService(BaseService):
                         "user_details": user_details
                     }
                 
-                # Create tokens
-                access_token = create_access_token(
-                    data={
-                        "user_id": str(existing_user.id),
-                        "email": existing_user.email,
-                        "account_id": str(auth_context["account"].id),
-                        "workspace_id": str(auth_context["workspace"].id) if auth_context["workspace"] else None,
-                        "roles": auth_context["roles"],
-                        "permissions": auth_context["permissions"]
-                    }
-                )
+                # Create tokens with standard JWT claims
+                token_data = {
+                    "sub": str(existing_user.id),
+                    "email": existing_user.email,
+                    "first_name": existing_user.first_name,
+                    "last_name": existing_user.last_name,
+                    "account_id": str(auth_context["account"].id),
+                    "account_slug": auth_context["account"].slug,
+                    "roles": auth_context["roles"],
+                    "permissions": auth_context["permissions"]
+                }
+                
+                # Add workspace info to token only if workspace exists
+                if auth_context["workspace"]:
+                    token_data["workspace_id"] = str(auth_context["workspace"].id)
+                    token_data["workspace_slug"] = auth_context["workspace"].slug
+                else:
+                    token_data["workspace_id"] = None
+                    token_data["workspace_slug"] = None
+                
+                access_token = create_access_token(token_data)
                 
                 refresh_token = create_refresh_token(
                     user_id=str(existing_user.id),
