@@ -113,6 +113,8 @@ class Settings(BaseSettings):
     AZURE_CLIENT_SECRET: Optional[str] = os.getenv("AZURE_CLIENT_SECRET")
     AZURE_SSO_ENABLED: bool = os.getenv("AZURE_SSO_ENABLED", "false").lower() == "true"
 
+    FRONTEND_BASE_URL: Optional[str] = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
+
     # AWS (optional)
     AWS_ACCESS_KEY_ID: Optional[str] = None
     AWS_SECRET_ACCESS_KEY: Optional[str] = None

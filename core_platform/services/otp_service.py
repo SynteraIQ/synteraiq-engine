@@ -121,8 +121,8 @@ class OTPService(BaseService):
         email: str,
         user_name: str,
         otp_type: str = OTPType.EMAIL_VERIFICATION,
-        expiry_minutes: int = None,
-        context: Dict[str, Any] = None
+        expiry_minutes: Optional[int] = None,
+        context: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Generate OTP and send via email.
