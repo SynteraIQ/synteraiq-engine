@@ -126,7 +126,7 @@ class AuthService(BaseService):
 
             # Get user's authentication context (validates status, account, workspace)
             logger.debug(f"[AUTH DEBUG] Getting auth context for user: {user.email}, account_slug: {account_slug}")
-            auth_context = await self._get_user_auth_context(user, account_slug)
+            auth_context = await self._get_user_auth_context(session, user, account_slug)
             if not auth_context:
                 logger.warning(f"Authentication failed - invalid context for: {email}")
                 return {
@@ -137,6 +137,7 @@ class AuthService(BaseService):
             # Get user roles and permissions for token
             logger.info(f"Fetching roles/permissions for user {auth_context['user']['email']} in account {auth_context['account']['slug']}")
             roles_and_perms = await self._get_user_roles_and_permissions(
+                session=session,
                 user_id=auth_context["user"]["id"],
                 account_id=auth_context["account"]["id"]
             )
@@ -187,7 +188,7 @@ class AuthService(BaseService):
             # Derive account_status for frontend UX
             try:
                 # Get account membership to access account status
-                account_membership = await self._get_user_account_membership(user.id, account_slug)
+                account_membership = await self._get_user_account_membership(session, user.id, account_slug)
                 raw_status = str(getattr(account_membership.account, "status", "")).lower() if account_membership else ""
             except Exception:
                 raw_status = ""
@@ -256,7 +257,7 @@ class AuthService(BaseService):
 
             # Get user's authentication context (validates status, account, workspace)
             logger.debug(f"[SSO AUTH DEBUG] Getting auth context for user: {user.email}, account_slug: {account_slug}")
-            auth_context = await self._get_user_auth_context(user, account_slug)
+            auth_context = await self._get_user_auth_context(session, user, account_slug)
             if not auth_context:
                 logger.warning(f"SSO authentication failed - invalid context for: {email}")
                 return {
@@ -267,6 +268,7 @@ class AuthService(BaseService):
             # Get user roles and permissions for token
             logger.info(f"Fetching roles/permissions for SSO user {auth_context['user']['email']} in account {auth_context['account']['slug']}")
             roles_and_perms = await self._get_user_roles_and_permissions(
+                session=session,
                 user_id=auth_context["user"]["id"],
                 account_id=auth_context["account"]["id"]
             )
@@ -317,7 +319,7 @@ class AuthService(BaseService):
             # Derive account_status for frontend UX (same logic as regular authenticate)
             try:
                 # Get account membership to access account status
-                account_membership = await self._get_user_account_membership(user.id, account_slug)
+                account_membership = await self._get_user_account_membership(session, user.id, account_slug)
                 raw_status = str(getattr(account_membership.account, "status", "")).lower() if account_membership else ""
             except Exception:
                 raw_status = ""
@@ -363,6 +365,12 @@ class AuthService(BaseService):
         """
         logger.info(f"Token refresh for user: {user_id}")
 
+        if not self.session:
+            return {
+                "success": False,
+                "message": "Database session not available"
+            }
+
         try:
             # Get user
             stmt = select(User).where(User.id == user_id)
@@ -376,7 +384,7 @@ class AuthService(BaseService):
                 }
 
             # Get user's active account membership
-            account_membership = await self._get_user_account_membership(user.id)
+            account_membership = await self._get_user_account_membership(self.session, user.id)
             if not account_membership:
                 return {
                     "success": False,
@@ -386,13 +394,14 @@ class AuthService(BaseService):
             account = account_membership.account
 
             # Get workspace (optional)
-            workspace = await self._get_account_workspace(account.id)
+            workspace = await self._get_account_workspace(self.session, account.id)
             if not workspace:
                 logger.info(f"No workspace found for account: {account.slug} - refreshing token without workspace")
 
             # Get user roles and permissions for refreshed token
             logger.info(f"Fetching roles/permissions for user {user.email} during token refresh")
             roles_and_perms = await self._get_user_roles_and_permissions(
+                session=self.session,
                 user_id=user.id,
                 account_id=account.id
             )
@@ -449,6 +458,12 @@ class AuthService(BaseService):
         """
         logger.info("Validating refresh token")
 
+        if not self.session:
+            return {
+                "success": False,
+                "message": "Database session not available"
+            }
+
         try:
             # Verify and decode the refresh token
             payload = verify_refresh_token(refresh_token)
@@ -490,7 +505,7 @@ class AuthService(BaseService):
                 }
 
             # Get user's authentication context (validates status, account, workspace)
-            auth_context = await self._get_user_auth_context(user)
+            auth_context = await self._get_user_auth_context(self.session, user)
             if not auth_context:
                 logger.warning(f"Invalid auth context for refresh: {user.email}")
                 return {
@@ -545,6 +560,9 @@ class AuthService(BaseService):
         """
         logger.info(f"Getting user info for: {user_id}")
 
+        if not self.session:
+            return {"accounts": []}
+
         try:
             # Get account memberships with accounts
             stmt = select(AccountMembership).where(
@@ -598,6 +616,7 @@ class AuthService(BaseService):
 
     async def _get_user_roles_and_permissions(
         self,
+        session: AsyncSession,
         user_id: UUID,
         account_id: UUID
     ) -> Dict[str, List[str]]:
@@ -605,6 +624,7 @@ class AuthService(BaseService):
         Get user's roles and permissions for token inclusion.
 
         Args:
+            session: Database session
             user_id: User's UUID
             account_id: Account's UUID
 
@@ -615,7 +635,7 @@ class AuthService(BaseService):
             from core_platform.repositories.core.user_role import UserRoleRepository
 
             # Get user roles and permissions
-            user_role_repo = UserRoleRepository(self.session)
+            user_role_repo = UserRoleRepository(session)
 
             # Get roles
             roles = await user_role_repo.get_user_roles(
@@ -630,8 +650,8 @@ class AuthService(BaseService):
                 account_id=account_id
             )
 
-            role_names = [role.slug for role in roles]
-            permission_keys = [perm.key for perm in permissions]
+            role_names: List[str] = [str(role.slug) for role in roles]
+            permission_keys: List[str] = [str(perm.key) for perm in permissions]
 
             # Log at INFO level for better visibility
             if role_names:
@@ -658,6 +678,7 @@ class AuthService(BaseService):
 
     async def _get_user_auth_context(
         self,
+        session: AsyncSession,
         user: User,
         account_slug: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
@@ -665,6 +686,7 @@ class AuthService(BaseService):
         Get complete authentication context for a user including account and workspace.
 
         Args:
+            session: Database session
             user: User entity
             account_slug: Optional account slug to filter by
 
@@ -677,7 +699,7 @@ class AuthService(BaseService):
             return None
 
         # Get user's account membership
-        account_membership = await self._get_user_account_membership(user.id, account_slug)
+        account_membership = await self._get_user_account_membership(session, user.id, account_slug)
         if not account_membership:
             logger.warning(f"No active account membership for user: {user.email}")
             return None
@@ -685,7 +707,7 @@ class AuthService(BaseService):
         account = account_membership.account
 
         # Get workspace for the account (optional - user can login without workspace)
-        workspace = await self._get_account_workspace(account.id)
+        workspace = await self._get_account_workspace(session, account.id)
         if not workspace:
             logger.info(f"No workspace found for account: {account.slug} - user can create one after login")
 
@@ -718,6 +740,7 @@ class AuthService(BaseService):
 
     async def _get_user_account_membership(
         self,
+        session: AsyncSession,
         user_id: UUID,
         account_slug: Optional[str] = None
     ) -> Optional[AccountMembership]:
@@ -725,6 +748,7 @@ class AuthService(BaseService):
         Get user's account membership, optionally filtered by account slug.
 
         Args:
+            session: Database session
             user_id: User's UUID
             account_slug: Optional account slug filter
 
@@ -749,7 +773,7 @@ class AuthService(BaseService):
             stmt = stmt.options(selectinload(AccountMembership.account))
 
         logger.debug(f"[AUTH DEBUG] Executing membership query")
-        result = await self.session.execute(stmt)
+        result = await session.execute(stmt)
         membership = result.scalars().first()
 
         if membership:
@@ -759,11 +783,12 @@ class AuthService(BaseService):
 
         return membership
 
-    async def _get_account_workspace(self, account_id: UUID) -> Optional[Workspace]:
+    async def _get_account_workspace(self, session: AsyncSession, account_id: UUID) -> Optional[Workspace]:
         """
         Get default or any workspace for an account.
 
         Args:
+            session: Database session
             account_id: Account UUID
 
         Returns:
@@ -778,7 +803,7 @@ class AuthService(BaseService):
             Workspace.is_default == True
         ).order_by(Workspace.created_at)  # Ensure deterministic result
         logger.debug(f"[AUTH DEBUG] Looking for default workspace")
-        result = await self.session.execute(stmt)
+        result = await session.execute(stmt)
         workspace = result.scalars().first()
 
         # If no default workspace, get any workspace for the account
@@ -787,7 +812,7 @@ class AuthService(BaseService):
             stmt = select(Workspace).where(
                 Workspace.account_id == account_id
             ).order_by(Workspace.created_at).limit(1)
-            result = await self.session.execute(stmt)
+            result = await session.execute(stmt)
             workspace = result.scalars().first()
 
         if workspace:
