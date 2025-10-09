@@ -75,13 +75,17 @@ class Settings(BaseSettings):
     DATABASE_POOL_SIZE: int = 5
     DATABASE_MAX_OVERFLOW: int = 10
 
-    # Email (using default values for now)
+    # Email Configuration
+    # SendGrid (preferred for production)
+    SENDGRID_API_KEY: str = os.getenv("SENDGRID_API_KEY", "")
+    FROM_EMAIL: str = os.getenv("FROM_EMAIL", "no-reply@synteraiq.com")
+    FROM_NAME: str = os.getenv("FROM_NAME", "SynteraIQ")
+    
+    # SMTP fallback (for development)
     SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com")
     SMTP_PORT: int = 587
-    SMTP_USER: str = os.getenv("SMTP_USER", "noreply@example.com")
+    SMTP_USER: str = os.getenv("SMTP_USER", "no-reply@example.com")
     SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "password")
-    FROM_EMAIL: str = os.getenv("FROM_EMAIL", "noreply@example.com")
-    FROM_NAME: str = "Platform Team"
 
     # Frontend
     FRONTEND_URL: str = "http://localhost:3000"
@@ -102,6 +106,14 @@ class Settings(BaseSettings):
     CACHE_RBAC_TTL: int = int(os.getenv("CACHE_RBAC_TTL", "1800"))  # 30 minutes
     CACHE_LLM_TTL: int = int(os.getenv("CACHE_LLM_TTL", "7200"))  # 2 hours
     CACHE_ENABLED: bool = os.getenv("CACHE_ENABLED", "true").lower() == "true"
+
+    # Azure SSO Configuration
+    AZURE_TENANT_ID: Optional[str] = os.getenv("AZURE_TENANT_ID")
+    AZURE_CLIENT_ID: Optional[str] = os.getenv("AZURE_CLIENT_ID")
+    AZURE_CLIENT_SECRET: Optional[str] = os.getenv("AZURE_CLIENT_SECRET")
+    AZURE_SSO_ENABLED: bool = os.getenv("AZURE_SSO_ENABLED", "false").lower() == "true"
+
+    FRONTEND_BASE_URL: Optional[str] = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
 
     # AWS (optional)
     AWS_ACCESS_KEY_ID: Optional[str] = None

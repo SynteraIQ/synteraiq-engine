@@ -149,3 +149,24 @@ class AuditException(BusinessException):
             code="AUDIT_ERROR",
             details={"entity_type": entity_type} if entity_type else {}
         )
+
+class ExternalServiceException(BusinessException):
+    """Raised when external service operation fails"""
+
+    def __init__(
+        self, 
+        message: str, 
+        service_name: Optional[str] = None,
+        status_code: Optional[int] = None
+    ):
+        details = {}
+        if service_name:
+            details["service_name"] = service_name
+        if status_code is not None:
+            details["status_code"] = status_code
+            
+        super().__init__(
+            message=message,
+            code="EXTERNAL_SERVICE_ERROR",
+            details=details
+        )

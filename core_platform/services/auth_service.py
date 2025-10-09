@@ -106,7 +106,7 @@ class AuthService(BaseService):
             # Find user by email
             stmt = select(User).where(User.email == email.lower())
             logger.debug(f"[AUTH DEBUG] Finding user with email: {email.lower()}")
-            result = await self.session.execute(stmt)
+            result = await session.execute(stmt)
             user = result.scalar_one_or_none()
 
             if not user:
@@ -126,7 +126,7 @@ class AuthService(BaseService):
 
             # Get user's authentication context (validates status, account, workspace)
             logger.debug(f"[AUTH DEBUG] Getting auth context for user: {user.email}, account_slug: {account_slug}")
-            auth_context = await self._get_user_auth_context(user, account_slug)
+            auth_context = await self._get_user_auth_context(session, user, account_slug)
             if not auth_context:
                 logger.warning(f"Authentication failed - invalid context for: {email}")
                 return {
@@ -137,6 +137,7 @@ class AuthService(BaseService):
             # Get user roles and permissions for token
             logger.info(f"Fetching roles/permissions for user {auth_context['user']['email']} in account {auth_context['account']['slug']}")
             roles_and_perms = await self._get_user_roles_and_permissions(
+                session=session,
                 user_id=auth_context["user"]["id"],
                 account_id=auth_context["account"]["id"]
             )
@@ -173,15 +174,22 @@ class AuthService(BaseService):
                 roles=[]  # Can be populated with actual roles if needed
             )
 
-            # Update last login
-            user.last_login_at = _utcnow()
-            await self.session.commit()
+            # Update last login using update statement
+            from sqlalchemy import update
+            await session.execute(
+                update(User)
+                .where(User.id == user.id)
+                .values(last_login_at=_utcnow())
+            )
+            await session.commit()
 
             logger.info(f"Authentication successful for: {email}")
 
             # Derive account_status for frontend UX
             try:
-                raw_status = str(getattr(account_membership.account, "status", "")).lower()
+                # Get account membership to access account status
+                account_membership = await self._get_user_account_membership(session, user.id, account_slug)
+                raw_status = str(getattr(account_membership.account, "status", "")).lower() if account_membership else ""
             except Exception:
                 raw_status = ""
 
@@ -209,6 +217,137 @@ class AuthService(BaseService):
                 "message": "Authentication failed. Please try again."
             }
 
+    @transactional()
+    async def authenticate_sso_user(
+        self,
+        session: AsyncSession,
+        email: str,
+        account_slug: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Authenticate SSO user without password verification.
+        Used for Azure SSO users who don't have passwords in our system.
+
+        Args:
+            email: User's email address
+            account_slug: Optional account slug for multi-tenant
+
+        Returns:
+            Dictionary with success status, access_token, and user/account/workspace data
+            Same structure as authenticate() method
+
+        Raises:
+            AuthenticationException: If authentication fails
+        """
+        logger.info(f"SSO authentication attempt for: {email}")
+
+        try:
+            # Find user by email
+            stmt = select(User).where(User.email == email.lower())
+            logger.debug(f"[SSO AUTH DEBUG] Finding user with email: {email.lower()}")
+            result = await session.execute(stmt)
+            user = result.scalar_one_or_none()
+
+            if not user:
+                logger.warning(f"SSO authentication failed - user not found: {email}")
+                return {
+                    "success": False,
+                    "message": "User not found"
+                }
+
+            # Get user's authentication context (validates status, account, workspace)
+            logger.debug(f"[SSO AUTH DEBUG] Getting auth context for user: {user.email}, account_slug: {account_slug}")
+            auth_context = await self._get_user_auth_context(session, user, account_slug)
+            if not auth_context:
+                logger.warning(f"SSO authentication failed - invalid context for: {email}")
+                return {
+                    "success": False,
+                    "message": "Account is not active or no valid account membership"
+                }
+
+            # Get user roles and permissions for token
+            logger.info(f"Fetching roles/permissions for SSO user {auth_context['user']['email']} in account {auth_context['account']['slug']}")
+            roles_and_perms = await self._get_user_roles_and_permissions(
+                session=session,
+                user_id=auth_context["user"]["id"],
+                account_id=auth_context["account"]["id"]
+            )
+
+            # Create access token with complete user context including roles/permissions
+            token_data = {
+                "sub": str(auth_context["user"]["id"]),
+                "email": auth_context["user"]["email"],
+                "first_name": auth_context["user"]["first_name"],
+                "last_name": auth_context["user"]["last_name"],
+                "account_id": str(auth_context["account"]["id"]),
+                "account_slug": auth_context["account"]["slug"],
+                "roles": roles_and_perms["roles"],
+                "permissions": roles_and_perms["permissions"]
+            }
+
+            logger.info(f"Token for SSO user {auth_context['user']['email']} includes roles: {roles_and_perms['roles'][:3]}..." if roles_and_perms['roles'] else f"Token for SSO user {auth_context['user']['email']} has NO roles")
+
+            # Add workspace info to token only if workspace exists
+            if auth_context["workspace"]:
+                token_data["workspace_id"] = str(auth_context["workspace"]["id"])
+                token_data["workspace_slug"] = auth_context["workspace"]["slug"]
+            else:
+                token_data["workspace_id"] = None
+                token_data["workspace_slug"] = None
+
+            access_token = create_access_token(token_data)
+
+            # Create refresh token with longer expiration (7 days)
+            refresh_token = create_refresh_token(
+                user_id=str(auth_context["user"]["id"]),
+                email=auth_context["user"]["email"],
+                username=auth_context["user"]["email"],  # Using email as username
+                roles=[]  # Can be populated with actual roles if needed
+            )
+
+            # Update last login using update statement
+            from sqlalchemy import update
+            await session.execute(
+                update(User)
+                .where(User.id == user.id)
+                .values(last_login_at=_utcnow())
+            )
+            await session.commit()
+
+            logger.info(f"SSO authentication successful for: {email}")
+
+            # Derive account_status for frontend UX (same logic as regular authenticate)
+            try:
+                # Get account membership to access account status
+                account_membership = await self._get_user_account_membership(session, user.id, account_slug)
+                raw_status = str(getattr(account_membership.account, "status", "")).lower() if account_membership else ""
+            except Exception:
+                raw_status = ""
+
+            suspended_like_statuses = {"suspended", "inactive", "cancelled"}
+            if raw_status in suspended_like_statuses:
+                derived_account_status = "suspended"
+            elif not roles_and_perms.get("roles"):
+                # No roles assigned → treat as setup incomplete (minimal signup flow)
+                derived_account_status = "setup_incomplete"
+            else:
+                derived_account_status = "active"
+
+            return {
+                "success": True,
+                "access_token": access_token,
+                "refresh_token": refresh_token,
+                "account_status": derived_account_status,
+                **auth_context  # Include user, account, workspace dicts
+            }
+
+        except Exception as e:
+            logger.error(f"Unexpected error during SSO authentication for {email}: {str(e)}")
+            return {
+                "success": False,
+                "message": "SSO authentication failed. Please try again."
+            }
+
     async def refresh_token(
         self,
         user_id: UUID,
@@ -226,6 +365,12 @@ class AuthService(BaseService):
         """
         logger.info(f"Token refresh for user: {user_id}")
 
+        if not self.session:
+            return {
+                "success": False,
+                "message": "Database session not available"
+            }
+
         try:
             # Get user
             stmt = select(User).where(User.id == user_id)
@@ -239,7 +384,7 @@ class AuthService(BaseService):
                 }
 
             # Get user's active account membership
-            account_membership = await self._get_user_account_membership(user.id)
+            account_membership = await self._get_user_account_membership(self.session, user.id)
             if not account_membership:
                 return {
                     "success": False,
@@ -249,13 +394,14 @@ class AuthService(BaseService):
             account = account_membership.account
 
             # Get workspace (optional)
-            workspace = await self._get_account_workspace(account.id)
+            workspace = await self._get_account_workspace(self.session, account.id)
             if not workspace:
                 logger.info(f"No workspace found for account: {account.slug} - refreshing token without workspace")
 
             # Get user roles and permissions for refreshed token
             logger.info(f"Fetching roles/permissions for user {user.email} during token refresh")
             roles_and_perms = await self._get_user_roles_and_permissions(
+                session=self.session,
                 user_id=user.id,
                 account_id=account.id
             )
@@ -312,6 +458,12 @@ class AuthService(BaseService):
         """
         logger.info("Validating refresh token")
 
+        if not self.session:
+            return {
+                "success": False,
+                "message": "Database session not available"
+            }
+
         try:
             # Verify and decode the refresh token
             payload = verify_refresh_token(refresh_token)
@@ -353,7 +505,7 @@ class AuthService(BaseService):
                 }
 
             # Get user's authentication context (validates status, account, workspace)
-            auth_context = await self._get_user_auth_context(user)
+            auth_context = await self._get_user_auth_context(self.session, user)
             if not auth_context:
                 logger.warning(f"Invalid auth context for refresh: {user.email}")
                 return {
@@ -408,6 +560,9 @@ class AuthService(BaseService):
         """
         logger.info(f"Getting user info for: {user_id}")
 
+        if not self.session:
+            return {"accounts": []}
+
         try:
             # Get account memberships with accounts
             stmt = select(AccountMembership).where(
@@ -461,6 +616,7 @@ class AuthService(BaseService):
 
     async def _get_user_roles_and_permissions(
         self,
+        session: AsyncSession,
         user_id: UUID,
         account_id: UUID
     ) -> Dict[str, List[str]]:
@@ -472,6 +628,7 @@ class AuthService(BaseService):
         - Role-based permissions (from user's assigned roles)
 
         Args:
+            session: Database session
             user_id: User's UUID
             account_id: Account's UUID
 
@@ -483,7 +640,7 @@ class AuthService(BaseService):
             from core_platform.configuration.default_permissions import get_default_permissions
 
             # Get user roles and permissions
-            user_role_repo = UserRoleRepository(self.session)
+            user_role_repo = UserRoleRepository(session)
 
             # Get roles
             roles = await user_role_repo.get_user_roles(
@@ -498,8 +655,8 @@ class AuthService(BaseService):
                 account_id=account_id
             )
 
-            role_names = [role.slug for role in roles]
-            permission_keys = [perm.key for perm in permissions]
+            role_names: List[str] = [str(role.slug) for role in roles]
+            permission_keys: List[str] = [str(perm.key) for perm in permissions]
 
             # Add default permissions that all authenticated users get
             default_permissions = get_default_permissions()
@@ -538,6 +695,7 @@ class AuthService(BaseService):
 
     async def _get_user_auth_context(
         self,
+        session: AsyncSession,
         user: User,
         account_slug: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
@@ -545,6 +703,7 @@ class AuthService(BaseService):
         Get complete authentication context for a user including account and workspace.
 
         Args:
+            session: Database session
             user: User entity
             account_slug: Optional account slug to filter by
 
@@ -557,7 +716,7 @@ class AuthService(BaseService):
             return None
 
         # Get user's account membership
-        account_membership = await self._get_user_account_membership(user.id, account_slug)
+        account_membership = await self._get_user_account_membership(session, user.id, account_slug)
         if not account_membership:
             logger.warning(f"No active account membership for user: {user.email}")
             return None
@@ -565,7 +724,7 @@ class AuthService(BaseService):
         account = account_membership.account
 
         # Get workspace for the account (optional - user can login without workspace)
-        workspace = await self._get_account_workspace(account.id)
+        workspace = await self._get_account_workspace(session, account.id)
         if not workspace:
             logger.info(f"No workspace found for account: {account.slug} - user can create one after login")
 
@@ -598,6 +757,7 @@ class AuthService(BaseService):
 
     async def _get_user_account_membership(
         self,
+        session: AsyncSession,
         user_id: UUID,
         account_slug: Optional[str] = None
     ) -> Optional[AccountMembership]:
@@ -605,6 +765,7 @@ class AuthService(BaseService):
         Get user's account membership, optionally filtered by account slug.
 
         Args:
+            session: Database session
             user_id: User's UUID
             account_slug: Optional account slug filter
 
@@ -629,7 +790,7 @@ class AuthService(BaseService):
             stmt = stmt.options(selectinload(AccountMembership.account))
 
         logger.debug(f"[AUTH DEBUG] Executing membership query")
-        result = await self.session.execute(stmt)
+        result = await session.execute(stmt)
         membership = result.scalars().first()
 
         if membership:
@@ -639,11 +800,12 @@ class AuthService(BaseService):
 
         return membership
 
-    async def _get_account_workspace(self, account_id: UUID) -> Optional[Workspace]:
+    async def _get_account_workspace(self, session: AsyncSession, account_id: UUID) -> Optional[Workspace]:
         """
         Get default or any workspace for an account.
 
         Args:
+            session: Database session
             account_id: Account UUID
 
         Returns:
@@ -658,7 +820,7 @@ class AuthService(BaseService):
             Workspace.is_default == True
         ).order_by(Workspace.created_at)  # Ensure deterministic result
         logger.debug(f"[AUTH DEBUG] Looking for default workspace")
-        result = await self.session.execute(stmt)
+        result = await session.execute(stmt)
         workspace = result.scalars().first()
 
         # If no default workspace, get any workspace for the account
@@ -667,7 +829,7 @@ class AuthService(BaseService):
             stmt = select(Workspace).where(
                 Workspace.account_id == account_id
             ).order_by(Workspace.created_at).limit(1)
-            result = await self.session.execute(stmt)
+            result = await session.execute(stmt)
             workspace = result.scalars().first()
 
         if workspace:

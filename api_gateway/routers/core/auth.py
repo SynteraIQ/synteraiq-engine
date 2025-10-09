@@ -38,9 +38,22 @@ from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.audit import AuditAction, audit_logger
 from api_gateway.validators.core import AuthValidator
 from core_platform.db.async_session import get_async_session
+
+from core_platform.services.auth_service import AuthService
+from core_platform.services.core.user_service import UserService
+from core_platform.services.azure_sso_service import AzureSSOService
 from core_platform.exceptions.business import (
     AuthenticationException,
-    ValidationException,
+    ValidationException
+)
+from api_gateway.contracts.v1.core.auth import (
+    LoginRequest,
+    RefreshTokenRequest,
+    PasswordResetRequest,
+    PasswordResetConfirmRequest,
+    DirectPasswordResetRequest,
+    AzureCallbackRequest,
+    AzureCallbackResponse
 )
 from core_platform.services.auth_service import AuthService
 from core_platform.services.core.user_service import UserService
@@ -785,5 +798,270 @@ async def get_iq_modules_catalog(
         message="IQ modules catalog retrieved successfully"
     )
 
+@router.post(
+    "/callback",
+    summary="Azure SSO callback",
+    description="Verify Azure SSO token and check user registration status. Returns authentication tokens for existing users or registration details for new users.",
+    response_model=AzureCallbackResponse,
+    responses={
+        200: {"description": "Azure SSO verification successful - returns either authentication tokens (existing user) or registration details (new user)"},
+        401: {"description": "Invalid Azure token or verification failed"},
+        422: {"description": "Validation error"},
+        429: {"description": "Too many authentication attempts"},
+        503: {"description": "Azure SSO not configured or unavailable"}
+    }
+)
+async def azure_sso_callback(
+    request: Request,
+    request_body: AzureCallbackRequest,
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Azure SSO callback endpoint.
+
+    Validates Azure JWT token and checks if user exists in the system.
+    - If user exists: Returns authentication tokens and user data
+    - If user doesn't exist: Returns registration details for frontend to handle signup
+    """
+    try:
+        logger.info(
+            f"Azure SSO callback for: {request_body.user_info.email}",
+            extra={"request_id": request_id, "ip": client_ip}
+        )
+        
+        # Create Azure SSO service
+        azure_sso_service = AzureSSOService(session)
+        
+        # Check if Azure SSO is configured
+        if not azure_sso_service.azure_config.is_configured():
+            logger.error("Azure SSO callback attempted but Azure SSO is not configured")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "message": "Azure SSO is not configured",
+                    "code": "AZURE_SSO_NOT_CONFIGURED"
+                }
+            )
+        
+        # Verify Azure token and check if user exists
+        auth_result = await azure_sso_service.verify_azure_token_and_get_user(
+            session=session,
+            azure_token=request_body.azure_token,
+            user_info=request_body.user_info.model_dump()
+        )
+        
+        if not auth_result["success"]:
+            logger.warning(f"Azure SSO verification failed for: {request_body.user_info.email}")
+            
+            # Audit failed verification attempt
+            audit_logger.log_authentication(
+                success=False,
+                email=request_body.user_info.email,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                error=auth_result.get("error", "Azure SSO verification failed")
+            )
+            
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={
+                    "message": auth_result.get("error", "Azure SSO verification failed"),
+                    "code": "AZURE_AUTH_FAILED"
+                }
+            )
+        
+        # Check if user exists or needs registration
+        if auth_result.get("user_exists"):
+            # Existing user - return full authentication response
+            logger.info(f"Azure SSO authentication successful for existing user: {request_body.user_info.email}")
+            
+            # Audit successful login
+            audit_logger.log(
+                action=AuditAction.AUTH_LOGIN,
+                user_id=auth_result["user"]["id"],
+                account_id=auth_result["account"]["id"],
+                ip_address=client_ip,
+                user_agent=user_agent,
+                request_id=request_id,
+                details={
+                    "email": request_body.user_info.email,
+                    "account_slug": auth_result["account"].get("slug"),
+                    "method": "azure_sso",
+                    "azure_tenant_id": request_body.user_info.tenantId
+                }
+            )
+            
+            # Get IQ modules with deployment information
+            from core_platform.services.token_service import decode_token
+            from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
+            
+            token_payload = decode_token(auth_result["access_token"])
+            user_permissions = token_payload.get("permissions", []) if token_payload else []
+            
+            # Get IQ modules catalog (simplified for Azure SSO)
+            iq_modules = get_iq_modules_catalog(
+                user_permissions=user_permissions,
+                workspace_settings={}
+            )
+            
+            # Add workspace context
+            iq_modules["workspace_context"] = {
+                "account_slug": auth_result["account"].get("slug"),
+                "current_workspace": {
+                    "id": str(auth_result["workspace"]["id"]) if auth_result.get("workspace") else None,
+                    "name": auth_result["workspace"]["name"] if auth_result.get("workspace") else None,
+                    "slug": auth_result["workspace"]["slug"] if auth_result.get("workspace") else None,
+                }
+            }
+            
+            # Transform to response using mapper
+            login_response = AuthMapper.to_login_response(
+                access_token=auth_result["access_token"],
+                refresh_token=auth_result.get("refresh_token", ""),
+                user_data=auth_result["user"],
+                account_data=auth_result["account"],
+                workspace_data=auth_result["workspace"],
+                account_status=auth_result.get("account_status")
+            )
+            
+            # Add IQ modules data to the response
+            login_response["iq_modules"] = iq_modules
+            
+            # Add the required user_exists field for Azure SSO response
+            login_response["user_exists"] = True
+            return login_response
+        
+        else:
+            # New user - return registration needed response
+            logger.info(f"Azure SSO verification successful, but user needs registration: {request_body.user_info.email}")
+            
+            # Audit verification (not login since user doesn't exist yet)
+            audit_logger.log(
+                action=AuditAction.AUTH_LOGIN,  # Using existing action
+                user_id=None,
+                account_id=None,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                request_id=request_id,
+                details={
+                    "email": request_body.user_info.email,
+                    "method": "azure_sso_verification",
+                    "azure_tenant_id": request_body.user_info.tenantId,
+                    "registration_required": True
+                }
+            )
+            
+            # Automatically send OTP for registration
+            try:
+                from core_platform.services.otp_service import OTPService, OTPType
+                
+                otp_service = OTPService(session=session)
+                user_details = auth_result.get("user_details", {})
+                
+                # Extract user name from Azure details or email
+                user_name = (
+                    user_details.get("displayName") or 
+                    user_details.get("name") or 
+                    f"{user_details.get('givenName', '')} {user_details.get('surname', '')}".strip() or
+                    request_body.user_info.email.split('@')[0].title()
+                )
+                
+                # Send OTP with Azure context
+                otp_result = await otp_service.generate_and_send_otp(
+                    email=request_body.user_info.email,
+                    user_name=user_name,
+                    otp_type=OTPType.AZURE_SSO_SIGNUP,
+                    context={
+                        "azure_verified": True,
+                        "tenant_id": request_body.user_info.tenantId,
+                        "azure_id": user_details.get("id"),
+                        "user_details": user_details
+                    }
+                )
+                
+                if otp_result.get("success"):
+                    logger.info(f"OTP sent automatically for Azure SSO registration: {request_body.user_info.email}")
+                    
+                    # Return registration needed response with OTP sent confirmation
+                    return {
+                        "success": True,
+                        "user_exists": False,
+                        "message": f"OTP sent to {request_body.user_info.email}. Please verify to complete registration.",
+                        "user_details": user_details,
+                        "azure_verified": True,
+                        "registration_required": True,
+                        "otp_sent": True,
+                        "expires_in_minutes": otp_result.get("expires_in_minutes", 10),
+                        "next_steps": {
+                            "step": "verify_otp",
+                            "endpoint": "/api/v1/core/auth/signup-with-otp",
+                            "description": "Enter the OTP code sent to your email to complete registration"
+                        }
+                    }
+                else:
+                    logger.error(f"Failed to send OTP for Azure SSO registration: {otp_result.get('message')}")
+                    
+                    # Fallback to manual OTP request flow
+                    return {
+                        "success": True,
+                        "user_exists": False,
+                        "message": "Email verification required. Please request an OTP to complete registration.",
+                        "user_details": user_details,
+                        "azure_verified": True,
+                        "registration_required": True,
+                        "otp_sent": False,
+                        "otp_error": otp_result.get("message"),
+                        "next_steps": {
+                            "step": "request_otp",
+                            "endpoint": "/api/v1/core/otp/send",
+                            "otp_type": "azure_sso_signup",
+                            "description": "Send OTP to email for verification before completing signup"
+                        }
+                    }
+                    
+            except Exception as e:
+                logger.error(f"Error sending OTP for Azure SSO registration: {str(e)}")
+                
+                # Fallback to manual OTP request flow
+                return {
+                    "success": True,
+                    "user_exists": False,
+                    "message": "Email verification required. Please request an OTP to complete registration.",
+                    "user_details": auth_result.get("user_details", {}),
+                    "azure_verified": True,
+                    "registration_required": True,
+                    "otp_sent": False,
+                    "otp_error": "Failed to send OTP automatically",
+                    "next_steps": {
+                        "step": "request_otp",
+                        "endpoint": "/api/v1/core/otp/send",
+                        "otp_type": "azure_sso_signup",
+                        "description": "Send OTP to email for verification before completing signup"
+                    }
+                }
+        
+    except HTTPException:
+        raise
+    except AuthenticationException as e:
+        logger.warning(f"Azure SSO authentication error: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "message": str(e),
+                "code": "AZURE_AUTH_FAILED"
+            }
+        )
+    except Exception as e:
+        logger.error(f"Unexpected error during Azure SSO callback: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Azure SSO authentication failed. Please try again.",
+                "code": "AZURE_SSO_ERROR"
+            }
+        )
 
 

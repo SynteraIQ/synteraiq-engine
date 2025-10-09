@@ -1,0 +1,430 @@
+"""
+Professional Email Service with SendGrid Integration
+
+Provides secure, reliable email delivery for OTP verification, 
+password resets, and other transactional emails.
+"""
+
+from __future__ import annotations
+from typing import Optional, Dict, Any, List
+import logging
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+
+import sendgrid
+from sendgrid.helpers.mail import Mail, Email, To, Content, Attachment, FileContent, FileName, FileType, Disposition
+from python_http_client import exceptions as sendgrid_exceptions
+
+from core_platform.config import settings
+from core_platform.services.base_service import BaseService
+from core_platform.exceptions.business import ValidationException, ExternalServiceException
+from core_platform.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class EmailTemplate:
+    """Email template definitions"""
+    
+    OTP_VERIFICATION = "otp_verification"
+    WELCOME = "welcome"
+    PASSWORD_RESET = "password_reset"
+    ACCOUNT_ACTIVATION = "account_activation"
+
+
+class EmailService(BaseService):
+    """
+    Professional email service with SendGrid integration.
+    
+    Features:
+    - Template-based emails
+    - OTP verification emails
+    - Attachment support
+    - Delivery tracking
+    - Fallback handling
+    """
+    
+    def __init__(self, session=None):
+        super().__init__(session=session)
+        
+        # Initialize SendGrid client
+        self.api_key = getattr(settings, 'SENDGRID_API_KEY', None)
+        self.from_email = getattr(settings, 'FROM_EMAIL', 'no-reply@synteraiq.com')
+        self.from_name = getattr(settings, 'FROM_NAME', 'SynteraIQ')
+        
+        if self.api_key:
+            try:
+                self.sg = sendgrid.SendGridAPIClient(api_key=self.api_key)
+                self.enabled = True
+                logger.info("SendGrid email service initialized successfully")
+            except Exception as e:
+                logger.error(f"Failed to initialize SendGrid: {str(e)}")
+                self.sg = None
+                self.enabled = False
+                logger.warning("Falling back to development mode (email logging)")
+        else:
+            self.sg = None
+            self.enabled = False
+            logger.warning("SendGrid API key not configured - email service disabled")
+    
+    def get_service_name(self) -> str:
+        return "EmailService"
+    
+    async def send_otp_verification_email(
+        self,
+        to_email: str,
+        user_name: str,
+        otp_code: str,
+        expires_in_minutes: int = 10
+    ) -> Dict[str, Any]:
+        """
+        Send OTP verification email with professional template.
+        
+        Args:
+            to_email: Recipient email address
+            user_name: User's display name
+            otp_code: 6-digit OTP code
+            expires_in_minutes: OTP expiration time
+            
+        Returns:
+            Dictionary with send result
+        """
+        subject = "Verify your email address - SynteraIQ"
+        
+        # Professional HTML template
+        html_content = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Email Verification</title>
+            <style>
+                body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 0; background-color: #f8fafc; }}
+                .container {{ max-width: 600px; margin: 0 auto; background-color: white; }}
+                .header {{ background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 40px 30px; text-align: center; }}
+                .header h1 {{ color: white; margin: 0; font-size: 28px; font-weight: 600; }}
+                .content {{ padding: 40px 30px; }}
+                .otp-box {{ background-color: #f8fafc; border: 2px dashed #e2e8f0; border-radius: 12px; padding: 30px; text-align: center; margin: 30px 0; }}
+                .otp-code {{ font-size: 36px; font-weight: bold; color: #1a202c; letter-spacing: 8px; margin: 10px 0; font-family: 'Courier New', monospace; }}
+                .footer {{ background-color: #f8fafc; padding: 30px; text-align: center; color: #64748b; font-size: 14px; }}
+                .button {{ display: inline-block; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 12px 30px; text-decoration: none; border-radius: 6px; font-weight: 600; margin: 20px 0; }}
+                .warning {{ background-color: #fef3cd; border-left: 4px solid #f59e0b; padding: 15px; margin: 20px 0; border-radius: 4px; }}
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <div class="header">
+                    <h1>🔐 Email Verification</h1>
+                </div>
+                <div class="content">
+                    <h2>Hello {user_name},</h2>
+                    <p>Welcome to SynteraIQ! To complete your account setup, please verify your email address using the code below:</p>
+                    
+                    <div class="otp-box">
+                        <p style="margin: 0; color: #64748b; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Verification Code</p>
+                        <div class="otp-code">{otp_code}</div>
+                        <p style="margin: 0; color: #64748b; font-size: 14px;">Enter this code in the verification form</p>
+                    </div>
+                    
+                    <div class="warning">
+                        <strong>⏰ Important:</strong> This code expires in {expires_in_minutes} minutes for your security.
+                    </div>
+                    
+                    <p>If you didn't request this verification, please ignore this email or contact our support team.</p>
+                    
+                    <p>Best regards,<br>The SynteraIQ Team</p>
+                </div>
+                <div class="footer">
+                    <p>© 2024 SynteraIQ. All rights reserved.</p>
+                    <p>This is an automated message, please do not reply to this email.</p>
+                </div>
+            </div>
+        </body>
+        </html>
+        """
+        
+        # Plain text fallback
+        text_content = f"""
+        Email Verification - SynteraIQ
+        
+        Hello {user_name},
+        
+        Welcome to SynteraIQ! To complete your account setup, please verify your email address using this code:
+        
+        Verification Code: {otp_code}
+        
+        This code expires in {expires_in_minutes} minutes for your security.
+        
+        If you didn't request this verification, please ignore this email.
+        
+        Best regards,
+        The SynteraIQ Team
+        
+        © 2024 SynteraIQ. All rights reserved.
+        """
+        
+        return await self.send_email(
+            to_email=to_email,
+            subject=subject,
+            html_content=html_content,
+            text_content=text_content,
+            template_type=EmailTemplate.OTP_VERIFICATION,
+            attachments=[]
+        )
+    
+    async def send_welcome_email(
+        self,
+        to_email: str,
+        user_name: str,
+        company_name: str,
+        login_url: str
+    ) -> Dict[str, Any]:
+        """Send welcome email after successful signup."""
+        subject = f"Welcome to SynteraIQ, {user_name}!"
+        
+        login_url = login_url or "https://app.synteraiq.com/login"
+        
+        html_content = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Welcome to SynteraIQ</title>
+            <style>
+                body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 0; background-color: #f8fafc; }}
+                .container {{ max-width: 600px; margin: 0 auto; background-color: white; }}
+                .header {{ background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 40px 30px; text-align: center; }}
+                .header h1 {{ color: white; margin: 0; font-size: 28px; font-weight: 600; }}
+                .content {{ padding: 40px 30px; }}
+                .button {{ display: inline-block; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 12px 30px; text-decoration: none; border-radius: 6px; font-weight: 600; margin: 20px 0; }}
+                .footer {{ background-color: #f8fafc; padding: 30px; text-align: center; color: #64748b; font-size: 14px; }}
+                .feature-list {{ background-color: #f8fafc; padding: 20px; border-radius: 8px; margin: 20px 0; }}
+                .feature-list li {{ margin: 8px 0; }}
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <div class="header">
+                    <h1>🎉 Welcome to SynteraIQ!</h1>
+                </div>
+                <div class="content">
+                    <h2>Hello {user_name},</h2>
+                    <p>Congratulations! Your SynteraIQ account for <strong>{company_name}</strong> has been successfully created.</p>
+                    
+                    <p>You now have access to our powerful AI-driven business intelligence platform. Here's what you can do:</p>
+                    
+                    <div class="feature-list">
+                        <ul>
+                            <li>📊 <strong>Smart Analytics:</strong> Get AI-powered insights from your data</li>
+                            <li>🤖 <strong>Intelligent Automation:</strong> Streamline your workflows</li>
+                            <li>📈 <strong>Predictive Modeling:</strong> Make data-driven decisions</li>
+                            <li>🔒 <strong>Enterprise Security:</strong> Your data is protected with bank-level security</li>
+                        </ul>
+                    </div>
+                    
+                    <div style="text-align: center;">
+                        <a href="{login_url}" class="button">Access Your Dashboard</a>
+                    </div>
+                    
+                    <p>If you have any questions or need assistance, our support team is here to help at <a href="mailto:support@synteraiq.com">support@synteraiq.com</a>.</p>
+                    
+                    <p>Best regards,<br>The SynteraIQ Team</p>
+                </div>
+                <div class="footer">
+                    <p>© 2024 SynteraIQ. All rights reserved.</p>
+                </div>
+            </div>
+        </body>
+        </html>
+        """
+        
+        text_content = f"""
+        Welcome to SynteraIQ!
+        
+        Hello {user_name},
+        
+        Congratulations! Your SynteraIQ account for {company_name} has been successfully created.
+        
+        You now have access to our powerful AI-driven business intelligence platform.
+        
+        Access your dashboard: {login_url}
+        
+        If you have any questions, contact us at support@synteraiq.com
+        
+        Best regards,
+        The SynteraIQ Team
+        """
+        
+        return await self.send_email(
+            to_email=to_email,
+            subject=subject,
+            html_content=html_content,
+            text_content=text_content,
+            template_type=EmailTemplate.WELCOME,
+            attachments=[]
+        )
+    
+    async def send_email(
+        self,
+        to_email: str,
+        subject: str,
+        html_content: str,
+        text_content: str,
+        template_type: str,
+        attachments: List[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        """
+        Send email using SendGrid.
+        
+        Args:
+            to_email: Recipient email address
+            subject: Email subject
+            html_content: HTML email content
+            text_content: Plain text email content
+            template_type: Email template type for tracking
+            attachments: List of attachments
+            
+        Returns:
+            Dictionary with send result
+        """
+        if not self.enabled:
+            if settings.DEBUG:
+                # Development mode - log email instead of sending
+                logger.info(f"[DEVELOPMENT MODE] Email would be sent to: {to_email}")
+                logger.info(f"[DEVELOPMENT MODE] Subject: {subject}")
+                if template_type:
+                    logger.info(f"[DEVELOPMENT MODE] Template: {template_type}")
+                
+                # Log a portion of the content for debugging
+                if html_content:
+                    content_preview = html_content[:200] + "..." if len(html_content) > 200 else html_content
+                    logger.info(f"[DEVELOPMENT MODE] HTML Content Preview: {content_preview}")
+                
+                return {
+                    "success": True,
+                    "message": f"Email logged successfully (development mode) - {to_email}",
+                    "message_id": f"dev-{hash(to_email + subject)}"
+                }
+            else:
+                logger.warning(f"Email service disabled - would send email to {to_email}")
+                return {
+                    "success": False,
+                    "message": "Email service not configured",
+                    "message_id": None
+                }
+        
+        try:
+            # Validate inputs
+            if not to_email or not subject:
+                raise ValidationException("Email address and subject are required")
+            
+            if not html_content and not text_content:
+                raise ValidationException("Either HTML or text content is required")
+            
+            # Create email message
+            from_email_obj = Email(self.from_email, self.from_name)
+            to_email_obj = To(to_email)
+            
+            # Create mail object
+            if html_content and text_content:
+                mail = Mail(
+                    from_email=from_email_obj,
+                    to_emails=to_email_obj,
+                    subject=subject,
+                    html_content=Content("text/html", html_content),
+                    plain_text_content=Content("text/plain", text_content)
+                )
+            elif html_content:
+                mail = Mail(
+                    from_email=from_email_obj,
+                    to_emails=to_email_obj,
+                    subject=subject,
+                    html_content=Content("text/html", html_content)
+                )
+            else:
+                mail = Mail(
+                    from_email=from_email_obj,
+                    to_emails=to_email_obj,
+                    subject=subject,
+                    plain_text_content=Content("text/plain", text_content)
+                )
+            
+            # Add attachments if provided
+            if attachments:
+                for attachment_data in attachments:
+                    attachment = Attachment(
+                        FileContent(attachment_data.get("content")),
+                        FileName(attachment_data.get("filename")),
+                        FileType(attachment_data.get("type", "application/octet-stream")),
+                        Disposition("attachment")
+                    )
+                    mail.attachment = attachment
+            
+            # Send email
+            response = self.sg.send(mail)
+            
+            # Check response
+            if response.status_code in [200, 201, 202]:
+                logger.info(f"Email sent successfully to {to_email} (template: {template_type})")
+                return {
+                    "success": True,
+                    "message": "Email sent successfully",
+                    "message_id": response.headers.get("X-Message-Id"),
+                    "status_code": response.status_code
+                }
+            else:
+                logger.error(f"SendGrid returned status {response.status_code}: {response.body}")
+                return {
+                    "success": False,
+                    "message": f"Email delivery failed with status {response.status_code}",
+                    "message_id": None
+                }
+        
+        except sendgrid_exceptions.ForbiddenError as e:
+            logger.error(f"SendGrid 403 Forbidden error: {str(e)}")
+            logger.error("This usually indicates sender authentication issues. Please verify your sender email in SendGrid dashboard.")
+            
+            # In development, fall back to logging
+            if settings.DEBUG:
+                logger.warning("Falling back to development mode due to SendGrid authentication error")
+                return {
+                    "success": True,
+                    "message": f"Email logged due to SendGrid auth error - {to_email}",
+                    "message_id": f"fallback-{hash(to_email + subject)}",
+                    "note": "SendGrid authentication failed - email was logged instead"
+                }
+            
+            raise ExternalServiceException(
+                "Email delivery failed: SendGrid sender authentication required. "
+                "Please verify your sender email in SendGrid dashboard."
+            )
+        
+        except sendgrid_exceptions.BadRequestsError as e:
+            logger.error(f"SendGrid bad request error: {str(e)}")
+            raise ValidationException(f"Email validation error: {str(e)}")
+        
+        except Exception as e:
+            logger.error(f"Failed to send email to {to_email}: {str(e)}")
+            
+            # Check if it's a SendGrid-related error
+            if "403" in str(e) or "Forbidden" in str(e):
+                logger.error("SendGrid authentication error detected")
+                
+                # In development, fall back to logging
+                if settings.DEBUG:
+                    logger.warning("Falling back to development mode due to SendGrid error")
+                    return {
+                        "success": True,
+                        "message": f"Email logged due to SendGrid error - {to_email}",
+                        "message_id": f"fallback-{hash(to_email + subject)}",
+                        "note": "SendGrid error - email was logged instead"
+                    }
+            
+            raise ExternalServiceException(f"Email delivery failed: {str(e)}")
+    
+    def is_configured(self) -> bool:
+        """Check if email service is properly configured."""
+        return self.enabled and bool(self.api_key)
