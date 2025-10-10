@@ -15,6 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import CurrentUser
 from core_platform.utils.logging import get_logger
+from core_platform.exceptions.business import (
+    ValidationException,
+    DuplicateResourceException,
+    DatabaseException,
+)
 
 logger = get_logger(__name__)
 
@@ -22,18 +27,18 @@ logger = get_logger(__name__)
 class ServiceHandler:
     """
     Simple service handler providing common patterns without complex abstractions.
-    
+
     Key principles:
     - No async operations in constructor (fixes UnifiedHandler issue)
     - Explicit over implicit behavior
     - Single responsibility - just common service patterns
     - Easy to understand and debug
     """
-    
+
     def __init__(self, session: AsyncSession, current_user: CurrentUser, request_id: Optional[str] = None):
         """
         Initialize handler with session and user context.
-        
+
         Args:
             session: Database session
             current_user: Authenticated user context
@@ -42,7 +47,7 @@ class ServiceHandler:
         self.session = session
         self.current_user = current_user
         self.request_id = request_id or str(uuid4())
-        
+
         # Context for logging
         self.context = {
             "request_id": self.request_id,
@@ -50,26 +55,26 @@ class ServiceHandler:
             "account_id": str(current_user.account_id) if current_user.account_id else None,
             "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None
         }
-    
+
     async def execute_service(self, service_class: Type, method_name: str, **kwargs) -> Any:
         """
         Execute a service method with error handling and logging.
-        
+
         Args:
             service_class: Service class to instantiate
             method_name: Method name to call
             **kwargs: Arguments to pass to the method
-            
+
         Returns:
             Result from service method
-            
+
         Raises:
             HTTPException: On service errors
         """
         try:
             # Instantiate service with session
             service = service_class(self.session)
-            
+
             # Get method
             if not hasattr(service, method_name):
                 logger.error(f"Method {method_name} not found on {service_class.__name__}")
@@ -77,21 +82,30 @@ class ServiceHandler:
                     status_code=500,
                     detail={"message": "Service method not found", "code": "METHOD_NOT_FOUND"}
                 )
-            
+
             method = getattr(service, method_name)
-            
+
             # Log execution
             logger.info(
                 f"Executing {service_class.__name__}.{method_name}",
                 extra={**self.context, "service": service_class.__name__, "method": method_name}
             )
-            
+
             # Execute method
             result = await method(**kwargs)
-            
+
             logger.debug(f"Service execution completed successfully")
             return result
-            
+
+        except DuplicateResourceException:
+            # Bubble business duplicate errors for router-level handling (e.g., 409)
+            raise
+        except ValidationException:
+            # Bubble validation errors for router-level 422 mapping
+            raise
+        except DatabaseException:
+            # Bubble database-layer wrapped business errors
+            raise
         except HTTPException:
             # Re-raise HTTP exceptions as-is
             raise
@@ -105,21 +119,21 @@ class ServiceHandler:
                 status_code=500,
                 detail={"message": "Service execution failed", "code": "SERVICE_ERROR"}
             )
-    
+
     def success_response(
-        self, 
-        data: Any, 
+        self,
+        data: Any,
         message: str = "Success",
         meta: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Create standardized success response.
-        
+
         Args:
             data: Response data
             message: Success message
             meta: Optional metadata
-            
+
         Returns:
             Standardized success response
         """
@@ -129,12 +143,12 @@ class ServiceHandler:
             "message": message,
             "timestamp": datetime.now().isoformat()
         }
-        
+
         if meta:
             response["meta"] = meta
-            
+
         return response
-    
+
     def error_response(
         self,
         message: str,
@@ -144,13 +158,13 @@ class ServiceHandler:
     ) -> None:
         """
         Raise standardized error response.
-        
+
         Args:
             message: Error message
             code: Error code
             status_code: HTTP status code
             details: Optional error details
-            
+
         Raises:
             HTTPException: With standardized error format
         """
@@ -159,18 +173,18 @@ class ServiceHandler:
             "code": code,
             "timestamp": datetime.now().isoformat()
         }
-        
+
         if details:
             error_detail["details"] = details
-            
+
         logger.warning(f"Error response: {message}", extra={**self.context, "code": code})
-        
+
         raise HTTPException(status_code=status_code, detail=error_detail)
-    
+
     def not_found(self, resource: str, resource_id: Any = None) -> None:
         """
         Raise standardized not found error.
-        
+
         Args:
             resource: Resource type name
             resource_id: Optional resource identifier
@@ -178,20 +192,20 @@ class ServiceHandler:
         message = f"{resource} not found"
         if resource_id:
             message += f" (ID: {resource_id})"
-            
+
         self.error_response(message, "NOT_FOUND", 404)
-    
+
     def validation_error(self, message: str, errors: List[str] = None) -> None:
         """
         Raise standardized validation error.
-        
+
         Args:
             message: Validation error message
             errors: List of specific validation errors
         """
         details = {"errors": errors} if errors else None
         self.error_response(message, "VALIDATION_ERROR", 422, details)
-    
+
     async def paginated_response(
         self,
         service_class: Type,
@@ -202,29 +216,29 @@ class ServiceHandler:
     ) -> Dict[str, Any]:
         """
         Execute service method with pagination and return standardized response.
-        
+
         Args:
             service_class: Service class
             method_name: Method name
             page: Page number (1-based)
             page_size: Items per page
             **kwargs: Additional method arguments
-            
+
         Returns:
             Paginated response with items and metadata
         """
         # Calculate offset
         offset = (page - 1) * page_size
-        
+
         # Add pagination to kwargs
         kwargs.update({
             "limit": page_size,
             "offset": offset
         })
-        
+
         # Execute service method
         result = await self.execute_service(service_class, method_name, **kwargs)
-        
+
         # Handle different result formats
         if isinstance(result, dict):
             items = result.get("items", result.get("data", []))
@@ -233,12 +247,12 @@ class ServiceHandler:
             # Assume result is list of items
             items = result if isinstance(result, list) else []
             total = len(items)
-        
+
         # Calculate pagination metadata
         total_pages = (total + page_size - 1) // page_size if total > 0 else 1
         has_next = page < total_pages
         has_prev = page > 1
-        
+
         return self.success_response(
             data=items,
             message=f"Found {len(items)} items",
@@ -257,8 +271,8 @@ class ServiceHandler:
 
 # Convenience functions for dependency injection
 def get_service_handler(
-    session: AsyncSession, 
-    current_user: CurrentUser, 
+    session: AsyncSession,
+    current_user: CurrentUser,
     request_id: Optional[str] = None
 ) -> ServiceHandler:
     """Create ServiceHandler instance with dependencies."""
