@@ -454,13 +454,21 @@ class AskIQ(BaseIQService):
                     for knowledge_item_id in unique_knowledge_item_ids:
                         knowledge_item_titles[str(knowledge_item_id)] = f"Document_{knowledge_item_id}"
 
-            # Prepare context from retrieved chunks
-            context_text = "\n\n".join([
-                f"Source {i+1} [filename: {knowledge_item_titles.get(str(chunk['metadata'].get('knowledge_item_id')))}] (Page {chunk['metadata'].get('page', 'N/A')}):\n{chunk['text']}"
-                for i, chunk in enumerate(chunks[:self.max_final_results])
-            ])
-
+            # Prepare context from retrieved chunks with chunk IDs
+            chunk_id_mapping = {}  # Map source number to actual chunk data
+            context_pieces = []
             
+            for i, chunk in enumerate(chunks[:self.max_final_results]):
+                source_num = i + 1
+                chunk_id_mapping[source_num] = chunk
+                filename = knowledge_item_titles.get(str(chunk['metadata'].get('knowledge_item_id')), 'Unknown')
+                page = chunk['metadata'].get('page', 'N/A')
+                
+                context_pieces.append(
+                    f"Source {source_num} [ID: {source_num}] [filename: {filename}] (Page {page}):\n{chunk['text']}"
+                )
+            
+            context_text = "\n\n".join(context_pieces)
 
             # Step 3: Build actual_filenames list with real titles
             actual_filenames = [knowledge_item_titles.get(str(kid), f"Document_{kid}") for kid in unique_knowledge_item_ids]
@@ -477,8 +485,7 @@ class AskIQ(BaseIQService):
             print("------------------context info-------------------")
             print(context_text)
 
-            # Replace the prompt section with a reasoning-based approach:
-
+            # Improved prompt that asks LLM to specify which chunks were actually used
             prompt = f"""You are a helpful AI assistant that answers questions based on the provided context from documents.
 
 Context from documents:
@@ -494,6 +501,15 @@ Instructions:
 2. If the context doesn't contain enough information to answer the question, say so clearly
 3. Be concise but comprehensive
 4. If you quote directly from the context, use quotation marks
+5. IMPORTANT: Track which sources (by their ID numbers) you actually used to formulate your answer
+
+USED SOURCES TRACKING:
+After generating your answer, you MUST identify which sources you actually referenced or used to construct your answer.
+Only include source IDs that directly contributed to your response.
+- If you used information from "Source 1", include 1 in the used_source_ids array
+- If you used information from "Source 3", include 3 in the used_source_ids array
+- ONLY include sources that you actually cited or referenced in your answer
+- Do NOT include sources that you didn't use, even if they were provided
 
 FOLLOW-UP QUESTIONS GENERATION:
 After providing your answer, analyze each document from the "Available Source Documents" list and the context provided for each file.
@@ -525,8 +541,9 @@ Document name should be in the format of [DOCUMENT_NAME], bracketed.
 Respond in the following JSON format:
 {{
     "answer": "Your comprehensive answer here",
+    "used_source_ids": [1, 3, 5],
     "follow_up_questions": [
-        "questoin 1",
+        "question 1",
         "question 2",
         "question 3"
         ...
@@ -534,6 +551,8 @@ Respond in the following JSON format:
 }}
 
 IMPORTANT: 
+- The "used_source_ids" field is REQUIRED and must contain an array of integers representing the source IDs you actually used
+- Only include source IDs that directly contributed to your answer
 - Each item in follow_up_questions must be a STRING (not a dictionary)
 - Use the exact document names from the "Available Source Documents" list
 - Create 2-3 questions per document
@@ -556,10 +575,29 @@ IMPORTANT:
                 
                 # Parse JSON response
                 import json
+                used_source_ids = []  # Default to empty if not provided
+                
                 try:
                     parsed_response = json.loads(response_text)
                     answer = parsed_response.get("answer", response_text)
                     follow_up_questions = parsed_response.get("follow_up_questions", [])
+                    used_source_ids = parsed_response.get("used_source_ids", [])
+                    
+                    # Validate and sanitize used_source_ids
+                    if not isinstance(used_source_ids, list):
+                        logger.warning(f"used_source_ids is not a list: {used_source_ids}, defaulting to empty list")
+                        used_source_ids = []
+                    else:
+                        # Filter out invalid IDs (must be integers between 1 and max_final_results)
+                        valid_ids = [
+                            source_id for source_id in used_source_ids 
+                            if isinstance(source_id, int) and 1 <= source_id <= self.max_final_results
+                        ]
+                        if len(valid_ids) != len(used_source_ids):
+                            logger.warning(f"Some source IDs were invalid. Original: {used_source_ids}, Valid: {valid_ids}")
+                        used_source_ids = valid_ids
+                    
+                    logger.info(f"LLM indicated it used {len(used_source_ids)} out of {self.max_final_results} sources: {used_source_ids}")
                     
                     # Ensure we have follow-up questions for each unique source
                     num_unique_sources = len(actual_filenames)
@@ -575,63 +613,123 @@ IMPORTANT:
                     
                 except json.JSONDecodeError:
                     # Fallback if JSON parsing fails
+                    logger.warning(f"Failed to parse LLM response as JSON: {response_text[:200]}")
                     answer = response_text
                     follow_up_questions = []
+                    used_source_ids = []  # Default to empty on parse failure
                     for filename in actual_filenames:
                         follow_up_questions.append(f"What specific details does {filename} provide about {query}?")
                     
             except Exception as e:
                 return IQResult.error_result(f"LLM generation failed: {str(e)}")
 
-            # Extract citations from the answer and create citation objects
+            # Extract citations - ONLY include chunks that were actually used by the LLM
             citations = []
-            for i, chunk in enumerate(chunks[:self.max_final_results]):
-                # Get page information from chunk metadata
-                page_info = chunk["metadata"].get("page")
-                section_info = chunk["metadata"].get("section")
+            used_chunks = []  # Track chunks that were actually used
+            
+            # If LLM provided used_source_ids, filter citations to only those
+            if used_source_ids:
+                logger.info(f"Filtering citations to only include {len(used_source_ids)} used sources")
+                for source_id in used_source_ids:
+                    if source_id in chunk_id_mapping:
+                        chunk = chunk_id_mapping[source_id]
+                        used_chunks.append(chunk)
+                        
+                        # Get page information from chunk metadata
+                        page_info = chunk["metadata"].get("page")
+                        section_info = chunk["metadata"].get("section")
 
-                # Create citation with enhanced page information
-                citation = {
-                    "chunk_id": chunk["id"],
-                    "text_snippet": chunk["text"][:200] + "..." if len(chunk["text"]) > 200 else chunk["text"],
-                    "page": page_info,
-                    "section": section_info,
-                    "knowledge_item_id": chunk["metadata"].get("knowledge_item_id"),
-                    "similarity_score": chunk["score"],
-                    "source_number": i + 1,
-                    # Additional page-related information
-                    "has_page_info": page_info is not None,
-                    "page_display": f"Page {page_info}" if page_info else "Page unknown"
-                }
+                        # Create citation with enhanced page information
+                        citation = {
+                            "chunk_id": chunk["id"],
+                            "text_snippet": chunk["text"][:200] + "..." if len(chunk["text"]) > 200 else chunk["text"],
+                            "page": page_info,
+                            "section": section_info,
+                            "knowledge_item_id": chunk["metadata"].get("knowledge_item_id"),
+                            "similarity_score": chunk["score"],
+                            "source_number": source_id,
+                            # Additional page-related information
+                            "has_page_info": page_info is not None,
+                            "page_display": f"Page {page_info}" if page_info else "Page unknown",
+                            "actually_used": True  # Flag to indicate this was actually used by LLM
+                        }
 
-                # Add cross-page information if available in chunk metadata
-                chunk_metadata = chunk["metadata"].get("chunk_metadata", {})
-                if chunk_metadata:
-                    page_info_metadata = chunk_metadata.get("page_info")
-                    if page_info_metadata:
-                        citation.update({
-                            "cross_page": page_info_metadata.get("cross_page", False),
-                            "pages": page_info_metadata.get("pages", [page_info] if page_info else []),
-                            "primary_page": page_info_metadata.get("primary_page", page_info)
-                        })
+                        # Add cross-page information if available in chunk metadata
+                        chunk_metadata = chunk["metadata"].get("chunk_metadata", {})
+                        if chunk_metadata:
+                            page_info_metadata = chunk_metadata.get("page_info")
+                            if page_info_metadata:
+                                citation.update({
+                                    "cross_page": page_info_metadata.get("cross_page", False),
+                                    "pages": page_info_metadata.get("pages", [page_info] if page_info else []),
+                                    "primary_page": page_info_metadata.get("primary_page", page_info)
+                                })
 
-                citations.append(citation)
+                        citations.append(citation)
+            else:
+                # Fallback: If no used_source_ids provided, include all chunks (backwards compatibility)
+                logger.warning("LLM did not provide used_source_ids, including all retrieved chunks")
+                for i, chunk in enumerate(chunks[:self.max_final_results]):
+                    used_chunks.append(chunk)
+                    
+                    # Get page information from chunk metadata
+                    page_info = chunk["metadata"].get("page")
+                    section_info = chunk["metadata"].get("section")
 
-            # Calculate confidence based on similarity scores and answer quality
-            avg_similarity = sum(chunk["score"] for chunk in chunks[:self.max_final_results]) / len(chunks[:self.max_final_results])
-            confidence = min(0.95, max(0.1, avg_similarity * 0.8 + 0.2))  # Scale and bound confidence
+                    # Create citation with enhanced page information
+                    citation = {
+                        "chunk_id": chunk["id"],
+                        "text_snippet": chunk["text"][:200] + "..." if len(chunk["text"]) > 200 else chunk["text"],
+                        "page": page_info,
+                        "section": section_info,
+                        "knowledge_item_id": chunk["metadata"].get("knowledge_item_id"),
+                        "similarity_score": chunk["score"],
+                        "source_number": i + 1,
+                        # Additional page-related information
+                        "has_page_info": page_info is not None,
+                        "page_display": f"Page {page_info}" if page_info else "Page unknown",
+                        "actually_used": False  # Unknown if actually used
+                    }
 
-            # Update generation_data to include follow_up_questions
+                    # Add cross-page information if available in chunk metadata
+                    chunk_metadata = chunk["metadata"].get("chunk_metadata", {})
+                    if chunk_metadata:
+                        page_info_metadata = chunk_metadata.get("page_info")
+                        if page_info_metadata:
+                            citation.update({
+                                "cross_page": page_info_metadata.get("cross_page", False),
+                                "pages": page_info_metadata.get("pages", [page_info] if page_info else []),
+                                "primary_page": page_info_metadata.get("primary_page", page_info)
+                            })
+
+                    citations.append(citation)
+
+            # Calculate confidence based on similarity scores of actually used chunks
+            if used_chunks:
+                avg_similarity = sum(chunk["score"] for chunk in used_chunks) / len(used_chunks)
+                confidence = min(0.95, max(0.1, avg_similarity * 0.8 + 0.2))  # Scale and bound confidence
+            else:
+                # Fallback confidence if no chunks used
+                confidence = 0.5
+            
+            logger.info(f"Created {len(citations)} citations from {len(used_chunks)} actually used chunks")
+
+            # Update generation_data to include follow_up_questions and usage information
+            # Note: context_chunks_used is already filtered based on used_source_ids
             generation_data = {
                 "answer": answer,
                 "citations": citations,
                 "confidence": confidence,
-                "context_chunks_used": len(chunks[:self.max_final_results]),
-                "total_chunks_retrieved": len(chunks),
+                "context_chunks_used": len(used_chunks),  # Chunks actually used by LLM (filtered)
+                "total_chunks_retrieved": len(chunks),  # Total chunks retrieved from vector DB
                 "follow_up_questions": follow_up_questions
             }
 
-            logger.info(f"Generated answer with {len(citations)} citations, confidence: {confidence:.2f}")
+            logger.info(
+                f"Generated answer with {len(citations)} citations (from {len(used_chunks)} used chunks "
+                f"out of {self.max_final_results} provided), confidence: {confidence:.2f}, "
+                f"used_source_ids: {used_source_ids}"
+            )
             return IQResult.success_result(
                 generation_data,
                 message="Answer generated successfully"
