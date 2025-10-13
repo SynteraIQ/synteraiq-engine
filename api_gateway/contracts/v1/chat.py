@@ -5,6 +5,8 @@ Defines Pydantic models for chat-related API operations.
 """
 
 from typing import Optional, Dict, Any, List
+from uuid import UUID
+from datetime import datetime
 from pydantic import BaseModel, Field
 
 from api_gateway.contracts.v1.base import BaseRequest, BaseResponse
@@ -43,3 +45,86 @@ class ChatHealthResponse(BaseResponse):
     status: str
     service: str
     timestamp: str
+
+
+# ========== Chat Session Management Contracts ==========
+
+class ChatMessageModel(BaseModel):
+    """Model for a chat message"""
+    id: UUID
+    chat_session_id: UUID
+    role: str
+    content: str
+    citation_metadata: Optional[Dict[str, Any]] = None
+    created_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+
+class ChatSessionModel(BaseModel):
+    """Model for a chat session"""
+    id: UUID
+    user_id: UUID
+    workspace_id: UUID
+    title: Optional[str] = None
+    context_metadata: Optional[Dict[str, Any]] = None
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+
+class ChatSessionWithMessagesModel(ChatSessionModel):
+    """Model for a chat session with its messages"""
+    messages: List[ChatMessageModel] = Field(default_factory=list)
+    
+    class Config:
+        from_attributes = True
+
+
+class CreateChatSessionRequest(BaseModel):
+    """Request to create a new chat session"""
+    workspace_id: UUID = Field(..., description="Workspace ID")
+    title: Optional[str] = Field(None, max_length=500, description="Optional session title")
+    context_metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Optional context metadata")
+
+
+class CreateChatSessionResponse(BaseResponse):
+    """Response for creating a chat session"""
+    session: ChatSessionModel
+
+
+class UpdateChatSessionTitleRequest(BaseModel):
+    """Request to update chat session title"""
+    title: str = Field(..., min_length=1, max_length=500, description="New session title")
+
+
+class UpdateChatSessionTitleResponse(BaseResponse):
+    """Response for updating chat session title"""
+    session: ChatSessionModel
+
+
+class ListChatSessionsRequest(BaseModel):
+    """Request to list chat sessions"""
+    workspace_id: Optional[UUID] = Field(None, description="Optional workspace filter")
+    limit: int = Field(50, ge=1, le=100, description="Maximum number of results")
+    offset: int = Field(0, ge=0, description="Result offset for pagination")
+
+
+class ListChatSessionsResponse(BaseResponse):
+    """Response for listing chat sessions"""
+    sessions: List[ChatSessionModel]
+    total: int = Field(..., description="Total count of sessions")
+
+
+class GetChatSessionResponse(BaseResponse):
+    """Response for getting a chat session with messages"""
+    session: ChatSessionWithMessagesModel
+
+
+class DeleteChatSessionResponse(BaseResponse):
+    """Response for deleting a chat session"""
+    success: bool = Field(..., description="Whether deletion was successful")
+    message: str = Field(..., description="Status message")

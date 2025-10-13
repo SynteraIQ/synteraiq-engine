@@ -1,0 +1,342 @@
+"""
+Chat Session Service - Business logic for chat session management
+"""
+
+from __future__ import annotations
+from typing import Optional, List, Dict, Any, TYPE_CHECKING
+from uuid import UUID
+from datetime import datetime
+import asyncio
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+if TYPE_CHECKING:
+    from core_platform.repositories.chat.chat_session_repository import ChatSessionRepository
+    from core_platform.repositories.chat.chat_message_repository import ChatMessageRepository
+
+from core_platform.entities.chat.chat_session import ChatSession
+from core_platform.entities.chat.chat_message import ChatMessage, MessageRole
+from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.exceptions.business import ValidationException, ResourceNotFoundException
+from core_platform.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class ChatSessionService(BaseService):
+    """
+    Service for managing chat sessions and messages.
+    
+    Features:
+    - Create and manage chat sessions
+    - Store chat messages
+    - Generate session titles using LLM
+    - List and search sessions
+    """
+    
+    def __init__(
+        self,
+        session: Optional[AsyncSession] = None,
+        current_user_id: Optional[UUID] = None,
+        request_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        chat_session_repo: Optional['ChatSessionRepository'] = None,
+        chat_message_repo: Optional['ChatMessageRepository'] = None
+    ):
+        super().__init__(session, current_user_id, request_id, session_id)
+        self._chat_session_repo = chat_session_repo
+        self._chat_message_repo = chat_message_repo
+    
+    async def _get_chat_session_repo(self) -> 'ChatSessionRepository':
+        """Get or create chat session repository instance."""
+        if not self._chat_session_repo:
+            from core_platform.repositories.chat.chat_session_repository import ChatSessionRepository
+            self._chat_session_repo = ChatSessionRepository(self.session)
+        return self._chat_session_repo
+    
+    async def _get_chat_message_repo(self) -> 'ChatMessageRepository':
+        """Get or create chat message repository instance."""
+        if not self._chat_message_repo:
+            from core_platform.repositories.chat.chat_message_repository import ChatMessageRepository
+            self._chat_message_repo = ChatMessageRepository(self.session)
+        return self._chat_message_repo
+    
+    def get_service_name(self) -> str:
+        """Get service name for logging."""
+        return "ChatSessionService"
+    
+    async def create_session(
+        self,
+        user_id: UUID,
+        workspace_id: UUID,
+        title: Optional[str] = None,
+        context_metadata: Optional[Dict[str, Any]] = None
+    ) -> ChatSession:
+        """
+        Create a new chat session.
+        
+        Args:
+            user_id: User ID who owns the session
+            workspace_id: Workspace ID
+            title: Optional title (can be generated later)
+            context_metadata: Optional context metadata
+            
+        Returns:
+            Created chat session
+        """
+        logger.info(f"Creating chat session for user {user_id} in workspace {workspace_id}")
+        
+        session_repo = await self._get_chat_session_repo()
+        
+        chat_session = await session_repo.create(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            title=title,
+            context_metadata=context_metadata or {},
+            created_by=self.current_user_id,
+            updated_by=self.current_user_id
+        )
+        
+        # Flush to make the session available in this transaction
+        # The endpoint's session dependency will commit at the end
+        await session_repo.flush()
+        
+        logger.info(f"Created chat session {chat_session.id}")
+        return chat_session
+    
+    async def add_message(
+        self,
+        session_id: UUID,
+        role: str,
+        content: str,
+        citation_metadata: Optional[Dict[str, Any]] = None
+    ) -> ChatMessage:
+        """
+        Add a message to a chat session.
+        
+        Args:
+            session_id: Chat session ID
+            role: Message role (user, assistant, system)
+            content: Message content
+            citation_metadata: Optional citation metadata
+            
+        Returns:
+            Created message
+        """
+        logger.debug(f"Adding {role} message to session {session_id}")
+        
+        message_repo = await self._get_chat_message_repo()
+        
+        message = await message_repo.create(
+            chat_session_id=session_id,
+            role=role,
+            content=content,
+            citation_metadata=citation_metadata,
+            created_by=self.current_user_id,
+            updated_by=self.current_user_id
+        )
+        
+        # Update session's updated_at timestamp
+        session_repo = await self._get_chat_session_repo()
+        chat_session = await session_repo.get_by_id(session_id)
+        if chat_session:
+            chat_session.updated_at = datetime.utcnow()
+        
+        # Flush to make changes available in this transaction
+        # The endpoint's session dependency will commit at the end
+        await message_repo.flush()
+        
+        logger.debug(f"Added message {message.id} to session {session_id}")
+        return message
+    
+    async def generate_session_title(
+        self,
+        session_id: UUID,
+        first_message: str
+    ) -> Optional[str]:
+        """
+        Generate a title for a chat session based on the first message.
+        Uses LLM to create a concise, descriptive title.
+        
+        Args:
+            session_id: Chat session ID
+            first_message: First user message
+            
+        Returns:
+            Generated title or None if generation fails
+        """
+        try:
+            logger.info(f"Generating title for session {session_id}")
+            
+            # Import LLM client here to avoid circular imports
+            from llm.client import LLMClient
+            
+            llm_client = LLMClient()
+            
+            # Create a prompt to generate a concise title
+            prompt = f"""Generate a concise, descriptive title (max 50 characters) for a conversation that starts with this question:
+
+"{first_message[:500]}"
+
+Respond with ONLY the title, nothing else."""
+            
+            # Use the complete method
+            response = await llm_client.complete(prompt=prompt)
+            
+            title = response.content.strip()[:500]  # Limit to 500 chars (DB constraint)
+            
+            # Update the session with the generated title
+            # Note: This runs async/background, needs its own session
+            from core_platform.db.async_session import AsyncSessionLocal
+            from core_platform.repositories.chat.chat_session_repository import ChatSessionRepository
+            
+            async with AsyncSessionLocal() as new_session:  # type: ignore
+                try:
+                    repo = ChatSessionRepository(new_session)
+                    await repo.update_title(session_id, title)
+                    await new_session.commit()
+                except Exception as title_update_error:
+                    await new_session.rollback()
+                    logger.error(f"Failed to update title in background: {title_update_error}")
+                    raise
+            
+            logger.info(f"Generated title for session {session_id}: {title}")
+            return title
+            
+        except Exception as e:
+            logger.error(f"Failed to generate title for session {session_id}: {e}")
+            return None
+    
+    async def get_session_with_messages(
+        self,
+        session_id: UUID,
+        limit_messages: Optional[int] = None
+    ) -> Optional[ChatSession]:
+        """
+        Get a chat session with its messages.
+        
+        Args:
+            session_id: Chat session ID
+            limit_messages: Optional limit for number of messages
+            
+        Returns:
+            Chat session with messages or None if not found
+        """
+        session_repo = await self._get_chat_session_repo()
+        return await session_repo.get_by_id_with_messages(session_id, limit_messages)
+    
+    async def list_user_sessions(
+        self,
+        user_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[ChatSession]:
+        """
+        List chat sessions for a user.
+        
+        Args:
+            user_id: User ID
+            workspace_id: Optional workspace ID filter
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of chat sessions
+        """
+        session_repo = await self._get_chat_session_repo()
+        return await session_repo.get_by_user(user_id, workspace_id, limit, offset)
+    
+    async def update_session_title(
+        self,
+        session_id: UUID,
+        title: str,
+        user_id: Optional[UUID] = None
+    ) -> Optional[ChatSession]:
+        """
+        Update the title of a chat session.
+        
+        Args:
+            session_id: Chat session ID
+            title: New title
+            user_id: Optional user ID for authorization check
+            
+        Returns:
+            Updated chat session or None if not found
+        """
+        logger.info(f"Updating title for session {session_id}")
+        
+        session_repo = await self._get_chat_session_repo()
+        
+        # Get session to verify ownership if user_id provided
+        if user_id:
+            chat_session = await session_repo.get_by_id(session_id)
+            if not chat_session:
+                raise ResourceNotFoundException(f"Chat session {session_id} not found", resource_type="chat_session")
+            if chat_session.user_id != user_id:
+                raise ValidationException("Not authorized to update this session")
+        
+        updated_session = await session_repo.update_title(session_id, title)
+        # Flush to make changes available in this transaction
+        # The endpoint's session dependency will commit at the end
+        await session_repo.flush()
+        
+        logger.info(f"Updated title for session {session_id}")
+        return updated_session
+    
+    async def delete_session(
+        self,
+        session_id: UUID,
+        user_id: Optional[UUID] = None
+    ) -> bool:
+        """
+        Delete a chat session and all its messages.
+        
+        Args:
+            session_id: Chat session ID
+            user_id: Optional user ID for authorization check
+            
+        Returns:
+            True if deleted, False if not found
+        """
+        logger.info(f"Deleting session {session_id}")
+        
+        session_repo = await self._get_chat_session_repo()
+        
+        # Get session to verify ownership if user_id provided
+        if user_id:
+            chat_session = await session_repo.get_by_id(session_id)
+            if not chat_session:
+                return False
+            if chat_session.user_id != user_id:
+                raise ValidationException("Not authorized to delete this session")
+        
+        await session_repo.delete_by_id(session_id)
+        # Flush to make changes available in this transaction
+        # The endpoint's session dependency will commit at the end
+        await session_repo.flush()
+        
+        logger.info(f"Deleted session {session_id}")
+        return True
+    
+    async def get_messages_for_session(
+        self,
+        session_id: UUID,
+        limit: Optional[int] = None,
+        offset: int = 0
+    ) -> List[ChatMessage]:
+        """
+        Get messages for a chat session.
+        
+        Args:
+            session_id: Chat session ID
+            limit: Optional maximum results
+            offset: Result offset
+            
+        Returns:
+            List of messages
+        """
+        message_repo = await self._get_chat_message_repo()
+        return await message_repo.get_by_session(session_id, limit, offset)
+

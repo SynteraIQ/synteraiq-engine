@@ -293,3 +293,359 @@ async def get_task_status(
                 "code": "TASK_NOT_FOUND"
             }
         )
+
+
+# ========== Chat Session Management Endpoints ==========
+
+@router.post(
+    "/sessions",
+    summary="Create Chat Session",
+    description="Create a new chat session"
+)
+@limiter.limit("50 per minute")
+async def create_chat_session(
+    request: Request,
+    request_data: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Create a new chat session.
+    
+    Args:
+        request_data: Session creation data (workspace_id, title, context_metadata)
+        current_user: Authenticated user
+        session: Database session
+        
+    Returns:
+        Created chat session
+    """
+    from core_platform.services.chat.chat_session_service import ChatSessionService
+    from api_gateway.contracts.v1.chat import ChatSessionModel
+    
+    try:
+        # Validate required fields
+        workspace_id = request_data.get("workspace_id")
+        if not workspace_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"message": "workspace_id is required", "code": "MISSING_WORKSPACE_ID"}
+            )
+        
+        title = request_data.get("title")
+        context_metadata = request_data.get("context_metadata", {})
+        
+        logger.info(f"Creating chat session for user {current_user.id} in workspace {workspace_id}")
+        
+        # Create session using service
+        chat_service = ChatSessionService(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request_id
+        )
+        
+        chat_session = await chat_service.create_session(
+            user_id=current_user.id,
+            workspace_id=workspace_id,
+            title=title,
+            context_metadata=context_metadata
+        )
+        
+        # Convert to response model
+        session_model = ChatSessionModel.from_orm(chat_session)
+        
+        return {
+            "session": session_model.dict()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to create chat session: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"message": f"Failed to create session: {str(e)}", "code": "SESSION_CREATION_ERROR"}
+        )
+
+
+@router.get(
+    "/sessions",
+    summary="List Chat Sessions",
+    description="List chat sessions for the current user in their current workspace"
+)
+@limiter.limit("100 per minute")
+async def list_chat_sessions(
+    request: Request,
+    limit: int = 50,
+    offset: int = 0,
+    request_id: str = Depends(get_request_id),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    List chat sessions for the authenticated user in their current workspace.
+    
+    Args:
+        limit: Maximum results (default: 50, max: 100)
+        offset: Result offset for pagination
+        current_user: Authenticated user (includes workspace_id from token)
+        session: Database session
+        
+    Returns:
+        List of chat sessions for the user in their current workspace
+    """
+    from core_platform.services.chat.chat_session_service import ChatSessionService
+    from api_gateway.contracts.v1.chat import ChatSessionModel
+    
+    try:
+        # Validate limit
+        if limit < 1 or limit > 100:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"message": "Limit must be between 1 and 100", "code": "INVALID_LIMIT"}
+            )
+        
+        logger.info(f"Listing chat sessions for user {current_user.id} in workspace {current_user.workspace_id}")
+        
+        # Get sessions using service
+        chat_service = ChatSessionService(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request_id
+        )
+        
+        # Use workspace_id from current_user token
+        sessions = await chat_service.list_user_sessions(
+            user_id=current_user.id,
+            workspace_id=current_user.workspace_id,  # From JWT token
+            limit=limit,
+            offset=offset
+        )
+        
+        # Convert to response models
+        session_models = [ChatSessionModel.from_orm(s).dict() for s in sessions]
+        
+        return {
+            "sessions": session_models,
+            "total": len(session_models)
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to list chat sessions: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"message": f"Failed to list sessions: {str(e)}", "code": "SESSION_LIST_ERROR"}
+        )
+
+
+@router.get(
+    "/sessions/{session_id}",
+    summary="Get Chat Session",
+    description="Get a chat session with its messages"
+)
+@limiter.limit("100 per minute")
+async def get_chat_session(
+    request: Request,
+    session_id: str,
+    request_id: str = Depends(get_request_id),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get a chat session with its messages.
+    
+    Args:
+        session_id: Chat session ID
+        current_user: Authenticated user
+        session: Database session
+        
+    Returns:
+        Chat session with messages
+    """
+    from core_platform.services.chat.chat_session_service import ChatSessionService
+    from api_gateway.contracts.v1.chat import ChatSessionWithMessagesModel
+    from uuid import UUID
+    
+    try:
+        logger.info(f"Getting chat session {session_id} for user {current_user.id}")
+        
+        # Get session using service
+        chat_service = ChatSessionService(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request_id
+        )
+        
+        chat_session = await chat_service.get_session_with_messages(UUID(session_id))
+        
+        if not chat_session:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"message": "Chat session not found", "code": "SESSION_NOT_FOUND"}
+            )
+        
+        # Verify ownership
+        if chat_session.user_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"message": "Not authorized to access this session", "code": "UNAUTHORIZED"}
+            )
+        
+        # Convert to response model
+        session_model = ChatSessionWithMessagesModel.from_orm(chat_session)
+        
+        return {
+            "session": session_model.dict()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get chat session: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"message": f"Failed to get session: {str(e)}", "code": "SESSION_GET_ERROR"}
+        )
+
+
+@router.put(
+    "/sessions/{session_id}/title",
+    summary="Update Chat Session Title",
+    description="Update the title of a chat session"
+)
+@limiter.limit("50 per minute")
+async def update_chat_session_title(
+    request: Request,
+    session_id: str,
+    request_data: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Update the title of a chat session.
+    
+    Args:
+        session_id: Chat session ID
+        request_data: Update data (title)
+        current_user: Authenticated user
+        session: Database session
+        
+    Returns:
+        Updated chat session
+    """
+    from core_platform.services.chat.chat_session_service import ChatSessionService
+    from api_gateway.contracts.v1.chat import ChatSessionModel
+    from uuid import UUID
+    
+    try:
+        # Validate required fields
+        title = request_data.get("title")
+        if not title or not title.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"message": "title is required and cannot be empty", "code": "MISSING_TITLE"}
+            )
+        
+        logger.info(f"Updating title for chat session {session_id}")
+        
+        # Update session using service
+        chat_service = ChatSessionService(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request_id
+        )
+        
+        updated_session = await chat_service.update_session_title(
+            session_id=UUID(session_id),
+            title=title.strip(),
+            user_id=current_user.id
+        )
+        
+        if not updated_session:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"message": "Chat session not found", "code": "SESSION_NOT_FOUND"}
+            )
+        
+        # Convert to response model
+        session_model = ChatSessionModel.from_orm(updated_session)
+        
+        return {
+            "session": session_model.dict()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update chat session title: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"message": f"Failed to update title: {str(e)}", "code": "SESSION_UPDATE_ERROR"}
+        )
+
+
+@router.delete(
+    "/sessions/{session_id}",
+    summary="Delete Chat Session",
+    description="Delete a chat session and all its messages"
+)
+@limiter.limit("50 per minute")
+async def delete_chat_session(
+    request: Request,
+    session_id: str,
+    request_id: str = Depends(get_request_id),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Delete a chat session and all its messages.
+    
+    Args:
+        session_id: Chat session ID
+        current_user: Authenticated user
+        session: Database session
+        
+    Returns:
+        Deletion status
+    """
+    from core_platform.services.chat.chat_session_service import ChatSessionService
+    from uuid import UUID
+    
+    try:
+        logger.info(f"Deleting chat session {session_id}")
+        
+        # Delete session using service
+        chat_service = ChatSessionService(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request_id
+        )
+        
+        deleted = await chat_service.delete_session(
+            session_id=UUID(session_id),
+            user_id=current_user.id
+        )
+        
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"message": "Chat session not found", "code": "SESSION_NOT_FOUND"}
+            )
+        
+        return {
+            "success": True,
+            "message": "Chat session deleted successfully"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to delete chat session: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"message": f"Failed to delete session: {str(e)}", "code": "SESSION_DELETE_ERROR"}
+        )
