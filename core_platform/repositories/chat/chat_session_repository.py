@@ -1,0 +1,150 @@
+"""
+ChatSession Repository - Data access layer for chat sessions
+"""
+
+from typing import Any, Dict, List, Optional
+from uuid import UUID
+from datetime import datetime
+
+from sqlalchemy import select, and_, desc, func
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from core_platform.entities.chat.chat_session import ChatSession
+from core_platform.repositories.base_repository import BaseRepository
+
+
+class ChatSessionRepository(BaseRepository[ChatSession]):
+    """Repository for chat session data operations"""
+    
+    def __init__(self, session: AsyncSession):
+        super().__init__(ChatSession, session)
+    
+    async def get_by_id_with_messages(
+        self, 
+        session_id: UUID,
+        limit_messages: Optional[int] = None
+    ) -> Optional[ChatSession]:
+        """
+        Get chat session by ID with its messages.
+        
+        Args:
+            session_id: Chat session ID
+            limit_messages: Optional limit for number of messages to load
+            
+        Returns:
+            Chat session with messages if found
+        """
+        stmt = select(ChatSession).where(ChatSession.id == session_id)
+        stmt = stmt.options(selectinload(ChatSession.messages))
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def get_by_user(
+        self,
+        user_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[ChatSession]:
+        """
+        Get chat sessions by user with optional workspace filter.
+        
+        Args:
+            user_id: User ID
+            workspace_id: Optional workspace ID filter
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of chat sessions ordered by most recent
+        """
+        stmt = select(ChatSession).where(ChatSession.user_id == user_id)
+        
+        if workspace_id:
+            stmt = stmt.where(ChatSession.workspace_id == workspace_id)
+        
+        stmt = stmt.order_by(desc(ChatSession.updated_at))
+        stmt = stmt.limit(limit).offset(offset)
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
+    async def get_by_workspace(
+        self,
+        workspace_id: UUID,
+        user_id: Optional[UUID] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[ChatSession]:
+        """
+        Get chat sessions by workspace with optional user filter.
+        
+        Args:
+            workspace_id: Workspace ID
+            user_id: Optional user ID filter
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of chat sessions
+        """
+        stmt = select(ChatSession).where(ChatSession.workspace_id == workspace_id)
+        
+        if user_id:
+            stmt = stmt.where(ChatSession.user_id == user_id)
+        
+        stmt = stmt.order_by(desc(ChatSession.updated_at))
+        stmt = stmt.limit(limit).offset(offset)
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
+    async def update_title(
+        self,
+        session_id: UUID,
+        title: str
+    ) -> Optional[ChatSession]:
+        """
+        Update the title of a chat session.
+        
+        Args:
+            session_id: Chat session ID
+            title: New title
+            
+        Returns:
+            Updated chat session if found
+        """
+        session = await self.get_by_id(session_id)
+        if session:
+            session.title = title
+            session.updated_at = datetime.utcnow()
+            await self.flush()
+        return session
+    
+    async def count_by_user(
+        self,
+        user_id: UUID,
+        workspace_id: Optional[UUID] = None
+    ) -> int:
+        """
+        Count chat sessions for a user.
+        
+        Args:
+            user_id: User ID
+            workspace_id: Optional workspace ID filter
+            
+        Returns:
+            Count of chat sessions
+        """
+        stmt = select(func.count()).select_from(ChatSession).where(
+            ChatSession.user_id == user_id
+        )
+        
+        if workspace_id:
+            stmt = stmt.where(ChatSession.workspace_id == workspace_id)
+        
+        result = await self.session.execute(stmt)
+        return result.scalar() or 0
+

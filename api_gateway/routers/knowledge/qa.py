@@ -28,6 +28,7 @@ class QuestionRequest(BaseModel):
     context: Optional[Dict[str, Any]] = Field(None, description="Additional context for the question")
     manual_ids: Optional[List[UUID]] = Field(None, description="Manual/reference document IDs for prioritized retrieval")
     max_results: int = Field(5, ge=1, le=20, description="Maximum number of results to return")
+    chat_session_id: Optional[UUID] = Field(None, description="Chat session ID for conversation tracking")
 
 
 class DocumentQuestionRequest(BaseModel):
@@ -37,6 +38,7 @@ class DocumentQuestionRequest(BaseModel):
     manual_ids: Optional[List[UUID]] = Field(None, description="Manual/reference document IDs for prioritized retrieval")
     context: Optional[Dict[str, Any]] = Field(None, description="Additional context for the question")
     max_results: int = Field(5, ge=1, le=20, description="Maximum number of results to return")
+    chat_session_id: Optional[UUID] = Field(None, description="Chat session ID for conversation tracking")
     
     @model_validator(mode='after')
     def validate_document_or_manual_ids(self):
@@ -56,6 +58,7 @@ class QuestionResponse(BaseModel):
     total_chunks_retrieved: int = Field(..., description="Total chunks retrieved")
     query_type: str = Field(..., description="Type of query (global or document-specific)")
     follow_up_questions: List[str] = Field(default=[], description="Suggested follow-up questions")
+    chat_session_id: Optional[UUID] = Field(None, description="Chat session ID for conversation tracking")
 
 
 @router.post("/ask", response_model=QuestionResponse)
@@ -100,6 +103,35 @@ async def ask_question(
     - Retrieval is done in 2 phases: manuals first, then other documents
     """
     try:
+        # Handle chat session management
+        from core_platform.services.chat.chat_session_service import ChatSessionService
+        import asyncio
+        
+        chat_service = ChatSessionService(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request.headers.get("x-request-id", "unknown")
+        )
+        
+        # If no session_id provided, create a new chat session
+        chat_session_id = question_request.chat_session_id
+        if not chat_session_id:
+            chat_session = await chat_service.create_session(
+                user_id=current_user.id,
+                workspace_id=current_workspace.id,
+                title=None,  # Will be generated asynchronously
+                context_metadata={"query_type": "global"}
+            )
+            chat_session_id = chat_session.id
+        
+        # Store user question as a message
+        await chat_service.add_message(
+            session_id=chat_session_id,
+            role="user",
+            content=question_request.question,
+            citation_metadata=None
+        )
+        
         # Create KnowledgeIQ service
         knowledge_iq = KnowledgeIQ(
             session=session,
@@ -128,6 +160,21 @@ async def ask_question(
                     detail="No answer data returned"
                 )
             
+            # Store assistant answer as a message
+            await chat_service.add_message(
+                session_id=chat_session_id,
+                role="assistant",
+                content=answer_data["answer"],
+                citation_metadata={"citations": answer_data["citations"]}
+            )
+            
+            # Generate session title asynchronously if this is a new session (no title yet)
+            if not question_request.chat_session_id:
+                # Fire and forget title generation
+                asyncio.create_task(
+                    chat_service.generate_session_title(chat_session_id, question_request.question)
+                )
+            
             # Debug logging for follow-up questions
             follow_up_questions = answer_data.get("follow_up_questions", [])
             print(f"DEBUG: Follow-up questions in API: {len(follow_up_questions)} questions")
@@ -142,7 +189,8 @@ async def ask_question(
                 context_chunks_used=answer_data.get("context_chunks_used", 0),
                 total_chunks_retrieved=answer_data.get("total_chunks_retrieved", 0),
                 query_type="global",
-                follow_up_questions=follow_up_questions
+                follow_up_questions=follow_up_questions,
+                chat_session_id=chat_session_id
             )
         else:
             # Check for specific error cases and return appropriate status codes
@@ -219,6 +267,35 @@ async def ask_question_to_documents(
     - Useful when asking about specific documents while referencing official manuals/SOPs
     """
     try:
+        # Handle chat session management
+        from core_platform.services.chat.chat_session_service import ChatSessionService
+        import asyncio
+        
+        chat_service = ChatSessionService(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request.headers.get("x-request-id", "unknown")
+        )
+        
+        # If no session_id provided, create a new chat session
+        chat_session_id = question_request.chat_session_id
+        if not chat_session_id:
+            chat_session = await chat_service.create_session(
+                user_id=current_user.id,
+                workspace_id=current_workspace.id,
+                title=None,  # Will be generated asynchronously
+                context_metadata={"query_type": "document-specific"}
+            )
+            chat_session_id = chat_session.id
+        
+        # Store user question as a message
+        await chat_service.add_message(
+            session_id=chat_session_id,
+            role="user",
+            content=question_request.question,
+            citation_metadata=None
+        )
+        
         # Create KnowledgeIQ service
         knowledge_iq = KnowledgeIQ(
             session=session,
@@ -249,6 +326,21 @@ async def ask_question_to_documents(
                     detail="No answer data returned"
                 )
             
+            # Store assistant answer as a message
+            await chat_service.add_message(
+                session_id=chat_session_id,
+                role="assistant",
+                content=answer_data["answer"],
+                citation_metadata={"citations": answer_data["citations"]}
+            )
+            
+            # Generate session title asynchronously if this is a new session (no title yet)
+            if not question_request.chat_session_id:
+                # Fire and forget title generation
+                asyncio.create_task(
+                    chat_service.generate_session_title(chat_session_id, question_request.question)
+                )
+            
             # Debug logging for follow-up questions
             follow_up_questions = answer_data.get("follow_up_questions", [])
             print(f"DEBUG: Follow-up questions in document API: {len(follow_up_questions)} questions")
@@ -263,7 +355,8 @@ async def ask_question_to_documents(
                 context_chunks_used=answer_data.get("context_chunks_used", 0),
                 total_chunks_retrieved=answer_data.get("total_chunks_retrieved", 0),
                 query_type="document-specific",
-                follow_up_questions=follow_up_questions
+                follow_up_questions=follow_up_questions,
+                chat_session_id=chat_session_id
             )
         else:
             # Check for specific error cases and return appropriate status codes
@@ -306,7 +399,7 @@ async def get_question_suggestions(
     current_user: User = Depends(get_current_user),
     current_workspace: Workspace = Depends(get_current_workspace),
     session = Depends(get_async_session)
-) -> Dict[str, List[str]]:
+) -> Dict[str, Any]:
     """
     Get suggested questions based on available documents.
     
