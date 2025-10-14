@@ -1265,6 +1265,81 @@ class WorkspaceService(BaseService):
             logger.error(f"Error getting workspace members: {e}", exc_info=True)
             return []
 
+    async def select_default_workspace(
+        self,
+        user_id: UUID,
+        account_id: UUID,
+        *,
+        user_roles: Optional[List[str]] = None
+    ) -> ServiceResult[Optional[UUID]]:
+        """
+        Select the default workspace for a user using intelligent selection logic.
+
+        Selection priority:
+        1. User's first workspace membership
+        2. Account's default workspace (for account admins)
+        3. None if no workspace access
+
+        Args:
+            user_id: User UUID
+            account_id: Account UUID
+            user_roles: Optional list of user roles for admin checks
+
+        Returns:
+            ServiceResult with workspace UUID or None if no workspace access
+        """
+        logger.debug(f"Selecting default workspace for user {user_id} in account {account_id}")
+
+        try:
+            from sqlalchemy import select
+            membership_repo = await self._get_workspace_membership_repo()
+            workspace_repo = await self._get_workspace_repo()
+
+            # Try to get workspace through membership
+            stmt = select(WorkspaceMembership.workspace_id).join(
+                Workspace, WorkspaceMembership.workspace_id == Workspace.id
+            ).where(
+                WorkspaceMembership.user_id == user_id,
+                Workspace.account_id == account_id
+            ).order_by(WorkspaceMembership.created_at).limit(1)
+
+            result = await self.session.execute(stmt)
+            first_result = result.first()
+            workspace_id = first_result[0] if first_result else None
+
+            # If no membership, check if user is account admin and get default workspace
+            if not workspace_id and user_roles:
+                is_account_admin = any(role in ['account-admin', 'super-admin'] for role in user_roles)
+
+                if is_account_admin:
+                    # Get the first/oldest workspace for the account
+                    stmt = select(Workspace.id).where(
+                        Workspace.account_id == account_id
+                    ).order_by(Workspace.created_at).limit(1)
+
+                    result = await self.session.execute(stmt)
+                    first_result = result.first()
+                    workspace_id = first_result[0] if first_result else None
+
+            logger.info(f"Selected default workspace {workspace_id} for user {user_id}")
+
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message=f"Default workspace selected: {workspace_id}" if workspace_id else "No workspace access",
+                data=workspace_id
+            )
+
+        except Exception as e:
+            logger.error(f"Error selecting default workspace for user {user_id}: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.ERROR,
+                message=f"Failed to select default workspace: {str(e)}",
+                data=None,
+                errors=[str(e)]
+            )
+
     # ========================================================================
     # IQ Module Operations
     # ========================================================================
