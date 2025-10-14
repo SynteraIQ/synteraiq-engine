@@ -391,8 +391,6 @@ class PermissionRepository(BaseRepository[Permission]):
             {"key": "capex.proposal.update_own", "description": "Edit own CapEx proposals"},
             {"key": "capex.proposal.submit", "description": "Submit CapEx proposals for approval"},
             {"key": "capex.proposal.delete", "description": "Delete CapEx proposals"},
-            {"key": "capex.proposal.approve", "description": "Approve CapEx proposals"},
-            {"key": "capex.proposal.reject", "description": "Reject CapEx proposals"},
             {"key": "capex.proposal.admin", "description": "Full proposal management"},
             
             # Capital Expenditure - General
