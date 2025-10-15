@@ -40,6 +40,9 @@ from .knowledge import (
     KnowledgeItem, ContentBlob, Chunk, Citation, Review, Telemetry
 )
 
+# Configuration entities
+from .configuration.feature_flag import FeatureFlag, FeatureFlagAuditLog
+
 __all__ = [
     # Base classes
     "Base", "BaseEntity", "MinimalEntity",
@@ -63,4 +66,6 @@ __all__ = [
     "CapExApprovalHistory", "ApprovalThreshold",
     # KnowledgeIQ
     "KnowledgeItem", "ContentBlob", "Chunk", "Citation", "Review", "Telemetry",
+    # Configuration
+    "FeatureFlag", "FeatureFlagAuditLog",
 ]
