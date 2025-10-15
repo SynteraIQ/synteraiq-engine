@@ -44,6 +44,7 @@ from api_gateway.routers.core.permission import router as permission_router
 from api_gateway.routers.core.user_role import router as user_role_router
 from api_gateway.routers.core.department import router as department_router
 from api_gateway.routers.core.settings import router as settings_router
+from api_gateway.routers.core.feature_flags import router as feature_flags_router
 
 # Finance routers
 from api_gateway.routers.finance.capex import capex_router
@@ -60,6 +61,9 @@ from api_gateway.routers.workflow.definition import router as workflow_definitio
 # Other routers
 from api_gateway.routers.chat import router as chat_router
 from api_gateway.routers.health import router as health_router
+
+# Admin routers
+from api_gateway.routers.admin.feature_flags import router as admin_feature_flags_router
 
 # Settings removed - reading directly from environment
 
@@ -466,6 +470,7 @@ app.include_router(permission_router, prefix=f"{API_V1_STR}/core")
 app.include_router(user_role_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(department_router, prefix=f"{API_V1_STR}/core")
 app.include_router(settings_router,   prefix=f"{API_V1_STR}")
+app.include_router(feature_flags_router, prefix=f"{API_V1_STR}/core")
 # Finance routers
 app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
 app.include_router(budget_router,     prefix=f"{API_V1_STR}/finance")
@@ -481,6 +486,9 @@ app.include_router(workflow_definition_router, prefix=API_V1_STR, tags=["Workflo
 # Other routers
 # Analytics router removed - will implement insights properly later
 app.include_router(chat_router,       prefix=API_V1_STR, tags=["Chat"])
+
+# Admin routers
+app.include_router(admin_feature_flags_router, prefix=API_V1_STR, tags=["Admin"])
 
 
 # ----------------------------------------------------------------------------

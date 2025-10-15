@@ -22,6 +22,8 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.email_service import EmailService
 from core_platform.exceptions.business import ValidationException, RateLimitException
 from core_platform.utils.logging import get_logger
+from core_platform.configuration.feature_flags import FeatureFlagName
+from core_platform.services.feature_flag_service import check_feature_flag
 
 logger = get_logger(__name__)
 
@@ -181,6 +183,22 @@ class OTPService(BaseService):
             await self._update_rate_limit(email, otp_type)
             
             logger.info(f"OTP generated for {email} (type: {otp_type})")
+            
+            # Check if email notifications are enabled via feature flag (with database override support)
+            email_enabled = await check_feature_flag(
+                FeatureFlagName.ENABLE_EMAIL_NOTIFICATIONS,
+                session=self.session
+            )
+            
+            if not email_enabled:
+                logger.info(f"[FEATURE FLAG] Email notifications disabled - skipping email to {email}")
+                return {
+                    "success": True,
+                    "message": f"OTP generated (email notifications disabled by feature flag)",
+                    "expires_in_minutes": expiry_minutes,
+                    "otp_type": otp_type,
+                    "note": "Email sending skipped due to feature flag"
+                }
             
             # Send email based on OTP type
             email_result = await self._send_otp_email(

@@ -20,6 +20,8 @@ from core_platform.config import settings
 from core_platform.services.base_service import BaseService
 from core_platform.exceptions.business import ValidationException, ExternalServiceException
 from core_platform.utils.logging import get_logger
+from core_platform.configuration.feature_flags import FeatureFlagName
+from core_platform.services.feature_flag_service import check_feature_flag
 
 logger = get_logger(__name__)
 
@@ -290,6 +292,21 @@ class EmailService(BaseService):
         Returns:
             Dictionary with send result
         """
+        # Check feature flag first (with database override support)
+        if not await check_feature_flag(
+            FeatureFlagName.ENABLE_EMAIL_NOTIFICATIONS,
+            session=self.session
+        ):
+            logger.info(f"[FEATURE FLAG] Email notifications disabled - skipping email to {to_email}")
+            logger.info(f"[FEATURE FLAG] Subject: {subject}")
+            logger.info(f"[FEATURE FLAG] Template: {template_type}")
+            return {
+                "success": True,
+                "message": f"Email skipped (feature flag disabled) - {to_email}",
+                "message_id": f"disabled-{hash(to_email + subject)}",
+                "note": "Email sending disabled by feature flag"
+            }
+        
         if not self.enabled:
             if settings.DEBUG:
                 # Development mode - log email instead of sending

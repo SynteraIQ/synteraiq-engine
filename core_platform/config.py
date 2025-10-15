@@ -121,6 +121,13 @@ class Settings(BaseSettings):
     AWS_REGION: Optional[str] = "us-east-1"
     AWS_S3_BUCKET: Optional[str] = None
 
+    # Feature Flags (loaded from environment)
+    @property
+    def feature_flags(self):
+        """Get feature flags configuration."""
+        from core_platform.configuration.feature_flags import get_feature_flags
+        return get_feature_flags()
+
     class Config:
         case_sensitive = True
         env_file = ".env"
