@@ -1,0 +1,81 @@
+{
+  "name": "Simple Approval Workflow",
+  "description": "Basic 3-step approval workflow for POC",
+  "react_flow": {
+    "nodes": [
+      {
+        "id": "node-1",
+        "type": "validation",
+        "position": {
+          "x": 100,
+          "y": 100
+        },
+        "data": {
+          "label": "Validate Proposal",
+          "agent_type": "validation_agent",
+          "config": {
+            "required_fields": ["title", "amount", "department"],
+            "amount_min": 0,
+            "amount_max": 1000000
+          }
+        }
+      },
+      {
+        "id": "node-2",
+        "type": "approval",
+        "position": {
+          "x": 100,
+          "y": 250
+        },
+        "data": {
+          "label": "Manager Approval",
+          "agent_type": "approval_agent",
+          "config": {
+            "role": "manager",
+            "timeout_hours": 48,
+            "approval_level": "level_1"
+          }
+        }
+      },
+      {
+        "id": "node-3",
+        "type": "notification",
+        "position": {
+          "x": 100,
+          "y": 400
+        },
+        "data": {
+          "label": "Send Completion Notification",
+          "agent_type": "notification_agent",
+          "config": {
+            "recipient": "{{workflow.submitter_email}}",
+            "template": "approval_complete",
+            "subject": "Your proposal has been approved"
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1-2",
+        "source": "node-1",
+        "target": "node-2",
+        "sourceHandle": null,
+        "targetHandle": null
+      },
+      {
+        "id": "e2-3",
+        "source": "node-2",
+        "target": "node-3",
+        "sourceHandle": null,
+        "targetHandle": null
+      }
+    ],
+    "viewport": {
+      "x": 0,
+      "y": 0,
+      "zoom": 1
+    }
+  }
+}
+
