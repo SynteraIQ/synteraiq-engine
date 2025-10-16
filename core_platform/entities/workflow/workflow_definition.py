@@ -11,7 +11,7 @@ from sqlalchemy import (
     Boolean, JSON, Index, UniqueConstraint
 )
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, declared_attr
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import WorkspaceEntityMixin
@@ -29,13 +29,16 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin, VersionedEntityMixin)
     Contains the workflow structure, steps, conditions, and rules.
     """
     
-    __tablename__ = "workflow_definitions"
+    @declared_attr.directive
+    def __tablename__(cls) -> str:  # noqa: N805
+        return "workflow_definitions"
     __version_unique_with__ = ['name', 'workspace_id']  # Each workspace can have versions of same workflow
     __table_args__ = (
         UniqueConstraint("workspace_id", "name", name="uq_workflow_definitions_workspace_name"),
         Index("ix_workflow_def_workspace", "workspace_id"),
         Index("ix_workflow_def_active", "workspace_id", "is_active"),
         Index("ix_workflow_def_type", "workflow_type"),
+        Index("ix_workflow_def_flavor", "workflow_flavor"),
     )
     
     # Link to template
@@ -66,6 +69,13 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin, VersionedEntityMixin)
         comment="Type of workflow (e.g., 'capex_approval', 'purchase_order')"
     )
     
+    # Workflow Flavor (how it was created)
+    workflow_flavor = Column(
+        String(50),
+        nullable=True,
+        default='code',
+        comment="How workflow was created: 'visual' (React Flow), 'code' (programmatic), 'template' (from template)"
+    )
     
     # Status
     is_active = Column(
@@ -83,6 +93,13 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin, VersionedEntityMixin)
         comment="Complete workflow definition including steps, transitions, and rules"
     )
     
+    # UI Definition (React Flow JSON) - for visual workflows only
+    ui_definition = Column(
+        JSON,
+        nullable=True,
+        comment="React Flow JSON for visual workflow builder (nodes, edges, viewport)"
+    )
+    
     # Configuration - stored in 'settings' column
     settings = Column(
         JSON,
@@ -94,9 +111,19 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin, VersionedEntityMixin)
     # No tags or parent_id fields in the database migration
     
     @property
-    def is_enabled(self) -> bool:
+    def is_enabled(self):
         """Check if workflow definition is enabled"""
         return bool(self.is_active)
+    
+    @property
+    def is_visual_workflow(self):
+        """Check if this is a visual workflow created from React Flow"""
+        return self.workflow_flavor == 'visual'
+    
+    @property
+    def has_ui_definition(self) -> bool:
+        """Check if workflow has UI definition (React Flow JSON)"""
+        return self.ui_definition is not None and isinstance(self.ui_definition, dict)
     
     @property
     def steps(self) -> List[Any]:
