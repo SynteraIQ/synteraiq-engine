@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
-from core_platform.db.async_session import get_async_session
+from core_platform.db.async_session import AsyncSessionLocal
 from core_platform.entities.workflow import (
     WorkflowRun,
     StepRun,
@@ -89,7 +89,7 @@ async def record_workflow_started(params: Dict[str, Any]) -> Dict[str, Any]:
     workflow_run_id = UUID(params["workflow_run_id"])
     started_at = params.get("started_at") or datetime.now(timezone.utc)
     
-    async with get_async_session() as session:
+    async with AsyncSessionLocal() as session:
         try:
             # Update workflow run status
             stmt = (
@@ -160,7 +160,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
     if timeout_hours:
         due_at = started_at + timedelta(hours=timeout_hours)
     
-    async with get_async_session() as session:
+    async with AsyncSessionLocal() as session:
         try:
             # Get workflow run to access snapshot
             stmt = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
@@ -260,7 +260,7 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
     # Map extended status to core status for database
     core_status = _map_to_core_step_status(status)
     
-    async with get_async_session() as session:
+    async with AsyncSessionLocal() as session:
         try:
             # Build metadata with extended status and details
             metadata = {
@@ -371,7 +371,7 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
     # Map extended status to core status
     core_status = _map_to_core_workflow_status(status)
     
-    async with get_async_session() as session:
+    async with AsyncSessionLocal() as session:
         try:
             # Get workflow run for SLA check
             stmt = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
@@ -542,7 +542,7 @@ async def check_sla_violations(params: Dict[str, Any]) -> Dict[str, Any]:
     overdue_workflows = []
     overdue_steps = []
     
-    async with get_async_session() as session:
+    async with AsyncSessionLocal() as session:
         try:
             # Check specific workflow or all active
             if params.get("workflow_run_id"):

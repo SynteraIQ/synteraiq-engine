@@ -184,6 +184,13 @@ class WorkflowRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         foreign_keys=[cancelled_by]
     )
     
+    approval_requests = relationship(
+        "ApprovalRequest",
+        back_populates="workflow_run",
+        cascade="all, delete-orphan",
+        lazy="selectin"
+    )
+    
     # Step runs relationship - defined via backref in StepRun entity
     # Accessible via 'steps' attribute
     

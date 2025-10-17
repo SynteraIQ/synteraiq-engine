@@ -733,11 +733,29 @@ async def submit_proposal(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Submit a proposal for approval workflow."""
+    """
+    Submit a proposal for approval workflow.
+    
+    This will:
+    1. Update proposal status to 'pending_approval'
+    2. Automatically trigger the workflow assigned to this proposal
+    3. Start workflow execution via Temporal
+    """
 
     handler = ServiceHandler(session, current_user)
 
-    # First, update proposal status
+    # Step 1: Get proposal to find its workflow
+    from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+    proposal_repo = CapExProposalRepository(session)
+    proposal = await proposal_repo.get_by_id(proposal_id)
+    
+    if not proposal:
+        handler.error_response(
+            message="Proposal not found",
+            code="PROPOSAL_NOT_FOUND"
+        )
+
+    # Step 2: Update proposal status
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
         method_name="update_proposal_status",
@@ -751,28 +769,58 @@ async def submit_proposal(
             code="SUBMIT_ERROR"
         )
 
-    # Then start workflow
-    workflow_result = await handler.execute_service(
-        service_class=WorkflowSubmissionService,
-        method_name="submit_proposal",
-        proposal_id=proposal_id,
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
-        submitted_by=current_user.id,
-        **submission_data
-    )
-
-    if not workflow_result.success:
-        handler.error_response(
-            message=workflow_result.message,
-            code="WORKFLOW_ERROR"
+    # Step 3: Trigger workflow if workflow_id is assigned
+    workflow_run_id = None
+    workflow_id = getattr(proposal, 'workflow_id', UUID("54ec8949-8273-48a9-9b46-03f1fcdf4db7"))
+    if workflow_id:
+        # Use the new WorkflowExecutor
+        from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
+        
+        executor = WorkflowExecutor(session)
+        amount_value = getattr(proposal, 'amount', 0)
+        workflow_result = await executor.execute_workflow(
+            workflow_id=workflow_id,
+            entity_type="proposal",
+            entity_id=proposal_id,
+            inputs={
+                "submitter_id": str(current_user.id),
+                "submitter_email": current_user.email,
+                "amount": float(amount_value) if amount_value else 0,
+                **submission_data
+            },
+            account_id=current_user.account_id,
+            workspace_id=current_user.workspace_id or current_user.account_id,  # Fallback to account_id
+            started_by=current_user.id
         )
+        
+        if workflow_result.success:
+            workflow_run_id = workflow_result.data.get("workflow_run_id")
+        else:
+            # Log error but don't fail submission
+            logger.warning(
+                f"Failed to start workflow for proposal {proposal_id}: {workflow_result.message}"
+            )
+    else:
+        # Fallback to old workflow system if no workflow_id assigned
+        workflow_result = await handler.execute_service(
+            service_class=WorkflowSubmissionService,
+            method_name="submit_proposal",
+            proposal_id=proposal_id,
+            account_id=current_user.account_id,
+            workspace_id=current_user.workspace_id,
+            submitted_by=current_user.id,
+            **submission_data
+        )
+        
+        if workflow_result.success:
+            workflow_run_id = workflow_result.data.get("workflow_run_id")
 
     return handler.success_response(
         data={
             "proposal_id": str(proposal_id),
-            "workflow_run_id": workflow_result.data.get("workflow_run_id"),
-            "status": "pending_approval"
+            "workflow_run_id": workflow_run_id,
+            "status": "pending_approval",
+            "workflow_triggered": workflow_run_id is not None
         },
         message="Proposal submitted for approval"
     )

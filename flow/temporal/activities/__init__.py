@@ -11,6 +11,7 @@ Activities are the building blocks of workflows, organized by concern:
 # Execution activities
 from flow.temporal.activities.execution import (
     run_step_activity,
+    execute_step_activity,
     validate_step_activity,
     get_agent_info_activity
 )
@@ -42,9 +43,20 @@ from flow.temporal.activities.rules import (
     evaluate_permission_rules_activity
 )
 
+# Entity update activities
+from flow.temporal.activities.entity_updates import (
+    update_entity_status_activity
+)
+
+# Approval persistence activities
+from flow.temporal.activities.approval_persistence import (
+    update_approval_request_activity
+)
+
 __all__ = [
     # Execution
     "run_step_activity",
+    "execute_step_activity",
     "validate_step_activity",
     "get_agent_info_activity",
     
@@ -67,5 +79,11 @@ __all__ = [
     "evaluate_workflow_rules_activity",
     "evaluate_branch_rules_activity",
     "evaluate_retry_rules_activity",
-    "evaluate_permission_rules_activity"
+    "evaluate_permission_rules_activity",
+    
+    # Entity Updates
+    "update_entity_status_activity",
+    
+    # Approval Persistence
+    "update_approval_request_activity"
 ]

@@ -30,27 +30,35 @@ from concurrent.futures import ThreadPoolExecutor
 
 from temporalio.client import Client
 from temporalio.worker import Worker
+from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 from temporalio import workflow, activity
 
 # Import workflows
-from flow.temporal.workflows.conductor_workflow import ConductorWorkflow
+from flow.temporal.workflows.conductor_workflow import ConductorWorkflow, StepWorkflow
 
 # Import activities
 from flow.temporal.activities.execution import (
     run_step_activity,
+    execute_step_activity,
     validate_step_activity,
     get_agent_info_activity
 )
 from flow.temporal.activities.persistence import (
     create_workflow_run_activity,
-    update_step_status_activity,
-    complete_workflow_run_activity
+    # update_step_status_activity,
+    # complete_workflow_run_activity
 )
 from flow.temporal.activities.notifications import (
     send_notification_activity
 )
 from flow.temporal.activities.rules import (
     evaluate_step_rules_activity
+)
+from flow.temporal.activities.approval_persistence import (
+    update_approval_request_activity
+)
+from flow.temporal.activities.entity_updates import (
+    update_entity_status_activity
 )
 
 logger = logging.getLogger(__name__)
@@ -103,23 +111,49 @@ class WorkflowWorker:
         """Start the worker."""
         logger.info(f"Starting Temporal worker on task queue: {self.task_queue}")
         
+        # Configure workflow sandbox to passthrough database modules
+        # This prevents SQLAlchemy entities from being sandboxed
+        workflow_runner = SandboxedWorkflowRunner(
+            restrictions=SandboxRestrictions.default.with_passthrough_modules(
+                "sqlalchemy",
+                "sqlalchemy.orm",
+                "sqlalchemy.sql",
+                "sqlalchemy.ext",
+                "core_platform",
+                "core_platform.entities",
+                "core_platform.repositories",
+                "core_platform.db",
+                "core_platform.constants",
+                "core_platform.services",
+                "flow",
+                "flow.agents",
+                "flow.core",
+                "psycopg2",
+                "asyncpg",
+                "uuid",
+                "decimal",
+                "datetime",
+            )
+        )
+        
         # Create worker with all workflows and activities
         self.worker = Worker(
             self.client,
             task_queue=self.task_queue,
             workflows=[
                 ConductorWorkflow,
-                # Add more workflows here as needed
+                StepWorkflow,  # Child workflow for step execution
             ],
             activities=[
                 # Execution activities
                 run_step_activity,
+                execute_step_activity,
                 validate_step_activity,
                 get_agent_info_activity,
                 # Persistence activities
                 create_workflow_run_activity,
-                update_step_status_activity,
-                complete_workflow_run_activity,
+                # update_step_status_activity,
+                # complete_workflow_run_activity,
                 # Notification activities
                 send_notification_activity,
                 # Rules activities
@@ -129,10 +163,17 @@ class WorkflowWorker:
                 # - check_approval_status_activity
                 # - update_approval_activity
                 # - send_email_activity
+                # Rule activities
+                evaluate_step_rules_activity,
+                # Approval persistence
+                update_approval_request_activity,
+                # Entity updates
+                update_entity_status_activity,
             ],
             activity_executor=self.executor,
             max_concurrent_activities=self.max_concurrent_activities,
-            max_concurrent_workflow_tasks=self.max_concurrent_workflows
+            max_concurrent_workflow_tasks=self.max_concurrent_workflows,
+            workflow_runner=workflow_runner
         )
         
         logger.info("Worker started successfully")

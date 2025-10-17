@@ -5,11 +5,13 @@ from typing import Dict, Any, Optional, List
 from datetime import datetime, timezone
 import asyncio
 
-from flow.agents.base import BaseStepAgent, StepConfig, StepResult, ExecutionContext, StepStatus
-from flow.core.registry import register_agent
+from .base import BaseStepAgent, StepConfig, StepResult, ExecutionContext, StepStatus
+from .registry import AgentRegistry
 
 
-@register_agent("notification")
+@AgentRegistry.register("notification")
+@AgentRegistry.register("notification_agent")  # Alias
+@AgentRegistry.register("email_notification")  # Email alias
 class NotificationAgent(BaseStepAgent):
     """
     Agent that handles sending notifications.

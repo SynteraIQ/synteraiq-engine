@@ -8,8 +8,9 @@ import json
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from flow.core.entities.approval import ApprovalRequest, WorkflowExecution, ApprovalStatus
-from flow.core.repositories.approval_repository import WorkflowExecutionRepository
+from core_platform.entities.workflow.approval_request import ApprovalRequest
+from core_platform.entities.workflow.workflow_run import WorkflowRun as WorkflowExecution
+from core_platform.constants import APPROVAL_ACTION_APPROVE, APPROVAL_ACTION_REJECT
 from flow.core.models import WorkflowDefinition, Step, StepGroup
 from flow.core.executor import execute_workflow_with_pause
 

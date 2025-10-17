@@ -295,34 +295,42 @@ async def _send_in_app(
     """
     logger.debug(f"[Notifications] Creating in-app notification for {recipient}")
     
-    from flow.core.db import get_async_session
-    from flow.core.entities import Notification
-    from uuid import UUID, uuid4
-    
+    # TODO: Implement Notification entity in core_platform.entities
+    # For now, just log the notification
     try:
-        async with get_async_session() as session:
-            notification = Notification(
-                id=uuid4(),
-                user_id=UUID(recipient) if recipient else None,
-                type=notification_type,
-                subject=subject,
-                message=message,
-                metadata=metadata or {},
-                read=False,
-                created_at=datetime.utcnow()
-            )
-            
-            session.add(notification)
-            await session.commit()
-            
-            # TODO: Trigger WebSocket event
-            # await websocket_manager.send_notification(recipient, notification)
-            
-            return {
-                "sent": True,
-                "message_id": str(notification.id),
-                "stored": True
-            }
+        logger.info(
+            f"[Notifications] In-app notification: "
+            f"recipient={recipient}, type={notification_type}, "
+            f"subject={subject}, message={message[:100] if message else 'N/A'}"
+        )
+        
+        # TODO: Once Notification entity is created:
+        # from core_platform.db.async_session import AsyncSessionLocal
+        # from core_platform.entities.notification import Notification
+        # from uuid import UUID, uuid4
+        # 
+        # async with AsyncSessionLocal() as session:
+        #     notification = Notification(
+        #         id=uuid4(),
+        #         user_id=UUID(recipient) if recipient else None,
+        #         type=notification_type,
+        #         subject=subject,
+        #         message=message,
+        #         metadata=metadata or {},
+        #         read=False,
+        #         created_at=datetime.utcnow()
+        #     )
+        #     session.add(notification)
+        #     await session.commit()
+        #     
+        # TODO: Trigger WebSocket event
+        # await websocket_manager.send_notification(recipient, notification)
+        
+        return {
+            "sent": True,
+            "message_id": f"in-app-{datetime.utcnow().timestamp()}",
+            "stored": False  # Not actually stored until Notification entity is implemented
+        }
             
     except Exception as e:
         logger.error(f"[Notifications] Failed to create in-app notification: {str(e)}")

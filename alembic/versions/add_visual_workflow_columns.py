@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision = 'visual_workflow_001'
-down_revision = None  # Will be updated manually based on current head
+down_revision = '8758229a1875'  # Latest head before this migration
 branch_labels = None
 depends_on = None
 
