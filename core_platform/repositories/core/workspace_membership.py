@@ -158,3 +158,24 @@ class WorkspaceMembershipRepository:
         res = await self.session.execute(stmt)
         await self.session.flush()
         return bool(res.rowcount)
+
+    async def count_members(self, workspace_id: UUID) -> int:
+        """
+        Count active members in a workspace.
+
+        Args:
+            workspace_id: Workspace ID
+
+        Returns:
+            Number of active members
+        """
+        from sqlalchemy import func, and_
+
+        stmt = select(func.count(WorkspaceMembership.user_id)).where(
+            and_(
+                WorkspaceMembership.workspace_id == workspace_id,
+                WorkspaceMembership.status == 'active'
+            )
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar() or 0

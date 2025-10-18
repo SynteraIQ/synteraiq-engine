@@ -544,7 +544,133 @@ class WorkspaceRepository(BaseRepository[Workspace]):
                 Workspace.deleted_at.is_(None)
             )
         )
-        
+
         result = await self.session.execute(stmt)
         return result.scalar() or 0
-    
+
+    # =========================================================================
+    # Hierarchy Methods
+    # =========================================================================
+
+    async def get_children(
+        self,
+        parent_id: UUID,
+        account_id: UUID,
+        type_filter: Optional[str] = None
+    ) -> List[Workspace]:
+        """
+        Get direct children of a workspace.
+
+        Args:
+            parent_id: Parent workspace ID
+            account_id: Account ID for security
+            type_filter: Filter by workspace type
+
+        Returns:
+            List of child workspaces
+        """
+        conditions = [
+            Workspace.parent_id == parent_id,
+            Workspace.account_id == account_id,
+            Workspace.deleted_at.is_(None)
+        ]
+
+        if type_filter:
+            conditions.append(Workspace.type == type_filter)
+
+        stmt = select(Workspace).where(and_(*conditions)).order_by(Workspace.name)
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def get_descendants(
+        self,
+        parent_id: UUID,
+        account_id: UUID,
+        type_filter: Optional[str] = None,
+        max_depth: Optional[int] = None
+    ) -> List[Workspace]:
+        """
+        Get all descendants of a workspace recursively.
+
+        Args:
+            parent_id: Parent workspace ID
+            account_id: Account ID for security
+            type_filter: Filter by workspace type
+            max_depth: Maximum depth to traverse
+
+        Returns:
+            List of descendant workspaces
+        """
+        descendants = []
+        visited = set()
+
+        async def collect_descendants(current_parent_id: UUID, current_depth: int = 0):
+            if current_parent_id in visited:
+                return  # Prevent infinite loops
+            visited.add(current_parent_id)
+
+            if max_depth is not None and current_depth >= max_depth:
+                return
+
+            # Get direct children
+            children = await self.get_children(
+                parent_id=current_parent_id,
+                account_id=account_id,
+                type_filter=type_filter
+            )
+
+            for child in children:
+                descendants.append(child)
+                # Recursively get grandchildren
+                await collect_descendants(child.id, current_depth + 1)
+
+        await collect_descendants(parent_id)
+        return descendants
+
+    async def get_roots(
+        self,
+        account_id: UUID,
+        type_filter: Optional[str] = None
+    ) -> List[Workspace]:
+        """
+        Get all root workspaces (no parent) for an account.
+
+        Args:
+            account_id: Account ID
+            type_filter: Filter by workspace type
+
+        Returns:
+            List of root workspaces
+        """
+        conditions = [
+            Workspace.parent_id.is_(None),
+            Workspace.account_id == account_id,
+            Workspace.deleted_at.is_(None)
+        ]
+
+        if type_filter:
+            conditions.append(Workspace.type == type_filter)
+
+        stmt = select(Workspace).where(and_(*conditions)).order_by(Workspace.name)
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def count_children(self, parent_id: UUID) -> int:
+        """
+        Count direct children of a workspace.
+
+        Args:
+            parent_id: Parent workspace ID
+
+        Returns:
+            Number of direct children
+        """
+        stmt = select(func.count(Workspace.id)).where(
+            and_(
+                Workspace.parent_id == parent_id,
+                Workspace.deleted_at.is_(None)
+            )
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar() or 0
+

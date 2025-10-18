@@ -681,3 +681,174 @@ async def remove_workspace_member(
     return handler.success_response(
         message="Member removed from workspace successfully"
     )
+
+
+# ============================================================================
+# Workspace Hierarchy Endpoints
+# ============================================================================
+
+@router.get("/{workspace_id}/children")
+async def get_workspace_children(
+    workspace_id: UUID,
+    type_filter: Optional[str] = Query(None, description="Filter by workspace type"),
+    include_counts: bool = Query(False, description="Include member and project counts"),
+    _: bool = Depends(PermissionChecker("workspace.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Get direct children of a workspace."""
+
+    handler = ServiceHandler(session, current_user)
+
+    service_result = await handler.execute_service(
+        service_class=WorkspaceService,
+        method_name="get_workspace_children",
+        workspace_id=workspace_id,
+        account_id=current_user.account_id,
+        type_filter=type_filter,
+        include_counts=include_counts
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "GET_CHILDREN_ERROR",
+            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message
+    )
+
+
+@router.get("/{workspace_id}/ancestors")
+async def get_workspace_ancestors(
+    workspace_id: UUID,
+    _: bool = Depends(PermissionChecker("workspace.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Get all ancestors of a workspace from root to parent."""
+
+    handler = ServiceHandler(session, current_user)
+
+    service_result = await handler.execute_service(
+        service_class=WorkspaceService,
+        method_name="get_workspace_ancestors",
+        workspace_id=workspace_id,
+        account_id=current_user.account_id
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "GET_ANCESTORS_ERROR",
+            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message
+    )
+
+
+@router.get("/{workspace_id}/descendants")
+async def get_workspace_descendants(
+    workspace_id: UUID,
+    type_filter: Optional[str] = Query(None, description="Filter by workspace type"),
+    max_depth: Optional[int] = Query(None, description="Maximum depth to traverse"),
+    _: bool = Depends(PermissionChecker("workspace.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Get all descendants of a workspace recursively."""
+
+    handler = ServiceHandler(session, current_user)
+
+    service_result = await handler.execute_service(
+        service_class=WorkspaceService,
+        method_name="get_workspace_descendants",
+        workspace_id=workspace_id,
+        account_id=current_user.account_id,
+        type_filter=type_filter,
+        max_depth=max_depth
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "GET_DESCENDANTS_ERROR",
+            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message
+    )
+
+
+@router.get("/{workspace_id}/hierarchy-tree")
+async def get_workspace_hierarchy_tree(
+    workspace_id: UUID,
+    include_self: bool = Query(True, description="Include the workspace itself in tree"),
+    _: bool = Depends(PermissionChecker("workspace.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Get hierarchical tree structure starting from a workspace."""
+
+    handler = ServiceHandler(session, current_user)
+
+    service_result = await handler.execute_service(
+        service_class=WorkspaceService,
+        method_name="get_workspace_hierarchy_tree",
+        workspace_id=workspace_id,
+        account_id=current_user.account_id,
+        include_self=include_self
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "GET_HIERARCHY_ERROR",
+            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message
+    )
+
+
+@router.get("/hierarchy/roots")
+async def get_root_workspaces(
+    type_filter: Optional[str] = Query(None, description="Filter by workspace type"),
+    include_counts: bool = Query(False, description="Include child counts"),
+    _: bool = Depends(PermissionChecker("workspace.list")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Get all root workspaces (no parent) for the account."""
+
+    handler = ServiceHandler(session, current_user)
+
+    service_result = await handler.execute_service(
+        service_class=WorkspaceService,
+        method_name="get_root_workspaces",
+        account_id=current_user.account_id,
+        type_filter=type_filter,
+        include_counts=include_counts
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "GET_ROOTS_ERROR",
+            status_code=500
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message
+    )

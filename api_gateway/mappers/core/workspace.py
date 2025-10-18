@@ -63,7 +63,17 @@ class WorkspaceMapper:
             'created_by': workspace.created_by if hasattr(workspace, 'created_by') and workspace.created_by else None,
 
             # Workspace type (optional)
-            'type': getattr(workspace, 'type', None)
+            'type': getattr(workspace, 'type', None),
+
+            # Hierarchy fields (optional for backward compatibility)
+            'parent_id': getattr(workspace, 'parent_id', None),
+            'manager_id': getattr(workspace, 'manager_id', None),
+            'annual_budget': getattr(workspace, 'annual_budget', None),
+
+            # Computed hierarchy fields (will be calculated by service if needed)
+            'depth': None,  # To be populated by service layer
+            'path': None,   # To be populated by service layer
+            'has_children': None  # To be populated by service layer
         }
 
 
@@ -211,6 +221,11 @@ class WorkspaceMapper:
             "enabled_modules_display": [module_display_names.get(m, m) for m in enabled_modules],
             "module_count": len(enabled_modules),
             "module_summary": f"{len(enabled_modules)} module{'s' if len(enabled_modules) != 1 else ''} enabled",
+
+            # Hierarchy fields
+            "parent_id": str(workspace.parent_id) if getattr(workspace, 'parent_id', None) else None,
+            "manager_id": str(workspace.manager_id) if getattr(workspace, 'manager_id', None) else None,
+            "annual_budget": str(workspace.annual_budget) if getattr(workspace, 'annual_budget', None) else None,
 
             # Settings
             "settings": workspace.settings if hasattr(workspace, 'settings') else {},

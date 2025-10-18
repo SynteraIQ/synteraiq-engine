@@ -1702,3 +1702,384 @@ class WorkspaceService(BaseService):
                 message=f"Failed to get workspace settings info: {str(e)}",
                 errors=["SETTINGS_ERROR"]
             )
+
+    # =========================================================================
+    # Workspace Hierarchy Management
+    # =========================================================================
+
+    async def get_workspace_children(
+        self,
+        workspace_id: UUID,
+        account_id: UUID,
+        type_filter: Optional[str] = None,
+        include_counts: bool = False
+    ) -> ServiceResult:
+        """
+        Get direct children of a workspace.
+
+        Args:
+            workspace_id: Parent workspace ID
+            account_id: Account ID for security
+            type_filter: Filter by workspace type
+            include_counts: Include member and project counts
+
+        Returns:
+            ServiceResult with list of transformed child workspace data
+        """
+        try:
+            logger.info(f"Getting children for workspace {workspace_id}")
+
+            # Verify parent workspace exists and belongs to account
+            parent = await self._workspace_repo.get_by_id(workspace_id)
+            if not parent or parent.account_id != account_id:
+                return ServiceResult(
+                    success=False,
+                    message="Parent workspace not found",
+                    errors=["WORKSPACE_NOT_FOUND"]
+                )
+
+            # Get direct children
+            children = await self._workspace_repo.get_children(
+                parent_id=workspace_id,
+                account_id=account_id,
+                type_filter=type_filter
+            )
+
+            # Transform to response format with optional enrichment
+            transformed_children = []
+            for child in children:
+                child_data = self._transform_workspace_to_dict(child)
+
+                # Add counts if requested
+                if include_counts:
+                    child_data["member_count"] = await self._workspace_membership_repo.count_members(child.id)
+                    child_data["child_count"] = await self._workspace_repo.count_children(child.id)
+                    child_data["has_children"] = child_data["child_count"] > 0
+
+                transformed_children.append(child_data)
+
+            logger.info(f"Found {len(children)} children for workspace {workspace_id}")
+
+            return ServiceResult(
+                success=True,
+                data=transformed_children,
+                message=f"Found {len(children)} child workspaces"
+            )
+
+        except Exception as e:
+            logger.error(f"Error getting workspace children: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                message=f"Failed to get workspace children: {str(e)}",
+                errors=["GET_CHILDREN_ERROR"]
+            )
+
+    async def get_workspace_ancestors(
+        self,
+        workspace_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult:
+        """
+        Get all ancestors of a workspace from root to parent.
+
+        Args:
+            workspace_id: Workspace ID
+            account_id: Account ID for security
+
+        Returns:
+            ServiceResult with list of transformed ancestor workspace data
+        """
+        try:
+            logger.info(f"Getting ancestors for workspace {workspace_id}")
+
+            # Verify workspace exists and belongs to account
+            workspace = await self._workspace_repo.get_by_id(workspace_id)
+            if not workspace or workspace.account_id != account_id:
+                return ServiceResult(
+                    success=False,
+                    message="Workspace not found",
+                    errors=["WORKSPACE_NOT_FOUND"]
+                )
+
+            # Get ancestors using entity method
+            ancestors = workspace.get_ancestors()
+
+            # Transform to response format
+            transformed_ancestors = [
+                self._transform_workspace_to_dict(ancestor) for ancestor in ancestors
+            ]
+
+            logger.info(f"Found {len(ancestors)} ancestors for workspace {workspace_id}")
+
+            return ServiceResult(
+                success=True,
+                data=transformed_ancestors,
+                message=f"Found {len(ancestors)} ancestor workspaces"
+            )
+
+        except Exception as e:
+            logger.error(f"Error getting workspace ancestors: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                message=f"Failed to get workspace ancestors: {str(e)}",
+                errors=["GET_ANCESTORS_ERROR"]
+            )
+
+    async def get_workspace_descendants(
+        self,
+        workspace_id: UUID,
+        account_id: UUID,
+        type_filter: Optional[str] = None,
+        max_depth: Optional[int] = None
+    ) -> ServiceResult:
+        """
+        Get all descendants of a workspace recursively.
+
+        Args:
+            workspace_id: Parent workspace ID
+            account_id: Account ID for security
+            type_filter: Filter by workspace type
+            max_depth: Maximum depth to traverse
+
+        Returns:
+            ServiceResult with list of transformed descendant workspace data
+        """
+        try:
+            logger.info(f"Getting descendants for workspace {workspace_id}")
+
+            # Verify workspace exists and belongs to account
+            workspace = await self._workspace_repo.get_by_id(workspace_id)
+            if not workspace or workspace.account_id != account_id:
+                return ServiceResult(
+                    success=False,
+                    message="Workspace not found",
+                    errors=["WORKSPACE_NOT_FOUND"]
+                )
+
+            # Get all descendants using repository method
+            descendants = await self._workspace_repo.get_descendants(
+                parent_id=workspace_id,
+                account_id=account_id,
+                type_filter=type_filter,
+                max_depth=max_depth
+            )
+
+            # Transform to response format
+            transformed_descendants = [
+                self._transform_workspace_to_dict(descendant) for descendant in descendants
+            ]
+
+            logger.info(f"Found {len(descendants)} descendants for workspace {workspace_id}")
+
+            return ServiceResult(
+                success=True,
+                data=transformed_descendants,
+                message=f"Found {len(descendants)} descendant workspaces"
+            )
+
+        except Exception as e:
+            logger.error(f"Error getting workspace descendants: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                message=f"Failed to get workspace descendants: {str(e)}",
+                errors=["GET_DESCENDANTS_ERROR"]
+            )
+
+    async def get_workspace_hierarchy_tree(
+        self,
+        workspace_id: UUID,
+        account_id: UUID,
+        include_self: bool = True
+    ) -> ServiceResult:
+        """
+        Get hierarchical tree structure starting from a workspace.
+
+        Args:
+            workspace_id: Root workspace ID for tree
+            account_id: Account ID for security
+            include_self: Include the workspace itself in tree
+
+        Returns:
+            ServiceResult with hierarchical tree structure
+        """
+        try:
+            logger.info(f"Getting hierarchy tree for workspace {workspace_id}")
+
+            # Verify workspace exists and belongs to account
+            workspace = await self._workspace_repo.get_by_id(workspace_id)
+            if not workspace or workspace.account_id != account_id:
+                return ServiceResult(
+                    success=False,
+                    message="Workspace not found",
+                    errors=["WORKSPACE_NOT_FOUND"]
+                )
+
+            # Build tree structure
+            tree = await self._build_workspace_tree(workspace, include_self)
+
+            logger.info(f"Built hierarchy tree for workspace {workspace_id}")
+
+            return ServiceResult(
+                success=True,
+                data=tree,
+                message="Workspace hierarchy tree retrieved successfully"
+            )
+
+        except Exception as e:
+            logger.error(f"Error building workspace hierarchy tree: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                message=f"Failed to build workspace hierarchy tree: {str(e)}",
+                errors=["GET_HIERARCHY_ERROR"]
+            )
+
+    async def get_root_workspaces(
+        self,
+        account_id: UUID,
+        type_filter: Optional[str] = None,
+        include_counts: bool = False
+    ) -> ServiceResult:
+        """
+        Get all root workspaces (no parent) for the account.
+
+        Args:
+            account_id: Account ID
+            type_filter: Filter by workspace type
+            include_counts: Include child counts
+
+        Returns:
+            ServiceResult with list of transformed root workspace data
+        """
+        try:
+            logger.info(f"Getting root workspaces for account {account_id}")
+
+            # Get root workspaces
+            roots = await self._workspace_repo.get_roots(
+                account_id=account_id,
+                type_filter=type_filter
+            )
+
+            # Transform to response format with optional enrichment
+            transformed_roots = []
+            for root in roots:
+                root_data = self._transform_workspace_to_dict(root)
+
+                # Add counts if requested
+                if include_counts:
+                    root_data["child_count"] = await self._workspace_repo.count_children(root.id)
+                    root_data["member_count"] = await self._workspace_membership_repo.count_members(root.id)
+                    root_data["has_children"] = root_data["child_count"] > 0
+
+                transformed_roots.append(root_data)
+
+            logger.info(f"Found {len(roots)} root workspaces for account {account_id}")
+
+            return ServiceResult(
+                success=True,
+                data=transformed_roots,
+                message=f"Found {len(roots)} root workspaces"
+            )
+
+        except Exception as e:
+            logger.error(f"Error getting root workspaces: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                message=f"Failed to get root workspaces: {str(e)}",
+                errors=["GET_ROOTS_ERROR"]
+            )
+
+    # =========================================================================
+    # Private Helper Methods for Hierarchy
+    # =========================================================================
+
+    def _transform_workspace_to_dict(self, workspace: Workspace) -> Dict[str, Any]:
+        """
+        Transform a workspace entity to a standardized dictionary format.
+
+        Args:
+            workspace: Workspace entity to transform
+
+        Returns:
+            Dictionary with standardized workspace data
+        """
+        return {
+            "id": str(workspace.id),
+            "name": workspace.name,
+            "slug": workspace.slug,
+            "description": workspace.description,
+            "type": workspace.type,
+            "is_default": workspace.is_default,
+            "parent_id": str(workspace.parent_id) if workspace.parent_id else None,
+            "manager_id": str(workspace.manager_id) if workspace.manager_id else None,
+            "annual_budget": str(workspace.annual_budget) if workspace.annual_budget else None,
+            "depth": workspace.get_depth(),
+            "path": workspace.get_path_names(),
+            "created_at": workspace.created_at.isoformat() if workspace.created_at else None,
+            "updated_at": workspace.updated_at.isoformat() if workspace.updated_at else None
+        }
+
+    async def _build_workspace_tree(
+        self,
+        workspace: Workspace,
+        include_self: bool = True
+    ) -> Dict[str, Any]:
+        """
+        Build a hierarchical tree structure for a workspace.
+
+        Args:
+            workspace: Root workspace
+            include_self: Include the workspace itself
+
+        Returns:
+            Dictionary representing the tree structure
+        """
+        async def build_node(ws: Workspace) -> Dict[str, Any]:
+            """Build a tree node for a workspace."""
+            # Get direct children
+            children = await self._workspace_repo.get_children(
+                parent_id=ws.id,
+                account_id=ws.account_id
+            )
+
+            # Recursively build child nodes
+            child_nodes = []
+            for child in children:
+                child_node = await build_node(child)
+                child_nodes.append(child_node)
+
+            return {
+                "id": str(ws.id),
+                "name": ws.name,
+                "slug": ws.slug,
+                "type": ws.type,
+                "description": ws.description,
+                "is_default": ws.is_default,
+                "parent_id": str(ws.parent_id) if ws.parent_id else None,
+                "manager_id": str(ws.manager_id) if ws.manager_id else None,
+                "annual_budget": str(ws.annual_budget) if ws.annual_budget else None,
+                "depth": ws.get_depth(),
+                "path": [ancestor.name for ancestor in ws.get_ancestors()] + [ws.name],
+                "children": child_nodes,
+                "child_count": len(child_nodes),
+                "created_at": ws.created_at.isoformat() if ws.created_at else None,
+                "updated_at": ws.updated_at.isoformat() if ws.updated_at else None
+            }
+
+        if include_self:
+            return await build_node(workspace)
+        else:
+            # Return children only
+            children = await self._workspace_repo.get_children(
+                parent_id=workspace.id,
+                account_id=workspace.account_id
+            )
+
+            child_nodes = []
+            for child in children:
+                child_node = await build_node(child)
+                child_nodes.append(child_node)
+
+            return {
+                "children": child_nodes,
+                "child_count": len(child_nodes)
+            }
