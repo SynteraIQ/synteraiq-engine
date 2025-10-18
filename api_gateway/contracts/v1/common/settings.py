@@ -4,7 +4,7 @@ Common Settings Contract - Shared across Account and Workspace
 Provides reusable settings models for consistent configuration management.
 """
 
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 from pydantic import BaseModel, Field, validator
 
 
@@ -35,8 +35,6 @@ class Settings(BaseModel):
     # Feature configuration
     features: FeatureFlags = Field(default_factory=FeatureFlags, description="Feature flags")
     
-    # IQ Modules configuration
-    iq_modules: List[str] = Field(default_factory=list, description="Enabled IQ modules")
     
     # Additional settings
     timezone: str = Field(default="UTC", description="Default timezone")
@@ -50,50 +48,6 @@ class Settings(BaseModel):
         if v.lower() not in valid_environments:
             raise ValueError(f"Environment must be one of: {', '.join(valid_environments)}")
         return v.lower()
-    
-    @validator('iq_modules')
-    def validate_iq_modules(cls, v) -> List[str]:
-        """Validate IQ modules with proper error handling"""
-        available_modules = {
-            'capex': 'Capital Expenditure IQ',
-            'field': 'Field Operations IQ',
-            'knowledge': 'Knowledge Management IQ',
-            'safety': 'Safety Management IQ',
-            'workflow': 'Workflow Automation IQ',
-            'audit': 'Audit & Compliance IQ',
-            'resource': 'Resource Management IQ',
-            'finops': 'Financial Operations IQ',
-            'compliance': 'Compliance Management IQ'
-        }
-        
-        coming_soon_modules = {
-            'opex': 'Operational Expenditure IQ'
-        }
-        
-        invalid_modules = []
-        coming_soon = []
-        
-        for module in v:
-            module_lower = module.lower().strip()
-            
-            if module_lower in coming_soon_modules:
-                coming_soon.append(f"{coming_soon_modules[module_lower]} ({module})")
-            elif module_lower not in available_modules:
-                invalid_modules.append(module)
-        
-        # Build detailed error messages
-        if coming_soon:
-            raise ValueError(f"The following modules are coming soon: {', '.join(coming_soon)}")
-        
-        if invalid_modules:
-            available_list = ', '.join(sorted(available_modules.keys()))
-            raise ValueError(
-                f"Invalid IQ module(s): {', '.join(invalid_modules)}. "
-                f"Available modules: {available_list}"
-            )
-        
-        # Return normalized module names
-        return [module.lower().strip() for module in v]
     
     @validator('timezone')
     def validate_timezone(cls, v) -> str:

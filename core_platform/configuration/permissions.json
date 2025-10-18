@@ -34,6 +34,12 @@
       "ui_order": 5
     },
     {
+      "key": "system",
+      "name": "System Administration",
+      "description": "System-wide administrative operations",
+      "ui_order": 6
+    },
+    {
       "key": "capex",
       "name": "CapEx Playbook",
       "description": "Capital expenditure workflows, knowledge, and approvals",
@@ -188,6 +194,14 @@
       "category": "role",
       "ui_visible": true,
       "ui_display_name": "Assign Role to Users"
+    },
+    {
+      "key": "system.admin",
+      "name": "System Administrator",
+      "description": "Full system administration access - grants all permissions",
+      "category": "system",
+      "ui_visible": false,
+      "ui_display_name": "System Administrator"
     },
     {
       "key": "audit.read",

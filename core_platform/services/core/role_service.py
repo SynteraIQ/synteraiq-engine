@@ -1233,6 +1233,15 @@ class RoleService(BaseService):
                     logger.info(f"User {user_id} has permission '{permission_key}' via role '{role.name}'")
                     return True, role_names, f"Permission granted via role: {role.name}"
 
+                # Check for system admin permission (grants all permissions)
+                for rp in (role.role_permissions or []):
+                    if not rp.permission:
+                        continue
+                    perm = rp.permission
+                    if perm.key == "system.admin":
+                        logger.info(f"User {user_id} has permission '{permission_key}' via system admin in role '{role.name}'")
+                        return True, role_names, f"Permission granted via system admin in role: {role.name}"
+
                 # Check for wildcard permissions (e.g., "proposal.*" matches "proposal.create")
                 for rp in (role.role_permissions or []):
                     if not rp.permission:
@@ -1508,10 +1517,10 @@ class RoleService(BaseService):
         logger.info(f"Creating/updating Admin role for account {account_id}")
 
         try:
-            # Account Admin gets ALL permissions via wildcard
+            # Account Admin gets ALL permissions via system-wide permissions
             # This solves the bootstrap problem - first user can do everything
             account_admin_permissions = [
-                "*"  # Wildcard grants all permissions in the system
+                "system.admin"  # System admin permission grants all access
             ]
 
             # Use the new generic method to create/update Admin role with specific permissions
