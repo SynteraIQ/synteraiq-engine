@@ -12,22 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from core_platform.db.async_session import get_async_session
-from api_gateway.validators.core.workspace import WorkspaceValidator
-from api_gateway.mappers.core.workspace import WorkspaceMapper
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.contracts.v1.core.workspace import (
     WorkspaceCreateRequest,
-    WorkspaceUpdateRequest,
-    WorkspaceMemberAddRequest,
-    WorkspaceMemberUpdateRequest
+    WorkspaceUpdateRequest
 )
 from core_platform.services.core.workspace_service import WorkspaceService
-from core_platform.exceptions.business import (
-    ValidationException,
-    DuplicateResourceException
-)
-
-from core_platform.services.core.deletion_guardrails import DeletionGuardrailsService
 
 from core_platform.utils.logging import get_logger
 
@@ -333,151 +323,39 @@ async def update_workspace(
     )
 
 
-# ============================================================================
-# Validate Workspace Deletion
-# ============================================================================
-@router.post("/{workspace_id}/validate-deletion")
-async def validate_workspace_deletion(
-    workspace_id: UUID,
-    force: bool = Query(False, description="Skip some safety checks"),
-    _: bool = Depends(PermissionChecker("workspace.delete")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Validate if a workspace can be safely deleted.
-
-    Returns impact analysis showing what will be affected.
-    """
-
-    handler = ServiceHandler(session, current_user)
-    guardrails = DeletionGuardrailsService(session)
-
-    can_delete, impact_analysis = await guardrails.validate_workspace_deletion(
-        workspace_id=workspace_id,
-        account_id=current_user.account_id,
-        requesting_user_id=current_user.id,
-        force=force
-    )
-
-    # Simplify response structure for frontend
-    if not can_delete:
-        # Prefer a clear, user-friendly message for common cases
-        blockers = impact_analysis.get("blockers", [])
-        friendly = None
-        for b in blockers:
-            if "last workspace" in b.lower():
-                friendly = "Cannot delete the last workspace in this account. Please create another workspace or contact an administrator."
-                break
-        return handler.error_response(
-            message=friendly or (blockers[0] if blockers else "Cannot delete workspace"),
-            code="DELETION_BLOCKED",
-            status_code=400,
-            details={
-                "can_delete": False,
-                "blockers": blockers,
-                "warnings": impact_analysis.get("warnings", [])
-            }
-        )
-
-    # For success, return clean structure
-    return handler.success_response(
-        data={
-            "can_delete": True,
-            "warnings": impact_analysis.get("warnings", []),
-            "impact": impact_analysis.get("impact", {}),
-            "confirmation_message": impact_analysis.get("confirmation_message", "")
-        },
-        message="Workspace can be deleted"
-    )
 
 
-# ============================================================================
-# Delete Workspace (with Guardrails)
-# ============================================================================
 @router.delete("/{workspace_id}")
 async def delete_workspace(
     workspace_id: UUID,
-    confirmation: Optional[str] = Query(None, description="Confirmation token from validation"),
-    force: bool = Query(False, description="Force deletion even with warnings"),
     _: bool = Depends(PermissionChecker("workspace.delete")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """
-    Soft delete a workspace with safety guardrails.
-
-    First call /validate-deletion to get impact analysis.
-    Then provide confirmation token if required.
-    """
-    from core_platform.services.core.deletion_guardrails import DeletionGuardrailsService, DeletionType
+    """Delete a workspace."""
 
     handler = ServiceHandler(session, current_user)
 
-    # First validate deletion is allowed
-    guardrails = DeletionGuardrailsService(session)
-    can_delete, impact_analysis = await guardrails.validate_workspace_deletion(
+    service_result = await handler.execute_service(
+        service_class=WorkspaceService,
+        method_name="delete_workspace",
         workspace_id=workspace_id,
-        account_id=current_user.account_id,
-        requesting_user_id=current_user.id,
-        force=force
+        account_id=current_user.account_id
     )
 
-    if not can_delete:
-        blockers = impact_analysis.get("blockers", [])
-        friendly = None
-        for b in blockers:
-            if "last workspace" in b.lower():
-                friendly = "Cannot delete the last workspace in this account. Please create another workspace or contact an administrator."
-                break
-        return handler.error_response(
-            message=friendly or "Workspace cannot be deleted",
-            code="DELETION_BLOCKED",
-            status_code=400,
-            details=impact_analysis
-        )
+    if not service_result.success:
+        error_code = "WORKSPACE_NOT_FOUND" if "not found" in service_result.message.lower() else "DELETE_ERROR"
+        status_code = 404 if error_code == "WORKSPACE_NOT_FOUND" else 400
 
-    # Check if confirmation is required
-    if impact_analysis.get("requires_confirmation") and not confirmation and not force:
-        return handler.error_response(
-            message="Deletion requires confirmation",
-            code="CONFIRMATION_REQUIRED",
-            status_code=400,
-            details={
-                "impact_analysis": impact_analysis,
-                "confirmation_required": True,
-                "message": impact_analysis.get("confirmation_message")
-            }
-        )
-
-    # Create audit log for deletion attempt
-    await guardrails.create_deletion_audit_log(
-        deletion_type=DeletionType.WORKSPACE,
-        entity_id=workspace_id,
-        requesting_user_id=current_user.id,
-        impact_analysis=impact_analysis,
-        confirmed=True
-    )
-
-    # Execute deletion (session already has a transaction from FastAPI)
-    workspace_service = WorkspaceService(session)
-    deleted = await workspace_service.delete_workspace(workspace_id)
-
-    # Check if deletion was successful
-    if not deleted:
-        return handler.error_response(
-            message="Failed to delete workspace",
-            code="DELETE_ERROR",
-            status_code=404,
-            details={"workspace_id": str(workspace_id)}
+        handler.error_response(
+            message=service_result.message,
+            code=error_code,
+            status_code=status_code
         )
 
     return handler.success_response(
-        message="Workspace deleted successfully",
-        data={
-            "deleted_workspace_id": str(workspace_id),
-            "impact": impact_analysis.get("impact", {})
-        }
+        data={"deleted": True, "workspace_id": str(workspace_id)},
+        message=service_result.message
     )
 
 
@@ -487,10 +365,6 @@ async def delete_workspace(
 @router.get("/{workspace_id}/members")
 async def get_workspace_members(
     workspace_id: UUID,
-    role: Optional[str] = Query(None, description="Filter by role"),
-    status: Optional[str] = Query(None, description="Filter by status"),
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("workspace.members.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -499,26 +373,13 @@ async def get_workspace_members(
 
     handler = ServiceHandler(session, current_user)
 
-    filters = {}
-    if role:
-        filters["role"] = role
-    if status:
-        filters["status"] = status
-
-    # Calculate offset for pagination
-    offset = (page - 1) * page_size
-
     service_result = await handler.execute_service(
         service_class=WorkspaceService,
         method_name="get_workspace_members",
         workspace_id=workspace_id,
-        account_id=current_user.account_id,
-        limit=page_size,
-        offset=offset,
-        **filters
+        account_id=current_user.account_id
     )
 
-    # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
@@ -526,62 +387,33 @@ async def get_workspace_members(
             status_code=500
         )
 
-    # Transform items using mapper
-    items = []
-    for member_data in service_result.data["items"]:
-        items.append(transform_member_to_response(member_data))
-
-    # Calculate pagination metadata
-    total = service_result.data["total"]
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-    has_next = page < total_pages
-    has_prev = page > 1
-
     return handler.success_response(
-        data=items,
-        message=f"Found {len(items)} members",
-        meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": has_next,
-                "has_prev": has_prev
-            }
-        }
+        data=service_result.data,
+        message=service_result.message
     )
 
 
-# ============================================================================
-# Add Workspace Member
-# ============================================================================
 @router.post("/{workspace_id}/members")
 async def add_workspace_member(
     workspace_id: UUID,
-    request_data: WorkspaceMemberAddRequest,
+    user_id: UUID = Body(..., description="User ID to add"),
     _: bool = Depends(PermissionChecker("workspace.members.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Add member to workspace."""
+    """Add member to workspace for visibility access."""
 
     handler = ServiceHandler(session, current_user)
 
-    # Convert Pydantic model to dict
-    member_data = request_data.model_dump()
+    service_result = await handler.execute_service(
+        service_class=WorkspaceService,
+        method_name="add_workspace_member",
+        workspace_id=workspace_id,
+        user_id=user_id,
+        account_id=current_user.account_id,
+        added_by=current_user.id
+    )
 
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkspaceService,
-            method_name="add_workspace_member",
-            workspace_id=workspace_id,
-            account_id=current_user.account_id,
-            **member_data
-        )
-
-    # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
@@ -590,61 +422,11 @@ async def add_workspace_member(
         )
 
     return handler.success_response(
-        data=transform_member_to_response(service_result.data),
+        data=service_result.data,
         message="Member added to workspace successfully"
     )
 
 
-# ============================================================================
-# Update Workspace Member
-# ============================================================================
-@router.patch("/{workspace_id}/members/{user_id}")
-async def update_workspace_member(
-    workspace_id: UUID,
-    user_id: UUID,
-    request_data: WorkspaceMemberUpdateRequest,
-    _: bool = Depends(PermissionChecker("workspace.members.update")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Update workspace member role or status."""
-
-    handler = ServiceHandler(session, current_user)
-
-    # Convert Pydantic model to dict
-    update_data = request_data.model_dump(exclude_none=True)
-
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkspaceService,
-            method_name="update_workspace_member",
-            workspace_id=workspace_id,
-            user_id=user_id,
-            account_id=current_user.account_id,
-            **update_data
-        )
-
-    # Handle ServiceResult - check if it was successful
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "UPDATE_MEMBER_ERROR",
-            status_code=422 if "VALIDATION" in str(service_result.errors) else 500
-        )
-
-    if not service_result.data:
-        handler.not_found("Workspace member", user_id)
-
-    return handler.success_response(
-        data=transform_member_to_response(service_result.data),
-        message="Member updated successfully"
-    )
-
-
-# ============================================================================
-# Remove Workspace Member
-# ============================================================================
 @router.delete("/{workspace_id}/members/{user_id}")
 async def remove_workspace_member(
     workspace_id: UUID,
@@ -683,172 +465,3 @@ async def remove_workspace_member(
     )
 
 
-# ============================================================================
-# Workspace Hierarchy Endpoints
-# ============================================================================
-
-@router.get("/{workspace_id}/children")
-async def get_workspace_children(
-    workspace_id: UUID,
-    type_filter: Optional[str] = Query(None, description="Filter by workspace type"),
-    include_counts: bool = Query(False, description="Include member and project counts"),
-    _: bool = Depends(PermissionChecker("workspace.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get direct children of a workspace."""
-
-    handler = ServiceHandler(session, current_user)
-
-    service_result = await handler.execute_service(
-        service_class=WorkspaceService,
-        method_name="get_workspace_children",
-        workspace_id=workspace_id,
-        account_id=current_user.account_id,
-        type_filter=type_filter,
-        include_counts=include_counts
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "GET_CHILDREN_ERROR",
-            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message=service_result.message
-    )
-
-
-@router.get("/{workspace_id}/ancestors")
-async def get_workspace_ancestors(
-    workspace_id: UUID,
-    _: bool = Depends(PermissionChecker("workspace.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get all ancestors of a workspace from root to parent."""
-
-    handler = ServiceHandler(session, current_user)
-
-    service_result = await handler.execute_service(
-        service_class=WorkspaceService,
-        method_name="get_workspace_ancestors",
-        workspace_id=workspace_id,
-        account_id=current_user.account_id
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "GET_ANCESTORS_ERROR",
-            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message=service_result.message
-    )
-
-
-@router.get("/{workspace_id}/descendants")
-async def get_workspace_descendants(
-    workspace_id: UUID,
-    type_filter: Optional[str] = Query(None, description="Filter by workspace type"),
-    max_depth: Optional[int] = Query(None, description="Maximum depth to traverse"),
-    _: bool = Depends(PermissionChecker("workspace.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get all descendants of a workspace recursively."""
-
-    handler = ServiceHandler(session, current_user)
-
-    service_result = await handler.execute_service(
-        service_class=WorkspaceService,
-        method_name="get_workspace_descendants",
-        workspace_id=workspace_id,
-        account_id=current_user.account_id,
-        type_filter=type_filter,
-        max_depth=max_depth
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "GET_DESCENDANTS_ERROR",
-            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message=service_result.message
-    )
-
-
-@router.get("/{workspace_id}/hierarchy-tree")
-async def get_workspace_hierarchy_tree(
-    workspace_id: UUID,
-    include_self: bool = Query(True, description="Include the workspace itself in tree"),
-    _: bool = Depends(PermissionChecker("workspace.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get hierarchical tree structure starting from a workspace."""
-
-    handler = ServiceHandler(session, current_user)
-
-    service_result = await handler.execute_service(
-        service_class=WorkspaceService,
-        method_name="get_workspace_hierarchy_tree",
-        workspace_id=workspace_id,
-        account_id=current_user.account_id,
-        include_self=include_self
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "GET_HIERARCHY_ERROR",
-            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message=service_result.message
-    )
-
-
-@router.get("/hierarchy/roots")
-async def get_root_workspaces(
-    type_filter: Optional[str] = Query(None, description="Filter by workspace type"),
-    include_counts: bool = Query(False, description="Include child counts"),
-    _: bool = Depends(PermissionChecker("workspace.list")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get all root workspaces (no parent) for the account."""
-
-    handler = ServiceHandler(session, current_user)
-
-    service_result = await handler.execute_service(
-        service_class=WorkspaceService,
-        method_name="get_root_workspaces",
-        account_id=current_user.account_id,
-        type_filter=type_filter,
-        include_counts=include_counts
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "GET_ROOTS_ERROR",
-            status_code=500
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message=service_result.message
-    )
