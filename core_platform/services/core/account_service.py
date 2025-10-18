@@ -25,16 +25,10 @@ from core_platform.exceptions.business import (
     DuplicateResourceException,
     ResourceNotFoundException,
 )
-if TYPE_CHECKING:
-    from core_platform.repositories.core.workspace import WorkspaceRepository
-    from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
-    from core_platform.repositories.core.role import RoleRepository
-    from core_platform.repositories.core.account_membership import AccountMembershipRepository
 
 from core_platform.repositories import AccountRepository
 from core_platform.services.base_service import BaseService
 from core_platform.services.core.user_service import UserService
-from core_platform.services.core.workspace_service import WorkspaceService
 from core_platform.services.error_codes import ErrorCode, get_error_metadata
 from core_platform.services.token_service import TokenService
 from core_platform.services.core.user_role_service import UserRoleService
@@ -88,33 +82,7 @@ class AccountService(BaseService):
             self._account_repo = AccountRepository(session)
         return self._account_repo
 
-    async def _get_workspace_repo(self) -> 'WorkspaceRepository':
-        """Get or create WorkspaceRepository."""
-        if not self._workspace_repo:
-            session = await self.get_session()
-            self._workspace_repo = WorkspaceRepository(session)
-        return self._workspace_repo
 
-    async def _get_workspace_membership_repo(self) -> 'WorkspaceMembershipRepository':
-        """Get or create WorkspaceMembershipRepository."""
-        if not self._workspace_membership_repo:
-            session = await self.get_session()
-            self._workspace_membership_repo = WorkspaceMembershipRepository(session)
-        return self._workspace_membership_repo
-
-    async def _get_role_repo(self) -> 'RoleRepository':
-        """Get or create RoleRepository."""
-        if not self._role_repo:
-            session = await self.get_session()
-            self._role_repo = RoleRepository(session)
-        return self._role_repo
-
-    async def _get_account_membership_repo(self) -> 'AccountMembershipRepository':
-        """Get or create AccountMembershipRepository."""
-        if not self._account_membership_repo:
-            session = await self.get_session()
-            self._account_membership_repo = AccountMembershipRepository(session)
-        return self._account_membership_repo
 
     # ========================================================================
     # PUBLIC SIGNUP - Creates account and admin user (minimal setup)
@@ -172,7 +140,7 @@ class AccountService(BaseService):
             account_name = base_slug.capitalize()
         else:
             base_slug = f"personal-{secrets.token_hex(3)}"
-            account_type = "individual"  # Fixed: lowercase for enum
+            account_type = "individual"
             account_name = "Personal"
 
         try:
@@ -256,92 +224,28 @@ class AccountService(BaseService):
             )
             logger.info(f"✅ User created successfully: ID={user.id}, email={user.email}")
 
-            # Conditionally create workspace based on account type
-            default_workspace = None
-            membership_repo = None
-
-            if account.type == "individual":
-                # For individual accounts: auto-create Personal workspace
-                logger.info(f"Individual account detected, creating Personal workspace for {account.slug}")
-
-                workspace_service = WorkspaceService(self.session)
-                membership_repo = await self._get_workspace_membership_repo()
-
-                workspace_slug = "personal"
-
-                # Check if personal workspace already exists for this account (using repository)
-                default_workspace = await workspace_service.get_workspace_by_slug(account.id, workspace_slug)
-
-                if default_workspace:
-                    logger.info(f"Personal workspace already exists for account {account.slug}: ID={default_workspace.id}")
-                else:
-                    logger.info(f"Creating Personal workspace for individual account {account.slug}")
-                    default_workspace = await workspace_service.create_workspace(
-                    account_id=account.id,
-                        name="Personal",
-                        slug=workspace_slug,
-                        description="Your personal workspace",
-                    is_default=True,
-                )
-                    logger.info(f"✅ Personal workspace created: ID={default_workspace.id}, slug={default_workspace.slug}")
-            else:
-                # Enterprise/Business accounts: no default workspace
-                logger.info(f"Enterprise account detected ({account.type}), skipping default workspace creation")
-
-            # Only add membership if workspace was created
-            if default_workspace and membership_repo:
-                # Check if user is already a member of the workspace (using repository)
-                is_member = await membership_repo.exists(default_workspace.id, user.id)
-
-                if not is_member:
-                    # Determine role: First user in account gets admin, others get member
-                    # Check if there are existing members in this workspace BEFORE adding this user
-                    existing_members_count = await membership_repo.count_users(default_workspace.id, active_only=False)
-
-                    # If no existing members, this is the first user - make them admin
-                    # Otherwise, make them a regular member
-                    user_role = "admin" if existing_members_count == 0 else "member"
-
-                    # Add user to the default workspace (using repository)
-                    await membership_repo.add(
-                        workspace_id=default_workspace.id,
-                        user_id=user.id,
-                    status="active",
-                        meta={"role": user_role},
-                        created_by=user.id
-                    )
-                    logger.info(f"✅ User added to workspace with role: {user_role} (existing members before: {existing_members_count})")
-                else:
-                    logger.info(f"User already a member of workspace")
+            # Business units will be created later by users when needed
+            # No default workspace creation during signup
+            logger.info(f"Account created ({account.type}), users can create business units as needed")
 
 
             await self.session.commit()
             logger.info(f"✅ Database transaction committed successfully")
 
-            # For minimal signup, we don't assign any roles yet
-            # Roles will be assigned later through proper role management
+            # For minimal signup, no roles/permissions are assigned yet
+            # Roles will be assigned later during account setup
             user_roles = []
             user_permissions = []
 
-            logger.info(f"User roles for token: {user_roles}")
-            logger.info(f"User permissions for token: {user_permissions[:5]}...")  # Log first 5 for brevity
-
             token_service = TokenService()
 
-            # Build claims based on whether workspace was created
+            # Build minimal account-level token claims
             token_claims = {
                 "email": user.email,
                 "account_id": str(account.id),
                 "account_slug": account.slug,
                 "account_status": account.status
-               # "roles": user_roles,
-               # "permissions": user_permissions,
             }
-
-            # Only include workspace info if one was created
-            if default_workspace:
-                token_claims["workspace_id"] = str(default_workspace.id)
-                token_claims["workspace_slug"] = default_workspace.slug
 
             access_token = token_service.create_token(
                 user_id=str(user.id),
@@ -364,7 +268,7 @@ class AccountService(BaseService):
             return {
                 "account": account,
                 "user": user,
-                "workspace": default_workspace,  # Include the created workspace
+                "workspace": None,  # No default workspace - users create business units as needed
                 "access_token": access_token,
                 "refresh_token": refresh_token,
                 "roles": user_roles,
@@ -686,7 +590,7 @@ class AccountService(BaseService):
     ) -> Dict[str, Any]:
         """
         Complete signup and setup in one operation.
-        Creates account, user, workspace, assigns roles, and activates account.
+        Creates account, user, assigns roles, and activates account.
 
         Returns fully activated account with access token.
         """
