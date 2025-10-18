@@ -1508,46 +1508,10 @@ class RoleService(BaseService):
         logger.info(f"Creating/updating Admin role for account {account_id}")
 
         try:
-            # Define specific administrative permissions for Account Admin
+            # Account Admin gets ALL permissions via wildcard
+            # This solves the bootstrap problem - first user can do everything
             account_admin_permissions = [
-                # Account Management - can view and update account settings
-                "account.read",      # View account details
-                "account.update",    # Update account settings
-
-                # Workspace Management - full control
-                "workspace.create",  # Create new workspaces
-                "workspace.read",    # View all workspaces
-                "workspace.update",  # Configure workspace settings
-                "workspace.delete",  # Remove workspaces
-
-                # User Management - full control
-                "user.create",       # Invite new users
-                "user.read",         # View user profiles
-                "user.update",       # Modify user details
-                "user.delete",       # Remove users
-
-                # Role Management - full control
-                "role.create",       # Create custom roles
-                "role.read",         # View available roles
-                "role.update",       # Modify role permissions
-                "role.delete",       # Remove custom roles
-                "role.assign",       # Assign roles to users
-
-                # Department Management - full control
-                "department.create", # Create departments
-                "department.read",   # View departments
-                "department.update", # Modify departments
-                "department.delete", # Remove departments
-
-                # Membership Management - full control
-                "membership.create", # Add workspace members
-                "membership.read",   # View memberships
-                "membership.update", # Modify memberships
-                "membership.delete", # Remove members
-
-                # Audit & Compliance - read and export
-                "audit.read",        # View audit logs
-                "audit.export"       # Export audit reports
+                "*"  # Wildcard grants all permissions in the system
             ]
 
             # Use the new generic method to create/update Admin role with specific permissions
@@ -1555,7 +1519,7 @@ class RoleService(BaseService):
                 account_id=account_id,
                 role_name="Account Admin",
                 permissions=account_admin_permissions,
-                description="Administrative access to manage account, workspaces, users, and roles",
+                description="Full administrative access - all permissions in the system",
                 created_by=created_by,
                 is_system=False  # Custom role
             )
@@ -1584,62 +1548,55 @@ class RoleService(BaseService):
 
         try:
             # Define specific permissions for Account Viewer role
-            # Viewers get primarily read access to resources
+            # Viewers get primarily read access to resources using new playbook structure
             member_permission_keys = [
-                # Account - read only
+                # Platform permissions - read only access
                 "account.read",
-
-                # User - read and self-update
                 "user.read",
                 "user.update",  # Can update own profile
-
-                # Workspace - read only
                 "workspace.read",
-
-                # Department - read only
-                "department.read",
-
-                # Role - read only (can see available roles)
                 "role.read",
-
-                # Knowledge management - full access for collaboration
-                "knowledge.read",
-                "knowledge.upload",
-                "knowledge.update",
-                "knowledge.review",
-                "knowledge.publish",
-                "knowledge.delete",  # Can manage their own content
-
-                # CapEx - full read access, limited write
-                "capex.read",
-                "capex.proposal.read",
-                "capex.proposal.create",  # Can create proposals
-                "capex.proposal.update",  # Can update own proposals
-                "capex.proposal.submit",  # Can submit proposals for approval
-                "capex.project.read",
-                "capex.project.create",  # Can create projects
-                "capex.project.update",  # Can update projects they're assigned to
-                "capex.project.upload",  # Can upload project documents
-                "capex.budget.read",
-                "capex.budget.create",  # Can create budget drafts
-                "capex.budget.update",  # Can update budget drafts
-                "capex.approval.read",  # Can view approval status
-
-                # Workflow - read and execute
-                "workflow.read",
-                "workflow.execute",
-
-                # Templates - read only
-                "templates.read",
-
-                # Telemetry - read own data
-                "telemetry.read",
-
-                # Audit - read own activities
                 "audit.read",
 
-                # Membership - read only
-                "membership.read"
+                # CapEx Playbook - full access for collaboration
+                "capex.workflow.read",
+                "capex.workflow.execute",
+                "capex.knowledge.read",
+                "capex.knowledge.create",
+                "capex.knowledge.update",
+                "capex.knowledge.publish",
+                "capex.knowledge.review",
+                "capex.approvals.read",
+                "capex.approvals.create",
+                "capex.approvals.update",
+                "capex.approvals.submit",
+
+                # Budget Playbook - full access for collaboration
+                "budget.workflow.read",
+                "budget.workflow.execute",
+                "budget.knowledge.read",
+                "budget.knowledge.create",
+                "budget.knowledge.update",
+                "budget.knowledge.publish",
+                "budget.knowledge.review",
+                "budget.approvals.read",
+                "budget.approvals.create",
+                "budget.approvals.update",
+
+                # Field Playbook - full access for collaboration
+                "field.workflow.read",
+                "field.workflow.execute",
+                "field.knowledge.read",
+                "field.knowledge.create",
+                "field.knowledge.update",
+                "field.knowledge.publish",
+                "field.knowledge.review",
+                "field.item.read",
+                "field.item.create",
+                "field.item.update",
+                "field.approvals.read",
+                "field.approvals.create",
+                "field.approvals.update"
             ]
 
             # Get permission definitions from registry

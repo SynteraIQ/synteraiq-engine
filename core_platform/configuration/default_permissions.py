@@ -26,11 +26,8 @@ DEFAULT_AUTHENTICATED_PERMISSIONS: List[str] = [
     # Account Structure - Basic visibility
     "account.read",              # View account information (name, type, basic settings)
 
-    # Workspace Management - Discovery
+    # Workspace Management - Discovery (displayed as Business Units in UI)
     "workspace.read",            # View list of workspaces in the account
-
-    # Department Structure - Organizational chart
-    "department.read",           # View department hierarchy and structure
 
     # User Directory - Collaboration
     "user.read",                 # View user directory (name, email, basic info)
@@ -44,8 +41,10 @@ DEFAULT_AUTHENTICATED_PERMISSIONS: List[str] = [
     # Audit Trail - Own actions
     "audit.read.own",           # View own audit trail and actions
 
-    # Knowledge Base - Discovery
-    "knowledge.read",            # View knowledge base and documents
+    # Playbook Knowledge - Discovery (read access to all playbook knowledge for navigation)
+    "capex.knowledge.read",      # View CapEx guides and templates
+    "budget.knowledge.read",     # View budget policies and procedures
+    "field.knowledge.read",      # View field operation procedures and manuals
 ]
 
 # ============================================================================
@@ -59,7 +58,7 @@ RESTRICTED_READ_PERMISSIONS: List[str] = [
     "user.sensitive.read",       # View sensitive user data
 
     # Financial Data
-    "capex.budget.read",         # View budget allocations
+    "budget.approvals.read",     # View budget allocations
     "financial.report.read",     # View financial reports
 
     # Audit Trail - Others
@@ -141,19 +140,21 @@ def get_restricted_permissions() -> List[str]:
 PERMISSION_DESCRIPTIONS = {
     # Default Permissions
     "account.read": "View account information and basic settings",
-    "workspace.read": "View list of workspaces and their basic information",
+    "workspace.read": "View list of workspaces (business units) and their basic information",
     "department.read": "View department hierarchy and organizational structure",
     "user.read": "View user directory with basic contact information",
     "role.read": "View available roles and their descriptions",
     "permission.read": "View permission catalog and understand system capabilities",
     "audit.read.own": "View your own activity history and audit trail",
-    "knowledge.read": "View knowledge base, documents, and articles",
+    "capex.knowledge.read": "View CapEx guides, templates, and procedures",
+    "budget.knowledge.read": "View budget policies and procedures",
+    "field.knowledge.read": "View field operation procedures and manuals",
 
     # Restricted Permissions
     "user.salary.read": "View salary and compensation information",
     "user.performance.read": "View performance reviews and ratings",
     "user.sensitive.read": "View sensitive personal information",
-    "capex.budget.read": "View budget allocations and financial planning",
+    "budget.approvals.read": "View budget allocations and financial planning",
     "financial.report.read": "View financial reports and analytics",
     "audit.read": "View all audit logs across the account",
     "audit.export": "Export audit logs for compliance",

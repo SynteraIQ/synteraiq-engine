@@ -300,11 +300,11 @@ class AccountService(BaseService):
         slug: str
     ) -> Dict[str, Any]:
         """
-        Complete account setup - updates account info and activates account.
+        Complete account setup - updates account info, activates account, and bootstraps admin.
         Returns account, admin_info, user_roles, and user_permissions.
 
-        Note: No automatic role creation or assignment. Account admin should
-        manually create roles and business units as needed.
+        Creates Account Admin role with ALL permissions and assigns it to the first user.
+        This solves the permission bootstrap problem - first user can create other roles.
         """
         logger.info(f"Completing account setup for {account_id}")
 
@@ -335,25 +335,73 @@ class AccountService(BaseService):
             # Capture account details immediately after update to avoid lazy loading issues
             setup_account_id = account.id
 
-            # Account setup complete - no automatic role creation
-            # Account admin will manually create and assign roles as needed
-            logger.info(f"Account setup complete - admin can now create roles and business units")
+            # Bootstrap: Create Account Admin role and assign to first user
+            # This solves the permission bootstrap problem
+            logger.info(f"Creating Account Admin role for bootstrap user: {user_id}")
+
+            session = await self.get_session()
+            role_service = RoleService(session)
+            user_role_service = UserRoleService(session)
+
+            # Create Account Admin role with ALL permissions
+            try:
+                admin_role = await role_service.create_or_update_account_admin_role(
+                    account_id=account_id,
+                    created_by=user_id
+                )
+                logger.info(f"Account Admin role created: {admin_role.id}")
+            except Exception as role_error:
+                logger.error(f"Failed to create admin role: {role_error}", exc_info=True)
+                await self.session.rollback()
+                raise
+
+            # Assign Account Admin role to the first user
+            admin_info = {}
+            has_admin_role = False
+
+            try:
+                assign_result = await user_role_service.assign_role(
+                    user_id=user_id,
+                    role_id=admin_role.id,
+                    account_id=account_id,
+                    assigned_by=user_id  # Self-assigned during bootstrap
+                )
+
+                if assign_result.success:
+                    admin_info["admin_user_id"] = str(user_id)
+                    admin_info["admin_assigned"] = True
+                    admin_info["admin_role_id"] = str(admin_role.id)
+                    has_admin_role = True
+                    logger.info(f"✅ Bootstrap user {user_id} assigned Account Admin role")
+                else:
+                    logger.error(f"❌ Failed to assign admin role: {assign_result.message}")
+
+            except Exception as e:
+                logger.error(f"❌ Exception assigning admin role: {e}", exc_info=True)
 
 
             # Commit the transaction
             await self.session.commit()
             logger.info(f"Account setup completed: {setup_account_id}")
 
-            # No automatic role assignment - user starts with no roles
-            # Account admin will manually create and assign roles as needed
+            # Fetch user's roles and permissions after admin role assignment
             user_roles = []
             user_permissions = []
 
-            admin_info = {
-                "admin_user_id": str(user_id),
-                "admin_assigned": False,  # No automatic admin assignment
-                "message": "Account admin should manually create and assign roles"
-            }
+            if has_admin_role:
+                # User has admin role - they get all permissions via wildcard
+                user_roles = ["Account Admin"]
+                user_permissions = ["*"]  # All permissions
+                logger.info(f"✅ Bootstrap user has admin role with all permissions")
+            else:
+                logger.warning(f"⚠️ Bootstrap user was not assigned admin role")
+
+            if not admin_info:
+                admin_info = {
+                    "admin_user_id": str(user_id),
+                    "admin_assigned": has_admin_role,
+                    "message": "Bootstrap admin role assignment"
+                }
 
             # Re-fetch account with a new session to avoid lazy loading and transaction issues
             new_account_repo = AccountRepository(await self.get_session())
