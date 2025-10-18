@@ -31,7 +31,6 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.core.user_service import UserService
 from core_platform.services.error_codes import ErrorCode, get_error_metadata
 from core_platform.services.token_service import TokenService
-from core_platform.services.core.user_role_service import UserRoleService
 from core_platform.db.async_session import get_async_session
 from core_platform.services.core.role_service import RoleService
 from core_platform.services.core.user_role_service import UserRoleService
@@ -301,8 +300,11 @@ class AccountService(BaseService):
         slug: str
     ) -> Dict[str, Any]:
         """
-        Complete account setup - updates account info and seeds RBAC.
+        Complete account setup - updates account info and activates account.
         Returns account, admin_info, user_roles, and user_permissions.
+
+        Note: No automatic role creation or assignment. Account admin should
+        manually create roles and business units as needed.
         """
         logger.info(f"Completing account setup for {account_id}")
 
@@ -333,145 +335,25 @@ class AccountService(BaseService):
             # Capture account details immediately after update to avoid lazy loading issues
             setup_account_id = account.id
 
-            # Create/update Admin role with all permissions
-            logger.info(f"Setting up Admin role for account {account_id}")
-
-            session = await self.get_session()
-            role_service = RoleService(session)
-            user_role_service = UserRoleService(session)
-
-            # Create or update Admin role with all permissions
-            try:
-                admin_role = await role_service.create_or_update_account_admin_role(
-                    account_id=account_id,
-                    created_by=user_id
-                )
-                logger.info(f"Admin role setup complete: {admin_role.id}")
-            except Exception as role_error:
-                logger.error(f"Failed to create admin role: {role_error}", exc_info=True)
-                # Rollback and re-raise
-                await self.session.rollback()
-                raise
-
-            # Create or update Account Viewer role with limited permissions
-            try:
-                viewer_role = await role_service.create_or_update_account_viewer_role(
-                    account_id=account_id,
-                    created_by=user_id
-                )
-                logger.info(f"Account Viewer role setup complete: {viewer_role.id}")
-            except Exception as role_error:
-                logger.error(f"Failed to create Account Viewer role: {role_error}", exc_info=True)
-                # Rollback and re-raise
-                await self.session.rollback()
-                raise
-
-            # Assign Admin role to the user
-            admin_info = {}
-            has_admin_role = False
-
-            logger.info(f"👤 Assigning Admin role to user: {user_id}")
-            try:
-                logger.info(f"🔄 Calling user_role_service.assign_role()")
-                logger.debug(f"  - user_id: {user_id}")
-                logger.debug(f"  - role_id: {admin_role.id}")
-                logger.debug(f"  - account_id: {account_id}")
-
-                # Assign the Admin role to the user
-                assign_result = await user_role_service.assign_role(
-                    user_id=user_id,
-                    role_id=admin_role.id,
-                    account_id=account_id,
-                    assigned_by=user_id  # Self-assigned during setup
-                )
-
-                if assign_result.success:
-                    admin_info["admin_user_id"] = str(user_id)
-                    admin_info["admin_assigned"] = True
-                    admin_info["admin_role_id"] = str(admin_role.id)
-                    has_admin_role = True
-                    logger.info(f"✅ Successfully assigned Admin role to user {user_id}")
-                    logger.info(f"  - User now has Admin role: {admin_role.name}")
-                    logger.info(f"  - Role ID: {admin_role.id}")
-                else:
-                    logger.error(f"❌ Failed to assign Admin role to user {user_id}")
-                    logger.error(f"  - Reason: {assign_result.message}")
-                    logger.error(f"  - Error details: {assign_result.error if hasattr(assign_result, 'error') else 'N/A'}")
-
-            except Exception as e:
-                logger.error(f"❌ Exception while assigning Admin role to user {user_id}: {e}", exc_info=True)
-
-            if not has_admin_role:
-                logger.warning(f"⚠️ User {user_id} was not assigned Admin role - they will have limited permissions")
+            # Account setup complete - no automatic role creation
+            # Account admin will manually create and assign roles as needed
+            logger.info(f"Account setup complete - admin can now create roles and business units")
 
 
             # Commit the transaction
             await self.session.commit()
             logger.info(f"Account setup completed: {setup_account_id}")
 
-            # Fetch user's roles and permissions AFTER role assignment
-            # Use a new session to avoid transaction issues
+            # No automatic role assignment - user starts with no roles
+            # Account admin will manually create and assign roles as needed
             user_roles = []
             user_permissions = []
-            logger.info(f"🎭 Fetching user roles and permissions for token generation")
 
-            try:
-                # Create new session for fetching roles and permissions
-                new_session = await self.get_session()
-                new_role_service = RoleService(new_session)
-                new_user_role_service = UserRoleService(new_session)
-
-                # Get user's roles after admin role assignment
-                logger.info(f"📋 Getting user roles for user: {user_id}")
-                user_role_result = await new_user_role_service.get_user_roles(user_id)
-
-                if user_role_result.success and user_role_result.data:
-                    roles_data = user_role_result.data.get('roles', [])
-                    logger.info(f"✅ Found {len(roles_data)} roles for user")
-
-                    # Extract role names
-                    user_roles = [role_data['role_name'] for role_data in roles_data]
-                    logger.info(f"  - Roles: {user_roles}")
-
-                    # Get permissions for the admin role if assigned
-                    if has_admin_role and admin_role:
-                        try:
-                            logger.info(f"🔐 Fetching permissions for Admin role: {admin_role.id}")
-                            # Fetch the role with its permissions using get_role
-                            admin_role_full = await new_role_service.get_role(admin_role.id)
-
-                            if admin_role_full and hasattr(admin_role_full, 'role_permissions'):
-                                # Extract permission keys from role_permissions relationship
-                                user_permissions = [
-                                    rp.permission.key
-                                    for rp in (admin_role_full.role_permissions or [])
-                                    if rp.permission and hasattr(rp.permission, 'key')
-                                ]
-                                logger.info(f"✅ User {user_id} has Admin role with {len(user_permissions)} permissions")
-                                if user_permissions:
-                                    logger.debug(f"  Sample permissions: {user_permissions[:5]}")
-                                else:
-                                    logger.warning(f"⚠️ Admin role has NO permissions!")
-                            else:
-                                logger.error(f"❌ Could not fetch permissions for Admin role {admin_role.id}")
-                                logger.error(f"  - admin_role_full: {admin_role_full}")
-                                logger.error(f"  - has role_permissions: {hasattr(admin_role_full, 'role_permissions') if admin_role_full else False}")
-                        except Exception as perm_error:
-                            logger.error(f"❌ Error fetching admin permissions: {perm_error}", exc_info=True)
-                    else:
-                        logger.warning(f"⚠️ User does not have admin role, skipping permission fetch")
-                        logger.debug(f"  - has_admin_role: {has_admin_role}")
-                        logger.debug(f"  - admin_role: {admin_role}")
-
-                    logger.info(f"📊 Final token data:")
-                    logger.info(f"  - User roles: {user_roles}")
-                    logger.info(f"  - User permissions count: {len(user_permissions)}")
-                else:
-                    logger.error(f"❌ Failed to get user roles")
-                    logger.error(f"  - Success: {user_role_result.success if user_role_result else 'N/A'}")
-                    logger.error(f"  - Data: {user_role_result.data if user_role_result else 'N/A'}")
-            except Exception as e:
-                logger.error(f"❌ Exception while fetching user roles/permissions: {e}", exc_info=True)
+            admin_info = {
+                "admin_user_id": str(user_id),
+                "admin_assigned": False,  # No automatic admin assignment
+                "message": "Account admin should manually create and assign roles"
+            }
 
             # Re-fetch account with a new session to avoid lazy loading and transaction issues
             new_account_repo = AccountRepository(await self.get_session())
