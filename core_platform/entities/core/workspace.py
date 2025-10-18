@@ -61,7 +61,7 @@ class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
         # Check constraints
         CheckConstraint("length(slug) >= 2", name="ck_workspaces_slug_min_length"),
         CheckConstraint("length(name) >= 2", name="ck_workspaces_name_min_length"),
-        CheckConstraint("type IN ('location', 'division', 'business_unit', 'department', 'team', 'function', 'cost_center')", name="ck_workspace_type_valid"),
+        CheckConstraint("type IN ('individual', 'business', 'enterprise', 'demo', 'internal', 'location', 'division', 'business_unit', 'department', 'team', 'function', 'cost_center')", name="ck_workspace_type_valid"),
 
         # Table comment
         {'comment': 'Workspaces for organizing resources within accounts'},
