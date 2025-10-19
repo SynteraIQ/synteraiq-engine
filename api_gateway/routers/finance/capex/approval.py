@@ -93,12 +93,6 @@ async def list_all_approvals(
     """List all approvals for the current user's workspace with filters and pagination."""
 
     handler = ServiceHandler(session, current_user)
-    if not current_user.workspace_id:
-        return handler.error_response(
-            message="Workspace context is required for ProductIQ endpoints",
-            code="WORKSPACE_REQUIRED",
-            status_code=400
-        )
 
     service_result = await handler.execute_service(
         service_class=ApprovalService,
@@ -154,12 +148,6 @@ async def list_pending_approvals(
     """List pending approvals for the current user."""
 
     handler = ServiceHandler(session, current_user)
-    if not current_user.workspace_id:
-        return handler.error_response(
-            message="Workspace context is required for ProductIQ endpoints",
-            code="WORKSPACE_REQUIRED",
-            status_code=400
-        )
 
     # Validate filters
     if amount_min and amount_max and amount_min > amount_max:

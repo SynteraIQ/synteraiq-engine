@@ -52,12 +52,6 @@ async def download_attachment(
     """Download an attachment file."""
 
     handler = ServiceHandler(session, current_user)
-    if not current_user.workspace_id:
-        return handler.error_response(
-            message="Workspace context is required for ProductIQ endpoints",
-            code="WORKSPACE_REQUIRED",
-            status_code=400
-        )
 
     service_result = await handler.execute_service(
         service_class=AttachmentService,
@@ -103,12 +97,6 @@ async def get_attachment_info(
     """Get attachment metadata without downloading the file."""
 
     handler = ServiceHandler(session, current_user)
-    if not current_user.workspace_id:
-        return handler.error_response(
-            message="Workspace context is required for ProductIQ endpoints",
-            code="WORKSPACE_REQUIRED",
-            status_code=400
-        )
 
     service_result = await handler.execute_service(
         service_class=AttachmentService,
@@ -148,12 +136,6 @@ async def list_attachments(
     """List attachments with pagination and filtering."""
 
     handler = ServiceHandler(session, current_user)
-    if not current_user.workspace_id:
-        return handler.error_response(
-            message="Workspace context is required for ProductIQ endpoints",
-            code="WORKSPACE_REQUIRED",
-            status_code=400
-        )
 
     # Build filters
     filters = {}

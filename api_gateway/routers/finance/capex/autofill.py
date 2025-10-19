@@ -75,13 +75,6 @@ async def autofill(
 
     start_time = time.time()
 
-    # Enforce workspace context for ProductIQ endpoints
-    if not current_user.workspace_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Workspace context is required for ProductIQ endpoints"
-        )
-
     # Validate number of files (max 10)
     if len(files) > 10:
         raise HTTPException(
