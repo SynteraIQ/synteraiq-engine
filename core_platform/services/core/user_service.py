@@ -1696,11 +1696,15 @@ class UserService(BaseService):
             ServiceResult with paginated user list
         """
         logger.info(
-            f"Listing users for account: {account_id}",
+            f"[LIST_USERS] Listing users for account: {account_id}, limit: {limit}, offset: {offset}",
             extra={
                 'account_id': str(account_id),
                 'limit': limit,
                 'offset': offset,
+                'search': search,
+                'role': role,
+                'status': status,
+                'workspace_id': workspace_id,
                 'operation': 'list_users'
             }
         )
@@ -1722,6 +1726,8 @@ class UserService(BaseService):
                         status=status,
                         workspace_id=workspace_id
                     )
+                    
+                    logger.info(f"[LIST_USERS] Query returned {len(users)} users, total: {total}")
 
                     # Convert users to dict format with account_id
                     # Use workspace_id from filter if provided, otherwise use current user's workspace
