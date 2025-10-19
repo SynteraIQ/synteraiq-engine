@@ -178,17 +178,17 @@ class UserRoleRepository(AuditedRepository[UserRole]):
         user_id: UUID,
         role_id: UUID,
         account_id: Optional[UUID] = None,
-        workspace_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None,  # Deprecated: kept for compatibility
         include_deleted: bool = False
     ) -> Optional[UserRole]:
         """
-        Get a specific user-role assignment.
+        Get a specific user-role assignment (account-scoped only).
 
         Args:
             user_id: User ID
             role_id: Role ID
-            account_id: Account scope
-            workspace_id: Workspace scope
+            account_id: Account scope (required for non-None assignments)
+            workspace_id: DEPRECATED - ignored (roles are account-scoped only)
             include_deleted: Include soft-deleted assignments
 
         Returns:
@@ -199,16 +199,9 @@ class UserRoleRepository(AuditedRepository[UserRole]):
             UserRole.role_id == role_id
         ]
 
-        # Handle NULL comparisons properly
+        # Account-scoped only
         if account_id:
             conditions.append(UserRole.account_id == account_id)
-        else:
-            conditions.append(UserRole.account_id.is_(None))
-
-        if workspace_id:
-            conditions.append(UserRole.workspace_id == workspace_id)
-        else:
-            conditions.append(UserRole.workspace_id.is_(None))
 
         stmt = select(UserRole).where(and_(*conditions))
 
@@ -222,52 +215,28 @@ class UserRoleRepository(AuditedRepository[UserRole]):
         self,
         user_id: UUID,
         account_id: Optional[UUID] = None,
-        workspace_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None,  # Deprecated: kept for compatibility
         include_inherited: bool = True
     ) -> List[Role]:
         """
-        Get all roles for a user.
+        Get all roles for a user (account-scoped only).
+
+        Note: workspace_id parameter is deprecated but kept for backward compatibility.
+        All roles are now account-scoped only.
 
         Args:
             user_id: User ID
             account_id: Filter by account (optional)
-            workspace_id: Filter by workspace (optional)
-            include_inherited: Include higher-scope roles
+            workspace_id: DEPRECATED - ignored (roles are account-scoped only)
+            include_inherited: Include higher-scope roles (deprecated, no effect)
 
         Returns:
-            List of roles
+            List of roles for the user in the specified account
         """
         conditions = [UserRole.user_id == user_id]
 
-        if workspace_id and include_inherited:
-            # Include workspace, account, and global roles
-            conditions.append(
-                or_(
-                    UserRole.workspace_id == workspace_id,
-                    and_(
-                        UserRole.account_id == account_id,
-                        UserRole.workspace_id.is_(None)
-                    ),
-                    and_(
-                        UserRole.account_id.is_(None),
-                        UserRole.workspace_id.is_(None)
-                    )
-                )
-            )
-        elif account_id and include_inherited:
-            # Include account and global roles
-            conditions.append(
-                or_(
-                    UserRole.account_id == account_id,
-                    and_(
-                        UserRole.account_id.is_(None),
-                        UserRole.workspace_id.is_(None)
-                    )
-                )
-            )
-        elif workspace_id:
-            conditions.append(UserRole.workspace_id == workspace_id)
-        elif account_id:
+        # Simplified logic: roles are account-scoped only
+        if account_id:
             conditions.append(UserRole.account_id == account_id)
 
         stmt = (
@@ -363,15 +332,15 @@ class UserRoleRepository(AuditedRepository[UserRole]):
         self,
         role_id: UUID,
         account_id: Optional[UUID] = None,
-        workspace_id: Optional[UUID] = None
+        workspace_id: Optional[UUID] = None  # Deprecated: kept for compatibility
     ) -> List[User]:
         """
-        Get all users with a specific role.
+        Get all users with a specific role (account-scoped only).
 
         Args:
             role_id: Role ID
             account_id: Filter by account
-            workspace_id: Filter by workspace
+            workspace_id: DEPRECATED - ignored (roles are account-scoped only)
 
         Returns:
             List of users
@@ -380,8 +349,6 @@ class UserRoleRepository(AuditedRepository[UserRole]):
 
         if account_id:
             conditions.append(UserRole.account_id == account_id)
-        if workspace_id:
-            conditions.append(UserRole.workspace_id == workspace_id)
 
         stmt = (
             select(User)
@@ -468,8 +435,7 @@ class UserRoleRepository(AuditedRepository[UserRole]):
 
         if account_id:
             conditions.append(UserRole.account_id == account_id)
-        if workspace_id:
-            conditions.append(UserRole.workspace_id == workspace_id)
+        # workspace_id is ignored - roles are account-scoped only
 
         stmt = select(UserRole).where(and_(*conditions))
         result = await self.session.execute(stmt)
@@ -481,8 +447,7 @@ class UserRoleRepository(AuditedRepository[UserRole]):
             existing = await self.get_user_role(
                 user_id=to_user_id,
                 role_id=user_role.role_id,
-                account_id=user_role.account_id,
-                workspace_id=user_role.workspace_id
+                account_id=user_role.account_id
             )
 
             if not existing:
@@ -491,7 +456,6 @@ class UserRoleRepository(AuditedRepository[UserRole]):
                     user_id=to_user_id,
                     role_id=user_role.role_id,
                     account_id=user_role.account_id,
-                    workspace_id=user_role.workspace_id,
                     reason=reason or f"Transferred from user {from_user_id}"
                 )
                 transferred += 1
