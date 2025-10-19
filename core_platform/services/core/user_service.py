@@ -1726,7 +1726,7 @@ class UserService(BaseService):
                         status=status,
                         workspace_id=workspace_id
                     )
-                    
+
                     logger.info(f"[LIST_USERS] Query returned {len(users)} users, total: {total}")
 
                     # Convert users to dict format with account_id

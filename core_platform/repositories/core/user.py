@@ -611,18 +611,20 @@ class UserRepository(BaseRepository[User]):
         page = max(1, page)
         page_size = max(1, page_size)
 
-        # Build base query with UserRole join
-        base_stmt = select(User).join(UserRole, User.id == UserRole.user_id).where(
-            UserRole.account_id == account_id
+        # Build base query with AccountMembership join (account-level access)
+        base_stmt = select(User).join(
+            AccountMembership, User.id == AccountMembership.user_id
+        ).where(
+            AccountMembership.account_id == account_id
         ).distinct()
 
         # Add status filter
         if status:
             base_stmt = base_stmt.where(User.status == status)
 
-        # Add workspace filter
-        if workspace_id:
-            base_stmt = base_stmt.where(UserRole.workspace_id == workspace_id)
+        # Workspace filter removed - account-level access only
+        # if workspace_id:
+        #     base_stmt = base_stmt.where(WorkspaceMembership.workspace_id == workspace_id)
 
         # Add search filter
         if search:
