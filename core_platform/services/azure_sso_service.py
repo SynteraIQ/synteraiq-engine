@@ -30,6 +30,7 @@ from core_platform.repositories.core.user_role import UserRoleRepository
 from core_platform.entities.core.user import User
 from core_platform.entities.core.account import Account
 from core_platform.entities.core.memberships import AccountMembership
+from core_platform.entities.core.rbac import UserRole
 
 from core_platform.exceptions.business import (
     ValidationException,
@@ -347,6 +348,45 @@ class AzureSSOService(BaseService):
                 # User exists - authenticate them
                 logger.info(f"Found existing user for Azure SSO: {email}")
 
+                # CRITICAL: Check if existing user has roles assigned
+                # If not, run account setup to assign Account Admin role
+                logger.info(f"[SSO] Checking if existing user {email} has roles assigned")
+
+                # Get user's account via membership
+                memberships = await self._account_membership_repo.list_accounts_for_user(existing_user.id)
+                if not memberships:
+                    logger.error(f"[SSO] User {email} has no account memberships!")
+                else:
+                    user_account_id = memberships[0].account_id
+
+                    user_role_count_stmt = select(func.count()).select_from(UserRole).where(
+                        UserRole.user_id == existing_user.id,
+                        UserRole.account_id == user_account_id
+                    )
+                    role_count_result = await session.execute(user_role_count_stmt)
+                    user_role_count = role_count_result.scalar() or 0
+
+                    logger.info(f"[SSO] User {email} has {user_role_count} roles assigned")
+
+                    if user_role_count == 0:
+                        # User has no roles - run account setup
+                        logger.warning(f"[SSO] Existing user {email} has NO roles - running account setup")
+
+                        try:
+                            # Get account entity for slug
+                            account = await self._account_repo.get_by_id(user_account_id)
+
+                            await self._account_service.complete_account_setup(
+                                account_id=user_account_id,
+                                user_id=existing_user.id,
+                                company_name=account.name if account else email.split("@")[1],
+                                slug=account.slug if account else email.split("@")[1].replace(".", "-")
+                            )
+                            logger.info(f"[SSO] ✅ Account setup completed for existing user {email}")
+                        except Exception as setup_error:
+                            logger.error(f"[SSO] ❌ Failed to run account setup: {setup_error}", exc_info=True)
+                            # Continue anyway - user can be assigned roles manually
+
                 # Get user's authentication context
                 auth_context = await self._get_user_auth_context(existing_user)
                 if not auth_context:
@@ -482,6 +522,35 @@ class AzureSSOService(BaseService):
             if updated:
                 await session.commit()
                 logger.info(f"Updated existing user with Azure information: {email}")
+
+            # CRITICAL: Check if existing user has roles assigned
+            # If not, run account setup to assign Account Admin role
+            logger.info(f"[SSO] Checking if existing user {email} has roles assigned")
+
+            user_role_count_stmt = select(func.count()).select_from(UserRole).where(
+                UserRole.user_id == user.id,
+                UserRole.account_id == user.account_id
+            )
+            role_count_result = await session.execute(user_role_count_stmt)
+            user_role_count = role_count_result.scalar() or 0
+
+            logger.info(f"[SSO] User {email} has {user_role_count} roles assigned")
+
+            if user_role_count == 0:
+                # User has no roles - run account setup
+                logger.warning(f"[SSO] Existing user {email} has NO roles - running account setup")
+
+                try:
+                    await self._account_service.complete_account_setup(
+                        account_id=user.account_id,
+                        user_id=user.id,
+                        company_name=user.account.name if user.account else email.split("@")[1],
+                        slug=user.account.slug if user.account else email.split("@")[1].replace(".", "-")
+                    )
+                    logger.info(f"[SSO] ✅ Account setup completed for existing user {email}")
+                except Exception as setup_error:
+                    logger.error(f"[SSO] ❌ Failed to run account setup: {setup_error}", exc_info=True)
+                    # Continue anyway - user can be assigned roles manually
 
             return user
 

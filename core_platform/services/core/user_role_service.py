@@ -83,26 +83,19 @@ class UserRoleService(BaseService):
             if not role:
                 raise ResourceNotFoundException(f"Role {role_id} not found")
 
-            # Validate scope requirements
-            if scope == "workspace" and not workspace_id:
-                raise ValidationException("Workspace ID required for workspace scope")
-
-            if scope == "resource":
-                if not resource_type or not resource_id:
-                    raise ValidationException(
-                        "Resource type and ID required for resource scope"
-                    )
-
-            # Check for existing assignment
+            # Check for existing assignment (account-level only)
             user_role_repo = UserRoleRepository(self.session)
-            existing = await self._find_existing_assignment(
-                user_id, role_id, account_id, workspace_id,
-                resource_type, resource_id
+            existing = await user_role_repo.find_one(
+                user_id=user_id,
+                role_id=role_id,
+                account_id=account_id
             )
 
             if existing:
-                raise DuplicateResourceException(
-                    f"User already has role {role.name} in this context"
+                logger.info(f"User already has role {role.name} - skipping duplicate assignment")
+                return ServiceResult.success_result(
+                    message=f"User already has role {role.name}",
+                    data=existing
                 )
 
             # Create assignment with account scope only
@@ -126,7 +119,7 @@ class UserRoleService(BaseService):
                 extra={
                     "user_id": str(user_id),
                     "role_id": str(role_id),
-                    "scope": scope
+                    "account_id": str(account_id)
                 }
             )
 
