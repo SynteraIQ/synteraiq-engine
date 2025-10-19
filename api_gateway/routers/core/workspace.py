@@ -17,6 +17,7 @@ from api_gateway.contracts.v1.core.workspace import (
     WorkspaceCreateRequest,
     WorkspaceUpdateRequest
 )
+from api_gateway.mappers.core.workspace import WorkspaceMapper
 from core_platform.services.core.workspace_service import WorkspaceService
 
 from core_platform.utils.logging import get_logger

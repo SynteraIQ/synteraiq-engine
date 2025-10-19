@@ -12,11 +12,7 @@ from datetime import datetime
 from uuid import UUID
 
 from core_platform.entities.core.workspace import Workspace
-from api_gateway.contracts.v1.core.workspace import (
-    WorkspaceResponse,
-    WorkspaceDetailResponse,
-    WorkspaceListResponse
-)
+from api_gateway.contracts.v1.core.workspace import WorkspaceResponse
 
 
 class WorkspaceMapper:
@@ -85,7 +81,7 @@ class WorkspaceMapper:
         members: Optional[List[Dict[str, Any]]] = None,
         owner: Optional[Dict[str, Any]] = None,
         stats: Optional[Dict[str, Any]] = None
-    ) -> WorkspaceDetailResponse:
+    ) -> Dict[str, Any]:
         """
         Convert Workspace entity to WorkspaceDetailResponse with additional data.
 
@@ -111,7 +107,7 @@ class WorkspaceMapper:
         if members:
             detail_dict['member_count'] = len(members)
 
-        return WorkspaceDetailResponse.model_validate(detail_dict)
+        return detail_dict
 
     @staticmethod
     def to_list_item_response(
@@ -253,7 +249,7 @@ class WorkspaceMapper:
     def to_list_response(
         workspaces: List[Workspace],
         total: int = 0
-    ) -> WorkspaceListResponse:
+    ) -> Dict[str, Any]:
         """
         Convert list of Workspace entities to WorkspaceListResponse.
 
