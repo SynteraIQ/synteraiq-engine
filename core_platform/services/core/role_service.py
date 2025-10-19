@@ -85,9 +85,6 @@ class RoleService(BaseService):
             role = await self.create_role(
                 name=data['name'],
                 account_id=data['account_id'],
-                workspace_id=data.get('workspace_id'),
-                parent_role_id=data.get('parent_role_id'),
-                role_level=data.get('role_level', 'custom'),
                 description=data.get('description'),
                 permissions=data.get('permissions', []),
                 created_by=data.get('created_by') or self.current_user_id
@@ -99,9 +96,6 @@ class RoleService(BaseService):
                 "slug": role.slug,
                 "description": role.description,
                 "account_id": str(role.account_id),
-                "workspace_id": str(role.workspace_id) if role.workspace_id else None,
-                "parent_role_id": str(role.parent_role_id) if role.parent_role_id else None,
-                "role_level": role.role_level,
                 "is_system_role": role.is_system,
                 "created_at": role.created_at.isoformat() if role.created_at else None
             }
@@ -593,7 +587,7 @@ class RoleService(BaseService):
                 data={"role": role_data},
                 metadata={"role_id": str(role_id)}
             )
-                
+
         except ResourceNotFoundException as e:
             return ServiceResult.error_result(
                 message=str(e),
@@ -607,7 +601,7 @@ class RoleService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"role_id": str(role_id)}
             )
-    
+
     async def delete(self, role_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Delete a role (soft delete) using clean architecture patterns.
@@ -674,7 +668,7 @@ class RoleService(BaseService):
                 data={"deleted": True},
                 metadata={"role_id": str(role_id)}
             )
-                
+
         except ResourceNotFoundException as e:
             return ServiceResult.error_result(
                 message=str(e),
@@ -688,15 +682,15 @@ class RoleService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"role_id": str(role_id)}
             )
-    
+
     async def clone(self, role_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Clone an existing role with a new name.
-        
+
         Args:
             role_id: Role ID to clone from
             data: New role data (must include name and account_id)
-            
+
         Returns:
             ServiceResult with cloned role data
         """
@@ -708,21 +702,21 @@ class RoleService(BaseService):
                 'operation': 'clone_role'
             }
         )
-        
+
         try:
             # Validate required fields
             if not data.get('name'):
                 raise ValidationException("New role name is required")
             if not data.get('account_id'):
                 raise ValidationException("Account ID is required")
-            
+
             async with DatabaseContext(self.session or async_session, "clone_role") as ctx:
                 role_repo = RoleRepository(ctx.session)
                 source_role = await role_repo.get_by_id(role_id)
-                
+
                 if not source_role:
                     raise ResourceNotFoundException(f"Source role {role_id} not found")
-                
+
                 # Create new role with same permissions
                 new_role = await self.create_role(
                     name=data['name'],
@@ -731,7 +725,7 @@ class RoleService(BaseService):
                     permissions=[p.key for p in source_role.permissions],
                     created_by=data.get('created_by') or self.current_user_id
                 )
-                
+
                 role_data = {
                     "id": str(new_role.id),
                     "name": new_role.name,
@@ -746,7 +740,7 @@ class RoleService(BaseService):
                         "name": source_role.name
                     }
                 }
-                
+
                 return ServiceResult.success_result(
                     message=f"Role cloned successfully from {source_role.name}",
                     data={"role": role_data},
@@ -755,7 +749,7 @@ class RoleService(BaseService):
                         "source_role_id": str(role_id)
                     }
                 )
-                
+
         except (ResourceNotFoundException, ValidationException, DuplicateResourceException) as e:
             return ServiceResult.error_result(
                 message=str(e),
@@ -825,17 +819,13 @@ class RoleService(BaseService):
     async def list_roles(
         self,
         account_id: Optional[UUID] = None,
-        workspace_id: Optional[UUID] = None,
-        include_parent_roles: bool = True,
         include_system: bool = True,
         include_user_counts: bool = True
     ) -> List[Role]:
-        """List all roles for an account or workspace
+        """List all roles for an account
 
         Args:
             account_id: Optional account ID for filtering
-            workspace_id: Optional workspace ID for filtering
-            include_parent_roles: Whether to include account-level roles when listing workspace roles
             include_system: Whether to include system roles
             include_user_counts: Whether to fetch and attach user counts to each role
 
@@ -845,35 +835,15 @@ class RoleService(BaseService):
         try:
             async with DatabaseContext(async_session, "list_roles") as ctx:
                 query = select(Role).options(
-                    selectinload(Role.role_permissions).selectinload(RolePermission.permission),
-                    selectinload(Role.parent_role),
-                    selectinload(Role.workspace)
+                    selectinload(Role.role_permissions).selectinload(RolePermission.permission)
                 )
 
                 if account_id:
                     # Always filter by account_id for tenant isolation
                     query = query.where(Role.account_id == account_id)
 
-                    if workspace_id:
-                        # If listing workspace roles, optionally include parent (account-level) roles
-                        if include_parent_roles:
-                            query = query.where(
-                                or_(
-                                    Role.workspace_id == workspace_id,
-                                    Role.workspace_id.is_(None)
-                                )
-                            )
-                        else:
-                            query = query.where(Role.workspace_id == workspace_id)
-                    else:
-                        # List only account-level roles if no workspace specified
-                        query = query.where(Role.workspace_id.is_(None))
-
-                    if not include_system:
-                        # Exclude system roles if requested
-                        query = query.where(Role.is_system == False)
-                elif not include_system:
-                    # Exclude system roles if not specified
+                if not include_system:
+                    # Exclude system roles if requested
                     query = query.where(Role.is_system == False)
 
                 query = query.where(Role.deleted_at.is_(None))
@@ -913,9 +883,6 @@ class RoleService(BaseService):
         self,
         name: str,
         account_id: UUID,
-        workspace_id: Optional[UUID] = None,
-        parent_role_id: Optional[UUID] = None,
-        role_level: str = "custom",
         description: Optional[str] = None,
         permissions: List[str] = None,
         created_by: Optional[UUID] = None
@@ -969,9 +936,6 @@ class RoleService(BaseService):
                     slug=slug,
                     description=description,
                     account_id=account_id,
-                    workspace_id=workspace_id,
-                    parent_role_id=parent_role_id,
-                    role_level=role_level,
                     created_by=created_by,
                     updated_by=created_by
                 )
@@ -1119,7 +1083,7 @@ class RoleService(BaseService):
                 await ctx.commit()
 
                 logger.info(f"Assigned role {role_id} to user {user_id}")
-                
+
                 # Return ServiceResult with role assignment data
                 return ServiceResult.success_result(
                     message="Role assigned successfully",
