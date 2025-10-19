@@ -112,6 +112,7 @@ class WorkspaceService(BaseService):
         slug: str,
         description: Optional[str] = None,
         is_default: bool = False,
+        type: str = "department",
         parent_id: Optional[UUID] = None,
         created_by: Optional[UUID] = None
     ) -> ServiceResult:
@@ -119,17 +120,16 @@ class WorkspaceService(BaseService):
         try:
             workspace_repo = await self._get_workspace_repo()
 
-            workspace = Workspace(
+            created_workspace = await workspace_repo.create(
                 account_id=account_id,
                 name=name.strip(),
                 slug=slug.strip(),
                 description=description.strip() if description else None,
                 is_default=is_default,
+                type=type,
                 parent_id=parent_id,
                 created_by=created_by
             )
-
-            created_workspace = await workspace_repo.create(workspace)
 
             return ServiceResult.success_result(
                 message="Workspace created successfully",
@@ -179,7 +179,8 @@ class WorkspaceService(BaseService):
         account_id: UUID,
         name: Optional[str] = None,
         description: Optional[str] = None,
-        is_default: Optional[bool] = None
+        is_default: Optional[bool] = None,
+        type: Optional[str] = None
     ) -> ServiceResult:
         """Update workspace."""
         try:
@@ -199,8 +200,10 @@ class WorkspaceService(BaseService):
                 update_data["description"] = description.strip() if description else None
             if is_default is not None:
                 update_data["is_default"] = is_default
+            if type is not None:
+                update_data["type"] = type
 
-            updated_workspace = await workspace_repo.update(workspace, **update_data)
+            updated_workspace = await workspace_repo.update_workspace(workspace_id, **update_data)
 
             return ServiceResult.success_result(
                 message="Workspace updated successfully",
@@ -214,8 +217,13 @@ class WorkspaceService(BaseService):
                 errors=["UPDATE_ERROR"]
             )
 
-    async def delete_workspace(self, workspace_id: UUID, account_id: UUID) -> ServiceResult:
-        """Delete workspace."""
+    async def delete_workspace(
+        self,
+        workspace_id: UUID,
+        account_id: UUID,
+        deleted_by: Optional[UUID] = None
+    ) -> ServiceResult:
+        """Delete workspace (soft delete)."""
         try:
             workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
@@ -226,7 +234,13 @@ class WorkspaceService(BaseService):
                     errors=["WORKSPACE_NOT_FOUND"]
                 )
 
-            await workspace_repo.delete(workspace)
+            success = await workspace_repo.delete_workspace(workspace_id, deleted_by=deleted_by)
+
+            if not success:
+                return ServiceResult.error_result(
+                    message="Failed to delete workspace",
+                    errors=["DELETE_FAILED"]
+                )
 
             return ServiceResult.success_result(
                 message="Workspace deleted successfully",
@@ -306,16 +320,12 @@ class WorkspaceService(BaseService):
                 )
 
             # Create membership for visibility only
-            membership = WorkspaceMembership(
+            created_membership = await membership_repo.add_user_to_workspace(
                 workspace_id=workspace_id,
                 user_id=user_id,
-                status="active",
-                attributes={
-                    "added_by": str(added_by) if added_by else None
-                }
+                role="member",
+                created_by=added_by
             )
-
-            created_membership = await membership_repo.create(membership)
 
             return ServiceResult.success_result(
                 message="Member added successfully",
@@ -379,6 +389,7 @@ class WorkspaceService(BaseService):
             "description": workspace.description,
             "account_id": str(workspace.account_id),
             "parent_id": str(workspace.parent_id) if workspace.parent_id else None,
+            "type": workspace.type if hasattr(workspace, 'type') else "department",
             "is_default": workspace.is_default,
             "is_active": workspace.is_active,
             "created_at": workspace.created_at.isoformat() if workspace.created_at else None,

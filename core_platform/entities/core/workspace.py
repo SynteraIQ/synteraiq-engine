@@ -29,8 +29,11 @@ class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
     description = Column(String(500))
     is_default  = Column(Boolean, nullable=False, server_default=text("false"))
 
-    # Optional semantic type: 'location' | 'division' | 'business_unit' | 'department' | 'team' | 'function' | 'cost_center'
-    type        = Column(String(50), nullable=False, server_default="business_unit")
+    # Workspace type: 'department' (default) | 'business_unit' | 'other'
+    # department: Functional units like Finance, Engineering, HR
+    # business_unit: Business entities like GHAI, GEMS (organizational units under account)
+    # other: Custom or miscellaneous workspace types
+    type        = Column(String(50), nullable=False, server_default="department")
 
     # Hierarchy fields
     parent_id   = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True)
@@ -61,7 +64,7 @@ class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
         # Check constraints
         CheckConstraint("length(slug) >= 2", name="ck_workspaces_slug_min_length"),
         CheckConstraint("length(name) >= 2", name="ck_workspaces_name_min_length"),
-        CheckConstraint("type IN ('individual', 'business', 'enterprise', 'demo', 'internal', 'location', 'division', 'business_unit', 'department', 'team', 'function', 'cost_center')", name="ck_workspace_type_valid"),
+        CheckConstraint("type IN ('department', 'business_unit', 'other')", name="ck_workspace_type_valid"),
 
         # Table comment
         {'comment': 'Workspaces for organizing resources within accounts'},

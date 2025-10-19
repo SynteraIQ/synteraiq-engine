@@ -4,10 +4,13 @@ Workspace Contracts - API request/response models
 Defines Pydantic models for workspace-related API operations.
 """
 
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Literal
 from uuid import UUID
 from pydantic import BaseModel, Field, validator
 import re
+
+# Workspace type enum
+WorkspaceType = Literal["department", "business_unit", "other"]
 
 
 class WorkspaceCreateRequest(BaseModel):
@@ -16,8 +19,8 @@ class WorkspaceCreateRequest(BaseModel):
     slug: str = Field(..., min_length=1, max_length=100, description="URL-friendly identifier")
     description: Optional[str] = Field(None, max_length=500, description="Workspace description")
     is_default: bool = Field(default=False, description="Set as default workspace")
-    type: Optional[str] = Field(None, max_length=50, description="Workspace type")
-    parent_id: Optional[UUID] = Field(None, description="Parent workspace ID")
+    type: WorkspaceType = Field(default="department", description="Workspace type: department, business_unit, or other")
+    parent_id: Optional[UUID] = Field(None, description="Parent workspace ID for hierarchy")
 
     @validator('slug')
     def validate_slug(cls, v) -> Any:
@@ -45,7 +48,7 @@ class WorkspaceUpdateRequest(BaseModel):
     description: Optional[str] = Field(None, max_length=500, description="Workspace description")
     is_active: Optional[bool] = Field(None, description="Whether workspace is active")
     is_default: Optional[bool] = Field(None, description="Whether workspace is the default for the account")
-    type: Optional[str] = Field(None, max_length=50, description="Workspace type")
+    type: Optional[WorkspaceType] = Field(None, description="Workspace type: department, business_unit, or other")
 
     @validator('name')
     def validate_name(cls, v) -> Any:
@@ -71,9 +74,9 @@ class WorkspaceResponse(BaseModel):
     created_at: str = Field(..., description="ISO format creation timestamp")
     updated_at: str = Field(..., description="ISO format last update timestamp")
     created_by: Optional[UUID] = Field(None, description="User who created the workspace")
-    type: Optional[str] = Field(None, description="Workspace type")
+    type: str = Field(default="department", description="Workspace type: department, business_unit, or other")
 
     # Simple hierarchy support
-    parent_id: Optional[UUID] = Field(None, description="Parent workspace ID")
+    parent_id: Optional[UUID] = Field(None, description="Parent workspace ID for creating nested structures")
 
 
