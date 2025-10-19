@@ -59,37 +59,48 @@ class WorkspaceService(BaseService):
     async def list_workspaces_paginated(
         self,
         account_id: UUID,
-        page: int = 1,
-        page_size: int = 20
+        limit: int = 50,
+        offset: int = 0,
+        search: Optional[str] = None,
+        status: Optional[str] = None
     ) -> ServiceResult:
-        """List workspaces with pagination."""
+        """
+        List workspaces with pagination.
+
+        Args:
+            account_id: Account ID
+            limit: Maximum number of results
+            offset: Number of results to skip
+            search: Search term (currently not used)
+            status: Status filter (currently not used)
+
+        Returns:
+            ServiceResult with paginated workspace list
+        """
         try:
             workspace_repo = await self._get_workspace_repo()
-            offset = (page - 1) * page_size
 
             workspaces = await workspace_repo.list_by_account(
                 account_id=account_id,
-                limit=page_size,
+                limit=limit,
                 offset=offset
             )
 
             total = await workspace_repo.count_by_account(account_id)
 
-            return ServiceResult(
-                success=True,
+            return ServiceResult.success_result(
                 message=f"Found {len(workspaces)} workspaces",
                 data={
                     "items": [self._workspace_to_dict(ws) for ws in workspaces],
                     "total": total,
-                    "page": page,
-                    "page_size": page_size
+                    "limit": limit,
+                    "offset": offset
                 }
             )
 
         except Exception as e:
             logger.error(f"Error listing workspaces: {str(e)}")
-            return ServiceResult(
-                success=False,
+            return ServiceResult.error_result(
                 message=f"Failed to list workspaces: {str(e)}",
                 errors=["LIST_ERROR"]
             )
@@ -120,23 +131,20 @@ class WorkspaceService(BaseService):
 
             created_workspace = await workspace_repo.create(workspace)
 
-            return ServiceResult(
-                success=True,
+            return ServiceResult.success_result(
                 message="Workspace created successfully",
                 data=self._workspace_to_dict(created_workspace)
             )
 
         except IntegrityError as e:
             logger.error(f"Workspace creation failed - duplicate: {str(e)}")
-            return ServiceResult(
-                success=False,
+            return ServiceResult.error_result(
                 message="Workspace with this name or slug already exists",
                 errors=["DUPLICATE_WORKSPACE"]
             )
         except Exception as e:
             logger.error(f"Error creating workspace: {str(e)}")
-            return ServiceResult(
-                success=False,
+            return ServiceResult.error_result(
                 message=f"Failed to create workspace: {str(e)}",
                 errors=["CREATE_ERROR"]
             )
@@ -148,22 +156,19 @@ class WorkspaceService(BaseService):
             workspace = await workspace_repo.get_by_id(workspace_id)
 
             if not workspace or workspace.account_id != account_id:
-                return ServiceResult(
-                    success=False,
-                    message="Workspace not found",
+                return ServiceResult.error_result(
+                message="Workspace not found",
                     errors=["WORKSPACE_NOT_FOUND"]
                 )
 
-            return ServiceResult(
-                success=True,
+            return ServiceResult.success_result(
                 message="Workspace retrieved successfully",
                 data=self._workspace_to_dict(workspace)
             )
 
         except Exception as e:
             logger.error(f"Error getting workspace details: {str(e)}")
-            return ServiceResult(
-                success=False,
+            return ServiceResult.error_result(
                 message=f"Failed to get workspace: {str(e)}",
                 errors=["GET_ERROR"]
             )
@@ -182,9 +187,8 @@ class WorkspaceService(BaseService):
             workspace = await workspace_repo.get_by_id(workspace_id)
 
             if not workspace or workspace.account_id != account_id:
-                return ServiceResult(
-                    success=False,
-                    message="Workspace not found",
+                return ServiceResult.error_result(
+                message="Workspace not found",
                     errors=["WORKSPACE_NOT_FOUND"]
                 )
 
@@ -198,16 +202,14 @@ class WorkspaceService(BaseService):
 
             updated_workspace = await workspace_repo.update(workspace, **update_data)
 
-            return ServiceResult(
-                success=True,
+            return ServiceResult.success_result(
                 message="Workspace updated successfully",
                 data=self._workspace_to_dict(updated_workspace)
             )
 
         except Exception as e:
             logger.error(f"Error updating workspace: {str(e)}")
-            return ServiceResult(
-                success=False,
+            return ServiceResult.error_result(
                 message=f"Failed to update workspace: {str(e)}",
                 errors=["UPDATE_ERROR"]
             )
@@ -219,24 +221,21 @@ class WorkspaceService(BaseService):
             workspace = await workspace_repo.get_by_id(workspace_id)
 
             if not workspace or workspace.account_id != account_id:
-                return ServiceResult(
-                    success=False,
-                    message="Workspace not found",
+                return ServiceResult.error_result(
+                message="Workspace not found",
                     errors=["WORKSPACE_NOT_FOUND"]
                 )
 
             await workspace_repo.delete(workspace)
 
-            return ServiceResult(
-                success=True,
+            return ServiceResult.success_result(
                 message="Workspace deleted successfully",
                 data={"deleted": True}
             )
 
         except Exception as e:
             logger.error(f"Error deleting workspace: {str(e)}")
-            return ServiceResult(
-                success=False,
+            return ServiceResult.error_result(
                 message=f"Failed to delete workspace: {str(e)}",
                 errors=["DELETE_ERROR"]
             )
@@ -250,24 +249,21 @@ class WorkspaceService(BaseService):
             # Verify workspace exists
             workspace = await workspace_repo.get_by_id(workspace_id)
             if not workspace or workspace.account_id != account_id:
-                return ServiceResult(
-                    success=False,
-                    message="Workspace not found",
+                return ServiceResult.error_result(
+                message="Workspace not found",
                     errors=["WORKSPACE_NOT_FOUND"]
                 )
 
             memberships = await membership_repo.list_by_workspace(workspace_id)
 
-            return ServiceResult(
-                success=True,
+            return ServiceResult.success_result(
                 message=f"Found {len(memberships)} members",
                 data=[self._membership_to_dict(m) for m in memberships]
             )
 
         except Exception as e:
             logger.error(f"Error getting workspace members: {str(e)}")
-            return ServiceResult(
-                success=False,
+            return ServiceResult.error_result(
                 message=f"Failed to get members: {str(e)}",
                 errors=["GET_MEMBERS_ERROR"]
             )
@@ -288,27 +284,24 @@ class WorkspaceService(BaseService):
             # Verify workspace exists
             workspace = await workspace_repo.get_by_id(workspace_id)
             if not workspace or workspace.account_id != account_id:
-                return ServiceResult(
-                    success=False,
-                    message="Workspace not found",
+                return ServiceResult.error_result(
+                message="Workspace not found",
                     errors=["WORKSPACE_NOT_FOUND"]
                 )
 
             # Verify user exists
             user = await user_repo.get_by_id(user_id)
             if not user:
-                return ServiceResult(
-                    success=False,
-                    message="User not found",
+                return ServiceResult.error_result(
+                message="User not found",
                     errors=["USER_NOT_FOUND"]
                 )
 
             # Check if membership already exists
             existing = await membership_repo.get_by_workspace_and_user(workspace_id, user_id)
             if existing:
-                return ServiceResult(
-                    success=False,
-                    message="User is already a member",
+                return ServiceResult.error_result(
+                message="User is already a member",
                     errors=["ALREADY_MEMBER"]
                 )
 
@@ -324,16 +317,14 @@ class WorkspaceService(BaseService):
 
             created_membership = await membership_repo.create(membership)
 
-            return ServiceResult(
-                success=True,
+            return ServiceResult.success_result(
                 message="Member added successfully",
                 data=self._membership_to_dict(created_membership)
             )
 
         except Exception as e:
             logger.error(f"Error adding workspace member: {str(e)}")
-            return ServiceResult(
-                success=False,
+            return ServiceResult.error_result(
                 message=f"Failed to add member: {str(e)}",
                 errors=["ADD_MEMBER_ERROR"]
             )
@@ -352,33 +343,29 @@ class WorkspaceService(BaseService):
             # Verify workspace exists
             workspace = await workspace_repo.get_by_id(workspace_id)
             if not workspace or workspace.account_id != account_id:
-                return ServiceResult(
-                    success=False,
-                    message="Workspace not found",
+                return ServiceResult.error_result(
+                message="Workspace not found",
                     errors=["WORKSPACE_NOT_FOUND"]
                 )
 
             # Find membership
             membership = await membership_repo.get_by_workspace_and_user(workspace_id, user_id)
             if not membership:
-                return ServiceResult(
-                    success=False,
-                    message="User is not a member",
+                return ServiceResult.error_result(
+                message="User is not a member",
                     errors=["NOT_MEMBER"]
                 )
 
             await membership_repo.delete(membership)
 
-            return ServiceResult(
-                success=True,
+            return ServiceResult.success_result(
                 message="Member removed successfully",
                 data={"removed": True}
             )
 
         except Exception as e:
             logger.error(f"Error removing workspace member: {str(e)}")
-            return ServiceResult(
-                success=False,
+            return ServiceResult.error_result(
                 message=f"Failed to remove member: {str(e)}",
                 errors=["REMOVE_MEMBER_ERROR"]
             )
