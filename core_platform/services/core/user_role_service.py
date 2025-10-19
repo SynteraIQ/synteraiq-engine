@@ -53,25 +53,17 @@ class UserRoleService(BaseService):
         self,
         user_id: UUID,
         role_id: UUID,
-        scope: str = "account",
-        account_id: Optional[UUID] = None,
-        workspace_id: Optional[UUID] = None,
-        resource_type: Optional[str] = None,
-        resource_id: Optional[UUID] = None,
+        account_id: UUID,
         assigned_by: Optional[UUID] = None,
         expires_at: Optional[datetime] = None
     ) -> ServiceResult[UserRole]:
         """
-        Assign a role to a user.
+        Assign a role to a user (account-level only).
 
         Args:
             user_id: User to assign role to
             role_id: Role to assign
-            scope: Assignment scope (account/workspace/resource)
             account_id: Account context
-            workspace_id: Workspace context (for workspace scope)
-            resource_type: Resource type (for resource scope)
-            resource_id: Resource ID (for resource scope)
             assigned_by: User making the assignment
             expires_at: Optional expiration date
 

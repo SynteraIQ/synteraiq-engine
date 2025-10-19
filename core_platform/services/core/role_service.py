@@ -70,7 +70,6 @@ class RoleService(BaseService):
             extra={
                 'role_name': data.get('name'),
                 'account_id': data.get('account_id'),
-                'workspace_id': data.get('workspace_id'),
                 'operation': 'create_role'
             }
         )
@@ -987,20 +986,16 @@ class RoleService(BaseService):
         role_id: Optional[UUID] = None,
         role_slug: Optional[str] = None,
         account_id: Optional[UUID] = None,
-        scope_type: str = "account",
-        scope_id: Optional[UUID] = None,
-        workspace_id: Optional[UUID] = None,
-        resource_type: Optional[str] = None,
-        resource_id: Optional[UUID] = None,
+        scope: str = "account",
         assigned_by: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
-        """Assign a role to a user with flexible scoping"""
+        """Assign a role to a user (account-level only)"""
         try:
             async with DatabaseContext(async_session, "assign_role") as ctx:
                 # Get role_id from slug if provided
                 if not role_id and role_slug:
                     role_repo = RoleRepository(ctx.session)
-                    role = await role_repo.get_by_slug(role_slug)
+                    role = await role_repo.get_by_slug(role_slug, account_id=account_id)
                     if not role:
                         return ServiceResult.error_result(
                             message=f"Role with slug '{role_slug}' not found",
@@ -1013,16 +1008,7 @@ class RoleService(BaseService):
                         errors=["MISSING_ROLE_IDENTIFIER"]
                     )
 
-                # Determine scope_id if not provided
-                if not scope_id:
-                    if scope_type == "account":
-                        scope_id = account_id
-                    elif scope_type == "workspace":
-                        scope_id = workspace_id
-                    elif scope_type == "resource":
-                        scope_id = resource_id
-
-                if not scope_id:
+                if not account_id:
                     return ServiceResult.error_result(
                         message="scope_id is required for role assignment",
                         errors=["MISSING_SCOPE_ID"]
