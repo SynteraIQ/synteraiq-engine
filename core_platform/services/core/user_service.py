@@ -641,6 +641,7 @@ class UserService(BaseService):
         phone: Optional[str] = None,
         timezone: Optional[str] = None,
         language: Optional[str] = None,
+        settings: Optional[Dict[str, Any]] = None,  # For SSO/external auth metadata
     ) -> Tuple[User, Optional[str]]:
         """
         Create a new user with optional account/workspace memberships.
@@ -780,6 +781,10 @@ class UserService(BaseService):
                 if language:
                     user_metadata['language'] = language
 
+                # Merge external settings (e.g., SSO claims) into metadata
+                if settings:
+                    user_metadata.update(settings)
+
                 user = await user_repo.create(
                     email=email.lower(),
                     first_name=first_name,
@@ -790,7 +795,7 @@ class UserService(BaseService):
                     email_verified=False,
                     created_by=current_user_id,
                     updated_by=current_user_id,
-                    metadata=user_metadata
+                    settings=user_metadata  # User.settings is JSONB field
                 )
 
                 # Create audit log for user creation (async, non-blocking)

@@ -977,12 +977,18 @@ class RoleService(BaseService):
         role_id: Optional[UUID] = None,
         role_slug: Optional[str] = None,
         account_id: Optional[UUID] = None,
-        scope: str = "account",
         assigned_by: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """Assign a role to a user (account-level only)"""
         try:
             async with DatabaseContext(async_session, "assign_role") as ctx:
+                # Validate required parameters
+                if not account_id:
+                    return ServiceResult.error_result(
+                        message="account_id is required for role assignment",
+                        errors=["MISSING_ACCOUNT_ID"]
+                    )
+
                 # Get role_id from slug if provided
                 if not role_id and role_slug:
                     role_repo = RoleRepository(ctx.session)
@@ -999,29 +1005,15 @@ class RoleService(BaseService):
                         errors=["MISSING_ROLE_IDENTIFIER"]
                     )
 
-                if not account_id:
-                    return ServiceResult.error_result(
-                        message="scope_id is required for role assignment",
-                        errors=["MISSING_SCOPE_ID"]
-                    )
-
-                # Check if assignment already exists
+                # Check if assignment already exists (account-level only)
                 existing_query = select(UserRole).where(
                     and_(
                         UserRole.user_id == user_id,
                         UserRole.role_id == role_id,
-                        UserRole.scope_type == scope_type,
-                        UserRole.scope_id == scope_id
+                        UserRole.account_id == account_id
+                        # All assignments are account-level (no scope/workspace/resource fields)
                     )
                 )
-
-                if resource_type and resource_id:
-                    existing_query = existing_query.where(
-                        and_(
-                            UserRole.resource_type == resource_type,
-                            UserRole.resource_id == resource_id
-                        )
-                    )
 
                 existing = await ctx.session.execute(existing_query)
                 existing_role = existing.scalar_one_or_none()
@@ -1031,35 +1023,19 @@ class RoleService(BaseService):
                         data={"already_assigned": True}
                     )
 
-                # Create the assignment with proper scoping
-                user_role_data = {
-                    "user_id": user_id,
-                    "role_id": role_id,
-                    "scope_type": scope_type,
-                    "scope_id": scope_id,
-                    "resource_type": resource_type,
-                    "resource_id": resource_id,
-                    "assigned_by": assigned_by,
-                    "assigned_at": datetime.utcnow()
-                }
-
-                # Set legacy fields for backward compatibility
-                if scope_type == "account":
-                    user_role_data["account_id"] = account_id
-                    user_role_data["workspace_id"] = None
-                elif scope_type == "workspace":
-                    user_role_data["account_id"] = account_id
-                    user_role_data["workspace_id"] = workspace_id
-                elif scope_type == "resource":
-                    user_role_data["account_id"] = account_id
-                    user_role_data["workspace_id"] = workspace_id
-
-                user_role = UserRole(**user_role_data)
+                # Create the assignment (account-level)
+                user_role = UserRole(
+                    user_id=user_id,
+                    role_id=role_id,
+                    account_id=account_id,
+                    assigned_by=assigned_by
+                    # All UserRoles are account-level (no scope/workspace/resource fields)
+                )
 
                 ctx.session.add(user_role)
                 await ctx.commit()
 
-                logger.info(f"Assigned role {role_id} to user {user_id}")
+                logger.info(f"Assigned role {role_id} to user {user_id} at account level")
 
                 # Return ServiceResult with role assignment data
                 return ServiceResult.success_result(
@@ -1067,9 +1043,7 @@ class RoleService(BaseService):
                     data={
                         "user_id": str(user_id),
                         "role_id": str(role_id),
-                        "scope_type": scope_type,
-                        "scope_id": str(scope_id),
-                        "workspace_id": str(workspace_id) if workspace_id else None,
+                        "account_id": str(account_id),
                         "assigned_by": str(assigned_by) if assigned_by else None,
                         "assigned_at": user_role.assigned_at.isoformat()
                     }
@@ -1350,12 +1324,12 @@ class RoleService(BaseService):
                 role = result.scalar_one_or_none()
 
                 if not role:
-                    # Create new role (account-level, not workspace-specific)
+                    # Create new role (account-level)
                     role = Role(
                         name=role_name,
                         slug=slug,
                         account_id=account_id,
-                        workspace_id=None,  # Account-level role
+                        # All roles are account-level (no workspace_id field)
                         description=description or f"{role_name} role for the account",
                         is_system=is_system,
                         created_by=created_by,

@@ -90,16 +90,19 @@ class AccountService(BaseService):
         self,
         *,
         email: str,
-        password: str,
+        password: Optional[str] = None,  # Optional for SSO users
         first_name: Optional[str] = None,
         last_name: Optional[str] = None,
         country: Optional[str] = None,
         currency: Optional[str] = None,
         timezone: Optional[str] = None,
         language: Optional[str] = None,
+        user_settings: Optional[Dict[str, Any]] = None,  # For SSO/external auth metadata
     ) -> Dict[str, Any]:
         """
         Minimal signup: create account (status=trial) and user.
+
+        Works for both regular signup (with password) and SSO signup (without password).
 
         Note: Admin role is automatically assigned to the first user in an account,
               subsequent users get member role.
@@ -219,7 +222,8 @@ class AccountService(BaseService):
                 password=password,
                 account_id=account.id,
                 workspace_ids=None,
-                role_slug=None
+                role_slug=None,
+                settings=user_settings  # Pass SSO/external settings
             )
             logger.info(f"✅ User created successfully: ID={user.id}, email={user.email}")
 
@@ -335,49 +339,71 @@ class AccountService(BaseService):
             # Capture account details immediately after update to avoid lazy loading issues
             setup_account_id = account.id
 
-            # Bootstrap: Create Account Admin role and assign to first user
-            # This solves the permission bootstrap problem
-            logger.info(f"Creating Account Admin role for bootstrap user: {user_id}")
-
+            # Bootstrap: Check if this is the first user in the account
+            # First user gets Account Admin role, others get no role (must be assigned manually)
             session = await self.get_session()
-            role_service = RoleService(session)
-            user_role_service = UserRoleService(session)
 
-            # Create Account Admin role with ALL permissions
-            try:
-                admin_role = await role_service.create_or_update_account_admin_role(
-                    account_id=account_id,
-                    created_by=user_id
-                )
-                logger.info(f"Account Admin role created: {admin_role.id}")
-            except Exception as role_error:
-                logger.error(f"Failed to create admin role: {role_error}", exc_info=True)
-                await self.session.rollback()
-                raise
+            # Check user count in account
+            from sqlalchemy import func, select
+            from core_platform.entities.core.memberships import AccountMembership
+            stmt = select(func.count()).select_from(AccountMembership).where(
+                AccountMembership.account_id == account_id
+            )
+            result = await session.execute(stmt)
+            user_count = result.scalar() or 0
 
-            # Assign Account Admin role to the first user
+            logger.info(f"[ACCOUNT_SETUP] Account has {user_count} users")
+
             admin_info = {}
             has_admin_role = False
 
-            try:
-                assign_result = await user_role_service.assign_role(
-                    user_id=user_id,
-                    role_id=admin_role.id,
-                    account_id=account_id,
-                    assigned_by=user_id  # Self-assigned during bootstrap
-                )
+            if user_count == 1:
+                # First user - assign Account Admin role
+                logger.info(f"[ACCOUNT_SETUP] First user - creating and assigning Account Admin role")
 
-                if assign_result.success:
-                    admin_info["admin_user_id"] = str(user_id)
-                    admin_info["admin_assigned"] = True
-                    admin_info["admin_role_id"] = str(admin_role.id)
-                    has_admin_role = True
-                    logger.info(f"✅ Bootstrap user {user_id} assigned Account Admin role")
-                else:
-                    logger.error(f"❌ Failed to assign admin role: {assign_result.message}")
+                role_service = RoleService(session)
+                user_role_service = UserRoleService(session)
 
-            except Exception as e:
-                logger.error(f"❌ Exception assigning admin role: {e}", exc_info=True)
+                # Create Account Admin role with ALL permissions
+                try:
+                    admin_role = await role_service.create_or_update_account_admin_role(
+                        account_id=account_id,
+                        created_by=user_id
+                    )
+                    logger.info(f"Account Admin role created: {admin_role.id}")
+                except Exception as role_error:
+                    logger.error(f"Failed to create admin role: {role_error}", exc_info=True)
+                    await self.session.rollback()
+                    raise
+
+                # Assign Account Admin role to the first user
+                try:
+                    assign_result = await user_role_service.assign_role(
+                        user_id=user_id,
+                        role_id=admin_role.id,
+                        account_id=account_id,
+                        assigned_by=user_id  # Self-assigned during bootstrap
+                    )
+
+                    if assign_result.success:
+                        admin_info["admin_user_id"] = str(user_id)
+                        admin_info["admin_assigned"] = True
+                        admin_info["admin_role_id"] = str(admin_role.id)
+                        has_admin_role = True
+                        logger.info(f"✅ First user {user_id} assigned Account Admin role")
+                    else:
+                        logger.error(f"❌ Failed to assign admin role: {assign_result.message}")
+
+                except Exception as e:
+                    logger.error(f"❌ Exception assigning admin role: {e}", exc_info=True)
+            else:
+                # Not the first user - no automatic role assignment
+                logger.info(f"[ACCOUNT_SETUP] User {user_id} is not the first user - no automatic admin role")
+                admin_info = {
+                    "admin_user_id": None,
+                    "admin_assigned": False,
+                    "message": "Not first user - role must be assigned manually"
+                }
 
 
             # Commit the transaction
@@ -508,7 +534,7 @@ class AccountService(BaseService):
         self,
         *,
         email: str,
-        password: str,
+        password: Optional[str] = None,  # Optional for SSO users
         company_name: str,
         slug: str,
         first_name: Optional[str] = None,
@@ -517,10 +543,13 @@ class AccountService(BaseService):
         currency: Optional[str] = None,
         timezone: Optional[str] = None,
         language: Optional[str] = None,
+        user_settings: Optional[Dict[str, Any]] = None,  # For SSO/external auth metadata
     ) -> Dict[str, Any]:
         """
         Complete signup and setup in one operation.
         Creates account, user, assigns roles, and activates account.
+
+        Works for both regular signup (with password) and SSO signup (without password).
 
         Returns fully activated account with access token.
         """
@@ -537,7 +566,8 @@ class AccountService(BaseService):
                 country=country,
                 currency=currency,
                 timezone=timezone,
-                language=language
+                language=language,
+                user_settings=user_settings  # Pass through to user creation
             )
 
             # Step 2: Complete the setup using the created account

@@ -21,16 +21,14 @@ from jose import jwt, JWTError
 from jose.utils import base64url_decode
 import json
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 
 from core_platform.repositories import UserRepository, AccountRepository
 from core_platform.repositories import AccountMembershipRepository
-from core_platform.repositories import WorkspaceMembershipRepository
 from core_platform.repositories.core.user_role import UserRoleRepository
 from core_platform.entities.core.user import User
 from core_platform.entities.core.account import Account
-from core_platform.entities.core.workspace import Workspace
 from core_platform.entities.core.memberships import AccountMembership
 
 from core_platform.exceptions.business import (
@@ -135,7 +133,6 @@ class AzureSSOService(BaseService):
             self._user_repo = UserRepository(session)
             self._account_repo = AccountRepository(session)
             self._account_membership_repo = AccountMembershipRepository(session)
-            self._workspace_membership_repo = WorkspaceMembershipRepository(session)
             self._user_role_repo = UserRoleRepository(session)
 
             # Initialize services (top-level, no method imports)
@@ -489,106 +486,49 @@ class AzureSSOService(BaseService):
             return user
 
         else:
-            # Create new user from Azure information
-            logger.info(f"Creating new user from Azure SSO: {email}")
+            # Create new user via AccountService (common signup logic)
+            logger.info(f"[SSO] Creating new account and user for: {email}")
 
-            # Find default account (you may want to customize this logic)
-            default_account = await self._get_default_account_for_azure_user(session, user_details, azure_claims)
+            # Extract company info from domain
+            domain = email.split("@")[1]
+            company_name = domain.split(".")[0].capitalize()
+            slug = domain.replace(".", "-").lower()
 
-            new_user = User(
-                email=email,
-                first_name=user_details.get("first_name", ""),
-                last_name=user_details.get("last_name", ""),
-                status="active",  # Use status instead of is_active
-                email_verified=True,  # Azure users are pre-verified
-                settings={
-                    "azure_id": user_details.get("azure_id"),
-                    "azure_tenant_id": user_details.get("tenant_id"),
-                    "created_via": "azure_sso",
-                    "azure_claims": {
-                        "oid": azure_claims.get("oid"),
-                        "tid": azure_claims.get("tid"),
-                        "upn": azure_claims.get("upn")
-                    }
-                }
-            )
-
-            session.add(new_user)
-            await session.flush()  # Get the user ID
-
-            # Create account membership
-            if default_account:
-                membership = AccountMembership(
-                    account_id=default_account.id,
-                    user_id=new_user.id,
-                    status="active",
-                    role_hint="user"  # Default role for Azure SSO users
-                )
-                session.add(membership)
-
-            await session.commit()
-            logger.info(f"Created new user from Azure SSO: {email}")
-
-            return new_user
-
-    async def _get_default_account_for_azure_user(
-        self,
-        session: AsyncSession,
-        user_details: Dict[str, Any],
-        azure_claims: Dict[str, Any]
-    ) -> Optional[Account]:
-        """
-        Get or create account for Azure SSO user via AccountService.
-        Maps by domain from email address.
-        """
-        # Extract domain from email
-        email = user_details.get("email", "")
-        if not email or "@" not in email:
-            logger.warning(f"Cannot extract domain from email: {email}")
-            return None
-
-        domain = email.split("@")[1]
-        slug = domain.replace(".", "-").lower()  # e.g., beezops.ai -> beezops-ai
-
-        # Use repository (initialized at class level) to find existing account
-        account = await self._account_repo.get_by_slug(slug)
-
-        if account:
-            logger.info(f"Found existing account for domain {domain}: {account.name} (status: {account.status})")
-
-            # If account is inactive, activate it via AccountService
-            if str(account.status) != "active":
-                logger.warning(f"Account {account.slug} is {account.status}, activating for SSO user")
-                account = await self._account_service.update_account(
-                    account_id=account.id,
-                    update_data={"status": "active"}
-                )
-                logger.info(f"Activated account {account.slug} for SSO user")
-
-            return account
-
-        # Create new account via repository (proper architecture)
-        logger.info(f"Creating new account for Azure SSO domain: {domain}")
-
-        # Extract company name from domain (capitalize first part)
-        company_name = domain.split(".")[0].capitalize()
-
-        # Create account with active status for SSO auto-provisioning
-        account = await self._account_repo.create(
-            name=company_name,
-            slug=slug,
-            status="active",  # SSO accounts are active by default!
-            settings={
+            # Prepare Azure SSO settings to pass to AccountService
+            sso_settings = {
+                "azure_id": user_details.get("azure_id"),
+                "azure_tenant_id": user_details.get("tenant_id"),
                 "created_via": "azure_sso",
-                "domain": domain,
-                "tenant_id": azure_claims.get("tid"),
-                "auto_created": True
+                "email_verified": True,  # Azure users are pre-verified
+                "azure_claims": {
+                    "oid": azure_claims.get("oid"),
+                    "tid": azure_claims.get("tid"),
+                    "upn": azure_claims.get("upn")
+                }
             }
-        )
 
-        logger.info(f"Created new account for SSO: {account.name} ({account.slug}, status: {account.status})")
+            # Call AccountService.create_account_complete (same as regular signup!)
+            # This handles: account creation, user creation, membership, role assignment
+            try:
+                signup_result = await self._account_service.create_account_complete(
+                    email=email,
+                    password=None,  # SSO users don't have password
+                    company_name=company_name,
+                    slug=slug,
+                    first_name=user_details.get("first_name"),
+                    last_name=user_details.get("last_name"),
+                    user_settings=sso_settings  # Pass Azure SSO metadata
+                )
 
-        return account
+                logger.info(f"[SSO] Account and user created via AccountService")
+
+                # Get the created user from the result
+                new_user = signup_result.get("user")
+                return new_user
+
+            except Exception as e:
+                logger.error(f"[SSO] Failed to create account/user: {e}", exc_info=True)
+                raise
 
     async def _get_user_auth_context(self, user: User) -> Optional[Dict[str, Any]]:
         """
@@ -630,18 +570,8 @@ class AzureSSOService(BaseService):
 
             logger.info(f"[AUTH_CONTEXT] Account status {account.status} is valid for SSO")
 
-            # Get default workspace for the account (via direct query for now, can be moved to workspace repo)
-            # Note: Workspace lookup is optional for account-level auth
-            stmt = (
-                select(Workspace)
-                .where(
-                    Workspace.account_id == account.id,
-                    Workspace.is_active == True
-                )
-                .limit(1)
-            )
-            result = await self.session.execute(stmt)
-            workspace = result.scalar_one_or_none()
+            # Account-level auth - workspace is optional (not needed for RBAC)
+            workspace = None  # Workspace context not required for account-level access
 
             # Load roles and permissions from RBAC system
             # This replaces the previous hardcoded permissions
