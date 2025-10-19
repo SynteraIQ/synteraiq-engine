@@ -24,9 +24,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from core_platform.repositories import UserRepository
+from core_platform.repositories import UserRepository, AccountRepository
 from core_platform.repositories import AccountMembershipRepository
 from core_platform.repositories import WorkspaceMembershipRepository
+from core_platform.repositories.core.user_role import UserRoleRepository
 from core_platform.entities.core.user import User
 from core_platform.entities.core.account import Account
 from core_platform.entities.core.workspace import Workspace
@@ -42,7 +43,9 @@ from core_platform.exceptions.business import (
 from core_platform.services.token_service import create_access_token
 from core_platform.auth.core.token_helpers import create_refresh_token
 from core_platform.services.base_service import BaseService
+from core_platform.services.core.account_service import AccountService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.configuration.default_permissions import get_default_permissions
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger
 from core_platform.config import settings
@@ -127,11 +130,16 @@ class AzureSSOService(BaseService):
         """
         super().__init__(session=session)
 
-        # Initialize repositories
+        # Initialize repositories (top-level, no method imports)
         if session:
             self._user_repo = UserRepository(session)
+            self._account_repo = AccountRepository(session)
             self._account_membership_repo = AccountMembershipRepository(session)
             self._workspace_membership_repo = WorkspaceMembershipRepository(session)
+            self._user_role_repo = UserRoleRepository(session)
+
+            # Initialize services (top-level, no method imports)
+            self._account_service = AccountService(session)
 
         # Initialize Azure configuration
         self.azure_config = AzureSSOConfig()
@@ -335,10 +343,8 @@ class AzureSSOService(BaseService):
                 "display_name": user_info.get("name") or azure_claims.get("name", "")
             }
 
-            # Try to find existing user
-            stmt = select(User).where(User.email == email)
-            result = await session.execute(stmt)
-            existing_user = result.scalar_one_or_none()
+            # Try to find existing user via repository
+            existing_user = await self._user_repo.get_by_email(email)
 
             if existing_user:
                 # User exists - authenticate them
@@ -458,10 +464,8 @@ class AzureSSOService(BaseService):
         """
         email = user_details["email"]
 
-        # Try to find existing user by email
-        stmt = select(User).where(User.email == email)
-        result = await session.execute(stmt)
-        user = result.scalar_one_or_none()
+        # Try to find existing user via repository
+        user = await self._user_repo.get_by_email(email)
 
         if user:
             # Update existing user with Azure information
@@ -534,14 +538,57 @@ class AzureSSOService(BaseService):
         azure_claims: Dict[str, Any]
     ) -> Optional[Account]:
         """
-        Get default account for Azure user.
-        This can be customized based on your business logic.
+        Get or create account for Azure SSO user via AccountService.
+        Maps by domain from email address.
         """
-        # For now, get the first active account
-        # You might want to map based on tenant_id or domain
-        stmt = select(Account).where(Account.status == "active").limit(1)
-        result = await session.execute(stmt)
-        return result.scalar_one_or_none()
+        # Extract domain from email
+        email = user_details.get("email", "")
+        if not email or "@" not in email:
+            logger.warning(f"Cannot extract domain from email: {email}")
+            return None
+
+        domain = email.split("@")[1]
+        slug = domain.replace(".", "-").lower()  # e.g., beezops.ai -> beezops-ai
+
+        # Use repository (initialized at class level) to find existing account
+        account = await self._account_repo.get_by_slug(slug)
+
+        if account:
+            logger.info(f"Found existing account for domain {domain}: {account.name} (status: {account.status})")
+
+            # If account is inactive, activate it via AccountService
+            if str(account.status) != "active":
+                logger.warning(f"Account {account.slug} is {account.status}, activating for SSO user")
+                account = await self._account_service.update_account(
+                    account_id=account.id,
+                    update_data={"status": "active"}
+                )
+                logger.info(f"Activated account {account.slug} for SSO user")
+
+            return account
+
+        # Create new account via repository (proper architecture)
+        logger.info(f"Creating new account for Azure SSO domain: {domain}")
+
+        # Extract company name from domain (capitalize first part)
+        company_name = domain.split(".")[0].capitalize()
+
+        # Create account with active status for SSO auto-provisioning
+        account = await self._account_repo.create(
+            name=company_name,
+            slug=slug,
+            status="active",  # SSO accounts are active by default!
+            settings={
+                "created_via": "azure_sso",
+                "domain": domain,
+                "tenant_id": azure_claims.get("tid"),
+                "auto_created": True
+            }
+        )
+
+        logger.info(f"Created new account for SSO: {account.name} ({account.slug}, status: {account.status})")
+
+        return account
 
     async def _get_user_auth_context(self, user: User) -> Optional[Dict[str, Any]]:
         """
@@ -554,36 +601,28 @@ class AzureSSOService(BaseService):
             Dictionary with auth context or None if user has no valid context
         """
         try:
-            # Get user's account memberships
-            stmt = (
-                select(AccountMembership)
-                .options(selectinload(AccountMembership.account))
-                .where(
-                    AccountMembership.user_id == user.id,
-                    AccountMembership.status == "active"
-                )
-            )
-            # Use the session passed to the method
             if not self.session:
                 logger.error("No database session available")
                 return None
 
-            result = await self.session.execute(stmt)
-            memberships = result.scalars().all()
+            # Get user's active account memberships via repository
+            memberships = await self._account_membership_repo.get_by_user_id(user.id)
+            active_memberships = [m for m in memberships if m.status == "active" and m.account]
 
-            if not memberships:
+            if not active_memberships:
                 logger.warning(f"User {user.email} has no active account memberships")
                 return None
 
-            # Use first active membership (you might want to customize this)
-            membership = memberships[0]
+            # Use first active membership
+            membership = active_memberships[0]
             account = membership.account
 
             if str(account.status) != "active":
                 logger.warning(f"User {user.email} belongs to inactive account: {account.slug}")
                 return None
 
-            # Get default workspace for the account
+            # Get default workspace for the account (via direct query for now, can be moved to workspace repo)
+            # Note: Workspace lookup is optional for account-level auth
             stmt = (
                 select(Workspace)
                 .where(
@@ -599,20 +638,15 @@ class AzureSSOService(BaseService):
             # This replaces the previous hardcoded permissions
             logger.info(f"Loading RBAC permissions for Azure SSO user: {user.email}")
 
-            from core_platform.repositories.core.user_role import UserRoleRepository
-            from core_platform.configuration.default_permissions import get_default_permissions
-
-            user_role_repo = UserRoleRepository(self.session)
-
-            # Get user's roles
-            user_roles = await user_role_repo.get_user_roles(
+            # Get user's roles (using repository initialized at class level)
+            user_roles = await self._user_role_repo.get_user_roles(
                 user_id=user.id,
                 account_id=account.id,
                 include_inherited=True
             )
 
             # Get user's permissions from roles
-            user_permissions = await user_role_repo.get_user_permissions(
+            user_permissions = await self._user_role_repo.get_user_permissions(
                 user_id=user.id,
                 account_id=account.id
             )
@@ -621,7 +655,7 @@ class AzureSSOService(BaseService):
             roles = [str(role.slug) for role in user_roles]
             permission_keys = [str(perm.key) for perm in user_permissions]
 
-            # Add default permissions
+            # Add default permissions (imported at top level)
             default_permissions = get_default_permissions()
             permissions = list(set(permission_keys + default_permissions))
 
