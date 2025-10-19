@@ -65,15 +65,15 @@ async def get_permission_catalog(
     try:
         # Load permissions grouped by category - simple!
         grouped = get_permissions_grouped()
-        
+
         # Filter out system if not requested
         if not include_system:
             grouped = {k: v for k, v in grouped.items() if k not in ['system', 'audit']}
-        
+
         # Convert to object format (UI expects object with category keys)
         permissions_dict = {}
         total_permissions = 0
-        
+
         for cat_key, cat_data in grouped.items():
             # Transform permissions
             visible_perms = [
@@ -86,7 +86,7 @@ async def get_permission_catalog(
                 for perm in cat_data['permissions']
                 if perm.get('ui_visible', True)
             ]
-            
+
             if visible_perms:  # Only include categories with visible permissions
                 permissions_dict[cat_key] = {
                     "group": cat_data['name'],
@@ -96,7 +96,7 @@ async def get_permission_catalog(
                     "permissions": visible_perms
                 }
                 total_permissions += len(visible_perms)
-        
+
         logger.info(f"✅ Permission catalog: {total_permissions} permissions in {len(permissions_dict)} groups")
 
         return {
