@@ -34,6 +34,10 @@ class WorkspaceService(BaseService):
         self._workspace_membership_repo = None
         self._user_repo = None
 
+    def get_service_name(self) -> str:
+        """Get service name for logging."""
+        return "WorkspaceService"
+
     async def _get_workspace_repo(self) -> 'WorkspaceRepository':
         if not self._workspace_repo:
             from core_platform.repositories.core.workspace import WorkspaceRepository
