@@ -23,7 +23,7 @@ from api_gateway.contracts.v1.core.role import (
 
 class RoleMapper:
     """Mapper for transforming role entities to response models"""
-    
+
     @staticmethod
     def to_response_dict(role: Role) -> Dict[str, Any]:
         """Transform a Role entity to dictionary (no Pydantic)"""
@@ -53,12 +53,12 @@ class RoleMapper:
             response["user_count"] = role.user_count
 
         return response
-    
+
     @staticmethod
     def to_dict(role: Role) -> Dict[str, Any]:
         """Alias for to_response_dict for backward compatibility"""
         return RoleMapper.to_response_dict(role)
-    
+
     @staticmethod
     def to_response(role: Role) -> RoleResponse:
         """Transform a Role entity to RoleResponse (legacy - uses Pydantic)"""
@@ -83,7 +83,7 @@ class RoleMapper:
             created_by=role.created_by,
             updated_by=role.updated_by
         )
-    
+
     @staticmethod
     def to_list_response(roles: List[Role]) -> Dict[str, Any]:
         """Transform a list of Role entities to list response dict"""
@@ -91,7 +91,7 @@ class RoleMapper:
             "items": [RoleMapper.to_response_dict(role) for role in roles],
             "total": len(roles)
         }
-    
+
     @staticmethod
     def to_list_response_pydantic(roles: List[Role]) -> RoleListResponse:
         """Transform a list of Role entities to RoleListResponse (legacy Pydantic)"""
@@ -99,7 +99,7 @@ class RoleMapper:
             items=[RoleMapper.to_response(role) for role in roles],
             total=len(roles)
         )
-    
+
     @staticmethod
     def to_user_role_response(
         user_role: UserRole,
@@ -110,12 +110,11 @@ class RoleMapper:
             user_id=user_role.user_id,
             role_id=user_role.role_id,
             role_name=role_name or "Unknown",
-            scope=user_role.scope,
-            workspace_id=user_role.workspace_id,
+            scope="account",  # Always account-level now
             assigned_by=user_role.assigned_by,
             assigned_at=user_role.assigned_at
         )
-    
+
     @staticmethod
     def to_assignment_response(
         success: bool,
@@ -132,7 +131,7 @@ class RoleMapper:
             role_id=role_id,
             role_name=role_name
         )
-    
+
     @staticmethod
     def to_permissions_response(
         user_id: UUID,
@@ -143,35 +142,35 @@ class RoleMapper:
         # Deduplicate permissions
         effective_permissions = list(set(all_permissions))
         effective_permissions.sort()
-        
+
         return RolePermissionsResponse(
             user_id=user_id,
             roles=[RoleMapper.to_response(role) for role in roles],
             all_permissions=all_permissions,
             effective_permissions=effective_permissions
         )
-    
+
     @staticmethod
     def from_service_result(result: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform service layer result to response format
-        
+
         This is useful when the service returns a dictionary
         instead of entities.
         """
         # Handle different result structures
         if "role" in result:
             result["role"] = RoleMapper.to_response(result["role"])
-        
+
         if "roles" in result:
             result["roles"] = [
                 RoleMapper.to_response(role) for role in result["roles"]
             ]
-        
+
         if "user_roles" in result:
             result["user_roles"] = [
-                RoleMapper.to_user_role_response(ur) 
+                RoleMapper.to_user_role_response(ur)
                 for ur in result["user_roles"]
             ]
-        
+
         return result

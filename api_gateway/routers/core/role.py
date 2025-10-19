@@ -50,20 +50,16 @@ router = APIRouter(prefix="/roles", tags=["Roles"])
 @limiter.limit("60 per minute")  # Read operations
 async def list_roles(
     request: Request,
-    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace ID (optional)"),
     include_system: bool = Query(True, description="Include system roles"),
-    include_parent_roles: bool = Query(True, description="Include account-level roles when filtering by workspace"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("role.read"))
 ) -> Dict[str, Any]:
-    """List roles based on user's permissions.
+    """List all roles for the current account.
 
-    - Account Admins: See all roles across all workspaces
-    - Workspace Admins: See roles for their workspace(s)
-    - Others: See roles they have access to
+    All roles are account-level only (no workspace scoping).
 
     Requires: role.read permission"""
     handler = ServiceHandler(session, current_user)
@@ -71,39 +67,11 @@ async def list_roles(
     try:
         service = RoleService(session)
 
-        # Check if user has account-level admin role
-        user_role_service = UserRoleService(session)
-        user_roles_result = await user_role_service.get_user_roles(
-            user_id=current_user.id,
-            account_id=current_user.account_id
-        )
-
-        # Check if user has account_admin role or similar high-level role
-        is_account_admin = False
-        if user_roles_result.success and user_roles_result.data:
-            roles = user_roles_result.data.get('roles', [])
-            is_account_admin = any(
-                role.get('role_slug') in ['account_admin', 'super_admin', 'owner']
-                for role in roles
-            )
-
-        # Determine filtering based on user's role
-        filter_workspace_id = None
-        if not is_account_admin:
-            # Non-account admins see only their workspace roles
-            filter_workspace_id = workspace_id or current_user.workspace_id
-        elif workspace_id:
-            # Account admin can optionally filter by workspace
-            filter_workspace_id = workspace_id
-
-        # Get all roles with user counts
+        # Get all roles with user counts (account-level only)
         roles = await service.list_roles(
             account_id=current_user.account_id,
-            workspace_id=filter_workspace_id,
-            # Enforce strict workspace-only when filtering by workspace
-            include_parent_roles=False if filter_workspace_id else True,
             include_system=include_system,
-            include_user_counts=True  # Include user count for each role
+            include_user_counts=True
         )
 
         # Calculate pagination
@@ -484,22 +452,12 @@ async def assign_role_to_user(
         # Get role name for response
         role = await service.get_role(UUID(validated_data["role_id"]))
 
-        # Determine workspace_id based on scope
-        scope = validated_data.get("scope", "account")
-        workspace_id = None
-        if scope == "workspace" and validated_data.get("workspace_id"):
-            workspace_id = UUID(validated_data["workspace_id"])
-
-        # Debug logging
-        logger.info(f"Role assignment - scope: {scope}, requested_workspace_id: {validated_data.get('workspace_id')}, final_workspace_id: {workspace_id}, account_id: {current_user.account_id}")
-
-
+        # Assign role at account level only
         assignment_result = await service.assign_role_to_user(
             user_id=UUID(validated_data["user_id"]),
             role_id=UUID(validated_data["role_id"]),
             account_id=current_user.account_id,
-            scope=scope,
-            workspace_id=workspace_id,
+            scope="account",
             assigned_by=current_user.id
         )
 
@@ -530,8 +488,7 @@ async def assign_role_to_user(
                     "target_user_id": str(validated_data["user_id"]),
                     "role_id": str(validated_data["role_id"]),
                     "role_name": role.name if role else "Unknown",
-                    "scope": scope,
-                    "workspace_id": str(workspace_id) if workspace_id else None,
+                    "scope": "account",
                     "assigned_by": current_user.email
                 }
             )
