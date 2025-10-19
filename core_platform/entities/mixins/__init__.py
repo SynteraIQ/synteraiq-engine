@@ -17,17 +17,17 @@ from .base import (
     TenantScopedMixin,
     WorkspaceScopedMixin,
     SoftDeleteMixin,
-    
+
     # Combined mixins for convenience
     StandardEntityMixin,
     WorkspaceEntityMixin,
-    VersionedBusinessEntityMixin,
 )
 
 # Audit mixins for tracking changes
 from .audit import (
     AuditMixin,
     VersionedEntityMixin,
+    VersionedBusinessEntityMixin,
     ComprehensiveAuditMixin,
 )
 

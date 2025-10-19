@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import UUID as PostgresUUID
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.base import BaseEntity
-from core_platform.entities.mixins.base import VersionedBusinessEntityMixin
+from core_platform.entities.mixins.audit import VersionedBusinessEntityMixin
 
 
 class WorkflowTemplate(BaseEntity, VersionedBusinessEntityMixin):

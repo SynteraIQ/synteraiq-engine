@@ -1,7 +1,8 @@
 """
-Audit trail and soft delete mixins for comprehensive tracking.
+Audit trail mixins for comprehensive tracking.
 
-Provides both soft delete capability and full audit history.
+Provides audit history and versioning capabilities.
+SoftDeleteMixin is imported from base.py to avoid duplication.
 """
 
 from __future__ import annotations
@@ -18,6 +19,9 @@ from sqlalchemy.ext.declarative import declared_attr
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.ext.hybrid import hybrid_property
 
+# Import SoftDeleteMixin from base to avoid duplication
+from .base import SoftDeleteMixin
+
 
 class AuditAction(str, Enum):
     """Types of audit actions."""
@@ -29,105 +33,6 @@ class AuditAction(str, Enum):
     APPROVE = "APPROVE"
     REJECT = "REJECT"
     SUBMIT = "SUBMIT"
-
-
-class SoftDeleteMixin:
-    """
-    Soft delete with tombstone pattern.
-    
-    Features:
-    - Tracks deletion timestamp, user, and reason
-    - Provides restore capability
-    - Partial unique constraints for active records
-    - Works seamlessly with BaseRepository
-    
-    Usage:
-        class MyEntity(BaseEntity, SoftDeleteMixin):
-            pass
-    """
-    
-    deleted_at: Mapped[Optional[datetime]] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-        index=True,
-        comment="Soft delete timestamp"
-    )
-    
-    deleted_by: Mapped[Optional[UUID]] = mapped_column(
-        PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
-        comment="User who deleted this record"
-    )
-    
-    delete_reason: Mapped[Optional[str]] = mapped_column(
-        String(500),
-        nullable=True,
-        comment="Reason for deletion"
-    )
-    
-    @hybrid_property
-    def is_deleted(self) -> bool:
-        """Check if record is soft deleted."""
-        return self.deleted_at is not None
-    
-    @hybrid_property
-    def is_active(self) -> bool:
-        """Check if record is active (not deleted)."""
-        return self.deleted_at is None
-    
-    def soft_delete(
-        self,
-        user_id: Optional[UUID] = None,
-        reason: Optional[str] = None
-    ) -> None:
-        """
-        Soft delete this record.
-        
-        Args:
-            user_id: ID of user performing deletion
-            reason: Reason for deletion
-        """
-        self.deleted_at = datetime.now(timezone.utc)
-        self.deleted_by = user_id
-        if reason:
-            self.delete_reason = reason[:500]  # Truncate to field limit
-    
-    def restore(self, user_id: Optional[UUID] = None) -> None:
-        """
-        Restore this soft-deleted record.
-        
-        Args:
-            user_id: ID of user performing restoration
-        """
-        self.deleted_at = None
-        self.deleted_by = None
-        self.delete_reason = None
-        
-        # Update the updated_by if the entity has it
-        if hasattr(self, 'updated_by'):
-            self.updated_by = user_id
-        if hasattr(self, 'updated_at'):
-            self.updated_at = datetime.now(timezone.utc)
-    
-    @declared_attr
-    def __table_args__(cls):
-        """
-        Add indexes and constraints for soft delete.
-        
-        Creates:
-        - Index on deleted_at for performance
-        - Optional partial unique constraints
-        """
-        # Simple index on deleted_at column for performance
-        # Note: Removed partial index due to IMMUTABLE function requirement
-        idx_deleted = Index(
-            f"ix_{cls.__tablename__}_deleted_at",
-            "deleted_at"
-        )
-        
-        # Return as tuple - subclasses can extend this
-        return (idx_deleted,)
 
 
 class AuditMixin:
@@ -389,13 +294,30 @@ class VersionedEntityMixin:
         return tuple(constraints)
 
 
+class VersionedBusinessEntityMixin(VersionedEntityMixin):
+    """
+    For critical business entities needing version control.
+
+    Note: This mixin provides versioning only. Combine with TenantScopedMixin
+    and SoftDeleteMixin in your entity definition for complete functionality.
+
+    Provides version, version_tag, is_current fields.
+    Examples: CapExProposal, Contract, WorkflowDefinition, WorkflowTemplate.
+
+    Usage:
+        class MyEntity(BaseEntity, TenantScopedMixin, SoftDeleteMixin, VersionedBusinessEntityMixin):
+            pass
+    """
+    pass
+
+
 class ComprehensiveAuditMixin(SoftDeleteMixin, AuditMixin, VersionedEntityMixin):
     """
     Complete audit solution combining:
     - Soft delete with restoration
     - Full audit trail
     - Version history
-    
+
     Use for critical business entities that need complete tracking.
     """
     pass
