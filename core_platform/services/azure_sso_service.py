@@ -606,7 +606,7 @@ class AzureSSOService(BaseService):
                 return None
 
             # Get user's active account memberships via repository
-            memberships = await self._account_membership_repo.get_by_user_id(user.id)
+            memberships = await self._account_membership_repo.list_accounts_for_user(user.id)
             active_memberships = [m for m in memberships if m.status == "active" and m.account]
 
             if not active_memberships:
