@@ -316,8 +316,7 @@ class RoleService(BaseService):
             user_role = await self.assign_role_to_user(
                 user_id=data['user_id'],
                 role_id=data['role_id'],
-                scope=data.get('scope', 'account'),
-                workspace_id=data.get('workspace_id'),
+                account_id=data['account_id'],  # Account-level only
                 assigned_by=data.get('assigned_by') or self.current_user_id
             )
 
@@ -325,8 +324,7 @@ class RoleService(BaseService):
                 "id": str(user_role.id),
                 "user_id": str(user_role.user_id),
                 "role_id": str(user_role.role_id),
-                "scope": user_role.scope,
-                "workspace_id": str(user_role.workspace_id) if user_role.workspace_id else None,
+                "account_id": str(user_role.account_id),  # Account-level only
                 "assigned_at": user_role.assigned_at.isoformat() if user_role.assigned_at else None
             }
 
@@ -898,11 +896,7 @@ class RoleService(BaseService):
                     )
                 )
 
-                # Add workspace filter if provided
-                if workspace_id:
-                    existing_query = existing_query.where(Role.workspace_id == workspace_id)
-                else:
-                    existing_query = existing_query.where(Role.workspace_id.is_(None))
+                # All roles are account-level (no workspace filtering needed)
 
                 existing = await ctx.session.execute(existing_query)
                 if existing.scalar_one_or_none():
@@ -920,10 +914,7 @@ class RoleService(BaseService):
                     )
                 )
 
-                if workspace_id:
-                    slug_check_query = slug_check_query.where(Role.workspace_id == workspace_id)
-                else:
-                    slug_check_query = slug_check_query.where(Role.workspace_id.is_(None))
+                # All roles are account-level (no workspace filtering needed)
 
                 slug_check = await ctx.session.execute(slug_check_query)
                 if slug_check.scalar_one_or_none():
@@ -1344,15 +1335,15 @@ class RoleService(BaseService):
                 slug = role_name.lower().replace(' ', '_').replace('(', '').replace(')', '')
 
                 # Get or create role with existing permissions
-                # For account-level roles (Admin, Member), workspace_id should be None
+                # All roles are account-level now (no workspace scoping)
                 result = await ctx.session.execute(
                     select(Role)
                     .options(selectinload(Role.role_permissions).selectinload(RolePermission.permission))
                     .where(
                         and_(
                             Role.name == role_name,
-                            Role.account_id == account_id,
-                            Role.workspace_id.is_(None)  # Account-level role
+                            Role.account_id == account_id
+                            # All roles are account-level (no workspace_id field)
                         )
                     )
                 )

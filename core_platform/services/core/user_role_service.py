@@ -309,21 +309,7 @@ class UserRoleService(BaseService):
             if account_id:
                 stmt = stmt.where(UserRole.account_id == account_id)
 
-            if workspace_id:
-                if include_inherited:
-                    # Include both workspace and account level roles
-                    stmt = stmt.where(
-                        or_(
-                            UserRole.workspace_id == workspace_id,
-                            and_(
-                                UserRole.workspace_id.is_(None),
-                                UserRole.scope == "account"
-                            )
-                        )
-                    )
-                else:
-                    # Only workspace-specific roles
-                    stmt = stmt.where(UserRole.workspace_id == workspace_id)
+            # All user roles are account-level (no workspace filtering)
 
             result = await self.session.execute(stmt)
             assignments = result.all()
@@ -395,8 +381,7 @@ class UserRoleService(BaseService):
             if account_id:
                 stmt = stmt.where(UserRole.account_id == account_id)
 
-            if workspace_id:
-                stmt = stmt.where(UserRole.workspace_id == workspace_id)
+            # All user roles are account-level (no workspace filtering)
 
             # Count total
             count_result = await self.session.execute(
@@ -419,9 +404,7 @@ class UserRoleService(BaseService):
                     "user_id": str(user.id),
                     "email": user.email,
                     "full_name": user.full_name,
-                    "scope": user_role.scope,
-                    "account_id": str(user_role.account_id) if user_role.account_id else None,
-                    "workspace_id": str(user_role.workspace_id) if user_role.workspace_id else None,
+                    "account_id": str(user_role.account_id),
                     "assigned_at": user_role.assigned_at.isoformat() if user_role.assigned_at else None,
                     "assigned_by": str(user_role.assigned_by) if user_role.assigned_by else None
                 })
@@ -473,10 +456,7 @@ class UserRoleService(BaseService):
         else:
             stmt = stmt.where(UserRole.account_id.is_(None))
 
-        if workspace_id:
-            stmt = stmt.where(UserRole.workspace_id == workspace_id)
-        else:
-            stmt = stmt.where(UserRole.workspace_id.is_(None))
+        # All user roles are account-level (no workspace filtering)
 
         if resource_type:
             stmt = stmt.where(UserRole.resource_type == resource_type)
