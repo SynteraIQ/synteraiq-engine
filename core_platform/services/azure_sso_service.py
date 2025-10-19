@@ -622,9 +622,13 @@ class AzureSSOService(BaseService):
             account = membership.account
             logger.info(f"[AUTH_CONTEXT] Using account: {account.slug} (status: {account.status})")
 
-            if str(account.status) != "active":
+            # Accept active and trial accounts (trial is valid for SSO)
+            valid_statuses = ["active", "trial"]
+            if str(account.status).lower() not in valid_statuses:
                 logger.warning(f"User {user.email} belongs to inactive account: {account.slug} (status: {account.status})")
                 return None
+
+            logger.info(f"[AUTH_CONTEXT] Account status {account.status} is valid for SSO")
 
             # Get default workspace for the account (via direct query for now, can be moved to workspace repo)
             # Note: Workspace lookup is optional for account-level auth
@@ -674,7 +678,7 @@ class AzureSSOService(BaseService):
                 "roles": roles,
                 "permissions": permissions
             }
-            
+
             logger.info(f"[AUTH_CONTEXT] Successfully built auth context for {user.email}")
             return auth_context
 
