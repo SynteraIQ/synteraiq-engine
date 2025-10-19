@@ -37,6 +37,7 @@ class RoleMapper:
         response = {
             "id": str(role.id),
             "name": role.name,
+            "slug": role.slug,
             "description": role.description,
             "permissions": permission_keys,
             "is_system_role": role.is_system,
