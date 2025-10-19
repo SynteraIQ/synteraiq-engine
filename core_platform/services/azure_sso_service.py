@@ -606,8 +606,12 @@ class AzureSSOService(BaseService):
                 return None
 
             # Get user's active account memberships via repository
+            logger.info(f"[AUTH_CONTEXT] Looking up account memberships for user: {user.email}")
             memberships = await self._account_membership_repo.list_accounts_for_user(user.id)
+            logger.info(f"[AUTH_CONTEXT] Found {len(memberships)} total memberships")
+
             active_memberships = [m for m in memberships if m.status == "active" and m.account]
+            logger.info(f"[AUTH_CONTEXT] Found {len(active_memberships)} active memberships")
 
             if not active_memberships:
                 logger.warning(f"User {user.email} has no active account memberships")
@@ -616,9 +620,10 @@ class AzureSSOService(BaseService):
             # Use first active membership
             membership = active_memberships[0]
             account = membership.account
+            logger.info(f"[AUTH_CONTEXT] Using account: {account.slug} (status: {account.status})")
 
             if str(account.status) != "active":
-                logger.warning(f"User {user.email} belongs to inactive account: {account.slug}")
+                logger.warning(f"User {user.email} belongs to inactive account: {account.slug} (status: {account.status})")
                 return None
 
             # Get default workspace for the account (via direct query for now, can be moved to workspace repo)
@@ -659,17 +664,20 @@ class AzureSSOService(BaseService):
             default_permissions = get_default_permissions()
             permissions = list(set(permission_keys + default_permissions))
 
-            logger.info(f"Azure SSO user {user.email} has {len(roles)} roles and {len(permissions)} permissions")
-            logger.info(f"  Roles: {roles}")
-            logger.info(f"  Permissions (first 10): {permissions[:10]}")
+            logger.info(f"[AUTH_CONTEXT] Azure SSO user {user.email} has {len(roles)} roles and {len(permissions)} permissions")
+            logger.info(f"[AUTH_CONTEXT]   Roles: {roles}")
+            logger.info(f"[AUTH_CONTEXT]   Permissions (first 10): {permissions[:10]}")
 
-            return {
+            auth_context = {
                 "account": account,
                 "workspace": workspace,
                 "roles": roles,
                 "permissions": permissions
             }
+            
+            logger.info(f"[AUTH_CONTEXT] Successfully built auth context for {user.email}")
+            return auth_context
 
         except Exception as e:
-            logger.error(f"Error getting auth context for user {user.email}: {str(e)}")
+            logger.error(f"[AUTH_CONTEXT] Error getting auth context for user {user.email}: {str(e)}", exc_info=True)
             return None
