@@ -70,8 +70,6 @@ class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
     # Relationships
     account     = relationship("Account", back_populates="workspaces")
     memberships = relationship("WorkspaceMembership", back_populates="workspace", cascade="all, delete-orphan")
-    user_roles  = relationship("UserRole", back_populates="workspace", cascade="all, delete-orphan")
-    roles       = relationship("Role", back_populates="workspace", cascade="all, delete-orphan")
 
     # Hierarchy relationships
     parent      = relationship("Workspace", remote_side="Workspace.id", foreign_keys=[parent_id])
