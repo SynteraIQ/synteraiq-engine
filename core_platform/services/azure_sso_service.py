@@ -517,7 +517,8 @@ class AzureSSOService(BaseService):
                     slug=slug,
                     first_name=user_details.get("first_name"),
                     last_name=user_details.get("last_name"),
-                    user_settings=sso_settings  # Pass Azure SSO metadata
+                    user_settings=sso_settings,  # Pass Azure SSO metadata
+                    is_sso=True  # SSO flow - allow existing users
                 )
 
                 logger.info(f"[SSO] Account and user created via AccountService")

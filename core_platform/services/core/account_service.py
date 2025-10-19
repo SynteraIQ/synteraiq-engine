@@ -16,6 +16,7 @@ from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func, select
 
 from core_platform.auth.core.token_helpers import create_refresh_token
 from core_platform.constants import ACCOUNT_STATUS_ACTIVE
@@ -26,7 +27,9 @@ from core_platform.exceptions.business import (
     ResourceNotFoundException,
 )
 
-from core_platform.repositories import AccountRepository
+from core_platform.repositories import AccountRepository, UserRepository, AccountMembershipRepository
+from core_platform.repositories.core.user_role import UserRoleRepository
+from core_platform.entities.core.memberships import AccountMembership
 from core_platform.services.base_service import BaseService
 from core_platform.services.core.user_service import UserService
 from core_platform.services.error_codes import ErrorCode, get_error_metadata
@@ -98,6 +101,7 @@ class AccountService(BaseService):
         timezone: Optional[str] = None,
         language: Optional[str] = None,
         user_settings: Optional[Dict[str, Any]] = None,  # For SSO/external auth metadata
+        is_sso: bool = False,  # True if called from SSO flow (allows existing users)
     ) -> Dict[str, Any]:
         """
         Minimal signup: create account (status=trial) and user.
@@ -205,27 +209,78 @@ class AccountService(BaseService):
                 )
                 logger.info(f"✅ Account created successfully: ID={account.id}, slug={account.slug}")
 
-            # Use UserService for user creation
-            logger.info(f"Creating user for email: {email}")
+            # Check if user already exists (common for SSO)
+            logger.info(f"Checking if user exists: {email}")
             user_service = UserService(self.session)
+            user_repo = UserRepository(self.session)
 
-            # Extract name from email if not provided
-            fn = first_name or email.split("@")[0]
-            ln = last_name or "User"  # Default last name if not provided
+            existing_user = await user_repo.get_by_email(email.lower())
 
-            # create_user returns a tuple of (user, temp_password)
-            user, temp_password = await user_service.create_user(
-                self.session,
-                email=email.lower(),
-                first_name=fn,
-                last_name=ln,
-                password=password,
-                account_id=account.id,
-                workspace_ids=None,
-                role_slug=None,
-                settings=user_settings  # Pass SSO/external settings
-            )
-            logger.info(f"✅ User created successfully: ID={user.id}, email={user.email}")
+            if existing_user:
+                # User exists - check membership and roles before deciding
+                logger.info(f"User {email} already exists, checking membership and roles")
+                user = existing_user
+                temp_password = None
+
+                # Check if membership exists
+                membership_repo = AccountMembershipRepository(self.session)
+                existing_membership = await membership_repo.get(account.id, user.id)
+
+                # Check if user has any roles in this account
+                user_role_repo = UserRoleRepository(self.session)
+                user_roles = await user_role_repo.get_user_roles(
+                    user_id=user.id,
+                    account_id=account.id
+                )
+                has_roles = len(user_roles) > 0
+
+                if existing_membership and has_roles:
+                    # User is fully set up - should sign in instead
+                    if not is_sso:
+                        logger.warning(f"User {email} already exists with membership and roles - directing to sign in")
+                        raise DuplicateResourceException(
+                            f"An account with email {email} already exists. Please sign in instead."
+                        )
+                    else:
+                        logger.info(f"SSO: User {email} already fully configured")
+                else:
+                    # User exists but missing membership or roles - fix it (idempotent)
+                    logger.info(f"User {email} exists but missing setup, completing configuration")
+
+                    if not existing_membership:
+                        # Create membership
+                        logger.info(f"Creating account membership for user {email}")
+                        await membership_repo.upsert(
+                            account_id=account.id,
+                            user_id=user.id,
+                            status="active",
+                            role_hint="user"
+                        )
+                        logger.info(f"✅ Membership created")
+
+                    # Role will be assigned in complete_account_setup if first user
+                    logger.info(f"User {email} membership ensured, will check roles in setup")
+            else:
+                # User doesn't exist - create new user
+                logger.info(f"Creating new user for email: {email}")
+
+                # Extract name from email if not provided
+                fn = first_name or email.split("@")[0]
+                ln = last_name or "User"  # Default last name if not provided
+
+                # create_user returns a tuple of (user, temp_password)
+                user, temp_password = await user_service.create_user(
+                    self.session,
+                    email=email.lower(),
+                    first_name=fn,
+                    last_name=ln,
+                    password=password,
+                    account_id=account.id,
+                    workspace_ids=None,
+                    role_slug=None,
+                    settings=user_settings  # Pass SSO/external settings
+                )
+                logger.info(f"✅ User created successfully: ID={user.id}, email={user.email}")
 
             # Business units will be created later by users when needed
             # No default workspace creation during signup
@@ -344,8 +399,6 @@ class AccountService(BaseService):
             session = await self.get_session()
 
             # Check user count in account
-            from sqlalchemy import func, select
-            from core_platform.entities.core.memberships import AccountMembership
             stmt = select(func.count()).select_from(AccountMembership).where(
                 AccountMembership.account_id == account_id
             )
@@ -544,6 +597,7 @@ class AccountService(BaseService):
         timezone: Optional[str] = None,
         language: Optional[str] = None,
         user_settings: Optional[Dict[str, Any]] = None,  # For SSO/external auth metadata
+        is_sso: bool = False,  # True if called from SSO flow
     ) -> Dict[str, Any]:
         """
         Complete signup and setup in one operation.
@@ -567,7 +621,8 @@ class AccountService(BaseService):
                 currency=currency,
                 timezone=timezone,
                 language=language,
-                user_settings=user_settings  # Pass through to user creation
+                user_settings=user_settings,  # Pass through to user creation
+                is_sso=is_sso  # Pass through SSO flag
             )
 
             # Step 2: Complete the setup using the created account
