@@ -398,65 +398,85 @@ class AccountService(BaseService):
             # First user gets Account Admin role, others get no role (must be assigned manually)
             session = await self.get_session()
 
-            # Check user count in account
-            stmt = select(func.count()).select_from(AccountMembership).where(
-                AccountMembership.account_id == account_id
+            # Check if THIS user already has roles in the account
+            user_role_repo = UserRoleRepository(session)
+            existing_user_roles = await user_role_repo.get_user_roles(
+                user_id=user_id,
+                account_id=account_id
             )
-            result = await session.execute(stmt)
-            user_count = result.scalar() or 0
 
-            logger.info(f"[ACCOUNT_SETUP] Account has {user_count} users")
+            logger.info(f"[ACCOUNT_SETUP] User {user_id} has {len(existing_user_roles)} existing roles")
 
             admin_info = {}
             has_admin_role = False
 
-            if user_count == 1:
-                # First user - assign Account Admin role
-                logger.info(f"[ACCOUNT_SETUP] First user - creating and assigning Account Admin role")
+            # If user has no roles yet, check if they should be admin
+            if len(existing_user_roles) == 0:
+                # Check total user count to decide if this should be admin
+                stmt = select(func.count()).select_from(AccountMembership).where(
+                    AccountMembership.account_id == account_id
+                )
+                result = await session.execute(stmt)
+                user_count = result.scalar() or 0
 
-                role_service = RoleService(session)
-                user_role_service = UserRoleService(session)
+                logger.info(f"[ACCOUNT_SETUP] Account has {user_count} total users")
 
-                # Create Account Admin role with ALL permissions
-                try:
-                    admin_role = await role_service.create_or_update_account_admin_role(
-                        account_id=account_id,
-                        created_by=user_id
-                    )
-                    logger.info(f"Account Admin role created: {admin_role.id}")
-                except Exception as role_error:
-                    logger.error(f"Failed to create admin role: {role_error}", exc_info=True)
-                    await self.session.rollback()
-                    raise
+                if user_count == 1:
+                    # First user - assign Account Admin role
+                    logger.info(f"[ACCOUNT_SETUP] First user - creating and assigning Account Admin role")
 
-                # Assign Account Admin role to the first user
-                try:
-                    assign_result = await user_role_service.assign_role(
-                        user_id=user_id,
-                        role_id=admin_role.id,
-                        account_id=account_id,
-                        assigned_by=user_id  # Self-assigned during bootstrap
-                    )
+                    role_service = RoleService(session)
+                    user_role_service = UserRoleService(session)
 
-                    if assign_result.success:
-                        admin_info["admin_user_id"] = str(user_id)
-                        admin_info["admin_assigned"] = True
-                        admin_info["admin_role_id"] = str(admin_role.id)
-                        has_admin_role = True
-                        logger.info(f"✅ First user {user_id} assigned Account Admin role")
-                    else:
-                        logger.error(f"❌ Failed to assign admin role: {assign_result.message}")
+                    # Create Account Admin role with ALL permissions
+                    try:
+                        admin_role = await role_service.create_or_update_account_admin_role(
+                            account_id=account_id,
+                            created_by=user_id
+                        )
+                        logger.info(f"Account Admin role created: {admin_role.id}")
+                    except Exception as role_error:
+                        logger.error(f"Failed to create admin role: {role_error}", exc_info=True)
+                        await self.session.rollback()
+                        raise
 
-                except Exception as e:
-                    logger.error(f"❌ Exception assigning admin role: {e}", exc_info=True)
+                    # Assign Account Admin role to the first user
+                    try:
+                        assign_result = await user_role_service.assign_role(
+                            user_id=user_id,
+                            role_id=admin_role.id,
+                            account_id=account_id,
+                            assigned_by=user_id  # Self-assigned during bootstrap
+                        )
+
+                        if assign_result.success:
+                            admin_info["admin_user_id"] = str(user_id)
+                            admin_info["admin_assigned"] = True
+                            admin_info["admin_role_id"] = str(admin_role.id)
+                            has_admin_role = True
+                            logger.info(f"✅ First user {user_id} assigned Account Admin role")
+                        else:
+                            logger.error(f"❌ Failed to assign admin role: {assign_result.message}")
+
+                    except Exception as e:
+                        logger.error(f"❌ Exception assigning admin role: {e}", exc_info=True)
+                else:
+                    # Not the first user - no automatic role assignment
+                    logger.info(f"[ACCOUNT_SETUP] User {user_id} is not the first user - no automatic admin role")
+                    admin_info = {
+                        "admin_user_id": None,
+                        "admin_assigned": False,
+                        "message": "Not first user - role must be assigned manually"
+                    }
             else:
-                # Not the first user - no automatic role assignment
-                logger.info(f"[ACCOUNT_SETUP] User {user_id} is not the first user - no automatic admin role")
+                # User already has roles - skip role assignment
+                logger.info(f"[ACCOUNT_SETUP] User {user_id} already has {len(existing_user_roles)} roles - skipping assignment")
                 admin_info = {
                     "admin_user_id": None,
                     "admin_assigned": False,
-                    "message": "Not first user - role must be assigned manually"
+                    "message": "User already has roles"
                 }
+                has_admin_role = any(role.slug == "account-admin" for role in existing_user_roles)
 
 
             # Commit the transaction
