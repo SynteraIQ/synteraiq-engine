@@ -180,7 +180,7 @@ async def update_workspace(
         description=request.description,
         is_default=request.is_default,
         type=request.type,
-        updated_by=current_user.user_id
+        updated_by=current_user.id
     )
 
     if not service_result.success:
