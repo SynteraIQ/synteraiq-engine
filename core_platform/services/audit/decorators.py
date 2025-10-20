@@ -197,19 +197,31 @@ async def _emit_audit_event(
             )
             return
 
-        session = service_instance.session
+        # Create a NEW session for the background task
+        # DO NOT use service_instance.session - it may be closed by the time this runs
+        from core_platform.db.async_session import get_async_session
 
-        # Create EventStoreService and emit event
-        event_service = EventStoreService(session)
-        await event_service.store_event(
-            event_type=event_type,
-            entity_type=entity_type,
-            entity_id=entity_id,
-            account_id=account_id,
-            payload=payload,
-            actor_id=actor_id,
-            metadata=metadata
-        )
+        async for session in get_async_session():
+            try:
+                # Create EventStoreService and emit event
+                event_service = EventStoreService(session)
+                await event_service.store_event(
+                    event_type=event_type,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    account_id=account_id,
+                    payload=payload,
+                    actor_id=actor_id,
+                    metadata=metadata
+                )
+                # Commit the session
+                await session.commit()
+            except Exception as e:
+                await session.rollback()
+                raise
+            finally:
+                await session.close()
+            break  # Only iterate once
 
         logger.debug(
             f"✅ Audit event emitted | type={event_type} | entity={entity_id}",
