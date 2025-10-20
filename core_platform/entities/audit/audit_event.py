@@ -3,19 +3,26 @@ AuditEvent entity - Universal event for event-sourcing audit system.
 
 Increment 1: Entity definition only, no business logic dependencies.
 Safe to deploy - just a data model.
+
+NOTE: This does NOT inherit from BaseEntity because:
+- Event store has its own schema (no created_by, updated_by, etc.)
+- Events are immutable (append-only)
+- Different from regular entities
 """
 
 from datetime import datetime, timezone
 from typing import Dict, Any, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import Column, String, TIMESTAMP
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
+from sqlalchemy.orm import declarative_base
 
-from core_platform.entities.base import BaseEntity
+# Create base for audit entities (separate from main BaseEntity)
+Base = declarative_base()
 
 
-class AuditEvent(BaseEntity):
+class AuditEvent(Base):
     """
     Universal audit event - source of truth for all system changes.
 
@@ -36,6 +43,9 @@ class AuditEvent(BaseEntity):
     """
 
     __tablename__ = "audit_events"
+
+    # Primary key
+    id = Column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
 
     # Event identification
     event_type = Column(String(100), nullable=False)  # e.g., "workspace.created"
