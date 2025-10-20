@@ -61,7 +61,7 @@ workspace.memberships  # List[WorkspaceMembership]
 - If user has multiple workspaces and no header → require selection
 - Admins can select "All Workspaces" (no workspace filter)
 
-**Advantage**: 
+**Advantage**:
 - Cleaner (no DB column needed)
 - Explicit context (always know what workspace user is viewing)
 - Matches Linear UX
@@ -192,7 +192,7 @@ CREATE INDEX ix_<table>_workspace_id ON <table>(workspace_id);
 ### Phase 1: Foundation (2-3 hours)
 1. ✅ Check if `workspace_memberships` table exists (DONE - it does!)
 2. ~~Add default_workspace_id~~ SKIP (Linear-style context switching)
-3. Create `WorkspaceMembershipService` 
+3. Create `WorkspaceMembershipService`
 4. Update `CurrentUser` to include `workspace_ids` + `current_workspace_id`
 5. Update JWT encoding/decoding
 6. Add `X-Workspace-Id` header parsing in `get_current_user()`
