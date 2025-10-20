@@ -14,10 +14,11 @@ from sqlalchemy.orm import selectinload
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
-from core_platform.entities.audit.finance.capex_proposal_audit import CapExProposalAudit
-from core_platform.entities.audit.finance.aop_project_audit import AOPProjectAuditLog
-from core_platform.entities.audit.core.user_audit import UserAuditLog
-from core_platform.entities.audit.rbac.role_audit import RoleAuditLog
+# OLD AUDIT ENTITIES - DEPRECATED - These have broken schema
+# from core_platform.entities.audit.finance.capex_proposal_audit import CapExProposalAudit
+# from core_platform.entities.audit.finance.aop_project_audit import AOPProjectAuditLog
+# from core_platform.entities.audit.core.user_audit import UserAuditLog
+# from core_platform.entities.audit.rbac.role_audit import RoleAuditLog
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)

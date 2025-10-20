@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.repositories.audit.event_store_repository import EventStoreRepository
+from core_platform.services.audit.event_publisher import EventPublisher
 from core_platform.entities.audit.audit_event import AuditEvent
 from core_platform.utils.logging import get_logger
 
@@ -32,11 +33,13 @@ class EventStoreService(BaseService):
     - Event querying and filtering
     - Entity history reconstruction
     - Time-travel queries
+    - Event publishing to Redis Streams
     """
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, event_publisher: Optional[EventPublisher] = None):
         super().__init__(session)
         self._event_repo = None
+        self._event_publisher = event_publisher
 
     def get_service_name(self) -> str:
         return "EventStoreService"
@@ -46,6 +49,14 @@ class EventStoreService(BaseService):
         if not self._event_repo:
             self._event_repo = EventStoreRepository(self.session)
         return self._event_repo
+
+    async def _get_event_publisher(self) -> Optional[EventPublisher]:
+        """Lazy-load event publisher."""
+        if self._event_publisher is None:
+            # Create and initialize publisher
+            self._event_publisher = EventPublisher()
+            await self._event_publisher.initialize()
+        return self._event_publisher
 
     async def store_event(
         self,
@@ -101,7 +112,7 @@ class EventStoreService(BaseService):
             # Generate stream ID (Redis stream name)
             stream_id = f"audit:{account_id}:{entity_type}"
 
-            # Create event
+            # Create event in PostgreSQL (source of truth)
             event_repo = await self._get_event_repo()
             event = await event_repo.create_event(
                 event_type=event_type,
@@ -121,6 +132,13 @@ class EventStoreService(BaseService):
                     "event_type": event_type
                 }
             )
+
+            # Publish to Redis Streams (fire-and-forget, non-blocking)
+            event_publisher = await self._get_event_publisher()
+            if event_publisher:
+                await event_publisher.publish_event(event)
+            else:
+                logger.debug("EventPublisher not available - skipping Redis publish")
 
             return ServiceResult.success_result(
                 message="Event stored successfully",
