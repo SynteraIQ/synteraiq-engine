@@ -26,13 +26,15 @@ Permissions:
 
 ### Layer 2: RLAC (Which resources can user access?)
 ```
-User: Alice
+Role: "CapEx Manager" (at Account level)
 Resource Access:
 ├── Playbooks: [CapEx, Budget]           ← Can access these playbooks
 ├── Departments: [IT, Marketing]         ← Can manage these departments
 ├── Workflows: [Standard Approval]       ← Can use these workflows
 ├── Templates: [IT Equipment Template]   ← Can use these templates
 └── Document Categories: [Policies, SOPs] ← Can access these categories
+
+NOTE: User gets resource access through ROLES (not direct assignment)
 ```
 
 **Combined Check**:
@@ -216,8 +218,10 @@ Document Category Access:
 
 ```sql
 -- Role grants both permissions AND resource access
+-- Roles are at ACCOUNT LEVEL (not workspace level)
 role_resource_access
 ├── id: uuid (PK)
+├── account_id: uuid (FK → accounts)  ← Account-scoped
 ├── role_id: uuid (FK → roles)
 ├── resource_type: varchar (playbook, department, workflow, template, category)
 ├── resource_id: varchar (uuid or string)
@@ -226,7 +230,7 @@ role_resource_access
 ├── created_at: timestamp
 └── updated_at: timestamp
 
-Unique Constraint: (role_id, resource_type, resource_id)
+Unique Constraint: (account_id, role_id, resource_type, resource_id)
 ```
 
 ### Role Definition with Resource Access
@@ -569,12 +573,21 @@ return True
 
 ### The Complete Model:
 ```
-User
-├── Roles
+Account (Tenant)
+├── Users (via account_memberships)
+│   └── Get roles AT ACCOUNT LEVEL (via user_roles)
+│
+├── Roles (account-scoped)
 │   ├── Permissions (RBAC - What actions?)
 │   └── Resource Access (RLAC - Which resources?)
+│
 ├── Workspace Memberships (Data isolation)
+│   └── Controls which DATA user sees
+│
 └── Department Memberships (Optional ownership)
+    └── Budget tracking, knowledge organization
+
+KEY: Roles are at ACCOUNT level, NOT workspace level!
 ```
 
 Perfect! 🎯

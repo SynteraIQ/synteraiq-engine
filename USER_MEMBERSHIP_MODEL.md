@@ -154,8 +154,8 @@ class User(BaseEntity):
     workspace_memberships: List[WorkspaceMembership]
     department_memberships: List[DepartmentMembership]
 
-    # Role assignments (account-level)
-    roles: List[Role]  # via user_roles join table
+    # NO DIRECT ROLES - Roles are assigned at ACCOUNT LEVEL
+    # Roles are linked via: User → AccountMembership → Account → UserRoles → Roles
 ```
 
 ### CurrentUser (Runtime Context)
