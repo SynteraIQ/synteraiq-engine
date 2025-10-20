@@ -18,6 +18,7 @@ from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.repositories import UserRoleRepository, PermissionRepository
 from core_platform.entities.core.rbac import Permission
 from core_platform.utils.logging import get_logger, log_timing
+from core_platform.services.audit import audit_event
 from core_platform.exceptions.business import ValidationException, DuplicateResourceException, ResourceNotFoundException
 from core_platform.services.error_codes import (
     ErrorCode,
@@ -527,6 +528,18 @@ class PermissionService(BaseService):
 
     # ---------- CRUD Operations ----------
 
+    @audit_event(
+        event_type="permission.created",
+        entity_type="permission",
+        extract_entity_id=lambda result: result.data.id if hasattr(result.data, 'id') else None,
+        extract_payload=lambda args, kwargs, result: {
+            "id": str(result.data.id) if hasattr(result.data, 'id') else None,
+            "key": result.data.key if hasattr(result.data, 'key') else kwargs.get("key"),
+            "description": kwargs.get("description"),
+            "category": kwargs.get("category", "custom")
+        },
+        extract_actor_id=lambda args, kwargs: kwargs.get("created_by")
+    )
     async def create_permission(
         self,
         key: str,
@@ -600,6 +613,16 @@ class PermissionService(BaseService):
                 errors=[str(e)]
             )
 
+    @audit_event(
+        event_type="permission.updated",
+        entity_type="permission",
+        extract_entity_id=lambda result: result.data.id if hasattr(result.data, 'id') else kwargs.get("permission_id"),
+        extract_payload=lambda args, kwargs, result: {
+            "id": str(result.data.id) if hasattr(result.data, 'id') else str(kwargs.get("permission_id")),
+            **kwargs.get("data", {})
+        },
+        extract_actor_id=lambda args, kwargs: kwargs.get("updated_by")
+    )
     async def update_permission(
         self,
         permission_id: UUID,
@@ -669,6 +692,15 @@ class PermissionService(BaseService):
                 errors=[str(e)]
             )
 
+    @audit_event(
+        event_type="permission.deleted",
+        entity_type="permission",
+        extract_entity_id=lambda result: kwargs.get("permission_id"),
+        extract_payload=lambda args, kwargs, result: {
+            "permission_id": str(kwargs.get("permission_id")),
+            "deleted": result.data if isinstance(result.data, bool) else True
+        }
+    )
     async def delete_permission(
         self,
         permission_id: UUID

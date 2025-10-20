@@ -19,6 +19,7 @@ from sqlalchemy.orm import selectinload
 from core_platform.db.async_session import AsyncSessionLocal as async_session
 from core_platform.utils.database import DatabaseContext
 from core_platform.utils.logging import get_logger
+from core_platform.services.audit import audit_event
 from core_platform.entities.core.rbac import Role, UserRole, Permission, RolePermission
 from core_platform.repositories.core.role import RoleRepository
 from core_platform.repositories.core.user_role import UserRoleRepository
@@ -55,6 +56,14 @@ class RoleService(BaseService):
     # Clean Architecture Methods with ServiceResult
     # ========================================================================
 
+    @audit_event(
+        event_type="role.created",
+        entity_type="role",
+        extract_entity_id=lambda result: UUID(result.data["id"]) if result.data.get("id") else None,
+        extract_payload=lambda args, kwargs, result: result.data,
+        extract_account_id=lambda args, kwargs: UUID(kwargs.get("data", {}).get("account_id")) if kwargs.get("data", {}).get("account_id") else None,
+        extract_actor_id=lambda args, kwargs: UUID(kwargs.get("data", {}).get("created_by")) if kwargs.get("data", {}).get("created_by") else None
+    )
     async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Create a new role using clean architecture patterns.
@@ -287,6 +296,14 @@ class RoleService(BaseService):
                 metadata={"error_type": type(e).__name__}
             )
 
+    @audit_event(
+        event_type="user.role_assigned",
+        entity_type="user_role",
+        extract_entity_id=lambda result: UUID(result.data.get("id")) if result.data.get("id") else None,
+        extract_payload=lambda args, kwargs, result: result.data,
+        extract_account_id=lambda args, kwargs: UUID(kwargs.get("data", {}).get("account_id")) if kwargs.get("data", {}).get("account_id") else None,
+        extract_actor_id=lambda args, kwargs: UUID(kwargs.get("data", {}).get("assigned_by")) if kwargs.get("data", {}).get("assigned_by") else None
+    )
     async def assign_to_user(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Assign role to user using clean architecture patterns.
@@ -479,6 +496,13 @@ class RoleService(BaseService):
 
     # ========================================================================
     # Original Methods (kept for backward compatibility)
+    @audit_event(
+        event_type="role.updated",
+        entity_type="role",
+        extract_entity_id=lambda result: UUID(result.data["id"]) if result.data.get("id") else None,
+        extract_payload=lambda args, kwargs, result: result.data,
+        extract_actor_id=lambda args, kwargs: UUID(kwargs.get("data", {}).get("updated_by")) if kwargs.get("data", {}).get("updated_by") else None
+    )
     async def update(self, role_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Update an existing role using clean architecture patterns.
@@ -599,6 +623,12 @@ class RoleService(BaseService):
                 metadata={"role_id": str(role_id)}
             )
 
+    @audit_event(
+        event_type="role.deleted",
+        entity_type="role",
+        extract_entity_id=lambda result: UUID(result.data.get("role_id")) if result.data.get("role_id") else None,
+        extract_payload=lambda args, kwargs, result: result.data
+    )
     async def delete(self, role_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Delete a role (soft delete) using clean architecture patterns.

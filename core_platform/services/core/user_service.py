@@ -45,6 +45,7 @@ from core_platform.utils.logging import get_logger, log_timing, LogContext
 from core_platform.utils.database import DatabaseContext, with_retry
 # Validation methods are now part of BaseService and local methods
 from core_platform.auth.password import hash_password, verify_password
+from core_platform.services.audit import audit_event
 from core_platform.services.audit_service import AuditService, AuditSeverity
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
@@ -118,6 +119,14 @@ class UserService(BaseService):
     # ========================================================================
 
     # # Removed log_timing decorator
+    @audit_event(
+        event_type="user.created",
+        entity_type="user",
+        extract_entity_id=lambda result: UUID(result.data["id"]) if result.data.get("id") else None,
+        extract_payload=lambda args, kwargs, result: result.data,
+        extract_account_id=lambda args, kwargs: UUID(kwargs.get("data", {}).get("account_id")) if kwargs.get("data", {}).get("account_id") else None,
+        extract_actor_id=lambda args, kwargs: UUID(kwargs.get("data", {}).get("created_by")) if kwargs.get("data", {}).get("created_by") else None
+    )
     async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Create a new user using clean architecture patterns.
@@ -299,6 +308,13 @@ class UserService(BaseService):
             )
 
     # # Removed log_timing decorator
+    @audit_event(
+        event_type="user.updated",
+        entity_type="user",
+        extract_entity_id=lambda result: UUID(result.data["id"]) if result.data.get("id") else None,
+        extract_payload=lambda args, kwargs, result: result.data,
+        extract_actor_id=lambda args, kwargs: UUID(kwargs.get("data", {}).get("updated_by")) if kwargs.get("data", {}).get("updated_by") else None
+    )
     async def update(self, user_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Update user using clean architecture patterns.
