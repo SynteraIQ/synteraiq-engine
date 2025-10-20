@@ -14,8 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.repositories.audit.event_store_repository import EventStoreRepository
 from core_platform.entities.audit.audit_event import AuditEvent
 from core_platform.utils.logging import get_logger
-from api_gateway.dependencies.auth import get_current_user_account_level
-from api_gateway.dependencies.database import get_db
+from core_platform.db.async_session import get_async_session
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
 
 logger = get_logger(__name__)
 
@@ -28,8 +28,8 @@ async def get_entity_history(
     entity_id: UUID,
     limit: int = Query(default=100, le=1000),
     offset: int = Query(default=0, ge=0),
-    session: AsyncSession = Depends(get_db),
-    current_user: Dict[str, Any] = Depends(get_current_user_account_level)
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Get complete audit history for a specific entity.
@@ -76,8 +76,8 @@ async def get_account_activity(
     entity_types: Optional[List[str]] = Query(default=None),
     limit: int = Query(default=100, le=1000),
     offset: int = Query(default=0, ge=0),
-    session: AsyncSession = Depends(get_db),
-    current_user: Dict[str, Any] = Depends(get_current_user_account_level)
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Get recent activity for the current account.
@@ -85,7 +85,7 @@ async def get_account_activity(
     Supports filtering by time range, event types, and entity types.
     """
     try:
-        account_id = UUID(current_user["account_id"])
+        account_id = current_user.account_id
         event_repo = EventStoreRepository(session)
 
         # Default to last 30 days if no time range specified
@@ -131,8 +131,8 @@ async def get_user_activity(
     user_id: UUID,
     days: int = Query(default=30, le=365, ge=1),
     limit: int = Query(default=100, le=1000),
-    session: AsyncSession = Depends(get_db),
-    current_user: Dict[str, Any] = Depends(get_current_user_account_level)
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Get all actions performed by a specific user.
@@ -140,7 +140,7 @@ async def get_user_activity(
     Returns events where the user was the actor.
     """
     try:
-        account_id = UUID(current_user["account_id"])
+        account_id = current_user.account_id
         event_repo = EventStoreRepository(session)
 
         start_time = datetime.now(timezone.utc) - timedelta(days=days)
@@ -184,8 +184,8 @@ async def get_user_activity(
 @router.get("/stats")
 async def get_audit_stats(
     days: int = Query(default=7, le=90, ge=1),
-    session: AsyncSession = Depends(get_db),
-    current_user: Dict[str, Any] = Depends(get_current_user_account_level)
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Get audit statistics for dashboard.
@@ -193,7 +193,7 @@ async def get_audit_stats(
     Returns event counts by type, entity type, and time period.
     """
     try:
-        account_id = UUID(current_user["account_id"])
+        account_id = current_user.account_id
         event_repo = EventStoreRepository(session)
 
         start_time = datetime.now(timezone.utc) - timedelta(days=days)
@@ -247,8 +247,8 @@ async def get_audit_stats(
 @router.get("/event/{event_id}")
 async def get_event_details(
     event_id: UUID,
-    session: AsyncSession = Depends(get_db),
-    current_user: Dict[str, Any] = Depends(get_current_user_account_level)
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Get details of a specific audit event.
@@ -265,7 +265,7 @@ async def get_event_details(
             )
 
         # Verify user has access to this event (same account)
-        account_id = UUID(current_user["account_id"])
+        account_id = current_user.account_id
         if event.account_id != account_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

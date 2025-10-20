@@ -63,7 +63,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
     @transactional()
     @log_timing("create_aop_project")
-    @audit_financial("CREATE_AOP_PROJECT", amount_param="total_budget", currency_param="currency")
     async def create_project(
         self,
         account_id: UUID,
@@ -501,7 +500,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             )
 
     @log_timing("update_aop_project")
-    @audit_financial("UPDATE_AOP_PROJECT", amount_param="total_budget", currency_param="currency")
     async def update_project(
         self,
         project_id: UUID,
@@ -809,7 +807,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         }
 
     @log_timing("bulk_create_aop_projects")
-    @audit_financial("BULK_UPDATE_AOP_PROJECTS")
     async def bulk_create_or_update(
         self,
         account_id: UUID,

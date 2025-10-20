@@ -652,7 +652,6 @@ class CapExProposalService(BaseService):
         return None
 
     @transactional()
-    @audit_financial("CREATE_CAPEX_PROPOSAL", amount_param="requested_amount", currency_param="currency")
     async def create_proposal(
         self,
         session: AsyncSession,
@@ -1103,7 +1102,6 @@ class CapExProposalService(BaseService):
             )
 
     @transactional()
-    @audit_financial("UPDATE_CAPEX_PROPOSAL", amount_param="requested_amount")
     async def update_proposal(
         self,
         session: AsyncSession,
@@ -1426,7 +1424,6 @@ class CapExProposalService(BaseService):
             )
 
     @transactional()
-    @audit_financial("APPROVE_CAPEX_PROPOSAL", amount_param="approved_amount")
     async def approve_proposal(
         self,
         session: AsyncSession,
