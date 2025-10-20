@@ -149,18 +149,18 @@ current_workspace = "north-region"
 current_user = CurrentUser(
     id=user.id,
     email=user.email,
-    
+
     # ACCOUNT context
     account_id="acme-corp",
-    
+
     # ROLES (from account level)
     permissions=["system.admin", "capex.proposals.create", ...],
     is_admin=True,
-    
+
     # WORKSPACES (data access)
     workspace_ids=["north-region", "east-region"],
     current_workspace_id="north-region",  # From header
-    
+
     # DEPARTMENTS (optional)
     department_ids=["marketing", "it"]
 )
@@ -319,7 +319,7 @@ async def get_user_roles(
     account_id: UUID
 ) -> List[Role]:
     """Get all roles for user in specific account"""
-    
+
     query = (
         select(Role)
         .join(UserRole)
@@ -329,7 +329,7 @@ async def get_user_roles(
             Role.account_id == account_id
         )
     )
-    
+
     return await session.execute(query)
 ```
 
@@ -340,16 +340,16 @@ async def get_user_permissions(
     account_id: UUID
 ) -> List[str]:
     """Get all permissions for user in specific account"""
-    
+
     # Get user's roles in this account
     roles = await get_user_roles(user_id, account_id)
-    
+
     # Get permissions from all roles
     permissions = []
     for role in roles:
         role_perms = await get_role_permissions(role.id)
         permissions.extend(role_perms)
-    
+
     # Remove duplicates
     return list(set(permissions))
 ```
@@ -362,10 +362,10 @@ async def check_permission(
     permission: str
 ) -> bool:
     """Check if user has permission in account"""
-    
+
     # Get user's permissions in this account
     permissions = await get_user_permissions(user_id, account_id)
-    
+
     # Check exact match or wildcard
     return (
         permission in permissions or
