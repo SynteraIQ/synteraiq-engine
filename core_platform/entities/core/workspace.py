@@ -4,23 +4,21 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
 from ..base import BaseEntity
-from ..mixins import SoftDeleteMixin, AuditMixin
+from ..mixins import SoftDeleteMixin
 from typing import Any, List, Optional
 
-class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
+class Workspace(BaseEntity, SoftDeleteMixin):
     """Workspace within an account. Includes soft delete support for safe removal.
-    Full audit trail for workspace changes.
+    Audit trail managed via event-sourcing (audit_events table).
 
     Production Features:
     - Account-scoped unique slug with case-insensitive index
     - Default workspace support per account
     - Cascade delete from parent account
     - Soft delete for safe removal
-    - Full audit trail for compliance
+    - Event-sourced audit trail for compliance
     """
 
-    # Audit workspace modifications
-    __audit_fields__ = ['name', 'slug', 'is_default', 'description', 'settings', 'type', 'parent_id', 'manager_id', 'annual_budget']
     __tablename__ = "workspaces"
 
     account_id  = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)

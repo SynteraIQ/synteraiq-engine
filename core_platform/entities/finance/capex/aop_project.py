@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship, validates
 
 from core_platform.entities.base import BaseEntity
-from core_platform.entities.mixins import StandardEntityMixin, WorkspaceEntityMixin, AuditMixin
+from core_platform.entities.mixins import StandardEntityMixin, WorkspaceEntityMixin
 from core_platform.constants import (
     PROPOSAL_PRIORITY_LOW,
     PROPOSAL_PRIORITY_MEDIUM,
@@ -25,7 +25,7 @@ from core_platform.constants import (
 )
 
 
-class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
+class AOPProject(BaseEntity, WorkspaceEntityMixin):
     """
     AOP Project entity - represents a budgeted project line item.
     
@@ -43,7 +43,6 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     """
     
     # Fields to track in audit log
-    __audit_fields__ = ['name', 'status', 'priority', 'department_id', 'wbs_number', 'fiscal_year']
     
     __tablename__ = "aop_projects"
     __table_args__ = (
@@ -185,7 +184,7 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
         return f"<AOPProject(project_no={self.project_no}, name={self.name}, status={self.status})>"
 
 
-class AOPProjectYear(BaseEntity, StandardEntityMixin, AuditMixin):
+class AOPProjectYear(BaseEntity, StandardEntityMixin):
     """
     AOP Project Year - represents financial allocation for a specific fiscal year.
     
@@ -199,7 +198,6 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin, AuditMixin):
     """
     
     # Fields to track in audit log
-    __audit_fields__ = ['planned', 'actuals_till_date', 'estimate', 'approved']
     
     __tablename__ = "aop_project_years"
     __table_args__ = (

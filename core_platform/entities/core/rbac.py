@@ -5,12 +5,12 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
 from ..base import BaseEntity, Base
-from ..mixins import StandardEntityMixin, SoftDeleteMixin, AuditMixin
+from ..mixins import StandardEntityMixin, SoftDeleteMixin
 from typing import Any, List
 
-class Role(BaseEntity, StandardEntityMixin, AuditMixin):
+class Role(BaseEntity, StandardEntityMixin):
     """Role definition for account-wide access control.
-    Full audit trail for security and compliance.
+    Audit trail managed via event-sourcing (audit_events table).
 
     Production Features:
     - Account-scoped roles only (no workspace-specific roles)
@@ -18,11 +18,10 @@ class Role(BaseEntity, StandardEntityMixin, AuditMixin):
     - Unique role slug with case-insensitive index
     - Cascade delete to role permissions and user roles
     - Soft delete for role recovery
-    - Full audit trail for compliance
+    - Audit trail managed via event-sourcing (audit_events table).
     """
 
     # Audit role changes for security
-    __audit_fields__ = ['name', 'slug', 'description']
     __tablename__ = "roles"
 
     name        = Column(String(64), nullable=False)   # display name
@@ -61,19 +60,18 @@ class Role(BaseEntity, StandardEntityMixin, AuditMixin):
         return [rp.permission for rp in self.role_permissions if rp.permission]
 
 
-class Permission(BaseEntity, StandardEntityMixin, AuditMixin):
+class Permission(BaseEntity, StandardEntityMixin):
     """Permission definition with soft delete support for safe permission management.
-    Full audit trail for security and compliance.
+    Audit trail managed via event-sourcing (audit_events table).
 
     Production Features:
     - Unique permission key with case-insensitive index
     - Hierarchical permission structure (e.g., capex.request.create)
     - Soft delete for permission recovery
-    - Full audit trail for compliance
+    - Audit trail managed via event-sourcing (audit_events table).
     """
 
     # Audit permission changes for security
-    __audit_fields__ = ['key', 'description']
     __tablename__ = "permissions"
 
     key         = Column(String(128), nullable=False)  # e.g., "capex.request.create"
@@ -133,20 +131,19 @@ class RolePermission(Base):
     permission = relationship("Permission", back_populates="role_permissions")
 
 
-class UserRole(BaseEntity, SoftDeleteMixin, AuditMixin):
+class UserRole(BaseEntity, SoftDeleteMixin):
     """User-Role assignment for account-scope access control.
     Simplified to account-level roles only.
-    Full audit trail for security compliance.
+    Audit trail managed via event-sourcing (audit_events table).
 
     Production Features:
     - Account-scoped roles only (no workspace or resource scoping)
     - Temporal role assignments with expiration
-    - Full audit trail for compliance
+    - Audit trail managed via event-sourcing (audit_events table).
     - Simple assignment model
     """
 
     # Audit critical security fields
-    __audit_fields__ = ['role_id', 'account_id']
     __tablename__ = "user_roles"
 
     user_id      = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)

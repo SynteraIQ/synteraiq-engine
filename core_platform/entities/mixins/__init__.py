@@ -6,7 +6,7 @@ These provide common functionality across different entity types.
 
 Organization:
 - base.py: Core mixins (TenantScoped, SoftDelete, etc.)
-- audit.py: Audit trail mixins
+- audit.py: DEPRECATED - Use event-sourcing via @audit_event decorator
 - locked_mixin.py: Workflow locking functionality
 - versioned.py: Version control mixins (if needed)
 """
@@ -23,13 +23,16 @@ from .base import (
     WorkspaceEntityMixin,
 )
 
-# Audit mixins for tracking changes
+# Versioning mixins (still useful for business versioning)
 from .audit import (
-    AuditMixin,
     VersionedEntityMixin,
     VersionedBusinessEntityMixin,
-    ComprehensiveAuditMixin,
 )
+
+# DEPRECATED: AuditMixin and ComprehensiveAuditMixin
+# Audit trail is now managed via event-sourcing (audit_events table)
+# Use @audit_event decorator in services instead
+# from .audit import AuditMixin, ComprehensiveAuditMixin
 
 # Workflow locking mixin
 from .locked_mixin import LockedMixin
@@ -40,22 +43,20 @@ from .display_formatting import DisplayFormattingMixin
 __all__ = [
     # Base mixins
     "TenantScopedMixin",
-    "WorkspaceScopedMixin", 
+    "WorkspaceScopedMixin",
     "SoftDeleteMixin",
-    
+
     # Combined mixins
     "StandardEntityMixin",
     "WorkspaceEntityMixin",
-    "VersionedBusinessEntityMixin",
-    
-    # Audit mixins
-    "AuditMixin",
+
+    # Versioning mixins (for business versioning, not audit)
     "VersionedEntityMixin",
-    "ComprehensiveAuditMixin",
-    
+    "VersionedBusinessEntityMixin",
+
     # Workflow mixins
     "LockedMixin",
-    
+
     # Display formatting
     "DisplayFormattingMixin",
 ]

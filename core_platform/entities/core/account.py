@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship, validates
 from sqlalchemy.sql import func
 from ..base import BaseEntity
-from ..mixins import SoftDeleteMixin, AuditMixin
+from ..mixins import SoftDeleteMixin
 from typing import Any
 from core_platform.constants import (
     ACCOUNT_TYPE_BUSINESS,
@@ -32,11 +32,11 @@ ACCOUNT_STATUS_CANCELLED = "cancelled"
 
 _RESERVED_SLUGS = {"www", "admin", "api", "app", "static"}
 
-class Account(BaseEntity, SoftDeleteMixin, AuditMixin):
+class Account(BaseEntity, SoftDeleteMixin):
     """
     Multi-tenant Account (tenant/org). Owns billing/SSO later; parent of Workspaces.
     Includes soft delete support for safe removal and restoration.
-    Full audit trail for compliance tracking.
+    Audit trail managed via event-sourcing (audit_events table).
     
     Production Features:
     - Case-insensitive unique slug with functional index
@@ -46,9 +46,7 @@ class Account(BaseEntity, SoftDeleteMixin, AuditMixin):
     - Optimized indexes for common queries
     - JSONB fields for flexible configuration
     """
-    
-    # Specify which fields to audit (critical fields only for performance)
-    __audit_fields__ = ['name', 'slug', 'status', 'type', 'subscription_tier', 'max_users', 'max_workspaces']
+
     __tablename__ = "accounts"
 
     # ---------- Identity ----------

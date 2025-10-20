@@ -13,11 +13,11 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from ..base import BaseEntity
-from ..mixins import StandardEntityMixin, AuditMixin
+from ..mixins import StandardEntityMixin
 from typing import Any
 
 
-class Department(BaseEntity, StandardEntityMixin, AuditMixin):
+class Department(BaseEntity, StandardEntityMixin):
     """
     Department Entity
 

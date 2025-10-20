@@ -7,7 +7,7 @@ from sqlalchemy.orm import relationship, validates
 from sqlalchemy.sql import func
 
 from ..base import BaseEntity
-from ..mixins import SoftDeleteMixin, AuditMixin
+from ..mixins import SoftDeleteMixin
 from core_platform.constants import (
     USER_STATUS_ACTIVE,
     USER_STATUS_INACTIVE,
@@ -30,22 +30,20 @@ def _norm_email(v: str) -> str:
     return v
 
 
-class User(BaseEntity, SoftDeleteMixin, AuditMixin):
+class User(BaseEntity, SoftDeleteMixin):
     """Global user identity. Membership tables link users to accounts/workspaces.
     Includes soft delete support for safe user deactivation and restoration.
-    Full audit trail for security and compliance.
+    Audit trail managed via event-sourcing (audit_events table).
 
     Production Features:
     - Global unique email with case-insensitive index
     - Password hashing with bcrypt
-    - Comprehensive audit trail for compliance
+    - Event-sourced audit trail for compliance
     - Soft delete for GDPR compliance
     - Status tracking with check constraints
     - Last login tracking for security
     """
 
-    # Audit critical user fields
-    __audit_fields__ = ['email', 'status', 'email_verified', 'first_name', 'last_name']
     __tablename__ = "users"
     __table_args__ = (
         # Unique constraints

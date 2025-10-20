@@ -3,7 +3,7 @@ from sqlalchemy import Column, String, ForeignKey, Index, UniqueConstraint, Date
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from ..base import BaseEntity, Base
-from ..mixins import SoftDeleteMixin, AuditMixin
+from ..mixins import SoftDeleteMixin
 from core_platform.constants import (
     MEMBERSHIP_STATUS_ACTIVE,
     MEMBERSHIP_STATUS_INVITED,
@@ -13,22 +13,21 @@ from core_platform.constants import (
 )
 
 
-class AccountMembership(BaseEntity, SoftDeleteMixin, AuditMixin):
+class AccountMembership(BaseEntity, SoftDeleteMixin):
     """User-Account membership tracking.
     Manages user relationships with accounts including status and metadata.
-    Full audit trail for compliance and soft delete for recovery.
+    Audit trail managed via event-sourcing (audit_events table).
     
     Production Features:
     - Unique user per account with composite constraint
     - Account-scoped username with case-insensitive uniqueness
     - Status tracking with check constraints
     - Soft delete for membership recovery
-    - Full audit trail for compliance
+    - Audit trail managed via event-sourcing (audit_events table).
     - JSONB metadata for flexible attributes
     """
     
     # Audit membership changes for compliance
-    __audit_fields__ = ['status', 'role_hint', 'username', 'display_name_override']
     __tablename__ = "account_memberships"
 
     account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)

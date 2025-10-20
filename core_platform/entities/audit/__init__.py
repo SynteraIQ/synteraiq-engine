@@ -11,11 +11,15 @@ Structure mirrors the main entities folder:
 - audit/workflow/ - Workflow audits
 - audit/membership.py - Membership audits
 - audit/department.py - Department audits
+
+New Event-Sourcing Architecture:
+- audit_event.py - Universal event store (replaces entity-specific audit tables)
 """
 
 from .context import current_actor_id
 from .hooks import apply_audit_columns
 from .base import BaseAuditLog
+from .audit_event import AuditEvent
 
 # Core entity audits (includes Account, User, Workspace, Department, Memberships)
 from .core import (
@@ -73,6 +77,8 @@ __all__ = [
     "apply_audit_columns",
     # Base class
     "BaseAuditLog",
+    # New event-sourcing entity
+    "AuditEvent",
     # Core audit logs
     "AccountAuditLog",
     "UserAuditLog",
