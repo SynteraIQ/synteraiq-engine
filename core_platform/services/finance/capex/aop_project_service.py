@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
-from core_platform.utils.audit_decorator import audit_financial, audit_action
 from core_platform.utils.logging import (
     get_logger,
     log_timing,
@@ -663,7 +662,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             )
             self.session.add(year)
 
-    @audit_action("DELETE_AOP_PROJECT", capture_args=["project_id", "account_id", "user_id"])
     async def delete_project(
         self,
         project_id: UUID,

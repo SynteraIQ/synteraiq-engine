@@ -25,7 +25,6 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.services.core.user_service import UserService
 from core_platform.utils.transaction import transactional
-from core_platform.utils.audit_decorator import audit_financial, audit_action
 from core_platform.utils.logging import (
     get_logger,
     log_timing,
@@ -1469,7 +1468,6 @@ class CapExProposalService(BaseService):
         return proposal
 
     @transactional()
-    @audit_action("REJECT_CAPEX_PROPOSAL", capture_args=["proposal_id", "rejection_reason", "rejected_by"])
     async def reject_proposal(
         self,
         session: AsyncSession,
@@ -1759,7 +1757,6 @@ class CapExProposalService(BaseService):
         return await self._proposal_repo.find_by_workflow_run_id(workflow_run_id)
 
     @transactional()
-    @audit_action("UPDATE_CAPEX_STATUS", capture_args=["proposal_id", "status", "approved_by", "rejection_reason"])
     async def update_proposal_status(
         self,
         proposal_id: UUID,
@@ -1829,7 +1826,6 @@ class CapExProposalService(BaseService):
             )
 
     @transactional()
-    @audit_action("DELETE_CAPEX_PROPOSAL", capture_args=["proposal_id", "deleted_by"])
     async def delete_proposal(
         self,
         proposal_id: UUID,

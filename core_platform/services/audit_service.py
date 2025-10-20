@@ -1,8 +1,18 @@
 """
 Audit Service for entity-specific audit logging.
 
+⚠️  DEPRECATED - DO NOT USE ⚠️
+
+This old audit service is DEPRECATED and will be removed in a future version.
+
+USE INSTEAD: EventStoreService from core_platform.services.audit.event_store_service
+Or better: Use @audit_event decorator which automatically calls EventStoreService
+
+See: docs/platform/audit/ for complete documentation
+
 This service provides audit logging functionality that works with
 entity-specific audit tables (e.g., account_audit_logs, user_audit_logs).
+These tables have broken schemas and are no longer maintained.
 """
 
 from typing import Any, Dict, Optional, Type

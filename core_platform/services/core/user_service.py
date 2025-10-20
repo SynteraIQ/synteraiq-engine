@@ -43,7 +43,6 @@ from core_platform.exceptions.business import (
 
 from core_platform.utils.logging import get_logger, log_timing, LogContext
 from core_platform.utils.database import DatabaseContext, with_retry
-from core_platform.utils.audit_decorator import audit_action, audit_security
 # Validation methods are now part of BaseService and local methods
 from core_platform.auth.password import hash_password, verify_password
 from core_platform.services.audit_service import AuditService, AuditSeverity
@@ -969,7 +968,6 @@ class UserService(BaseService):
     # ---------- User Authentication ----------
 
     # # Removed log_timing decorator
-    @audit_security("USER_LOGIN")
     async def authenticate_user(
         self,
         *,
@@ -1397,7 +1395,6 @@ class UserService(BaseService):
                 return user
 
     # # Removed log_timing decorator
-    @audit_security("CHANGE_PASSWORD", capture_context=True, always_alert=True)
     async def change_password(
         self,
         *,
@@ -1557,7 +1554,6 @@ class UserService(BaseService):
 
     # # Removed log_timing decorator
     @with_retry(max_attempts=3)
-    @audit_security("SUSPEND_USER", capture_context=True, always_alert=True)
     async def suspend_user(
         self,
         *,
@@ -2031,7 +2027,6 @@ class UserService(BaseService):
 
     # ---------- Password Reset Methods ----------
 
-    @audit_security("REQUEST_PASSWORD_RESET", capture_context=True, always_alert=True)
     async def request_password_reset(self, email: str) -> Dict[str, Any]:
         """
         Request password reset for a user.

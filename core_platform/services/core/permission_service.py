@@ -18,7 +18,6 @@ from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.repositories import UserRoleRepository, PermissionRepository
 from core_platform.entities.core.rbac import Permission
 from core_platform.utils.logging import get_logger, log_timing
-from core_platform.utils.audit_decorator import audit_security, audit_action
 from core_platform.exceptions.business import ValidationException, DuplicateResourceException, ResourceNotFoundException
 from core_platform.services.error_codes import (
     ErrorCode,
@@ -528,7 +527,6 @@ class PermissionService(BaseService):
 
     # ---------- CRUD Operations ----------
 
-    @audit_security("CREATE_PERMISSION", capture_context=True, always_alert=True)
     async def create_permission(
         self,
         key: str,
@@ -602,7 +600,6 @@ class PermissionService(BaseService):
                 errors=[str(e)]
             )
 
-    @audit_security("UPDATE_PERMISSION", capture_context=True, always_alert=True)
     async def update_permission(
         self,
         permission_id: UUID,
@@ -672,7 +669,6 @@ class PermissionService(BaseService):
                 errors=[str(e)]
             )
 
-    @audit_security("DELETE_PERMISSION", capture_context=True, always_alert=True)
     async def delete_permission(
         self,
         permission_id: UUID

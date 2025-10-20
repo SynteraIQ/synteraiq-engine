@@ -22,7 +22,6 @@ from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.services.base_service import BaseService
 from core_platform.services.audit import audit_event
 from core_platform.utils.logging import get_logger
-from core_platform.utils.audit_decorator import audit_action, audit_security
 
 logger = get_logger(__name__)
 
@@ -107,7 +106,6 @@ class WorkspaceService(BaseService):
                 errors=["LIST_ERROR"]
             )
 
-    @audit_action("CREATE_WORKSPACE", capture_args=["name", "slug", "type", "is_default", "created_by"])
     @audit_event(
         event_type="workspace.created",
         entity_type="workspace",
@@ -186,7 +184,6 @@ class WorkspaceService(BaseService):
                 errors=["GET_ERROR"]
             )
 
-    @audit_action("UPDATE_WORKSPACE", capture_args=["workspace_id", "name", "type", "is_default"])
     @audit_event(
         event_type="workspace.updated",
         entity_type="workspace",
@@ -240,7 +237,6 @@ class WorkspaceService(BaseService):
                 errors=["UPDATE_ERROR"]
             )
 
-    @audit_action("DELETE_WORKSPACE", capture_args=["workspace_id", "deleted_by"])
     @audit_event(
         event_type="workspace.deleted",
         entity_type="workspace",

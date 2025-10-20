@@ -1,6 +1,23 @@
 """
 Audit decorator for automatic audit logging of service methods.
 
+⚠️  DEPRECATED - DO NOT USE ⚠️
+
+This old audit system is DEPRECATED and will be removed in a future version.
+
+USE INSTEAD: @audit_event decorator from core_platform.services.audit
+See: docs/platform/audit/decorator-guide.md
+
+MIGRATION PATH:
+- Old: @audit_action("CREATE_USER", capture_args=["email"])
+- New: @audit_event(event_type="user.created", entity_type="user", ...)
+
+The new event-sourcing audit system provides:
+- Dual storage (PostgreSQL + Redis Streams)
+- Real-time event distribution
+- Better queryability
+- Comprehensive documentation
+
 IMPORTANT: Audit logging is designed to be 100% fail-safe and non-blocking.
 Audit failures will NEVER impact the regular business flow.
 """
