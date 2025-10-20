@@ -20,7 +20,6 @@ import re
 from dataclasses import dataclass
 
 from flow.core.models import StepRun
-from flow.agents.base import StepResult
 from flow.rules.evaluators import (
     evaluate_condition,
     evaluate_conditions,
@@ -481,39 +480,8 @@ class StepExecutor:
                 error=str(e)
             )
     
-    async def _execute_step_logic(self, step_run: StepRun, context: Dict[str, Any]):
-        """
-        Execute the actual step logic.
-        
-        In production, this would:
-        1. Look up the step agent based on step type
-        2. Execute the agent with the context
-        3. Return the results
-        
-        Args:
-            step_run: The step run being executed
-            context: Execution context
-        """
-        # Mock execution delay
-        import asyncio
-        await asyncio.sleep(0.1)
-        
-        # In production, dispatch to appropriate agent
-        # agent = self.get_agent(step_run.step_type)
-        # result = await agent.execute(context)
-        # return result
-    
-    async def _update_step_run(self, step_run: StepRun):
-        """
-        Update step run in database.
-        
-        Args:
-            step_run: The step run to update
-        """
-        if self.session:
-            # In production, update via repository
-            # await self.step_repository.update(step_run)
-            await self.session.commit()
+    # LEGACY METHODS - Deprecated
+    # Step execution is now handled by Temporal activities
 
 
 class RuleEngine:

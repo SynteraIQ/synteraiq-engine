@@ -468,11 +468,21 @@ async def approve_workflow_step(
     )
     
     if not result.success:
+        # Return appropriate HTTP status based on error type
+        status_code = 400  # Bad Request
+        if "already processed" in result.message.lower():
+            status_code = 409  # Conflict
+        elif "not found" in result.message.lower():
+            status_code = 404  # Not Found
+        elif "not in approvable state" in result.message.lower():
+            status_code = 422  # Unprocessable Entity
+        
         return {
             "success": False,
             "message": result.message,
             "errors": result.errors,
-            "data": None
+            "data": None,
+            "status_code": status_code
         }
     
     return {

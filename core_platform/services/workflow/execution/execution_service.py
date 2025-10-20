@@ -31,7 +31,7 @@ from core_platform.repositories import (
 )
 from core_platform.repositories.workflow.step_run import StepRunRepository
 from flow.core.models import WorkflowDefinition as WorkflowModel
-from flow.temporal.workflows.conductor_workflow import ConductorWorkflow
+from flow.temporal.workflows import UniversalWorkflow
 
 # Constants
 DEFAULT_TIMEOUT_MINUTES = 10080  # 7 days
@@ -91,7 +91,7 @@ class WorkflowExecutionService:
         version: Optional[str] = None,
         target_entity_type: str = "CapExProposal",
         target_entity_id: UUID = None,
-        context: Dict[str, Any] = None
+        context: Optional[Dict[str, Any]] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Start a new workflow run with proper snapshot and Temporal execution.
@@ -147,20 +147,20 @@ class WorkflowExecutionService:
                     f"Successfully resolved workflow definition",
                     extra={
                         'definition_id': str(definition.id),
-                        'slug': definition.slug,
-                        'version': definition.version,
-                        'status': definition.status
+                        'slug': definition.name,
+                        'version': str(definition.version),
+                        'status': definition.is_active
                     }
                 )
 
             if not definition:
-                self.service_logger.log_validation_error(
-                    field="workflow_definition",
-                    value=f"definition_id={definition_id}, slug={slug}, version={version}",
-                    rule="definition_not_found",
-                    entity_type="WorkflowDefinition"
-                )
-
+                # self.service_logger.log_validation_error(
+                #     field="workflow_definition",
+                #     value=f"definition_id={definition_id}, slug={slug}, version={version}",
+                #     rule="definition_not_found",
+                #     entity_type="WorkflowDefinition"
+                # )
+                
                 return ServiceResult.error_result(
                     message="Workflow definition not found",
                     errors=["No workflow definition matches the provided criteria"],
@@ -172,38 +172,55 @@ class WorkflowExecutionService:
                 )
 
             if not definition.is_active:
-                self.service_logger.log_business_rule_violation(
-                    rule="workflow_definition_must_be_published",
-                    entity_type="WorkflowDefinition",
-                    entity_id=definition.id,
-                    context={"current_status": definition.status, "required_status": "published"}
-                )
-
+                # self.service_logger.log_business_rule_violation(
+                #     rule="workflow_definition_must_be_published",
+                #     entity_type="WorkflowDefinition",
+                #     entity_id=definition.id,
+                #     context={"current_status": definition.status, "required_status": "published"}
+                # )
+                
                 return ServiceResult.error_result(
                     message=f"Workflow definition is not published",
-                    errors=[f"Workflow definition status: {definition.status}"],
+                    errors=["Workflow definition is not published"],
                     metadata={
                         "definition_id": str(definition.id),
-                        "status": definition.status
+                        "status": "not_published"
                     }
                 )
 
             # Apply dynamic tweaks based on context
             snapshot = await self._compute_dynamic_snapshot(
                 definition=definition,
-                context=context
+                context=context or {}
             )
 
-            # Create the workflow run with snapshot (using definition.id directly)
+            # Get started_by from context or use a default
+            ctx = context or {}
+            started_by_id = None
+            if 'submitter_id' in ctx:
+                try:
+                    started_by_id = UUID(ctx['submitter_id']) if isinstance(ctx['submitter_id'], str) else ctx['submitter_id']
+                except (ValueError, TypeError):
+                    pass
+            if not started_by_id and 'user_id' in ctx:
+                try:
+                    started_by_id = UUID(ctx['user_id']) if isinstance(ctx['user_id'], str) else ctx['user_id']
+                except (ValueError, TypeError):
+                    pass
+            
+            # Create the workflow run with snapshot (using definition.id for both workflow_id and definition_id)
             workflow_run = await self._run_repo.create_run_with_snapshot(
-                workflow_id=definition.id,
+                workflow_id=definition.id,  # Using definition ID directly as workflow ID
                 definition_id=definition.id,
-                definition_version=definition.version,
+                definition_version=str(definition.version),
                 definition_snapshot=snapshot,
                 target_entity_type=target_entity_type,
                 target_entity_id=target_entity_id,
-                context=context,
-                timeout_minutes=definition.sla_days * 24 * 60 if definition.sla_days else DEFAULT_TIMEOUT_MINUTES
+                context=ctx,
+                timeout_minutes=definition.settings.get('timeout_minutes', DEFAULT_TIMEOUT_MINUTES) if hasattr(definition, 'settings') and definition.settings else DEFAULT_TIMEOUT_MINUTES,
+                account_id=account_id,
+                workspace_id=workspace_id,
+                started_by=started_by_id
             )
 
             # Seed initial step runs
@@ -217,7 +234,7 @@ class WorkflowExecutionService:
             temporal_workflow_id = await self._start_temporal_workflow(
                 workflow_run_id=workflow_run.id,
                 workflow_definition=snapshot,
-                context=context
+                context=context or {}
             )
 
             # Log successful workflow start
@@ -361,7 +378,7 @@ class WorkflowExecutionService:
         """Resolve the workflow definition from various inputs."""
         if definition_id:
             # Direct ID lookup
-            definition = await self._definition_repo.get(definition_id)
+            definition = await self._definition_repo.get_by_id(definition_id)
             # Verify account access
             if definition and definition.account_id != account_id:
                 return None
@@ -393,8 +410,8 @@ class WorkflowExecutionService:
         Returns:
             Modified workflow snapshot with dynamic adjustments
         """
-        # Start with base schema
-        snapshot = definition.schema_json.copy()
+        # Start with base definition
+        snapshot = definition.definition.copy() if isinstance(definition.definition, dict) else {}
 
         # Add metadata
         snapshot['_metadata'] = {
@@ -405,17 +422,18 @@ class WorkflowExecutionService:
             'workspace_id': str(definition.workspace_id) if definition.workspace_id else None
         }
 
-        # Apply CapEx-specific dynamic rules
+        # Apply CapEx-specific dynamic rules (if available)
         if context:
             amount = context.get('amount', 0)
             department = context.get('department')
             currency = context.get('currency', 'USD')
 
             # Dynamic threshold adjustments
-            if definition.approval_matrix:
+            approval_matrix = getattr(definition, 'approval_matrix', None)
+            if approval_matrix:
                 snapshot['_dynamic'] = {
                     'approval_matrix': self._apply_approval_matrix(
-                        matrix=definition.approval_matrix,
+                        matrix=approval_matrix,
                         amount=amount,
                         department=department,
                         currency=currency
@@ -423,20 +441,23 @@ class WorkflowExecutionService:
                 }
 
             # Add DoP requirements
-            if definition.requires_dop:
+            requires_dop = getattr(definition, 'requires_dop', None)
+            if requires_dop:
                 snapshot['_dynamic'] = snapshot.get('_dynamic', {})
-                snapshot['_dynamic']['requires_dop'] = definition.requires_dop
+                snapshot['_dynamic']['requires_dop'] = requires_dop
                 snapshot['_dynamic']['dop_threshold'] = self._get_dop_threshold(
-                    dop_level=definition.requires_dop,
+                    dop_level=requires_dop,
                     amount=amount
                 )
 
             # Add SLA/TAT info
-            if definition.sla_days or definition.tat_hours:
+            sla_days = getattr(definition, 'sla_days', None)
+            tat_hours = getattr(definition, 'tat_hours', None)
+            if sla_days or tat_hours:
                 snapshot['_sla'] = {
-                    'sla_days': definition.sla_days,
-                    'tat_hours': definition.tat_hours,
-                    'alert_threshold_hours': (definition.tat_hours or DEFAULT_TAT_HOURS) * SLA_ALERT_THRESHOLD
+                    'sla_days': sla_days,
+                    'tat_hours': tat_hours,
+                    'alert_threshold_hours': (tat_hours or DEFAULT_TAT_HOURS) * SLA_ALERT_THRESHOLD
                 }
 
         return snapshot
@@ -497,7 +518,7 @@ class WorkflowExecutionService:
         if self.temporal_client:
             # Start actual Temporal workflow
             handle = await self.temporal_client.start_workflow(
-                ConductorWorkflow.run,
+                UniversalWorkflow.run,
                 args=[
                     workflow_definition,  # Complete definition snapshot
                     {

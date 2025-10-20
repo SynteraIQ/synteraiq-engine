@@ -42,7 +42,10 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         target_entity_type: str,
         target_entity_id: UUID,
         context: Dict[str, Any],
-        timeout_minutes: Optional[int] = 1440
+        timeout_minutes: Optional[int] = 1440,
+        account_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None,
+        started_by: Optional[UUID] = None
     ) -> WorkflowRun:
         """
         Create a new workflow run with immutable definition snapshot.
@@ -82,20 +85,32 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
             }
         }
         
-        # Create the run
+        # Store definition snapshot, version, and timeout info in context since entity doesn't have these fields
+        enhanced_context['definition_snapshot'] = definition_snapshot
+        enhanced_context['definition_version'] = definition_version
+        if timeout_at:
+            enhanced_context['timeout_at'] = timeout_at.isoformat()
+        if due_at:
+            enhanced_context['due_at'] = due_at.isoformat()
+        
+        # Generate a unique run number
+        run_id = uuid4()
+        run_number = f"WR-{now.strftime('%Y%m%d')}-{str(run_id)[:8].upper()}"
+        
+        # Create the run with only the fields that exist on the entity
+        # Valid statuses: running, completed, failed, cancelled, paused
         workflow_run = WorkflowRun(
-            id=uuid4(),
-            workflow_id=workflow_id,
-            definition_id=definition_id,
-            definition_version=definition_version,
-            definition_snapshot=definition_snapshot,  # Immutable snapshot
-            target_entity_type=target_entity_type,
-            target_entity_id=target_entity_id,
-            status=RUN_STATUS_PENDING,
+            id=run_id,
+            workflow_definition_id=definition_id or workflow_id,  # Use definition_id if available, fallback to workflow_id
+            entity_type=target_entity_type,
+            entity_id=target_entity_id,
+            status="running",  # Use "running" instead of "pending" (which is not a valid status)
             context=enhanced_context,
-            created_at=now,
-            timeout_at=timeout_at,
-            due_at=due_at
+            started_at=now,
+            account_id=account_id,
+            workspace_id=workspace_id,
+            run_number=run_number,
+            started_by=started_by
         )
         
         self.session.add(workflow_run)
@@ -119,16 +134,28 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
             List of created StepRun records
         """
         step_runs = []
-        
+
+        # Load parent workflow run to inherit tenant/workspace scope
+        result = await self.session.execute(
+            select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
+        )
+        parent_run = result.scalar_one_or_none()
+        account_id = getattr(parent_run, 'account_id', None)
+        workspace_id = getattr(parent_run, 'workspace_id', None)
+
         for step_def in first_group_steps:
             step_run = StepRun(
                 id=uuid4(),
                 workflow_run_id=workflow_run_id,
-                step_id=step_def['id'],
+                step_id=step_def.get('id'),
+                step_name=step_def.get('name', 'Step'),
+                step_type=step_def.get('type', 'action'),
                 status=STEP_STATUS_PENDING,
-                assigned_to=[],  # Will be populated by assignment logic
-                approvals_received=[],
-                created_at=datetime.utcnow()
+                context={
+                    'step_config': step_def.get('config', {})
+                },
+                account_id=account_id,
+                workspace_id=workspace_id
             )
             
             self.session.add(step_run)

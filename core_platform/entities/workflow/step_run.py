@@ -115,6 +115,13 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         comment="Status: pending, running, completed, failed, skipped, waiting"
     )
     
+    sequence = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        comment="Step sequence number in workflow (for ordering)"
+    )
+    
     
     # ========== Timing ==========
     started_at = Column(

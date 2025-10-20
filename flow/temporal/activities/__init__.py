@@ -53,6 +53,25 @@ from flow.temporal.activities.approval_persistence import (
     update_approval_request_activity
 )
 
+# Workflow persistence activities
+from flow.temporal.activities.workflow_persistence import (
+    track_workflow_event_activity,
+    update_workflow_state_activity
+)
+
+# Backward compatibility aliases
+track_event_activity = track_workflow_event_activity
+send_approval_notification_activity = send_approval_request_activity
+
+# Placeholder for cleanup activity (if not implemented yet)
+from temporalio import activity
+
+@activity.defn(name="cleanup_workflow_resources_activity")
+async def cleanup_workflow_resources_activity(workflow_run_id: str) -> None:
+    """Cleanup workflow resources (placeholder implementation)."""
+    # No-op placeholder to satisfy worker registration; expand as needed.
+    return None
+
 __all__ = [
     # Execution
     "run_step_activity",
@@ -85,5 +104,14 @@ __all__ = [
     "update_entity_status_activity",
     
     # Approval Persistence
-    "update_approval_request_activity"
+    "update_approval_request_activity",
+    
+    # Workflow Persistence
+    "track_workflow_event_activity",
+    "update_workflow_state_activity",
+    
+    # Backward compatibility
+    "track_event_activity",
+    "send_approval_notification_activity",
+    "cleanup_workflow_resources_activity"
 ]

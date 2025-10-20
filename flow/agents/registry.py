@@ -1,173 +1,425 @@
 """
-Agent Registry
+Universal Agent Registry
 
-Centralized registry for workflow step agents.
-Provides registration and retrieval of agent implementations.
+Central registry for all workflow agents:
+- Core agents (built-in, global)
+- Domain agents (domain-specific, global)
+- Custom agents (workspace-specific)
+
+The registry provides dynamic agent resolution with fallback logic.
 """
 
-from typing import Dict, Type, List, Optional
-from .base import BaseStepAgent
+from typing import Dict, Type, Optional, List
+from uuid import UUID
 import logging
+from dataclasses import dataclass
+
+from flow.agents.base_agent import BaseAgent, AgentNotFoundError
 
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class AgentInfo:
+    """Information about a registered agent"""
+    agent_id: str
+    name: str
+    description: str
+    agent_type: str  # 'core', 'domain', 'custom'
+    domain: Optional[str] = None
+    workspace_id: Optional[UUID] = None
+    version: str = "1.0.0"
+    input_schema: Optional[Dict] = None
+    output_schema: Optional[Dict] = None
+    config_schema: Optional[Dict] = None
+
+
 class AgentRegistry:
     """
-    Centralized registry for workflow agents.
+    Universal agent registry.
     
-    Agents register themselves using the @register decorator.
-    The registry provides singleton instances of agents.
+    Resolution order:
+    1. Workspace custom agents (if workspace_id provided)
+    2. Domain agents
+    3. Core agents
+    4. Raise AgentNotFoundError
+    
+    Example:
+        # Get registry
+        registry = AgentRegistry()
+        
+        # Resolve agent
+        agent = await registry.resolve(
+            agent_type="budget_check_agent",
+            workspace_id=workspace_id
+        )
+        
+        # Execute agent
+        result = await agent.execute(input)
     """
     
-    # Class-level storage
-    _agents: Dict[str, Type[BaseStepAgent]] = {}
-    _instances: Dict[str, BaseStepAgent] = {}
-    
-    @classmethod
-    def register(cls, agent_type: str):
-        """
-        Decorator to register an agent class.
+    def __init__(self):
+        """Initialize empty registry"""
+        # Core agents: agent_id -> agent_class
+        self._core_agents: Dict[str, Type[BaseAgent]] = {}
         
-        Usage:
-            @AgentRegistry.register("validation")
-            class ValidationAgent(BaseStepAgent):
-                pass
+        # Domain agents: agent_id -> agent_class
+        self._domain_agents: Dict[str, Type[BaseAgent]] = {}
+        
+        # Custom agents: workspace_id -> {agent_id -> agent_class}
+        self._custom_agents: Dict[UUID, Dict[str, Type[BaseAgent]]] = {}
+        
+        # Initialize built-in agents
+        self._initialize_core_agents()
+        self._initialize_domain_agents()
+        
+        logger.info(
+            f"Agent registry initialized",
+            extra={
+                "core_agents": len(self._core_agents),
+                "domain_agents": len(self._domain_agents)
+            }
+        )
+    
+    def _initialize_core_agents(self):
+        """Register core agents (built-in, available to all)"""
+        # Import core agents
+        from flow.agents.core.approval import ApprovalAgent
+        from flow.agents.core.notification import NotificationAgent
+        from flow.agents.core.email import EmailAgent
+        from flow.agents.core.validation import ValidationAgent
+        from flow.agents.core.transform import TransformAgent
+        from flow.agents.core.conditional import ConditionalAgent
+        from flow.agents.core.webhook import WebhookAgent
+        from flow.agents.core.http import HttpAgent
+        from flow.agents.core.wait import WaitAgent
+        
+        # Register core agents
+        self.register_core("approval_agent", ApprovalAgent)
+        self.register_core("notification_agent", NotificationAgent)
+        self.register_core("email_agent", EmailAgent)
+        self.register_core("validation_agent", ValidationAgent)
+        self.register_core("transform_agent", TransformAgent)
+        self.register_core("conditional_agent", ConditionalAgent)
+        self.register_core("webhook_agent", WebhookAgent)
+        self.register_core("http_agent", HttpAgent)
+        self.register_core("wait_agent", WaitAgent)
+        
+        logger.info(f"Registered {len(self._core_agents)} core agents")
+    
+    def _initialize_domain_agents(self):
+        """Register domain-specific agents"""
+        # Finance domain
+        from flow.agents.domain.finance.budget_check import BudgetCheckAgent
+        from flow.agents.domain.finance.roi_calculator import RoicalculatorAgent
+        from flow.agents.domain.finance.three_way_match import ThreewaymatchAgent
+        from flow.agents.domain.finance.gl_posting import GlpostingAgent
+        
+        self.register_domain("budget_check_agent", BudgetCheckAgent)
+        self.register_domain("roi_calculator_agent", RoicalculatorAgent)
+        self.register_domain("three_way_match_agent", ThreewaymatchAgent)
+        self.register_domain("gl_posting_agent", GlpostingAgent)
+        
+        # HR domain
+        from flow.agents.domain.hr.background_check import BackgroundcheckAgent
+        from flow.agents.domain.hr.offer_generator import OffergeneratorAgent
+        
+        self.register_domain("background_check_agent", BackgroundcheckAgent)
+        self.register_domain("offer_generator_agent", OffergeneratorAgent)
+        
+        # Procurement domain
+        from flow.agents.domain.procurement.vendor_verification import VendorverificationAgent
+        from flow.agents.domain.procurement.price_comparison import PricecomparisonAgent
+        
+        self.register_domain("vendor_verification_agent", VendorverificationAgent)
+        self.register_domain("price_comparison_agent", PricecomparisonAgent)
+        
+        logger.info(f"Registered {len(self._domain_agents)} domain agents")
+    
+    def register_core(
+        self,
+        agent_id: str,
+        agent_class: Type[BaseAgent]
+    ) -> None:
+        """
+        Register a core agent.
         
         Args:
-            agent_type: Unique identifier for the agent type
+            agent_id: Unique agent identifier
+            agent_class: Agent class (must inherit from BaseAgent)
         """
-        def decorator(agent_class: Type[BaseStepAgent]):
-            if agent_type in cls._agents:
-                logger.warning(f"Agent type '{agent_type}' already registered, overwriting")
-            
-            cls._agents[agent_type] = agent_class
-            logger.info(f"Registered agent: {agent_type} -> {agent_class.__name__}")
-            return agent_class
+        if not issubclass(agent_class, BaseAgent):
+            raise TypeError(f"{agent_class} must inherit from BaseAgent")
         
-        return decorator
+        self._core_agents[agent_id] = agent_class
+        
+        logger.debug(
+            f"Registered core agent",
+            extra={"agent_id": agent_id, "agent_class": agent_class.__name__}
+        )
     
-    @classmethod
-    def get(cls, agent_type: str) -> BaseStepAgent:
+    def register_domain(
+        self,
+        agent_id: str,
+        agent_class: Type[BaseAgent]
+    ) -> None:
         """
-        Get an agent instance by type.
-        
-        Returns singleton instance (one instance per agent type).
+        Register a domain-specific agent.
         
         Args:
-            agent_type: The agent type to retrieve
-            
+            agent_id: Unique agent identifier
+            agent_class: Agent class (must inherit from BaseAgent)
+        """
+        if not issubclass(agent_class, BaseAgent):
+            raise TypeError(f"{agent_class} must inherit from BaseAgent")
+        
+        self._domain_agents[agent_id] = agent_class
+        
+        logger.debug(
+            f"Registered domain agent",
+            extra={"agent_id": agent_id, "agent_class": agent_class.__name__}
+        )
+    
+    def register_custom(
+        self,
+        workspace_id: UUID,
+        agent_id: str,
+        agent_class: Type[BaseAgent]
+    ) -> None:
+        """
+        Register a custom workspace-specific agent.
+        
+        Args:
+            workspace_id: Workspace identifier
+            agent_id: Unique agent identifier
+            agent_class: Agent class (must inherit from BaseAgent)
+        """
+        if not issubclass(agent_class, BaseAgent):
+            raise TypeError(f"{agent_class} must inherit from BaseAgent")
+        
+        if workspace_id not in self._custom_agents:
+            self._custom_agents[workspace_id] = {}
+        
+        self._custom_agents[workspace_id][agent_id] = agent_class
+        
+        logger.info(
+            f"Registered custom agent",
+            extra={
+                "agent_id": agent_id,
+                "workspace_id": str(workspace_id),
+                "agent_class": agent_class.__name__
+            }
+        )
+    
+    async def resolve(
+        self,
+        agent_type: str,
+        workspace_id: Optional[UUID] = None
+    ) -> BaseAgent:
+        """
+        Resolve agent by type with fallback logic.
+        
+        Resolution order:
+        1. Check workspace custom agents (if workspace_id provided)
+        2. Check domain agents
+        3. Check core agents
+        4. Raise AgentNotFoundError
+        
+        Args:
+            agent_type: Agent type to resolve
+            workspace_id: Workspace identifier (optional)
+        
         Returns:
             Agent instance
             
         Raises:
-            ValueError: If agent type is not registered
+            AgentNotFoundError: If agent not found
         """
-        # Check if already instantiated
-        if agent_type in cls._instances:
-            return cls._instances[agent_type]
+        # 1. Try workspace custom agents
+        if workspace_id and workspace_id in self._custom_agents:
+            if agent_type in self._custom_agents[workspace_id]:
+                agent_class = self._custom_agents[workspace_id][agent_type]
+                logger.debug(
+                    f"Resolved custom agent",
+                    extra={
+                        "agent_type": agent_type,
+                        "workspace_id": str(workspace_id)
+                    }
+                )
+                return agent_class()
         
-        # Get agent class
-        agent_class = cls._agents.get(agent_type)
-        if not agent_class:
-            available = ', '.join(cls._agents.keys())
-            raise ValueError(
-                f"Unknown agent type: '{agent_type}'. "
-                f"Available agents: {available or 'none registered'}"
+        # 2. Try domain agents
+        if agent_type in self._domain_agents:
+            agent_class = self._domain_agents[agent_type]
+            logger.debug(
+                f"Resolved domain agent",
+                extra={"agent_type": agent_type}
             )
+            return agent_class()
         
-        # Instantiate and cache
-        try:
+        # 3. Try core agents
+        if agent_type in self._core_agents:
+            agent_class = self._core_agents[agent_type]
+            logger.debug(
+                f"Resolved core agent",
+                extra={"agent_type": agent_type}
+            )
+            return agent_class()
+        
+        # 4. Agent not found
+        available_agents = self.list_available_agents(workspace_id)
+        available_ids = [agent.agent_id for agent in available_agents]
+        
+        raise AgentNotFoundError(
+            f"Agent '{agent_type}' not found. "
+            f"Workspace: {workspace_id}. "
+            f"Available agents: {', '.join(available_ids)}"
+        )
+    
+    def list_available_agents(
+        self,
+        workspace_id: Optional[UUID] = None,
+        domain: Optional[str] = None
+    ) -> List[AgentInfo]:
+        """
+        List all available agents for a workspace.
+        
+        Args:
+            workspace_id: Workspace identifier (optional)
+            domain: Filter by domain (optional)
+        
+        Returns:
+            List of agent information
+        """
+        agents = []
+        
+        # Core agents
+        for agent_id, agent_class in self._core_agents.items():
             instance = agent_class()
-            cls._instances[agent_type] = instance
-            logger.debug(f"Instantiated agent: {agent_type}")
-            return instance
-        except Exception as e:
-            logger.error(f"Failed to instantiate agent '{agent_type}': {e}")
-            raise
+            
+            # Filter by domain if specified
+            if domain and instance.domain != domain:
+                continue
+            
+            agents.append(AgentInfo(
+                agent_id=agent_id,
+                name=instance.name,
+                description=instance.description,
+                agent_type="core",
+                domain=instance.domain,
+                version=instance.version,
+                input_schema=instance.input_schema,
+                output_schema=instance.output_schema,
+                config_schema=instance.config_schema
+            ))
+        
+        # Domain agents
+        for agent_id, agent_class in self._domain_agents.items():
+            instance = agent_class()
+            
+            # Filter by domain if specified
+            if domain and instance.domain != domain:
+                continue
+            
+            agents.append(AgentInfo(
+                agent_id=agent_id,
+                name=instance.name,
+                description=instance.description,
+                agent_type="domain",
+                domain=instance.domain,
+                version=instance.version,
+                input_schema=instance.input_schema,
+                output_schema=instance.output_schema,
+                config_schema=instance.config_schema
+            ))
+        
+        # Custom agents (workspace-specific)
+        if workspace_id and workspace_id in self._custom_agents:
+            for agent_id, agent_class in self._custom_agents[workspace_id].items():
+                instance = agent_class()
+                
+                # Filter by domain if specified
+                if domain and instance.domain != domain:
+                    continue
+                
+                agents.append(AgentInfo(
+                    agent_id=agent_id,
+                    name=instance.name,
+                    description=instance.description,
+                    agent_type="custom",
+                    domain=instance.domain,
+                    workspace_id=workspace_id,
+                    version=instance.version,
+                    input_schema=instance.input_schema,
+                    output_schema=instance.output_schema,
+                    config_schema=instance.config_schema
+                ))
+        
+        return agents
     
-    @classmethod
-    def get_or_none(cls, agent_type: str) -> Optional[BaseStepAgent]:
+    def get_agent_info(
+        self,
+        agent_id: str,
+        workspace_id: Optional[UUID] = None
+    ) -> AgentInfo:
         """
-        Get an agent instance by type, or None if not registered.
+        Get information about a specific agent.
         
         Args:
-            agent_type: The agent type to retrieve
+            agent_id: Agent identifier
+            workspace_id: Workspace identifier (optional)
+        
+        Returns:
+            Agent information
             
-        Returns:
-            Agent instance or None
+        Raises:
+            AgentNotFoundError: If agent not found
         """
-        try:
-            return cls.get(agent_type)
-        except ValueError:
-            return None
-    
-    @classmethod
-    def is_registered(cls, agent_type: str) -> bool:
-        """
-        Check if an agent type is registered.
+        # Try to resolve the agent
+        agent_class = None
+        agent_type = None
         
-        Args:
-            agent_type: The agent type to check
-            
-        Returns:
-            True if registered, False otherwise
-        """
-        return agent_type in cls._agents
-    
-    @classmethod
-    def list_agents(cls) -> List[str]:
-        """
-        List all registered agent types.
+        # Check custom agents
+        if workspace_id and workspace_id in self._custom_agents:
+            if agent_id in self._custom_agents[workspace_id]:
+                agent_class = self._custom_agents[workspace_id][agent_id]
+                agent_type = "custom"
         
-        Returns:
-            List of agent type strings
-        """
-        return list(cls._agents.keys())
-    
-    @classmethod
-    def clear(cls):
-        """
-        Clear all registrations (mainly for testing).
+        # Check domain agents
+        if not agent_class and agent_id in self._domain_agents:
+            agent_class = self._domain_agents[agent_id]
+            agent_type = "domain"
         
-        Removes all registered agents and instances.
-        """
-        cls._agents.clear()
-        cls._instances.clear()
-        logger.info("Agent registry cleared")
-    
-    @classmethod
-    def get_agent_info(cls) -> Dict[str, Dict[str, str]]:
-        """
-        Get information about all registered agents.
+        # Check core agents
+        if not agent_class and agent_id in self._core_agents:
+            agent_class = self._core_agents[agent_id]
+            agent_type = "core"
         
-        Returns:
-            Dict mapping agent_type to agent info
-        """
-        info = {}
-        for agent_type, agent_class in cls._agents.items():
-            info[agent_type] = {
-                "class": agent_class.__name__,
-                "module": agent_class.__module__,
-                "instantiated": agent_type in cls._instances
-            }
-        return info
+        if not agent_class or not agent_type:
+            raise AgentNotFoundError(f"Agent '{agent_id}' not found")
+        
+        instance = agent_class()
+        
+        return AgentInfo(
+            agent_id=agent_id,
+            name=instance.name,
+            description=instance.description,
+            agent_type=agent_type,
+            domain=instance.domain,
+            workspace_id=workspace_id if agent_type == "custom" else None,
+            version=instance.version,
+            input_schema=instance.input_schema,
+            output_schema=instance.output_schema,
+            config_schema=instance.config_schema
+        )
 
 
-# Global registry instance (for convenience)
-global_registry = AgentRegistry()
+# Global agent registry instance
+agent_registry = AgentRegistry()
 
 
-# Helper function
-def get_agent(agent_type: str) -> BaseStepAgent:
-    """
-    Convenience function to get an agent from the global registry.
-    
-    Args:
-        agent_type: The agent type to retrieve
-        
-    Returns:
-        Agent instance
-    """
-    return global_registry.get(agent_type)
-
+__all__ = [
+    "AgentRegistry",
+    "AgentInfo",
+    "agent_registry"
+]

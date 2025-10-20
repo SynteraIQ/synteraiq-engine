@@ -249,6 +249,7 @@ RunStatus = Literal[
 
 # Step Status
 STEP_STATUS_PENDING = "pending"
+STEP_NOT_STARTED = "not_started"
 STEP_STATUS_RUNNING = "running"
 STEP_STATUS_COMPLETED = "completed"
 STEP_STATUS_FAILED = "failed"

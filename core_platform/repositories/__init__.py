@@ -39,6 +39,7 @@ from .workflow.definition import WorkflowDefinitionRepository
 from .workflow.run import WorkflowRunRepository
 from .workflow.step_run import StepRunRepository
 from .workflow.template import WorkflowTemplateRepository
+from .workflow.tracking_event import WorkflowTrackingRepository
 
 # KnowledgeIQ repositories
 from .knowledge.knowledge_item_repository import KnowledgeItemRepository
@@ -82,6 +83,8 @@ __all__ = [
     "StepRunRepository",
     "WorkflowTemplateRepository",
 
+    "WorkflowTrackingRepository",
+    
     # KnowledgeIQ repositories
     "KnowledgeItemRepository",
     "ContentBlobRepository",

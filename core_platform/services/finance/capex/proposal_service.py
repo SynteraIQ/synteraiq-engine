@@ -1520,15 +1520,27 @@ class CapExProposalService(BaseService):
                         "workflow_run_id": None
                     }
                 )
-
-            # Get workflow status using WorkflowService
-            from flow.workflow_execution_engine import WorkflowService
-            workflow_service = WorkflowService(self.session)
-
-            workflow_status = await workflow_service.get_workflow_status(
-                run_id=str(proposal.workflow_run_id)
-            )
-
+            
+            # Get workflow status from WorkflowRun entity
+            from core_platform.repositories.workflow import WorkflowRunRepository
+            workflow_run_repo = WorkflowRunRepository(self.session)
+            
+            workflow_run = await workflow_run_repo.get_by_id(proposal.workflow_run_id)
+            
+            if not workflow_run:
+                return ServiceResult.error_result(
+                    message="Workflow run not found",
+                    errors=["WORKFLOW_RUN_NOT_FOUND"]
+                )
+            
+            workflow_status = {
+                "status": workflow_run.status,
+                "started_at": workflow_run.started_at.isoformat() if workflow_run.started_at else None,
+                "completed_at": workflow_run.completed_at.isoformat() if workflow_run.completed_at else None,
+                "current_step": workflow_run.current_step,
+                "error": workflow_run.error_message
+            }
+            
             return ServiceResult.success_result(
                 message="Workflow status retrieved successfully",
                 data={

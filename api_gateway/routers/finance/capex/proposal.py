@@ -771,49 +771,33 @@ async def submit_proposal(
 
     # Step 3: Trigger workflow if workflow_id is assigned
     workflow_run_id = None
-    workflow_id = getattr(proposal, 'workflow_id', UUID("54ec8949-8273-48a9-9b46-03f1fcdf4db7"))
-    if workflow_id:
-        # Use the new WorkflowExecutor
-        from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
-        
-        executor = WorkflowExecutor(session)
-        amount_value = getattr(proposal, 'amount', 0)
-        workflow_result = await executor.execute_workflow(
-            workflow_id=workflow_id,
-            entity_type="proposal",
-            entity_id=proposal_id,
-            inputs={
-                "submitter_id": str(current_user.id),
-                "submitter_email": current_user.email,
-                "amount": float(amount_value) if amount_value else 0,
-                **submission_data
-            },
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id or current_user.account_id,  # Fallback to account_id
-            started_by=current_user.id
-        )
-        
-        if workflow_result.success:
-            workflow_run_id = workflow_result.data.get("workflow_run_id")
-        else:
-            # Log error but don't fail submission
-            logger.warning(
-                f"Failed to start workflow for proposal {proposal_id}: {workflow_result.message}"
-            )
-    else:
-        # Fallback to old workflow system if no workflow_id assigned
-        workflow_result = await handler.execute_service(
-            service_class=WorkflowSubmissionService,
-            method_name="submit_proposal",
-            proposal_id=proposal_id,
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            submitted_by=current_user.id,
+    workflow_id = getattr(proposal, 'workflow_id', UUID("cc462789-5860-4c3b-9bcb-7fc8236a6c28"))
+    
+    from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
+    
+    executor = WorkflowExecutor(session)
+    amount_value = getattr(proposal, 'amount', 0)
+    workflow_result = await executor.execute_workflow(
+        workflow_id=workflow_id,
+        entity_type="capex_proposal",  # Changed from "proposal" to match workflow expectations
+        entity_id=proposal_id,
+        inputs={
+            "submitter_id": str(current_user.id),
+            "submitter_email": current_user.email,
+            "amount": float(amount_value) if amount_value else 0,
             **submission_data
+        },
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id or current_user.account_id,  # Fallback to account_id
+        started_by=current_user.id
+    )
+    
+    if workflow_result.success:
+        workflow_run_id = workflow_result.data.get("workflow_run_id")
+    else:
+        logger.warning(
+            f"Failed to start workflow for proposal {proposal_id}: {workflow_result.message}"
         )
-        
-        if workflow_result.success:
-            workflow_run_id = workflow_result.data.get("workflow_run_id")
 
     return handler.success_response(
         data={
@@ -824,7 +808,6 @@ async def submit_proposal(
         },
         message="Proposal submitted for approval"
     )
-
 
 # ============================================================================
 # Upload Attachment

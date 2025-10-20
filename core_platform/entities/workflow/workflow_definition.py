@@ -8,7 +8,7 @@ import enum
 from typing import Dict, Any, List, Optional
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
-    Boolean, JSON, Index, UniqueConstraint
+    Boolean, JSON, Index, UniqueConstraint, text
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship, declared_attr
@@ -39,6 +39,8 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin, VersionedEntityMixin)
         Index("ix_workflow_def_active", "workspace_id", "is_active"),
         Index("ix_workflow_def_type", "workflow_type"),
         Index("ix_workflow_def_flavor", "workflow_flavor"),
+        # NEW: Index for domain filtering (Step 1.1)
+        Index("idx_workflow_definitions_domain_entity", "domain", "entity_type", postgresql_where=text("deleted_at IS NULL")),
     )
     
     # Link to template
@@ -67,6 +69,29 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin, VersionedEntityMixin)
         String(100),
         nullable=False,
         comment="Type of workflow (e.g., 'capex_approval', 'purchase_order')"
+    )
+    
+    # Domain Classification
+    domain = Column(
+        String(100),
+        nullable=True,
+        comment="Business domain: finance, hr, procurement, legal, operations, etc."
+    )
+    
+    # Entity Type
+    entity_type = Column(
+        String(100),
+        nullable=False,
+        default='capex_proposal',
+        comment="Type of entity this workflow operates on (e.g., capex_proposal, job_application, purchase_order)"
+    )
+    
+    # Entity Schema
+    entity_schema = Column(
+        JSON,
+        nullable=False,
+        default=dict,
+        comment="JSON Schema for validating entities before workflow execution"
     )
     
     # Workflow Flavor (how it was created)

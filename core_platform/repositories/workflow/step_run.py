@@ -40,10 +40,35 @@ class StepRunRepository(BaseRepository[StepRun]):
         if status:
             stmt = stmt.where(StepRun.status == status)
         
-        stmt = stmt.order_by(StepRun.created_at)
+        stmt = stmt.order_by(StepRun.sequence, StepRun.created_at)
         
         result = await self.session.execute(stmt)
-        return result.scalars().all()
+        return list(result.scalars().all())
+    
+    async def get_by_workflow_and_step_id(
+        self,
+        workflow_run_id: UUID,
+        step_id: str
+    ) -> Optional[StepRun]:
+        """
+        Get a specific step run by workflow run ID and step ID.
+        
+        Args:
+            workflow_run_id: Workflow run UUID
+            step_id: Step ID string
+            
+        Returns:
+            StepRun entity or None if not found
+        """
+        stmt = select(StepRun).where(
+            and_(
+                StepRun.workflow_run_id == workflow_run_id,
+                StepRun.step_id == step_id
+            )
+        )
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
     
     async def find_approval_steps(
         self,
@@ -70,7 +95,7 @@ class StepRunRepository(BaseRepository[StepRun]):
         ).limit(limit).offset(offset).order_by(StepRun.created_at.desc())
         
         result = await self.session.execute(stmt)
-        return result.scalars().all()
+        return list(result.scalars().all())
     
     async def update_approval_decision(
         self,
