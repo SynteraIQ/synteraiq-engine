@@ -5,10 +5,10 @@ This service provides audit logging functionality that works with
 entity-specific audit tables (e.g., account_audit_logs, user_audit_logs).
 """
 
-from enum import Enum
 from typing import Any, Dict, Optional, Type
 from uuid import UUID
 from datetime import datetime
+from decimal import Decimal
 import json
 
 from sqlalchemy import text
@@ -18,34 +18,20 @@ from core_platform.utils.logging import get_logger
 from core_platform.services.base_service import BaseService
 from core_platform.db.async_session import get_async_session
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
-from typing import Optional, Any, Dict
+from core_platform.utils.audit_enums import AuditSeverity, AuditAction
 
 logger = get_logger(__name__)
 
 
-class AuditSeverity(Enum):
-    """Audit event severity levels."""
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-    CRITICAL = "critical"
-
-
-class AuditAction(Enum):
-    """Standard audit actions."""
-    CREATE = "create"
-    READ = "read"
-    UPDATE = "update"
-    DELETE = "delete"
-    LOGIN = "login"
-    LOGOUT = "logout"
-    PERMISSION_GRANT = "permission_grant"
-    PERMISSION_REVOKE = "permission_revoke"
-    PASSWORD_CHANGE = "password_change"
-    PASSWORD_RESET = "password_reset"
-    EMAIL_VERIFICATION = "email_verification"
-    EXPORT = "export"
-    IMPORT = "import"
+def _json_serializer(obj):
+    """JSON serializer for objects not serializable by default json code"""
+    if isinstance(obj, (datetime,)):
+        return obj.isoformat()
+    elif isinstance(obj, UUID):
+        return str(obj)
+    elif isinstance(obj, Decimal):
+        return str(obj)
+    raise TypeError(f"Type {type(obj)} not serializable")
 
 
 class AuditService(BaseService):
@@ -94,8 +80,8 @@ class AuditService(BaseService):
             # Build the table name based on entity type
             table_name = f"{entity_type}_audit_logs"
 
-            # Prepare the details JSON
-            details_json = json.dumps(details) if details else None
+            # Prepare the details JSON (with custom serializer for datetime, UUID, Decimal)
+            details_json = json.dumps(details, default=_json_serializer) if details else None
 
             # Different audit tables use different column names
             # Some use 'performed_by' and others use 'changed_by'
@@ -160,7 +146,7 @@ class AuditService(BaseService):
                             "action": action,
                             "performed_by": performed_by,
                             "performed_at": datetime.utcnow(),
-                            "new_values": json.dumps(details) if details else None,
+                            "new_values": json.dumps(details, default=_json_serializer) if details else None,
                             "ip_address": ip_address,
                             "user_agent": user_agent
                         }

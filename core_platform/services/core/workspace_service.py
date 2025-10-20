@@ -21,6 +21,7 @@ from core_platform.entities.core.memberships import WorkspaceMembership
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.services.base_service import BaseService
 from core_platform.utils.logging import get_logger
+from core_platform.utils.audit_decorator import audit_action, audit_security
 
 logger = get_logger(__name__)
 
@@ -105,6 +106,7 @@ class WorkspaceService(BaseService):
                 errors=["LIST_ERROR"]
             )
 
+    @audit_action("CREATE_WORKSPACE", capture_args=["name", "slug", "type", "is_default", "created_by"])
     async def create_workspace(
         self,
         account_id: UUID,
@@ -130,6 +132,9 @@ class WorkspaceService(BaseService):
                 parent_id=parent_id,
                 created_by=created_by
             )
+
+            # Store entity reference for audit (audit decorator will access this)
+            self._last_entity = created_workspace
 
             return ServiceResult.success_result(
                 message="Workspace created successfully",
@@ -173,6 +178,7 @@ class WorkspaceService(BaseService):
                 errors=["GET_ERROR"]
             )
 
+    @audit_action("UPDATE_WORKSPACE", capture_args=["workspace_id", "name", "type", "is_default"])
     async def update_workspace(
         self,
         workspace_id: UUID,
@@ -205,6 +211,9 @@ class WorkspaceService(BaseService):
 
             updated_workspace = await workspace_repo.update_workspace(workspace_id, **update_data)
 
+            # Store entity reference for audit
+            self._last_entity = updated_workspace
+
             return ServiceResult.success_result(
                 message="Workspace updated successfully",
                 data=self._workspace_to_dict(updated_workspace)
@@ -217,6 +226,7 @@ class WorkspaceService(BaseService):
                 errors=["UPDATE_ERROR"]
             )
 
+    @audit_action("DELETE_WORKSPACE", capture_args=["workspace_id", "deleted_by"])
     async def delete_workspace(
         self,
         workspace_id: UUID,

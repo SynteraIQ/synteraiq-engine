@@ -1397,6 +1397,7 @@ class UserService(BaseService):
                 return user
 
     # # Removed log_timing decorator
+    @audit_security("CHANGE_PASSWORD", capture_context=True, always_alert=True)
     async def change_password(
         self,
         *,
@@ -1556,6 +1557,7 @@ class UserService(BaseService):
 
     # # Removed log_timing decorator
     @with_retry(max_attempts=3)
+    @audit_security("SUSPEND_USER", capture_context=True, always_alert=True)
     async def suspend_user(
         self,
         *,
@@ -2029,6 +2031,7 @@ class UserService(BaseService):
 
     # ---------- Password Reset Methods ----------
 
+    @audit_security("REQUEST_PASSWORD_RESET", capture_context=True, always_alert=True)
     async def request_password_reset(self, email: str) -> Dict[str, Any]:
         """
         Request password reset for a user.

@@ -20,6 +20,7 @@ from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.core.department import Department
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+from core_platform.utils.audit_decorator import audit_financial, audit_action
 from .fiscal_year_service import FiscalYearService
 from .currency_service import CurrencyService
 from .budget_calculator import BudgetCalculator
@@ -587,6 +588,7 @@ class BudgetService:
 
         return departments
 
+    @audit_financial("CREATE_BUDGET_ALLOCATION", amount_param="total_budget")
     async def create_budget_allocation(
         self,
         account_id: UUID,
@@ -651,6 +653,7 @@ class BudgetService:
             await self.session.rollback()
             return ServiceResult.error_result(f"Failed to create budget allocation: {str(e)}")
 
+    @audit_financial("UPDATE_BUDGET_ALLOCATION", amount_param="total_budget")
     async def update_budget_allocation(
         self,
         allocation_id: UUID,
@@ -737,6 +740,7 @@ class BudgetService:
         except Exception as e:
             return ServiceResult.error_result(f"Failed to check budget availability: {str(e)}")
 
+    @audit_financial("ALLOCATE_BUDGET", amount_param="amount")
     async def allocate_budget(
         self,
         account_id: UUID,

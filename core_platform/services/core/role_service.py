@@ -19,6 +19,7 @@ from sqlalchemy.orm import selectinload
 from core_platform.db.async_session import AsyncSessionLocal as async_session
 from core_platform.utils.database import DatabaseContext
 from core_platform.utils.logging import get_logger
+from core_platform.utils.audit_decorator import audit_security, audit_action
 from core_platform.entities.core.rbac import Role, UserRole, Permission, RolePermission
 from core_platform.repositories.core.role import RoleRepository
 from core_platform.repositories.core.user_role import UserRoleRepository
@@ -55,6 +56,7 @@ class RoleService(BaseService):
     # Clean Architecture Methods with ServiceResult
     # ========================================================================
 
+    @audit_security("CREATE_ROLE", capture_context=True)
     async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Create a new role using clean architecture patterns.
@@ -287,6 +289,7 @@ class RoleService(BaseService):
                 metadata={"error_type": type(e).__name__}
             )
 
+    @audit_security("ASSIGN_ROLE_TO_USER", capture_context=True, always_alert=True)
     async def assign_to_user(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Assign role to user using clean architecture patterns.
@@ -479,6 +482,7 @@ class RoleService(BaseService):
 
     # ========================================================================
     # Original Methods (kept for backward compatibility)
+    @audit_security("UPDATE_ROLE", capture_context=True)
     async def update(self, role_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Update an existing role using clean architecture patterns.
@@ -599,6 +603,7 @@ class RoleService(BaseService):
                 metadata={"role_id": str(role_id)}
             )
 
+    @audit_security("DELETE_ROLE", capture_context=True, always_alert=True)
     async def delete(self, role_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Delete a role (soft delete) using clean architecture patterns.

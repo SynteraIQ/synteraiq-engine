@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
+from core_platform.utils.audit_decorator import audit_financial, audit_action
 from core_platform.utils.logging import (
     get_logger,
     log_timing,
@@ -63,6 +64,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
     @transactional()
     @log_timing("create_aop_project")
+    @audit_financial("CREATE_AOP_PROJECT", amount_param="total_budget", currency_param="currency")
     async def create_project(
         self,
         account_id: UUID,
@@ -72,16 +74,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> ServiceResult[AOPProject]:
         """
         Create a new AOP Project.
-        
+
         Args:
             account_id: Account UUID
             workspace_id: Workspace UUID
             project_data: Project data dictionary
             user_id: User creating the project
-            
+
         Returns:
             Created AOPProject
-            
+
         Raises:
             ValidationException: If data validation fails
             BusinessException: If project already exists
@@ -500,6 +502,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             )
 
     @log_timing("update_aop_project")
+    @audit_financial("UPDATE_AOP_PROJECT", amount_param="total_budget", currency_param="currency")
     async def update_project(
         self,
         project_id: UUID,
@@ -509,13 +512,13 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> ServiceResult[AOPProject]:
         """
         Update an AOP project using safe update mechanism.
-        
+
         Args:
             project_id: Project UUID
             account_id: Account UUID for validation
             update_data: Update data dictionary
             user_id: User performing update
-            
+
         Returns:
             ServiceResult containing updated AOPProject if found
         """
@@ -660,6 +663,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             )
             self.session.add(year)
 
+    @audit_action("DELETE_AOP_PROJECT", capture_args=["project_id", "account_id", "user_id"])
     async def delete_project(
         self,
         project_id: UUID,
@@ -668,12 +672,12 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> bool:
         """
         Soft delete a project.
-        
+
         Args:
             project_id: Project UUID
             account_id: Account UUID for validation
             user_id: User performing deletion
-            
+
         Returns:
             True if deleted, False if not found
         """
@@ -807,6 +811,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         }
 
     @log_timing("bulk_create_aop_projects")
+    @audit_financial("BULK_UPDATE_AOP_PROJECTS")
     async def bulk_create_or_update(
         self,
         account_id: UUID,
@@ -817,14 +822,14 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Bulk create or update projects (used by upload service).
-        
+
         Args:
             account_id: Account UUID
             workspace_id: Workspace UUID
             projects_data: List of project data dictionaries
             user_id: User performing the operation
             mode: 'create_or_update', 'create_only', or 'update_only'
-            
+
         Returns:
             Dictionary with operation statistics
         """
