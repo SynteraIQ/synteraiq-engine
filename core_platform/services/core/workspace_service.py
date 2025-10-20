@@ -20,6 +20,7 @@ from core_platform.entities.core.workspace import Workspace
 from core_platform.entities.core.memberships import WorkspaceMembership
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.services.base_service import BaseService
+from core_platform.services.audit import audit_event
 from core_platform.utils.logging import get_logger
 from core_platform.utils.audit_decorator import audit_action, audit_security
 
@@ -107,6 +108,13 @@ class WorkspaceService(BaseService):
             )
 
     @audit_action("CREATE_WORKSPACE", capture_args=["name", "slug", "type", "is_default", "created_by"])
+    @audit_event(
+        event_type="workspace.created",
+        entity_type="workspace",
+        extract_entity_id=lambda result: UUID(result.data["id"]),
+        extract_payload=lambda args, kwargs, result: result.data,
+        extract_actor_id=lambda args, kwargs: kwargs.get("created_by")
+    )
     async def create_workspace(
         self,
         account_id: UUID,
@@ -179,6 +187,12 @@ class WorkspaceService(BaseService):
             )
 
     @audit_action("UPDATE_WORKSPACE", capture_args=["workspace_id", "name", "type", "is_default"])
+    @audit_event(
+        event_type="workspace.updated",
+        entity_type="workspace",
+        extract_entity_id=lambda result: UUID(result.data["id"]),
+        extract_payload=lambda args, kwargs, result: result.data
+    )
     async def update_workspace(
         self,
         workspace_id: UUID,
@@ -227,6 +241,16 @@ class WorkspaceService(BaseService):
             )
 
     @audit_action("DELETE_WORKSPACE", capture_args=["workspace_id", "deleted_by"])
+    @audit_event(
+        event_type="workspace.deleted",
+        entity_type="workspace",
+        extract_entity_id=lambda result: UUID(result.data.get("workspace_id")) if result.data.get("workspace_id") else None,
+        extract_payload=lambda args, kwargs, result: {
+            "workspace_id": str(kwargs.get("workspace_id")),
+            "deleted": result.data.get("deleted", False)
+        },
+        extract_actor_id=lambda args, kwargs: kwargs.get("deleted_by")
+    )
     async def delete_workspace(
         self,
         workspace_id: UUID,
@@ -254,7 +278,7 @@ class WorkspaceService(BaseService):
 
             return ServiceResult.success_result(
                 message="Workspace deleted successfully",
-                data={"deleted": True}
+                data={"deleted": True, "workspace_id": str(workspace_id)}
             )
 
         except Exception as e:
