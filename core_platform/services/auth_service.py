@@ -156,13 +156,6 @@ class AuthService(BaseService):
 
             logger.info(f"Token for {auth_context['user']['email']} includes roles: {roles_and_perms['roles'][:3]}..." if roles_and_perms['roles'] else f"Token for {auth_context['user']['email']} has NO roles")
 
-            # Add workspace info to token only if workspace exists
-            if auth_context["workspace"]:
-                token_data["workspace_id"] = str(auth_context["workspace"]["id"])
-                token_data["workspace_slug"] = auth_context["workspace"]["slug"]
-            else:
-                token_data["workspace_id"] = None
-                token_data["workspace_slug"] = None
 
             access_token = create_access_token(token_data)
 
@@ -287,13 +280,6 @@ class AuthService(BaseService):
 
             logger.info(f"Token for SSO user {auth_context['user']['email']} includes roles: {roles_and_perms['roles'][:3]}..." if roles_and_perms['roles'] else f"Token for SSO user {auth_context['user']['email']} has NO roles")
 
-            # Add workspace info to token only if workspace exists
-            if auth_context["workspace"]:
-                token_data["workspace_id"] = str(auth_context["workspace"]["id"])
-                token_data["workspace_slug"] = auth_context["workspace"]["slug"]
-            else:
-                token_data["workspace_id"] = None
-                token_data["workspace_slug"] = None
 
             access_token = create_access_token(token_data)
 
@@ -420,13 +406,7 @@ class AuthService(BaseService):
 
             logger.info(f"Refreshed token for {user.email} includes roles: {roles_and_perms['roles'][:3]}..." if roles_and_perms['roles'] else f"Refreshed token for {user.email} has NO roles")
 
-            # Add workspace info if available
-            if workspace:
-                token_data["workspace_id"] = str(workspace.id)
-                token_data["workspace_slug"] = workspace.slug
-            else:
-                token_data["workspace_id"] = None
-                token_data["workspace_slug"] = None
+            # Workspace context removed from JWT - account-level auth only
 
             access_token = create_access_token(token_data)
 
@@ -523,13 +503,6 @@ class AuthService(BaseService):
                 "account_slug": auth_context["account"]["slug"]
             }
 
-            # Add workspace info to token only if workspace exists
-            if auth_context["workspace"]:
-                token_data["workspace_id"] = str(auth_context["workspace"]["id"])
-                token_data["workspace_slug"] = auth_context["workspace"]["slug"]
-            else:
-                token_data["workspace_id"] = None
-                token_data["workspace_slug"] = None
 
             access_token = create_access_token(token_data)
 

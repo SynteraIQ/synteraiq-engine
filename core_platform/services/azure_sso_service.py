@@ -409,13 +409,8 @@ class AzureSSOService(BaseService):
                     "permissions": auth_context["permissions"]
                 }
 
-                # Add workspace info to token only if workspace exists
-                if auth_context["workspace"]:
-                    token_data["workspace_id"] = str(auth_context["workspace"].id)
-                    token_data["workspace_slug"] = auth_context["workspace"].slug
-                else:
-                    token_data["workspace_id"] = None
-                    token_data["workspace_slug"] = None
+                # Workspace context removed from JWT - account-level auth only
+                # Users can access workspaces via membership API when needed
 
                 access_token = create_access_token(token_data)
 
