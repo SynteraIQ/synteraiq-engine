@@ -386,6 +386,7 @@ async def approve_workflow_step(
     - Validating user permissions for that step
     - Moving to the next step or completing the workflow
     - Updating the proposal status accordingly
+    - Broadcasting approval_decision event to all running workflows
     """
 
     handler = ServiceHandler(session, current_user)
@@ -415,6 +416,25 @@ async def approve_workflow_step(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "APPROVE_ERROR"
         )
+
+    # Broadcast approval_approved event to all running workflows
+    try:
+        from flow.events.emitter import broadcast_event
+        from api_gateway.routers.core.events import ApprovalApprovedEvent
+        
+        await broadcast_event(
+            ApprovalApprovedEvent.event_name,
+            {
+                "workflow_run_id": str(workflow_run_id),
+                "user_id": str(current_user.id),
+                "comment": validated_data.get("reason", "Approved"),
+                "metadata": validated_data.get("metadata", {})
+            }
+        )
+    except Exception as e:
+        # Log error but don't fail the approval
+        import logging
+        logging.getLogger(__name__).warning(f"Failed to broadcast approval event: {e}")
 
     # Transform using consistent helper
     transformed_data = transform_approval_entity_to_response(service_result.data)
@@ -479,6 +499,25 @@ async def reject_workflow_step(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "REJECT_ERROR"
         )
+
+    # Broadcast approval_rejected event to all running workflows
+    try:
+        from flow.events.emitter import broadcast_event
+        from api_gateway.routers.core.events import ApprovalRejectedEvent
+        
+        await broadcast_event(
+            ApprovalRejectedEvent.event_name,
+            {
+                "workflow_run_id": str(workflow_run_id),
+                "user_id": str(current_user.id),
+                "comment": rejection_reason,
+                "metadata": validated_data.get("metadata", {})
+            }
+        )
+    except Exception as e:
+        # Log error but don't fail the rejection
+        import logging
+        logging.getLogger(__name__).warning(f"Failed to broadcast rejection event: {e}")
 
     # Transform using consistent helper
     transformed_data = transform_approval_entity_to_response(service_result.data)
