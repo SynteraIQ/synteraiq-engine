@@ -188,7 +188,8 @@ class WorkspaceService(BaseService):
         event_type="workspace.updated",
         entity_type="workspace",
         extract_entity_id=lambda result: UUID(result.data["id"]),
-        extract_payload=lambda args, kwargs, result: result.data
+        extract_payload=lambda args, kwargs, result: result.data,
+        extract_actor_id=lambda args, kwargs: kwargs.get("updated_by")
     )
     async def update_workspace(
         self,
@@ -197,7 +198,8 @@ class WorkspaceService(BaseService):
         name: Optional[str] = None,
         description: Optional[str] = None,
         is_default: Optional[bool] = None,
-        type: Optional[str] = None
+        type: Optional[str] = None,
+        updated_by: Optional[UUID] = None
     ) -> ServiceResult:
         """Update workspace."""
         try:
