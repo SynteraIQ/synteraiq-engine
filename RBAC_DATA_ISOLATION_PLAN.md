@@ -110,20 +110,23 @@ Account
 
 **What we need to do:**
 
-1. **Add default workspace tracking**
-   - Add `default_workspace_id` to `User` entity (nullable)
-   - Or store in `attributes` JSONB on WorkspaceMembership
-
-2. **CurrentUser Enhancement**
+1. **CurrentUser Enhancement**
    - Add `workspace_ids: List[UUID]` to `CurrentUser`
-   - Add `default_workspace_id: UUID` to `CurrentUser`
+   - Add `current_workspace_id: Optional[UUID]` to `CurrentUser` (from UI selection or header)
    - Load workspace IDs during authentication
+   - NO default workspace - user explicitly switches like Linear
 
-3. **Create WorkspaceMembershipService**
+2. **Create WorkspaceMembershipService**
    - CRUD operations for memberships
    - Get user's workspaces
-   - Set default workspace
    - Check if user has workspace access
+   - Get workspace members
+
+3. **Workspace Context via Header/UI**
+   - Support `X-Workspace-Id` header for workspace context
+   - If not provided and user has multiple workspaces → require selection
+   - If user has only 1 workspace → auto-use that one
+   - Admins can select "All Workspaces" (no workspace_id filter)
 
 4. **Database Updates**
    - Ensure all playbook entities have `workspace_id` column
@@ -197,25 +200,27 @@ Account
 #### Task 1: User-Workspace Assignment (SIMPLIFIED - Table exists!)
 - [x] ~~Create `workspace_memberships` table~~ ✅ Already exists!
 - [ ] Check if table exists in database (migration status)
-- [ ] Add `default_workspace_id` to `User` entity (nullable FK)
-- [ ] Create migration for `default_workspace_id` column
+- [ ] NO default workspace column needed (Linear-style context switching)
 - [ ] Create `WorkspaceMembershipService`:
   - `assign_workspace(user_id, workspace_id, created_by)`
   - `remove_workspace(user_id, workspace_id)`
   - `get_user_workspaces(user_id, status='active')` → List[Workspace]
   - `get_user_workspace_ids(user_id, status='active')` → List[UUID]
-  - `set_default_workspace(user_id, workspace_id)`
   - `has_workspace_access(user_id, workspace_id)` → bool
+  - `get_workspace_members(workspace_id, status='active')` → List[User]
 
-#### Task 2: CurrentUser Enhancement
+#### Task 2: CurrentUser Enhancement (Linear-style)
 - [ ] Update `CurrentUser` model in `auth_helper.py`:
   ```python
-  workspace_ids: List[UUID] = Field(default_factory=list)
-  default_workspace_id: Optional[UUID] = None
+  workspace_ids: List[UUID] = Field(default_factory=list)  # All assigned workspaces
+  current_workspace_id: Optional[UUID] = None  # From X-Workspace-Id header or UI
   ```
-- [ ] Update `create_access_token()` to include workspace data
-- [ ] Update `get_current_user()` to decode workspace data
-- [ ] Update JWT payload structure
+- [ ] Update `create_access_token()` to include workspace_ids in JWT
+- [ ] Update `get_current_user()` to:
+  - Decode workspace_ids from JWT
+  - Read `X-Workspace-Id` header for current context
+  - Validate header workspace_id is in user's workspace_ids
+- [ ] Add header parsing logic
 
 #### Task 3: Add workspace_id to Entities
 - [ ] Check which entities are missing `workspace_id`

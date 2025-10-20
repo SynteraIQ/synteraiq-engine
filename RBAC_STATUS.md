@@ -50,20 +50,21 @@ workspace.memberships  # List[WorkspaceMembership]
 
 ## ❌ What We Need to Add
 
-### 1. Default Workspace Tracking
-**Problem**: Users can be in multiple workspaces, but we need to know which is their "current" workspace.
+### 1. Workspace Context Switching (Linear-style)
+**Problem**: Users can be in multiple workspaces, need to track "current" workspace.
 
-**Solution Options:**
-a) Add `default_workspace_id` column to `users` table (simpler)
-b) Use `attributes` JSONB in `workspace_memberships` (more flexible)
+**Solution**: NO default workspace column!
+- User explicitly switches workspace in UI (like Linear)
+- Frontend sends `X-Workspace-Id` header with API calls
+- Backend reads header to determine workspace context
+- If user has only 1 workspace → auto-use that one
+- If user has multiple workspaces and no header → require selection
+- Admins can select "All Workspaces" (no workspace filter)
 
-**Recommendation**: Option (a) - simpler and faster
-
-```python
-# Add to User entity:
-default_workspace_id = Column(UUID, ForeignKey('workspaces.id'), nullable=True)
-default_workspace = relationship('Workspace', foreign_keys=[default_workspace_id])
-```
+**Advantage**: 
+- Cleaner (no DB column needed)
+- Explicit context (always know what workspace user is viewing)
+- Matches Linear UX
 
 ### 2. WorkspaceMembershipService
 **Problem**: No service layer for managing workspace memberships.
@@ -75,7 +76,6 @@ class WorkspaceMembershipService(BaseService):
     async def remove_workspace(user_id, workspace_id) -> bool
     async def get_user_workspaces(user_id, status='active') -> List[Workspace]
     async def get_user_workspace_ids(user_id, status='active') -> List[UUID]
-    async def set_default_workspace(user_id, workspace_id) -> bool
     async def has_workspace_access(user_id, workspace_id) -> bool
     async def get_workspace_members(workspace_id, status='active') -> List[User]
 ```
@@ -87,15 +87,16 @@ class WorkspaceMembershipService(BaseService):
 ```python
 class CurrentUser(BaseModel):
     # ... existing fields ...
-    workspace_ids: List[UUID] = Field(default_factory=list)  # All assigned workspaces
-    default_workspace_id: Optional[UUID] = None  # User's primary workspace
-    current_workspace_id: Optional[UUID] = None   # Selected workspace (from UI or header)
+    workspace_ids: List[UUID] = Field(default_factory=list)  # All assigned workspaces (from JWT)
+    current_workspace_id: Optional[UUID] = None   # Selected workspace (from X-Workspace-Id header)
 ```
 
 **Where to load:**
 - `create_access_token()` - encode workspace_ids into JWT
-- `get_current_user()` - decode workspace_ids from JWT
-- Add `X-Workspace-Id` header support for UI workspace switching
+- `get_current_user()` - decode workspace_ids from JWT + read `X-Workspace-Id` header
+- Validate header workspace_id is in user's workspace_ids
+- If only 1 workspace and no header → auto-set as current
+- If multiple workspaces and no header → current_workspace_id = None (require selection)
 
 ### 4. Data Filtering by Workspace
 **Problem**: All users see all data in their account. No workspace-level isolation.
@@ -190,10 +191,11 @@ CREATE INDEX ix_<table>_workspace_id ON <table>(workspace_id);
 
 ### Phase 1: Foundation (2-3 hours)
 1. ✅ Check if `workspace_memberships` table exists (DONE - it does!)
-2. Add `default_workspace_id` to `users` table (migration)
-3. Create `WorkspaceMembershipService`
-4. Update `CurrentUser` to include `workspace_ids`
+2. ~~Add default_workspace_id~~ SKIP (Linear-style context switching)
+3. Create `WorkspaceMembershipService` 
+4. Update `CurrentUser` to include `workspace_ids` + `current_workspace_id`
 5. Update JWT encoding/decoding
+6. Add `X-Workspace-Id` header parsing in `get_current_user()`
 
 ### Phase 2: Data Filtering (2-3 hours)
 6. Add `scope` field to permissions.json
