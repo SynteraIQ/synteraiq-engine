@@ -1,0 +1,300 @@
+"""
+Audit API Router
+
+Provides endpoints for querying audit events and building audit dashboards.
+"""
+
+from typing import List, Dict, Any, Optional
+from uuid import UUID
+from datetime import datetime, timezone, timedelta
+
+from fastapi import APIRouter, Depends, Query, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core_platform.repositories.audit.event_store_repository import EventStoreRepository
+from core_platform.entities.audit.audit_event import AuditEvent
+from core_platform.utils.logging import get_logger
+from api_gateway.dependencies.auth import get_current_user_account_level
+from api_gateway.dependencies.database import get_db
+
+logger = get_logger(__name__)
+
+router = APIRouter(prefix="/audit", tags=["audit"])
+
+
+@router.get("/entity/{entity_type}/{entity_id}/history")
+async def get_entity_history(
+    entity_type: str,
+    entity_id: UUID,
+    limit: int = Query(default=100, le=1000),
+    offset: int = Query(default=0, ge=0),
+    session: AsyncSession = Depends(get_db),
+    current_user: Dict[str, Any] = Depends(get_current_user_account_level)
+):
+    """
+    Get complete audit history for a specific entity.
+
+    Returns all events for an entity ordered by timestamp DESC (newest first).
+    """
+    try:
+        event_repo = EventStoreRepository(session)
+
+        events = await event_repo.get_entity_events(
+            entity_type=entity_type,
+            entity_id=entity_id,
+            limit=limit,
+            offset=offset
+        )
+
+        total_count = await event_repo.count_entity_events(
+            entity_type=entity_type,
+            entity_id=entity_id
+        )
+
+        return {
+            "events": [_event_to_dict(e) for e in events],
+            "total": total_count,
+            "limit": limit,
+            "offset": offset,
+            "entity_type": entity_type,
+            "entity_id": str(entity_id)
+        }
+
+    except Exception as e:
+        logger.error(f"Error retrieving entity history: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to retrieve entity history: {str(e)}"
+        )
+
+
+@router.get("/account/activity")
+async def get_account_activity(
+    start_time: Optional[datetime] = Query(default=None),
+    end_time: Optional[datetime] = Query(default=None),
+    event_types: Optional[List[str]] = Query(default=None),
+    entity_types: Optional[List[str]] = Query(default=None),
+    limit: int = Query(default=100, le=1000),
+    offset: int = Query(default=0, ge=0),
+    session: AsyncSession = Depends(get_db),
+    current_user: Dict[str, Any] = Depends(get_current_user_account_level)
+):
+    """
+    Get recent activity for the current account.
+
+    Supports filtering by time range, event types, and entity types.
+    """
+    try:
+        account_id = UUID(current_user["account_id"])
+        event_repo = EventStoreRepository(session)
+
+        # Default to last 30 days if no time range specified
+        if not start_time:
+            start_time = datetime.now(timezone.utc) - timedelta(days=30)
+
+        events = await event_repo.get_events_by_account(
+            account_id=account_id,
+            start_time=start_time,
+            end_time=end_time,
+            event_types=event_types,
+            limit=limit,
+            offset=offset
+        )
+
+        # Filter by entity_types if specified (repository doesn't support this directly)
+        if entity_types:
+            events = [e for e in events if e.entity_type in entity_types]
+
+        return {
+            "events": [_event_to_dict(e) for e in events],
+            "count": len(events),
+            "limit": limit,
+            "offset": offset,
+            "filters": {
+                "start_time": start_time.isoformat() if start_time else None,
+                "end_time": end_time.isoformat() if end_time else None,
+                "event_types": event_types,
+                "entity_types": entity_types
+            }
+        }
+
+    except Exception as e:
+        logger.error(f"Error retrieving account activity: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to retrieve account activity: {str(e)}"
+        )
+
+
+@router.get("/user/{user_id}/activity")
+async def get_user_activity(
+    user_id: UUID,
+    days: int = Query(default=30, le=365, ge=1),
+    limit: int = Query(default=100, le=1000),
+    session: AsyncSession = Depends(get_db),
+    current_user: Dict[str, Any] = Depends(get_current_user_account_level)
+):
+    """
+    Get all actions performed by a specific user.
+
+    Returns events where the user was the actor.
+    """
+    try:
+        account_id = UUID(current_user["account_id"])
+        event_repo = EventStoreRepository(session)
+
+        start_time = datetime.now(timezone.utc) - timedelta(days=days)
+
+        # Get all events for account
+        all_events = await event_repo.get_events_by_account(
+            account_id=account_id,
+            start_time=start_time,
+            limit=limit * 10  # Get more to filter by actor
+        )
+
+        # Filter by actor
+        user_events = [e for e in all_events if e.actor_id == user_id][:limit]
+
+        # Group by entity type for summary
+        by_entity_type = {}
+        for event in user_events:
+            if event.entity_type not in by_entity_type:
+                by_entity_type[event.entity_type] = []
+            by_entity_type[event.entity_type].append(event)
+
+        return {
+            "events": [_event_to_dict(e) for e in user_events],
+            "count": len(user_events),
+            "user_id": str(user_id),
+            "period_days": days,
+            "summary": {
+                entity_type: len(events)
+                for entity_type, events in by_entity_type.items()
+            }
+        }
+
+    except Exception as e:
+        logger.error(f"Error retrieving user activity: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to retrieve user activity: {str(e)}"
+        )
+
+
+@router.get("/stats")
+async def get_audit_stats(
+    days: int = Query(default=7, le=90, ge=1),
+    session: AsyncSession = Depends(get_db),
+    current_user: Dict[str, Any] = Depends(get_current_user_account_level)
+):
+    """
+    Get audit statistics for dashboard.
+
+    Returns event counts by type, entity type, and time period.
+    """
+    try:
+        account_id = UUID(current_user["account_id"])
+        event_repo = EventStoreRepository(session)
+
+        start_time = datetime.now(timezone.utc) - timedelta(days=days)
+
+        events = await event_repo.get_events_by_account(
+            account_id=account_id,
+            start_time=start_time,
+            limit=10000  # Get all events for stats
+        )
+
+        # Calculate stats
+        stats = {
+            "total_events": len(events),
+            "period_days": days,
+            "by_event_type": {},
+            "by_entity_type": {},
+            "active_users": set(),
+            "recent_events": []
+        }
+
+        for event in events:
+            # Count by event type
+            if event.event_type not in stats["by_event_type"]:
+                stats["by_event_type"][event.event_type] = 0
+            stats["by_event_type"][event.event_type] += 1
+
+            # Count by entity type
+            if event.entity_type not in stats["by_entity_type"]:
+                stats["by_entity_type"][event.entity_type] = 0
+            stats["by_entity_type"][event.entity_type] += 1
+
+            # Track active users
+            if event.actor_id:
+                stats["active_users"].add(str(event.actor_id))
+
+        # Get recent events (last 10)
+        stats["recent_events"] = [_event_to_dict(e) for e in events[:10]]
+        stats["active_users_count"] = len(stats["active_users"])
+        stats["active_users"] = list(stats["active_users"])
+
+        return stats
+
+    except Exception as e:
+        logger.error(f"Error retrieving audit stats: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to retrieve audit stats: {str(e)}"
+        )
+
+
+@router.get("/event/{event_id}")
+async def get_event_details(
+    event_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    current_user: Dict[str, Any] = Depends(get_current_user_account_level)
+):
+    """
+    Get details of a specific audit event.
+    """
+    try:
+        event_repo = EventStoreRepository(session)
+
+        event = await event_repo.get_event_by_id(event_id)
+
+        if not event:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Event {event_id} not found"
+            )
+
+        # Verify user has access to this event (same account)
+        account_id = UUID(current_user["account_id"])
+        if event.account_id != account_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied to this event"
+            )
+
+        return _event_to_dict(event)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error retrieving event details: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to retrieve event details: {str(e)}"
+        )
+
+
+def _event_to_dict(event: AuditEvent) -> Dict[str, Any]:
+    """Convert AuditEvent to dictionary for API response."""
+    return {
+        "id": str(event.id),
+        "event_type": event.event_type,
+        "entity_type": event.entity_type,
+        "entity_id": str(event.entity_id),
+        "account_id": str(event.account_id),
+        "actor_id": str(event.actor_id) if event.actor_id else None,
+        "payload": event.payload,
+        "metadata": event.event_metadata,
+        "timestamp": event.timestamp.isoformat(),
+        "stream_id": event.stream_id
+    }

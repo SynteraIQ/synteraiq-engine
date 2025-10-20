@@ -44,6 +44,7 @@ from api_gateway.routers.core.permission import router as permission_router
 from api_gateway.routers.core.user_role import router as user_role_router
 from api_gateway.routers.core.department import router as department_router
 from api_gateway.routers.core.settings import router as settings_router
+from api_gateway.routers.core.audit import router as audit_router
 
 # Finance routers
 from api_gateway.routers.finance.capex import capex_router

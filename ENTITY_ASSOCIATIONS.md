@@ -7,19 +7,19 @@
 ```python
 class PlaybookEntity:
     """Base pattern for all playbook entities (Proposals, Projects, Documents, etc.)"""
-    
+
     # 1. ACCOUNT (Always Required) - Tenant Boundary
     account_id: UUID  # Which company/organization
-    
+
     # 2. WORKSPACE (Usually Required) - Data Isolation
     workspace_id: Optional[UUID]  # WHO can see it (null = account-wide)
-    
+
     # 3. PLAYBOOK (Always Required) - Business Process
     playbook_id: str  # WHAT business process (capex, budget, field)
-    
+
     # 4. DEPARTMENT (Optional) - Budget + Knowledge
     department_id: Optional[UUID]  # Budget tracking + categorization
-    
+
     # Standard fields
     created_by: UUID
     created_at: DateTime
@@ -155,14 +155,14 @@ async def list_entities(
     Standard query pattern for playbook entities
     """
     query = select(Entity)
-    
+
     # 1. ACCOUNT filter (ALWAYS)
     query = query.where(Entity.account_id == current_user.account_id)
-    
+
     # 2. PLAYBOOK filter (if route-specific)
     if playbook_id:
         query = query.where(Entity.playbook_id == playbook_id)
-    
+
     # 3. WORKSPACE filter (unless admin)
     if not current_user.is_admin:
         if current_user.current_workspace_id:
@@ -175,12 +175,12 @@ async def list_entities(
             query = query.where(
                 Entity.workspace_id.in_(current_user.workspace_ids)
             )
-    
+
     # 4. DEPARTMENT filter (OPTIONAL - for grouping/filtering only)
     # Note: Department is NOT a data isolation boundary
     # if department_id:
     #     query = query.where(Entity.department_id == department_id)
-    
+
     return await session.execute(query)
 ```
 
@@ -195,17 +195,17 @@ async def list_documents(
     Documents can be workspace-specific OR account-wide
     """
     query = select(Document)
-    
+
     # 1. ACCOUNT filter (ALWAYS)
     query = query.where(Document.account_id == current_user.account_id)
-    
+
     # 2. PLAYBOOK filter (if provided)
     if playbook_id:
         query = query.where(
-            (Document.playbook_id == playbook_id) | 
+            (Document.playbook_id == playbook_id) |
             (Document.playbook_id.is_(None))  # Include general docs
         )
-    
+
     # 3. WORKSPACE filter (special logic)
     if not current_user.is_admin:
         query = query.where(
@@ -214,11 +214,11 @@ async def list_documents(
             # OR account-wide (null workspace)
             (Document.workspace_id.is_(None))
         )
-    
+
     # 4. DEPARTMENT filter (for browsing/search)
     if department_id:
         query = query.where(Document.department_id == department_id)
-    
+
     return await session.execute(query)
 ```
 
@@ -303,27 +303,27 @@ department_id: Optional[UUID] = Field(None)
 CREATE TABLE capex_proposals (
     -- Primary Key
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    
+
     -- The 4 Core Associations
     account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
     playbook_id VARCHAR(50) NOT NULL DEFAULT 'capex',
     department_id UUID REFERENCES departments(id) ON DELETE SET NULL,
-    
+
     -- Business Fields
     name VARCHAR(500) NOT NULL,
     proposal_no VARCHAR(100),
     amount DECIMAL(15,2) NOT NULL,
     status VARCHAR(50) NOT NULL DEFAULT 'draft',
     justification TEXT,
-    
+
     -- Audit Fields
     created_by UUID NOT NULL REFERENCES users(id),
     updated_by UUID REFERENCES users(id),
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     deleted_at TIMESTAMP WITH TIME ZONE,
-    
+
     -- Indexes for Performance
     CONSTRAINT ck_proposals_status CHECK (status IN ('draft', 'submitted', 'approved', 'rejected')),
     INDEX idx_proposals_account (account_id),
@@ -332,7 +332,7 @@ CREATE TABLE capex_proposals (
     INDEX idx_proposals_department (department_id),
     INDEX idx_proposals_created_by (created_by),
     INDEX idx_proposals_status (status),
-    
+
     -- Composite index for common query pattern
     INDEX idx_proposals_account_workspace_playbook (account_id, workspace_id, playbook_id)
 );
@@ -351,44 +351,44 @@ async def create_proposal(
     """
     Create proposal with all 4 associations
     """
-    
+
     # Validate workspace access
     if not await has_workspace_access(
-        current_user.id, 
+        current_user.id,
         current_user.current_workspace_id
     ):
         raise PermissionDenied("No access to workspace")
-    
+
     # Validate playbook enabled for workspace
     if not await is_playbook_enabled(
         current_user.current_workspace_id,
         "capex"
     ):
         raise ValidationError("CapEx playbook not enabled for this workspace")
-    
+
     # Create proposal with all associations
     proposal = Proposal(
         # 1. Account (from user context)
         account_id=current_user.account_id,
-        
+
         # 2. Workspace (from user context)
         workspace_id=current_user.current_workspace_id,
-        
+
         # 3. Playbook (from route/context)
         playbook_id="capex",
-        
+
         # 4. Department (from form, optional)
         department_id=data.department_id,
-        
+
         # Business fields
         name=data.name,
         amount=data.amount,
         created_by=current_user.id
     )
-    
+
     await session.add(proposal)
     await session.commit()
-    
+
     return proposal
 ```
 
