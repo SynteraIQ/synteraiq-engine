@@ -47,6 +47,7 @@ from core_platform.utils.database import DatabaseContext, with_retry
 from core_platform.auth.password import hash_password, verify_password
 from core_platform.services.audit import audit_event
 from core_platform.services.audit_service import AuditService, AuditSeverity
+from core_platform.services.audit.event_store_service import EventStoreService
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 import asyncio
@@ -1461,6 +1462,25 @@ class UserService(BaseService):
                         updated_by=user_id
                     )
 
+                    # Emit audit event
+                    try:
+                        event_service = EventStoreService(ctx.session)
+                        await event_service.store_event(
+                            event_type="user.password_changed",
+                            entity_type="user",
+                            entity_id=user_id,
+                            account_id=user.account_id,
+                            payload={
+                                "user_id": str(user_id),
+                                "email": user.email,
+                                "changed_by_self": True
+                            },
+                            actor_id=user_id,
+                            metadata={"request_id": request_id} if request_id else None
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for password change: {e}")
+
                     logger.info(
                         f"Password changed for user: {user_id}",
                         extra={'user_id': str(user_id)}
@@ -1613,7 +1633,27 @@ class UserService(BaseService):
                     if not user:
                         raise ResourceNotFoundException(f"User {user_id} not found")
 
-                    # TODO: Add audit log entry with reason
+                    # Emit audit event
+                    try:
+                        event_service = EventStoreService(ctx.session)
+                        await event_service.store_event(
+                            event_type="user.suspended",
+                            entity_type="user",
+                            entity_id=user_id,
+                            account_id=user.account_id,
+                            payload={
+                                "user_id": str(user_id),
+                                "email": user.email,
+                                "full_name": user.full_name,
+                                "reason": reason,
+                                "previous_status": UserStatus.ACTIVE.value,
+                                "new_status": UserStatus.SUSPENDED.value
+                            },
+                            actor_id=current_user_id,
+                            metadata={"request_id": request_id} if request_id else None
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for user suspension: {e}")
 
                     logger.info(
                         f"User suspended: {user_id}",
@@ -1670,7 +1710,27 @@ class UserService(BaseService):
                     if not user:
                         raise ResourceNotFoundException(f"User {user_id} not found")
 
-                    # TODO: Add audit log entry with reason
+                    # Emit audit event
+                    try:
+                        event_service = EventStoreService(ctx.session)
+                        await event_service.store_event(
+                            event_type="user.reactivated",
+                            entity_type="user",
+                            entity_id=user_id,
+                            account_id=user.account_id,
+                            payload={
+                                "user_id": str(user_id),
+                                "email": user.email,
+                                "full_name": user.full_name,
+                                "reason": reason,
+                                "previous_status": UserStatus.SUSPENDED.value,
+                                "new_status": UserStatus.ACTIVE.value
+                            },
+                            actor_id=current_user_id,
+                            metadata={"request_id": request_id} if request_id else None
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for user reactivation: {e}")
 
                     logger.info(
                         f"User reactivated: {user_id}",
@@ -1882,6 +1942,26 @@ class UserService(BaseService):
                     user.deleted_at = datetime.now(timezone.utc)
                     user.deleted_by = deleted_by
                     user.is_active = False
+
+                    # Emit audit event
+                    try:
+                        event_service = EventStoreService(ctx.session)
+                        await event_service.store_event(
+                            event_type="user.deleted",
+                            entity_type="user",
+                            entity_id=user_id,
+                            account_id=user.account_id,
+                            payload={
+                                "user_id": str(user_id),
+                                "email": user.email,
+                                "full_name": user.full_name,
+                                "deletion_type": "soft_delete"
+                            },
+                            actor_id=deleted_by,
+                            metadata={"request_id": request_id} if request_id else None
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for user deletion: {e}")
 
                     await ctx.commit()
 
