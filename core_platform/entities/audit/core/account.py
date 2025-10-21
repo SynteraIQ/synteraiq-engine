@@ -41,16 +41,16 @@ class AccountAuditLog(BaseAuditLog):
     
     __table_args__ = (
         # Composite indexes for common queries
-        Index("ix_account_audit_entity_timestamp", "entity_id", "timestamp"),
-        Index("ix_account_audit_user_timestamp", "user_id", "timestamp"),
-        Index("ix_account_audit_slug_timestamp", "account_slug", "timestamp"),
-        
+        Index("ix_account_audit_entity_time", "entity_id", "performed_at"),
+        Index("ix_account_audit_user_time", "performed_by", "performed_at"),
+        Index("ix_account_audit_slug_time", "account_slug", "performed_at"),
+
         # Regular index for recent entries
         Index(
             "ix_account_audit_recent",
-            "timestamp"
+            "performed_at"
         ),
-        
+
         # Index for compliance queries
-        Index("ix_account_audit_action_entity", "action", "entity_id", "timestamp"),
+        Index("ix_account_audit_action_entity", "action", "entity_id", "performed_at"),
     )

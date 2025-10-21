@@ -48,12 +48,12 @@ class UserAuditLog(BaseAuditLog):
     )
     
     __table_args__ = (
-        Index("ix_user_audit_entity_timestamp", "entity_id", "timestamp"),
-        Index("ix_user_audit_affected_user", "affected_user_id", "timestamp"),
-        Index("ix_user_audit_email", "affected_email", "timestamp"),
-        Index("ix_user_audit_security", "security_action", "timestamp"),
+        Index("ix_user_audit_entity_time", "entity_id", "performed_at"),
+        Index("ix_user_audit_affected_user", "affected_user_id", "performed_at"),
+        Index("ix_user_audit_email", "affected_email", "performed_at"),
+        Index("ix_user_audit_security", "security_action", "performed_at"),
         Index(
             "ix_user_audit_recent",
-            "timestamp"
+            "performed_at"
         ),
     )

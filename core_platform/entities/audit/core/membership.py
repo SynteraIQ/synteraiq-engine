@@ -77,10 +77,10 @@ class AccountMembershipAuditLog(BaseAuditLog):
     )
     
     __table_args__ = (
-        Index("ix_account_membership_audit_entity", "entity_id", "timestamp"),
-        Index("ix_account_membership_audit_account", "account_id", "timestamp"),
-        Index("ix_account_membership_audit_member", "member_user_id", "timestamp"),
-        Index("ix_account_membership_audit_action", "action", "timestamp"),
+        Index("ix_account_membership_audit_entity", "entity_id", "performed_at"),
+        Index("ix_account_membership_audit_account", "account_id", "performed_at"),
+        Index("ix_account_membership_audit_member", "member_user_id", "performed_at"),
+        Index("ix_account_membership_audit_action", "action", "performed_at"),
         {"comment": "Audit trail for account membership changes"}
     )
 
@@ -168,9 +168,9 @@ class WorkspaceMembershipAuditLog(BaseAuditLog):
     )
     
     __table_args__ = (
-        Index("ix_workspace_membership_audit_entity", "entity_id", "timestamp"),
-        Index("ix_workspace_membership_audit_workspace", "workspace_id", "timestamp"),
-        Index("ix_workspace_membership_audit_member", "member_user_id", "timestamp"),
-        Index("ix_workspace_membership_audit_account", "account_id", "timestamp"),
+        Index("ix_workspace_membership_audit_entity", "entity_id", "performed_at"),
+        Index("ix_workspace_membership_audit_workspace", "workspace_id", "performed_at"),
+        Index("ix_workspace_membership_audit_member", "member_user_id", "performed_at"),
+        Index("ix_workspace_membership_audit_account", "account_id", "performed_at"),
         {"comment": "Audit trail for workspace membership changes"}
     )

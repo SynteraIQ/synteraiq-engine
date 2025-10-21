@@ -116,10 +116,10 @@ class DepartmentAuditLog(BaseAuditLog):
     )
     
     __table_args__ = (
-        Index("ix_department_audit_entity", "entity_id", "timestamp"),
-        Index("ix_department_audit_workspace", "workspace_id", "timestamp"),
-        Index("ix_department_audit_account", "account_id", "timestamp"),
-        Index("ix_department_audit_code", "department_code", "timestamp"),
-        Index("ix_department_audit_parent", "parent_department_id", "timestamp"),
+        Index("ix_department_audit_entity", "entity_id", "performed_at"),
+        Index("ix_department_audit_workspace", "workspace_id", "performed_at"),
+        Index("ix_department_audit_account", "account_id", "performed_at"),
+        Index("ix_department_audit_code", "department_code", "performed_at"),
+        Index("ix_department_audit_parent", "parent_department_id", "performed_at"),
         {"comment": "Audit trail for department configuration changes"}
     )

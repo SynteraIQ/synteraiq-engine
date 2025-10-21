@@ -83,10 +83,10 @@ class WorkflowDefinitionAuditLog(BaseAuditLog):
     )
     
     __table_args__ = (
-        Index("ix_workflow_def_audit_entity_timestamp", "entity_id", "timestamp"),
-        Index("ix_workflow_def_audit_workspace", "workspace_id", "timestamp"),
-        Index("ix_workflow_def_audit_type", "workflow_type", "timestamp"),
-        Index("ix_workflow_def_audit_user", "user_id", "timestamp"),
+        Index("ix_workflow_def_audit_entity_time", "entity_id", "performed_at"),
+        Index("ix_workflow_def_audit_workspace", "workspace_id", "performed_at"),
+        Index("ix_workflow_def_audit_type", "workflow_type", "performed_at"),
+        Index("ix_workflow_def_audit_user", "performed_by", "performed_at"),
         {"comment": "Audit trail for workflow definition changes"}
     )
 
@@ -175,9 +175,9 @@ class WorkflowInstanceAuditLog(BaseAuditLog):
     )
     
     __table_args__ = (
-        Index("ix_workflow_inst_audit_entity_timestamp", "entity_id", "timestamp"),
-        Index("ix_workflow_inst_audit_definition", "workflow_definition_id", "timestamp"),
+        Index("ix_workflow_inst_audit_entity_time", "entity_id", "performed_at"),
+        Index("ix_workflow_inst_audit_definition", "workflow_definition_id", "performed_at"),
         Index("ix_workflow_inst_audit_business_entity", "entity_type", "entity_ref_id"),
-        Index("ix_workflow_inst_audit_workspace", "workspace_id", "timestamp"),
+        Index("ix_workflow_inst_audit_workspace", "workspace_id", "performed_at"),
         {"comment": "Audit trail for workflow instance execution"}
     )

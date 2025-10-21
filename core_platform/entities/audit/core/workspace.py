@@ -49,11 +49,11 @@ class WorkspaceAuditLog(BaseAuditLog):
     )
     
     __table_args__ = (
-        Index("ix_workspace_audit_entity_timestamp", "entity_id", "timestamp"),
-        Index("ix_workspace_audit_account", "account_id", "timestamp"),
-        Index("ix_workspace_audit_slug", "workspace_slug", "timestamp"),
+        Index("ix_workspace_audit_entity_time", "entity_id", "performed_at"),
+        Index("ix_workspace_audit_account", "account_id", "performed_at"),
+        Index("ix_workspace_audit_slug", "workspace_slug", "performed_at"),
         Index(
             "ix_workspace_audit_recent",
-            "timestamp"
+            "performed_at"
         ),
     )

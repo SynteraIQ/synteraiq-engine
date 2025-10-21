@@ -94,11 +94,11 @@ class AOPProjectAudit(BaseAuditLog):
     )
     
     __table_args__ = (
-        Index("ix_aop_project_audit_entity_timestamp", "entity_id", "timestamp"),
-        Index("ix_aop_project_audit_project_no", "project_no", "timestamp"),
-        Index("ix_aop_project_audit_department", "department_id", "timestamp"),
-        Index("ix_aop_project_audit_workspace", "workspace_id", "timestamp"),
-        Index("ix_aop_project_audit_user", "user_id", "timestamp"),
+        Index("ix_aop_project_audit_entity_time", "entity_id", "performed_at"),
+        Index("ix_aop_project_audit_project_no", "project_no", "performed_at"),
+        Index("ix_aop_project_audit_department", "department_id", "performed_at"),
+        Index("ix_aop_project_audit_workspace", "workspace_id", "performed_at"),
+        Index("ix_aop_project_audit_user", "performed_by", "performed_at"),
         {"comment": "Audit trail for AOP project changes"}
     )
 
@@ -215,10 +215,10 @@ class AOPProjectYearAudit(BaseAuditLog):
     )
     
     __table_args__ = (
-        Index("ix_aop_year_audit_entity_timestamp", "entity_id", "timestamp"),
-        Index("ix_aop_year_audit_project", "project_id", "timestamp"),
-        Index("ix_aop_year_audit_fiscal_year", "fiscal_year", "timestamp"),
-        Index("ix_aop_year_audit_workspace", "workspace_id", "timestamp"),
-        Index("ix_aop_year_audit_user", "user_id", "timestamp"),
+        Index("ix_aop_year_audit_entity_time", "entity_id", "performed_at"),
+        Index("ix_aop_year_audit_project", "project_id", "performed_at"),
+        Index("ix_aop_year_audit_fiscal_year", "fiscal_year", "performed_at"),
+        Index("ix_aop_year_audit_workspace", "workspace_id", "performed_at"),
+        Index("ix_aop_year_audit_user", "performed_by", "performed_at"),
         {"comment": "Audit trail for AOP project year budget changes"}
     )

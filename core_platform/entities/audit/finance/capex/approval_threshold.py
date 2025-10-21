@@ -5,16 +5,14 @@ Tracks all changes to approval threshold configurations.
 Critical for compliance and understanding approval routing changes.
 """
 
-from datetime import datetime
-from typing import Optional, Dict, Any
-from sqlalchemy import (
-    Column, String, Text, ForeignKey, 
-    DateTime, JSON, Index, CheckConstraint, Integer, DECIMAL
-)
-from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
+from typing import Optional, Dict, Any, List
+from uuid import UUID as UUID_TYPE
+from decimal import Decimal
+from sqlalchemy import String, Text, ForeignKey, Index, Integer, DECIMAL
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from core_platform.entities.base import BaseEntity
+from core_platform.entities.audit.base import BaseAuditLog
 
 
 class ThresholdAuditAction(str):
@@ -30,131 +28,117 @@ class ThresholdAuditAction(str):
     DELEGATION_CHANGE = "delegation_change"
 
 
-class ApprovalThresholdAudit(BaseEntity):
+class ApprovalThresholdAudit(BaseAuditLog):
     """
     Immutable audit log for approval threshold configuration changes.
-    
+
     Critical for:
     - Understanding why approvals were routed certain ways
     - Compliance with financial controls
     - Detecting unauthorized configuration changes
     - Historical analysis of approval patterns
     """
-    
+
     __tablename__ = "approval_threshold_audits"
     __table_args__ = (
-        # Immutability constraint
-        CheckConstraint(
-            "created_at = updated_at",
-            name="ck_threshold_audit_immutable"
-        ),
-        
         # Performance indexes
-        Index('ix_threshold_audit_threshold', 'threshold_id', 'created_at'),
-        Index('ix_threshold_audit_workspace', 'workspace_id', 'created_at'),
-        Index('ix_threshold_audit_action', 'action', 'created_at'),
-        Index('ix_threshold_audit_user', 'performed_by', 'created_at'),
-        
+        Index('ix_threshold_audit_threshold', 'threshold_id', 'performed_at'),
+        Index('ix_threshold_audit_entity_time', 'entity_id', 'performed_at'),
+        Index('ix_threshold_audit_workspace', 'workspace_id', 'performed_at'),
+        Index('ix_threshold_audit_action', 'action', 'performed_at'),
+
         # Covering index for compliance reports
-        Index('ix_threshold_audit_compliance', 'workspace_id', 'action', 'created_at',
+        Index('ix_threshold_audit_compliance', 'workspace_id', 'action', 'performed_at',
               postgresql_include=['performed_by', 'change_summary']),
+
+        {"comment": "Audit trail for approval threshold configuration changes"}
     )
     
-    # ========== Entity Reference ==========
-    threshold_id = Column(
-        UUID(as_uuid=True),
+    # ========== Entity Reference (entity_id is in BaseAuditLog) ==========
+    threshold_id: Mapped[UUID_TYPE] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey('approval_thresholds.id', ondelete='CASCADE'),
         nullable=False,
+        index=True,
         comment="The threshold being audited"
     )
-    
+
     # ========== Context ==========
-    workspace_id = Column(
-        UUID(as_uuid=True),
+    workspace_id: Mapped[UUID_TYPE] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey('workspaces.id', ondelete='CASCADE'),
         nullable=False,
+        index=True,
         comment="Workspace where threshold applies"
     )
-    
-    account_id = Column(
-        UUID(as_uuid=True),
+
+    account_id: Mapped[UUID_TYPE] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey('accounts.id', ondelete='CASCADE'),
         nullable=False,
+        index=True,
         comment="Account context"
     )
-    
-    # ========== Action Details ==========
-    action = Column(
-        String(50),
-        nullable=False,
-        comment="Type of change made"
-    )
-    
-    change_summary = Column(
+
+    # action is in BaseAuditLog
+    change_summary: Mapped[str] = mapped_column(
         Text,
         nullable=False,
         comment="Human-readable summary of the change"
     )
-    
-    # ========== User Context ==========
-    performed_by = Column(
-        UUID(as_uuid=True),
-        ForeignKey('users.id', ondelete='SET NULL'),
-        nullable=True,
-        comment="User who made the change"
-    )
-    
-    performed_by_email = Column(
+
+    # ========== Additional User Context (performed_by is in BaseAuditLog) ==========
+    performed_by_email: Mapped[Optional[str]] = mapped_column(
         String(255),
         nullable=True,
         comment="User email at time of change"
     )
-    
-    performed_role = Column(
+
+    performed_role: Mapped[Optional[str]] = mapped_column(
         String(100),
         nullable=True,
         comment="User's role at time of change"
     )
-    
-    approval_required = Column(
+
+    approval_required: Mapped[Optional[str]] = mapped_column(
         String(100),
         nullable=True,
         comment="Approval role that was required for this change"
     )
-    
-    approved_by = Column(
-        UUID(as_uuid=True),
+
+    approved_by: Mapped[Optional[UUID_TYPE]] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey('users.id', ondelete='SET NULL'),
         nullable=True,
         comment="Who approved this configuration change"
     )
     
     # ========== Amount Range Changes ==========
-    old_min_amount = Column(
+    old_min_amount: Mapped[Optional[Decimal]] = mapped_column(
         DECIMAL(15, 2),
         nullable=True,
         comment="Previous minimum amount"
     )
-    
-    new_min_amount = Column(
+
+    new_min_amount: Mapped[Optional[Decimal]] = mapped_column(
         DECIMAL(15, 2),
         nullable=True,
         comment="New minimum amount"
     )
-    
-    old_max_amount = Column(
+
+    old_max_amount: Mapped[Optional[Decimal]] = mapped_column(
         DECIMAL(15, 2),
         nullable=True,
         comment="Previous maximum amount"
     )
-    
-    new_max_amount = Column(
+
+    new_max_amount: Mapped[Optional[Decimal]] = mapped_column(
         DECIMAL(15, 2),
         nullable=True,
         comment="New maximum amount"
     )
-    
-    currency = Column(
+
+    currency: Mapped[str] = mapped_column(
         String(3),
         nullable=False,
         default="USD",
@@ -340,12 +324,12 @@ class ApprovalThresholdAudit(BaseEntity):
     def to_compliance_report(self) -> Dict[str, Any]:
         """
         Format for compliance reporting.
-        
+
         Returns:
             Dictionary suitable for compliance reports
         """
         return {
-            'timestamp': self.created_at.isoformat() if self.created_at else None,
+            'timestamp': self.performed_at.isoformat() if self.performed_at else None,
             'action': self.action,
             'summary': self.change_summary,
             'performed_by': self.performed_by_email,
@@ -365,4 +349,4 @@ class ApprovalThresholdAudit(BaseEntity):
         }
     
     def __repr__(self):
-        return f"<ApprovalThresholdAudit({self.action} by {self.performed_by_email} at {self.created_at})>"
+        return f"<ApprovalThresholdAudit({self.action} by {self.performed_by_email} at {self.performed_at})>"

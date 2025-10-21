@@ -5,16 +5,13 @@ Immutable audit log for all changes to CapEx proposals.
 Tracks every field change with before/after values and full context.
 """
 
-from datetime import datetime
 from typing import Any, Dict, List, Optional
-from sqlalchemy import (
-    Column, String, Text, ForeignKey, 
-    DateTime, JSON, Index, CheckConstraint, Integer
-)
-from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
+from uuid import UUID as UUID_TYPE
+from sqlalchemy import String, Text, ForeignKey, Index, Integer
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from core_platform.entities.base import BaseEntity
+from core_platform.entities.audit.base import BaseAuditLog
 
 
 class AuditAction(str):
@@ -36,10 +33,10 @@ class AuditAction(str):
     ATTACHMENT_REMOVE = "attachment_remove"
 
 
-class CapExProposalAudit(BaseEntity):
+class CapExProposalAudit(BaseAuditLog):
     """
     Immutable audit log for CapEx proposal changes.
-    
+
     Production Features:
     - Complete field-level change tracking
     - User session and request context
@@ -47,251 +44,185 @@ class CapExProposalAudit(BaseEntity):
     - Compliance with SOX, GDPR requirements
     - Tamper-proof with checksums
     - Supports audit queries and reporting
-    
+
     This table is INSERT-ONLY - no updates or deletes allowed.
     """
-    
+
     __tablename__ = "capex_proposal_audits"
     __table_args__ = (
-        # No updates allowed on audit records
-        CheckConstraint(
-            "created_at = updated_at",
-            name="ck_audit_immutable"
-        ),
-        
-        # Ensure valid audit actions
-        CheckConstraint(
-            "action IN ('create', 'update', 'delete', 'restore', 'submit', "
-            "'approve', 'reject', 'lock', 'unlock', 'workflow_start', "
-            "'workflow_complete', 'status_change', 'amount_change', "
-            "'attachment_add', 'attachment_remove')",
-            name="ck_audit_valid_action"
-        ),
-        
         # Performance indexes
-        Index('ix_capex_audit_proposal', 'proposal_id', 'created_at'),
-        Index('ix_capex_audit_user', 'performed_by', 'created_at'),
-        Index('ix_capex_audit_action', 'action', 'created_at'),
-        Index('ix_capex_audit_timestamp', 'created_at'),
-        Index('ix_capex_audit_session', 'session_id'),
-        Index('ix_capex_audit_request', 'request_id'),
-        
+        Index('ix_capex_audit_proposal', 'proposal_id', 'performed_at'),
+        Index('ix_capex_audit_entity_time', 'entity_id', 'performed_at'),
+        Index('ix_capex_audit_action', 'action', 'performed_at'),
+        Index('ix_capex_audit_workspace', 'workspace_id', 'performed_at'),
+        Index('ix_capex_audit_account', 'account_id', 'performed_at'),
+
         # Covering index for audit reports
-        Index('ix_capex_audit_report', 'proposal_id', 'action', 'created_at',
-              postgresql_include=['performed_by', 'field_changes']),
+        Index('ix_capex_audit_report', 'proposal_id', 'action', 'performed_at',
+              postgresql_include=['performed_by', 'old_values', 'new_values']),
+
+        {"comment": "Audit trail for CapEx proposal changes"}
     )
     
-    # ========== Entity Reference ==========
-    proposal_id = Column(
-        UUID(as_uuid=True),
+    # ========== Entity Reference (entity_id is in BaseAuditLog) ==========
+    proposal_id: Mapped[UUID_TYPE] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey('capex_proposals.id', ondelete='CASCADE'),
         nullable=False,
+        index=True,
         comment="The proposal being audited"
     )
-    
-    proposal_no = Column(
+
+    proposal_no: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
         comment="Proposal number for reference (denormalized for performance)"
     )
-    
-    # ========== Audit Action ==========
-    action = Column(
-        String(50),
-        nullable=False,
-        comment="Type of action performed"
-    )
-    
-    action_description = Column(
+
+    # action is in BaseAuditLog
+    action_description: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
         comment="Human-readable description of the action"
     )
-    
-    # ========== User Context ==========
-    performed_by = Column(
-        UUID(as_uuid=True),
-        ForeignKey('users.id', ondelete='SET NULL'),
-        nullable=True,
-        comment="User who performed the action"
-    )
-    
-    performed_by_email = Column(
+
+    # ========== Additional User Context (performed_by is in BaseAuditLog) ==========
+    performed_by_email: Mapped[Optional[str]] = mapped_column(
         String(255),
         nullable=True,
         comment="User email at time of action (denormalized)"
     )
-    
-    performed_role = Column(
+
+    performed_role: Mapped[Optional[str]] = mapped_column(
         String(100),
         nullable=True,
         comment="User's role at time of action"
     )
-    
-    on_behalf_of = Column(
-        UUID(as_uuid=True),
+
+    on_behalf_of: Mapped[Optional[UUID_TYPE]] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey('users.id', ondelete='SET NULL'),
         nullable=True,
         comment="If action was performed on behalf of another user"
     )
-    
-    # ========== Session Context ==========
-    session_id = Column(
-        String(128),
-        nullable=True,
-        comment="User session ID"
-    )
-    
-    request_id = Column(
-        String(128),
-        nullable=True,
-        comment="Request ID for tracing"
-    )
-    
-    ip_address = Column(
-        String(45),  # Supports IPv6
-        nullable=True,
-        comment="Client IP address"
-    )
-    
-    user_agent = Column(
-        Text,
-        nullable=True,
-        comment="Client user agent string"
-    )
-    
-    # ========== Change Details ==========
-    field_changes = Column(
-        JSON,
-        nullable=False,
-        default=dict,
-        comment="Field-level changes: {field: {old: x, new: y}}"
-    )
-    
-    previous_values = Column(
-        JSON,
-        nullable=True,
-        comment="Complete snapshot of previous state"
-    )
-    
-    new_values = Column(
-        JSON,
-        nullable=True,
-        comment="Complete snapshot of new state"
-    )
-    
+
+    # session_id, request_id, ip_address, user_agent are in BaseAuditLog
+    # old_values, new_values, changed_fields are in BaseAuditLog
+
     # ========== Business Context ==========
-    workspace_id = Column(
-        UUID(as_uuid=True),
+    workspace_id: Mapped[UUID_TYPE] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey('workspaces.id', ondelete='CASCADE'),
         nullable=False,
+        index=True,
         comment="Workspace context"
     )
-    
-    account_id = Column(
-        UUID(as_uuid=True),
+
+    account_id: Mapped[UUID_TYPE] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey('accounts.id', ondelete='CASCADE'),
         nullable=False,
+        index=True,
         comment="Account context"
     )
-    
+
     # ========== Status Tracking ==========
-    old_status = Column(
+    old_status: Mapped[Optional[str]] = mapped_column(
         String(50),
         nullable=True,
         comment="Previous status if status changed"
     )
-    
-    new_status = Column(
+
+    new_status: Mapped[Optional[str]] = mapped_column(
         String(50),
         nullable=True,
         comment="New status if status changed"
     )
-    
+
     # ========== Amount Tracking ==========
-    old_amount = Column(
-        JSON,
+    old_amount: Mapped[Optional[Dict[str, Any]]] = mapped_column(
+        JSONB,
         nullable=True,
         comment="Previous amount details: {currency, amount, exchange_rate, base}"
     )
-    
-    new_amount = Column(
-        JSON,
+
+    new_amount: Mapped[Optional[Dict[str, Any]]] = mapped_column(
+        JSONB,
         nullable=True,
         comment="New amount details: {currency, amount, exchange_rate, base}"
     )
     
     # ========== Workflow Context ==========
-    workflow_instance_id = Column(
+    workflow_instance_id: Mapped[Optional[str]] = mapped_column(
         String(100),
         nullable=True,
         comment="Associated workflow instance if applicable"
     )
-    
-    workflow_step = Column(
+
+    workflow_step: Mapped[Optional[str]] = mapped_column(
         String(100),
         nullable=True,
         comment="Workflow step where action occurred"
     )
-    
+
     # ========== Performance Metrics ==========
-    operation_duration_ms = Column(
+    operation_duration_ms: Mapped[Optional[int]] = mapped_column(
         Integer,
         nullable=True,
         comment="Time taken for the operation in milliseconds"
     )
-    
-    validation_duration_ms = Column(
+
+    validation_duration_ms: Mapped[Optional[int]] = mapped_column(
         Integer,
         nullable=True,
         comment="Time taken for validation in milliseconds"
     )
-    
+
     # ========== Compliance & Security ==========
-    compliance_flags = Column(
-        JSON,
+    compliance_flags: Mapped[Dict[str, Any]] = mapped_column(
+        JSONB,
         nullable=False,
         default=dict,
         comment="Compliance markers: {sox: true, gdpr: false, etc.}"
     )
-    
-    data_classification = Column(
+
+    data_classification: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
         default="internal",
         comment="Classification at time of action"
     )
-    
-    checksum = Column(
+
+    checksum_value: Mapped[Optional[str]] = mapped_column(
         String(64),
         nullable=True,
         comment="SHA-256 checksum of the audit record for tamper detection"
     )
-    
+
     # ========== Error Tracking ==========
-    error_code = Column(
+    error_code: Mapped[Optional[str]] = mapped_column(
         String(50),
         nullable=True,
         comment="Error code if action failed"
     )
-    
-    error_message = Column(
+
+    error_message: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
         comment="Error message if action failed"
     )
-    
+
     # ========== Additional Context ==========
-    tags = Column(
-        JSON,
+    tags: Mapped[List[Any]] = mapped_column(
+        JSONB,
         nullable=False,
         default=list,
         comment="Tags for categorization and search"
     )
-    
-    audit_metadata = Column(
+
+    audit_metadata: Mapped[Dict[str, Any]] = mapped_column(
         "metadata",  # Column name in database
-        JSON,
+        JSONB,
         nullable=False,
         default=dict,
         comment="Additional metadata specific to the action"
@@ -325,17 +256,10 @@ class CapExProposalAudit(BaseEntity):
         return self.action in significant_actions
     
     @property
-    def changed_fields(self) -> List[Any]:
-        """Get list of fields that were changed"""
-        if self.field_changes:
-            return list(self.field_changes.keys())
-        return []
-    
-    @property
     def is_automated(self) -> bool:
         """Check if this was an automated action"""
         return self.performed_by is None or self.audit_metadata.get('automated', False)
-    
+
     @property
     def checksum(self) -> str:
         """
@@ -344,35 +268,38 @@ class CapExProposalAudit(BaseEntity):
         """
         import hashlib
         import json
-        
+
         # Create deterministic string from key fields
         data = {
             'proposal_id': str(self.proposal_id),
             'action': self.action,
             'performed_by': str(self.performed_by) if self.performed_by else None,
-            'created_at': self.created_at.isoformat() if self.created_at else None,
-            'field_changes': self.field_changes,
+            'performed_at': self.performed_at.isoformat() if self.performed_at else None,
+            'old_values': self.old_values,
+            'new_values': self.new_values,
             'old_status': self.old_status,
             'new_status': self.new_status
         }
-        
+
         data_str = json.dumps(data, sort_keys=True)
         return hashlib.sha256(data_str.encode()).hexdigest()
     
     def to_audit_report(self) -> Dict[str, Any]:
         """
         Convert to audit report format.
-        
+
         Returns:
             Dictionary suitable for audit reporting
         """
         return {
-            'timestamp': self.created_at.isoformat() if self.created_at else None,
+            'timestamp': self.performed_at.isoformat() if self.performed_at else None,
             'action': self.action,
             'description': self.action_description,
             'performed_by': self.performed_by_email,
             'role': self.performed_role,
-            'changes': self.field_changes,
+            'old_values': self.old_values,
+            'new_values': self.new_values,
+            'changed_fields': self.changed_fields,
             'ip_address': self.ip_address,
             'session_id': self.session_id,
             'duration_ms': self.operation_duration_ms,
@@ -381,4 +308,4 @@ class CapExProposalAudit(BaseEntity):
         }
     
     def __repr__(self):
-        return f"<CapExProposalAudit({self.action} on {self.proposal_no} by {self.performed_by_email} at {self.created_at})>"
+        return f"<CapExProposalAudit({self.action} on {self.proposal_no} by {self.performed_by_email} at {self.performed_at})>"

@@ -68,10 +68,10 @@ class RoleAuditLog(BaseAuditLog):
     )
     
     __table_args__ = (
-        Index("ix_role_audit_entity_timestamp", "entity_id", "timestamp"),
-        Index("ix_role_audit_role", "role_id", "timestamp"),
-        Index("ix_role_audit_affected_user", "affected_user_id", "timestamp"),
-        Index("ix_role_audit_grant_revoke", "permission_grant", "timestamp"),
-        Index("ix_role_audit_scope", "scope_type", "scope_id", "timestamp"),
-        Index("ix_role_audit_recent", "timestamp"),
+        Index("ix_role_audit_entity_time", "entity_id", "performed_at"),
+        Index("ix_role_audit_role", "role_id", "performed_at"),
+        Index("ix_role_audit_affected_user", "affected_user_id", "performed_at"),
+        Index("ix_role_audit_grant_revoke", "permission_grant", "performed_at"),
+        Index("ix_role_audit_scope", "scope_type", "scope_id", "performed_at"),
+        Index("ix_role_audit_recent", "performed_at"),
     )
