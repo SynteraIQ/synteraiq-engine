@@ -16,6 +16,7 @@ class AuditEventResponse(BaseModel):
     # Core fields
     id: UUID = Field(..., description="Audit event ID")
     event_type: str = Field(..., description="Type of event (e.g., 'department.created')")
+    action_display: Optional[str] = Field(None, description="Display-friendly action (e.g., 'Created')")
     entity_type: str = Field(..., description="Type of entity (e.g., 'department')")
     entity_id: UUID = Field(..., description="ID of the affected entity")
     account_id: UUID = Field(..., description="Account ID")
@@ -68,6 +69,7 @@ class AuditEventListItemResponse(BaseModel):
 
     id: UUID
     event_type: str
+    action_display: Optional[str] = None
     entity_type: str
     entity_id: UUID
     actor_display: Optional[str] = None

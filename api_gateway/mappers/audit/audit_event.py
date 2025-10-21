@@ -18,7 +18,29 @@ class AuditEventMapper(BaseDisplayMapper):
     - Formatted timestamps (relative and display formats)
     - Actor display names (when user lookup provided)
     - Semantic formatting for event types
+    - Action display extraction (e.g., "proposal.created" -> "Created")
     """
+
+    @classmethod
+    def format_action_display(cls, event_type: str) -> str:
+        """
+        Extract and format action from event_type for display.
+
+        Examples:
+            "proposal.created" -> "Created"
+            "approval_step.approved" -> "Approved"
+            "department.deleted" -> "Deleted"
+
+        Args:
+            event_type: Full event type (e.g., "proposal.created")
+
+        Returns:
+            Capitalized action string (e.g., "Created")
+        """
+        parts = event_type.split('.')
+        if len(parts) > 1:
+            return parts[-1].capitalize()
+        return event_type.capitalize()
 
     @classmethod
     def to_response(
@@ -52,6 +74,7 @@ class AuditEventMapper(BaseDisplayMapper):
         }
 
         # Add display fields
+        event_dict['action_display'] = cls.format_action_display(audit_event.event_type)
         event_dict['timestamp_display'] = cls.format_display_date(
             audit_event.timestamp,
             format_style="indian"
@@ -105,6 +128,7 @@ class AuditEventMapper(BaseDisplayMapper):
         return AuditEventListItemResponse(
             id=audit_event.id,
             event_type=audit_event.event_type,
+            action_display=cls.format_action_display(audit_event.event_type),
             entity_type=audit_event.entity_type,
             entity_id=audit_event.entity_id,
             actor_display=actor_display,
