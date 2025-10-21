@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories.audit.event_store_repository import EventStoreRepository
+from core_platform.repositories.core.user import UserRepository
 from core_platform.entities.audit.audit_event import AuditEvent
 from core_platform.utils.logging import get_logger
 from core_platform.db.async_session import get_async_session
@@ -40,6 +41,35 @@ def transform_audit_event_to_response(entity: AuditEvent, user_lookup: Optional[
 def transform_audit_events_to_response(entities: List[AuditEvent], user_lookup: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     """Transform multiple audit event entities to response format using mapper."""
     return [transform_audit_event_to_response(entity, user_lookup) for entity in entities if entity]
+
+
+async def build_user_lookup(events: List[AuditEvent], session: AsyncSession) -> Dict[str, str]:
+    """
+    Build a lookup dictionary mapping user IDs to display names.
+
+    Args:
+        events: List of audit events
+        session: Database session
+
+    Returns:
+        Dictionary mapping user_id (as string) to full name
+    """
+    # Extract unique actor IDs from events
+    actor_ids = {event.actor_id for event in events if event.actor_id}
+
+    if not actor_ids:
+        return {}
+
+    # Fetch users
+    user_repo = UserRepository(session)
+    user_lookup = {}
+
+    for actor_id in actor_ids:
+        user = await user_repo.get_by_id(actor_id)
+        if user:
+            user_lookup[str(actor_id)] = user.full_name or user.email
+
+    return user_lookup
 
 
 @router.get("/entity/{entity_type}/{entity_id}/history")
@@ -71,8 +101,11 @@ async def get_entity_history(
             entity_id=entity_id
         )
 
+        # Build user lookup for actor display names
+        user_lookup = await build_user_lookup(events, session)
+
         return {
-            "events": transform_audit_events_to_response(events),
+            "events": transform_audit_events_to_response(events, user_lookup),
             "total": total_count,
             "limit": limit,
             "offset": offset,
@@ -125,8 +158,11 @@ async def get_account_activity(
         if entity_types:
             events = [e for e in events if e.entity_type in entity_types]
 
+        # Build user lookup for actor display names
+        user_lookup = await build_user_lookup(events, session)
+
         return {
-            "events": transform_audit_events_to_response(events),
+            "events": transform_audit_events_to_response(events, user_lookup),
             "count": len(events),
             "limit": limit,
             "offset": offset,
@@ -182,8 +218,11 @@ async def get_user_activity(
                 by_entity_type[event.entity_type] = []
             by_entity_type[event.entity_type].append(event)
 
+        # Build user lookup for actor display names
+        user_lookup = await build_user_lookup(user_events, session)
+
         return {
-            "events": transform_audit_events_to_response(user_events),
+            "events": transform_audit_events_to_response(user_events, user_lookup),
             "count": len(user_events),
             "user_id": str(user_id),
             "period_days": days,
@@ -249,8 +288,11 @@ async def get_audit_stats(
             if event.actor_id:
                 stats["active_users"].add(str(event.actor_id))
 
+        # Build user lookup for actor display names
+        user_lookup = await build_user_lookup(events[:10], session)
+
         # Get recent events (last 10)
-        stats["recent_events"] = transform_audit_events_to_response(events[:10])
+        stats["recent_events"] = transform_audit_events_to_response(events[:10], user_lookup)
         stats["active_users_count"] = len(stats["active_users"])
         stats["active_users"] = list(stats["active_users"])
 
@@ -292,7 +334,10 @@ async def get_event_details(
                 detail="Access denied to this event"
             )
 
-        return transform_audit_event_to_response(event)
+        # Build user lookup for actor display name
+        user_lookup = await build_user_lookup([event], session)
+
+        return transform_audit_event_to_response(event, user_lookup)
 
     except HTTPException:
         raise
