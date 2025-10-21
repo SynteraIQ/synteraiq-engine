@@ -238,7 +238,7 @@ Playbooks Table
 
 Business Entities (created from forms)
 ├── proposals
-├── projects  
+├── projects
 ├── ucr_requests
 └── ... (any entity defined in playbook)
 
