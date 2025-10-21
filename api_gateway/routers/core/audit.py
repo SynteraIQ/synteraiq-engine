@@ -16,10 +16,30 @@ from core_platform.entities.audit.audit_event import AuditEvent
 from core_platform.utils.logging import get_logger
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.mappers.audit.audit_event import AuditEventMapper
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/audit", tags=["audit"])
+
+
+# ============================================================================
+# Helper Functions for Consistent Data Transformation
+# ============================================================================
+def transform_audit_event_to_response(entity: AuditEvent, user_lookup: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Transform a single audit event entity to response format using mapper."""
+    if entity is None:
+        return None
+
+    response = AuditEventMapper.to_response(entity, user_lookup)
+    if hasattr(response, 'model_dump'):
+        return response.model_dump()
+    return response
+
+
+def transform_audit_events_to_response(entities: List[AuditEvent], user_lookup: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    """Transform multiple audit event entities to response format using mapper."""
+    return [transform_audit_event_to_response(entity, user_lookup) for entity in entities if entity]
 
 
 @router.get("/entity/{entity_type}/{entity_id}/history")
@@ -52,7 +72,7 @@ async def get_entity_history(
         )
 
         return {
-            "events": [_event_to_dict(e) for e in events],
+            "events": transform_audit_events_to_response(events),
             "total": total_count,
             "limit": limit,
             "offset": offset,
@@ -106,7 +126,7 @@ async def get_account_activity(
             events = [e for e in events if e.entity_type in entity_types]
 
         return {
-            "events": [_event_to_dict(e) for e in events],
+            "events": transform_audit_events_to_response(events),
             "count": len(events),
             "limit": limit,
             "offset": offset,
@@ -163,7 +183,7 @@ async def get_user_activity(
             by_entity_type[event.entity_type].append(event)
 
         return {
-            "events": [_event_to_dict(e) for e in user_events],
+            "events": transform_audit_events_to_response(user_events),
             "count": len(user_events),
             "user_id": str(user_id),
             "period_days": days,
@@ -230,7 +250,7 @@ async def get_audit_stats(
                 stats["active_users"].add(str(event.actor_id))
 
         # Get recent events (last 10)
-        stats["recent_events"] = [_event_to_dict(e) for e in events[:10]]
+        stats["recent_events"] = transform_audit_events_to_response(events[:10])
         stats["active_users_count"] = len(stats["active_users"])
         stats["active_users"] = list(stats["active_users"])
 
@@ -272,7 +292,7 @@ async def get_event_details(
                 detail="Access denied to this event"
             )
 
-        return _event_to_dict(event)
+        return transform_audit_event_to_response(event)
 
     except HTTPException:
         raise
@@ -282,19 +302,3 @@ async def get_event_details(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to retrieve event details: {str(e)}"
         )
-
-
-def _event_to_dict(event: AuditEvent) -> Dict[str, Any]:
-    """Convert AuditEvent to dictionary for API response."""
-    return {
-        "id": str(event.id),
-        "event_type": event.event_type,
-        "entity_type": event.entity_type,
-        "entity_id": str(event.entity_id),
-        "account_id": str(event.account_id),
-        "actor_id": str(event.actor_id) if event.actor_id else None,
-        "payload": event.payload,
-        "metadata": event.event_metadata,
-        "timestamp": event.timestamp.isoformat(),
-        "stream_id": event.stream_id
-    }

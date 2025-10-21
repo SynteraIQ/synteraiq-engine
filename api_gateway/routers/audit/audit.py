@@ -4,7 +4,7 @@ Audit Trail Router
 Provides API endpoints for querying audit trails and generating compliance reports.
 """
 
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from uuid import UUID
 from datetime import datetime
 from fastapi import APIRouter, Depends, Query
@@ -16,8 +16,28 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.services.audit.audit_query_service import AuditQueryService
 from core_platform.services.audit.compliance_report_service import ComplianceReportService
+from api_gateway.mappers.audit.audit_event import AuditEventMapper
 
 router = APIRouter(prefix="/audit", tags=["Audit"])
+
+
+# ============================================================================
+# Helper Functions for Consistent Data Transformation
+# ============================================================================
+def transform_audit_event_to_response(entity: Any, user_lookup: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Transform a single audit event entity to response format using mapper."""
+    if entity is None:
+        return None
+
+    response = AuditEventMapper.to_response(entity, user_lookup)
+    if hasattr(response, 'model_dump'):
+        return response.model_dump()
+    return response
+
+
+def transform_audit_events_to_response(entities: List[Any], user_lookup: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    """Transform multiple audit event entities to response format using mapper."""
+    return [transform_audit_event_to_response(entity, user_lookup) for entity in entities if entity]
 
 
 @router.get("/user-activity")
