@@ -5,15 +5,18 @@ Provides endpoints for querying audit events and building audit dashboards.
 """
 
 from typing import List, Dict, Any, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends, Query, HTTPException, status
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories.audit.event_store_repository import EventStoreRepository
 from core_platform.repositories.core.user import UserRepository
 from core_platform.entities.audit.audit_event import AuditEvent
+from core_platform.services.audit.audit_export_service import AuditExportService
+from core_platform.serializers.audit import AuditEventCSVSerializer, AuditEventJSONSerializer
 from core_platform.utils.logging import get_logger
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
@@ -347,3 +350,267 @@ async def get_event_details(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to retrieve event details: {str(e)}"
         )
+
+
+# ============================================================================
+# Export Endpoints
+# ============================================================================
+
+@router.get("/entity/{entity_type}/{entity_id}/history/export")
+async def export_entity_history(
+    entity_type: str,
+    entity_id: UUID,
+    format: str = Query(default="csv", regex="^(csv|json)$"),
+    limit: int = Query(default=1000, le=10000),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """
+    Stream export of complete audit history for a specific entity.
+
+    Memory-efficient streaming export supports millions of records.
+    Use format=csv for spreadsheet analysis or format=json for API integration.
+
+    Supports up to 10,000 records per export.
+    """
+    # Prepare export (get stream and metadata)
+    export_service = AuditExportService(session)
+    service_result = await export_service.prepare_entity_history_export(
+        entity_type=entity_type,
+        entity_id=entity_id,
+        limit=limit
+    )
+
+    if not service_result.success:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=service_result.message
+        )
+
+    # Extract stream and metadata
+    export_data = service_result.data
+    event_stream = export_data["event_stream"]
+    user_lookup = export_data["user_lookup"]
+    filename_prefix = export_data["filename_prefix"]
+
+    # Generate unique export ID for tracking and correlation
+    export_id = str(uuid4())
+
+    # Choose serializer based on format
+    if format == "csv":
+        serializer = AuditEventCSVSerializer(
+            user_lookup=user_lookup,
+            export_id=export_id
+        )
+        media_type = "text/csv"
+        file_extension = "csv"
+    else:
+        serializer = AuditEventJSONSerializer(
+            user_lookup=user_lookup,
+            export_id=export_id
+        )
+        media_type = "application/json"
+        file_extension = "json"
+
+    # Create filename
+    filename = f"{filename_prefix}.{file_extension}"
+
+    # Stream the response with export metadata headers
+    return StreamingResponse(
+        serializer.serialize_stream(event_stream),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Export-ID": export_id,
+            "X-Export-Format": format,
+            "X-Max-Records": str(limit),
+            "X-Entity-Type": entity_type,
+            "X-Entity-ID": str(entity_id)
+        }
+    )
+
+
+@router.get("/account/activity/export")
+async def export_account_activity(
+    start_time: Optional[datetime] = Query(default=None),
+    end_time: Optional[datetime] = Query(default=None),
+    event_types: Optional[List[str]] = Query(default=None),
+    entity_types: Optional[List[str]] = Query(default=None),
+    format: str = Query(default="csv", regex="^(csv|json)$"),
+    limit: int = Query(default=1000, le=10000),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """
+    Stream export of account activity audit trail.
+
+    Memory-efficient streaming export for SOX compliance and security audits.
+    Can filter by time range, event types, and entity types.
+    """
+    # Prepare export (get stream and metadata)
+    export_service = AuditExportService(session)
+    service_result = await export_service.prepare_account_activity_export(
+        account_id=current_user.account_id,
+        start_time=start_time,
+        end_time=end_time,
+        event_types=event_types,
+        entity_types=entity_types,
+        limit=limit
+    )
+
+    if not service_result.success:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=service_result.message
+        )
+
+    # Extract stream and metadata
+    export_data = service_result.data
+    event_stream = export_data["event_stream"]
+    user_lookup = export_data["user_lookup"]
+    filename_prefix = export_data["filename_prefix"]
+    entity_types_filter = export_data.get("entity_types_filter")
+
+    # Generate unique export ID for tracking and correlation
+    export_id = str(uuid4())
+
+    # Apply entity_types filter if needed (stream filtering)
+    async def filtered_stream():
+        async for batch in event_stream:
+            if entity_types_filter:
+                filtered_batch = [e for e in batch if e.entity_type in entity_types_filter]
+                if filtered_batch:
+                    yield filtered_batch
+            else:
+                yield batch
+
+    # Choose serializer based on format
+    if format == "csv":
+        serializer = AuditEventCSVSerializer(
+            user_lookup=user_lookup,
+            export_id=export_id
+        )
+        media_type = "text/csv"
+        file_extension = "csv"
+    else:
+        serializer = AuditEventJSONSerializer(
+            user_lookup=user_lookup,
+            export_id=export_id
+        )
+        media_type = "application/json"
+        file_extension = "json"
+
+    # Create filename
+    filename = f"{filename_prefix}.{file_extension}"
+
+    # Build filter info for headers
+    filter_info = []
+    if start_time:
+        filter_info.append(f"start={start_time.isoformat()}")
+    if end_time:
+        filter_info.append(f"end={end_time.isoformat()}")
+    if event_types:
+        filter_info.append(f"event_types={len(event_types)}")
+    if entity_types:
+        filter_info.append(f"entity_types={len(entity_types)}")
+
+    # Stream the response with export metadata headers
+    return StreamingResponse(
+        serializer.serialize_stream(filtered_stream()),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Export-ID": export_id,
+            "X-Export-Format": format,
+            "X-Max-Records": str(limit),
+            "X-Export-Type": "account_activity",
+            "X-Filters-Applied": "; ".join(filter_info) if filter_info else "none"
+        }
+    )
+
+
+@router.get("/user/{user_id}/activity/export")
+async def export_user_activity(
+    user_id: UUID,
+    days: int = Query(default=30, le=365, ge=1),
+    format: str = Query(default="csv", regex="^(csv|json)$"),
+    limit: int = Query(default=1000, le=10000),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """
+    Stream export of all actions performed by a specific user.
+
+    Memory-efficient streaming export for user activity reports and compliance audits.
+    """
+    # Prepare export (get stream and metadata)
+    export_service = AuditExportService(session)
+    service_result = await export_service.prepare_user_activity_export(
+        account_id=current_user.account_id,
+        user_id=user_id,
+        days=days,
+        limit=limit
+    )
+
+    if not service_result.success:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=service_result.message
+        )
+
+    # Extract stream and metadata
+    export_data = service_result.data
+    event_stream = export_data["event_stream"]
+    user_lookup = export_data["user_lookup"]
+    filename_prefix = export_data["filename_prefix"]
+    actor_filter = export_data.get("actor_filter")
+
+    # Generate unique export ID for tracking and correlation
+    export_id = str(uuid4())
+
+    # Apply actor filter (stream filtering for specific user)
+    async def filtered_stream():
+        total_yielded = 0
+        async for batch in event_stream:
+            # Filter by actor_id
+            filtered_batch = [e for e in batch if e.actor_id == actor_filter]
+            if filtered_batch:
+                yield filtered_batch
+                total_yielded += len(filtered_batch)
+                # Stop if we've reached the limit
+                if total_yielded >= limit:
+                    break
+
+    # Choose serializer based on format
+    if format == "csv":
+        serializer = AuditEventCSVSerializer(
+            user_lookup=user_lookup,
+            export_id=export_id
+        )
+        media_type = "text/csv"
+        file_extension = "csv"
+    else:
+        serializer = AuditEventJSONSerializer(
+            user_lookup=user_lookup,
+            export_id=export_id
+        )
+        media_type = "application/json"
+        file_extension = "json"
+
+    # Create filename
+    filename = f"{filename_prefix}.{file_extension}"
+
+    # Stream the response with export metadata headers
+    return StreamingResponse(
+        serializer.serialize_stream(filtered_stream()),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Export-ID": export_id,
+            "X-Export-Format": format,
+            "X-Max-Records": str(limit),
+            "X-Export-Type": "user_activity",
+            "X-User-ID": str(user_id),
+            "X-Days-Lookback": str(days)
+        }
+    )
