@@ -45,6 +45,7 @@ from core_platform.exceptions.enhanced import (
     with_error_context,
     with_retry
 )
+from core_platform.services.audit.decorators import audit_event
 
 logger = get_logger(__name__)
 
@@ -652,6 +653,24 @@ class CapExProposalService(BaseService):
         self.logger.info("No department resolved, allowing None for maximum flexibility")
         return None
 
+    @audit_event(
+        event_type="proposal.created",
+        entity_type="proposal",
+        extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "name": result.data.name,
+            "amount": str(result.data.amount),
+            "currency": result.data.currency,
+            "category": result.data.category,
+            "priority": result.data.priority,
+            "status": result.data.status,
+            "proposal_no": result.data.proposal_no,
+            "workspace_id": str(result.data.workspace_id) if result.data.workspace_id else None,
+            "department_id": str(result.data.department_id) if result.data.department_id else None,
+            "aop_project_id": str(result.data.aop_project_id) if result.data.aop_project_id else None
+        } if result.data else {},
+        extract_actor_id=lambda args, kwargs: kwargs.get("created_by")
+    )
     @transactional()
     async def create_proposal(
         self,
@@ -670,7 +689,7 @@ class CapExProposalService(BaseService):
         department_name: Optional[str] = None,
         currency: Optional[str] = None,
         **additional_data
-    ) -> CapExProposal:
+    ) -> ServiceResult[CapExProposal]:
         """Create a new CapEx proposal with comprehensive logging and error handling."""
 
         # Generate proposal number if not provided
@@ -790,7 +809,10 @@ class CapExProposalService(BaseService):
             aop_project_id=aop_project_id
         )
 
-        return proposal
+        return ServiceResult.success_result(
+            message="Proposal created successfully",
+            data=proposal
+        )
 
     async def get_proposal(
         self,
@@ -1099,13 +1121,24 @@ class CapExProposalService(BaseService):
             )
 
     @transactional()
+    @audit_event(
+        event_type="proposal.updated",
+        entity_type="proposal",
+        extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "updated_fields": list(kwargs.get("updates", {}).keys()),
+            "status": result.data.status,
+            "name": result.data.name
+        } if result.data else {},
+        extract_actor_id=lambda args, kwargs: kwargs.get("updated_by")
+    )
     async def update_proposal(
         self,
         session: AsyncSession,
         proposal_id: UUID,
         updated_by: UUID,
         **updates
-    ) -> Optional[CapExProposal]:
+    ) -> ServiceResult[CapExProposal]:
         """Update a CapEx proposal"""
         logger.info("="*80)
         logger.info(f"[UPDATE_PROPOSAL] Starting update for proposal {proposal_id}")
@@ -1127,7 +1160,10 @@ class CapExProposalService(BaseService):
 
         if not proposal:
             logger.error(f"[ERROR] Proposal {proposal_id} not found in database")
-            return None
+            return ServiceResult.error_result(
+                message="Proposal not found",
+                errors=["PROPOSAL_NOT_FOUND"]
+            )
 
         logger.info(f"[CURRENT STATE] Found proposal:")
         logger.info(f"  - Status: {proposal.status}")
@@ -1196,7 +1232,10 @@ class CapExProposalService(BaseService):
         logger.info(f"[SUCCESS] Proposal {proposal_id} updated successfully")
         logger.info("="*80)
 
-        return proposal
+        return ServiceResult.success_result(
+            message="Proposal updated successfully",
+            data=proposal
+        )
 
     async def submit_proposal(
         self,
@@ -1421,6 +1460,19 @@ class CapExProposalService(BaseService):
             )
 
     @transactional()
+    @audit_event(
+        event_type="proposal.approved",
+        entity_type="proposal",
+        extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "name": result.data.name,
+            "approved_amount": str(result.data.approved_amount) if result.data.approved_amount else None,
+            "requested_amount": str(result.data.amount),
+            "status": result.data.status,
+            "comments": kwargs.get("comments")
+        } if result.data else {},
+        extract_actor_id=lambda args, kwargs: kwargs.get("approved_by")
+    )
     async def approve_proposal(
         self,
         session: AsyncSession,
@@ -1428,7 +1480,7 @@ class CapExProposalService(BaseService):
         approved_amount: Optional[Decimal],
         comments: Optional[str],
         approved_by: UUID
-    ) -> Optional[CapExProposal]:
+    ) -> ServiceResult[CapExProposal]:
         """Approve a CapEx proposal"""
 
         stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
@@ -1436,10 +1488,16 @@ class CapExProposalService(BaseService):
         proposal = result.scalar_one_or_none()
 
         if not proposal:
-            return None
+            return ServiceResult.error_result(
+                message="Proposal not found",
+                errors=["PROPOSAL_NOT_FOUND"]
+            )
 
         if proposal.status not in ["submitted", "under_review"]:
-            raise ValueError(f"Cannot approve proposal in {proposal.status} status")
+            return ServiceResult.error_result(
+                message=f"Cannot approve proposal in {proposal.status} status",
+                errors=["INVALID_STATUS_FOR_APPROVAL"]
+            )
 
         proposal.status = "approved"
         proposal.approved_amount = approved_amount or proposal.requested_amount
@@ -1459,7 +1517,10 @@ class CapExProposalService(BaseService):
             aop_project_id=proposal.aop_project_id
         )
 
-        return proposal
+        return ServiceResult.success_result(
+            message="Proposal approved successfully",
+            data=proposal
+        )
 
     @transactional()
     async def reject_proposal(

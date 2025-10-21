@@ -44,12 +44,15 @@ def audit_event(
     """
     Decorator to automatically emit audit events for service methods.
 
+    All service methods must return ServiceResult. The decorator emits audit events
+    only for successful operations (result.success == True).
+
     Args:
-        event_type: Event type (e.g., "workspace.created")
-        entity_type: Entity type (e.g., "workspace")
+        event_type: Event type (e.g., "workspace.created", "proposal.created")
+        entity_type: Entity type (e.g., "workspace", "proposal")
         extract_entity_id: Function to extract entity_id from result
             Signature: (result: ServiceResult) -> UUID
-            Default: result.data.get("id")
+            Default: result.data.get("id") or result.data.id
         extract_payload: Function to extract payload from execution context
             Signature: (args, kwargs, result: ServiceResult) -> Dict
             Default: result.data
@@ -63,17 +66,19 @@ def audit_event(
 
     Example:
         @audit_event(
-            event_type="workspace.updated",
-            entity_type="workspace",
-            extract_entity_id=lambda result: UUID(result.data["id"]),
+            event_type="proposal.created",
+            entity_type="proposal",
+            extract_entity_id=lambda result: result.data.id,
             extract_payload=lambda args, kwargs, result: {
-                "name": result.data.get("name"),
-                "changes": kwargs.get("data")
-            }
+                "name": result.data.name,
+                "amount": str(result.data.amount),
+                "status": result.data.status
+            },
+            extract_actor_id=lambda args, kwargs: kwargs.get("created_by")
         )
-        async def update_workspace(self, workspace_id, account_id, data):
-            # Business logic
-            return ServiceResult.success_result(...)
+        async def create_proposal(self, session, name, amount, created_by, account_id):
+            proposal = CapExProposal(...)
+            return ServiceResult.success_result("Proposal created", proposal)
     """
 
     def decorator(func: Callable):
