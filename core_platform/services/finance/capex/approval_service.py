@@ -250,6 +250,21 @@ class ApprovalService:
                 errors=[f"Error listing user approvals: {str(e)}"]
             )
 
+    @audit_event(
+        event_type="approval_step.approved",
+        entity_type="approval_step",
+        extract_entity_id=lambda result: result.data.get("step_id") if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "step_id": result.data.get("step_id"),
+            "workflow_run_id": result.data.get("workflow_run_id"),
+            "proposal_id": result.data.get("proposal_id"),
+            "approved_by": str(kwargs.get("user_id")),
+            "comment": kwargs.get("comment"),
+            "action": "approved"
+        } if result.data else {},
+        extract_account_id=lambda args, kwargs: None,  # Will extract from result.data.account_id
+        extract_actor_id=lambda args, kwargs: kwargs.get("user_id")
+    )
     @transactional()
     async def approve_step(
         self,
@@ -466,7 +481,9 @@ class ApprovalService:
                     message="Approved successfully",
                     data={
                         "step_id": str(updated_step.id),
-                        "workflow_run_id": str(updated_step.workflow_run_id)
+                        "workflow_run_id": str(updated_step.workflow_run_id),
+                        "proposal_id": str(workflow_run.entity_id) if workflow_run else None,
+                        "account_id": str(account_id)  # For audit event extraction
                     }
                 )
             else:
@@ -482,6 +499,21 @@ class ApprovalService:
                 errors=[f"Error approving step: {str(e)}"]
             )
 
+    @audit_event(
+        event_type="approval_step.rejected",
+        entity_type="approval_step",
+        extract_entity_id=lambda result: result.data.get("step_id") if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "step_id": result.data.get("step_id"),
+            "workflow_run_id": result.data.get("workflow_run_id"),
+            "proposal_id": result.data.get("proposal_id"),
+            "rejected_by": str(kwargs.get("user_id")),
+            "reason": kwargs.get("reason"),
+            "action": "rejected"
+        } if result.data else {},
+        extract_account_id=lambda args, kwargs: None,  # Will extract from result.data.account_id
+        extract_actor_id=lambda args, kwargs: kwargs.get("user_id")
+    )
     @transactional()
     async def reject_step(
         self,
@@ -693,7 +725,9 @@ class ApprovalService:
                     message="Rejected successfully",
                     data={
                         "step_id": str(updated_step.id),
-                        "workflow_run_id": str(updated_step.workflow_run_id)
+                        "workflow_run_id": str(updated_step.workflow_run_id),
+                        "proposal_id": str(workflow_run.entity_id) if workflow_run else None,
+                        "account_id": str(account_id)  # For audit event extraction
                     }
                 )
             else:
