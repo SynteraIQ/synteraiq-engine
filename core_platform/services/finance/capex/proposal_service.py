@@ -1237,6 +1237,18 @@ class CapExProposalService(BaseService):
             data=proposal
         )
 
+    @audit_event(
+        event_type="proposal.submitted",
+        entity_type="proposal",
+        extract_entity_id=lambda result: UUID(result.data.get("proposal_id")) if result.data and result.data.get("proposal_id") else None,
+        extract_payload=lambda args, kwargs, result: {
+            "proposal_id": result.data.get("proposal_id"),
+            "status": result.data.get("status"),
+            "workflow_started": result.data.get("workflow_started", False),
+            "notes_provided": bool(kwargs.get("notes"))
+        } if result.data else {},
+        extract_actor_id=lambda args, kwargs: kwargs.get("user_id")
+    )
     async def submit_proposal(
         self,
         proposal_id: UUID,
@@ -1522,6 +1534,18 @@ class CapExProposalService(BaseService):
             data=proposal
         )
 
+    @audit_event(
+        event_type="proposal.rejected",
+        entity_type="proposal",
+        extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "name": result.data.name,
+            "status": result.data.status,
+            "rejection_reason": kwargs.get("rejection_reason"),
+            "requested_amount": str(result.data.amount)
+        } if result.data else {},
+        extract_actor_id=lambda args, kwargs: kwargs.get("rejected_by")
+    )
     @transactional()
     async def reject_proposal(
         self,
@@ -1529,7 +1553,7 @@ class CapExProposalService(BaseService):
         proposal_id: UUID,
         rejection_reason: str,
         rejected_by: UUID
-    ) -> Optional[CapExProposal]:
+    ) -> ServiceResult[CapExProposal]:
         """Reject a CapEx proposal with comprehensive logging and validation."""
 
         # Log rejection attempt
@@ -1551,7 +1575,10 @@ class CapExProposalService(BaseService):
                 f"Rejection failed - proposal not found: {proposal_id}",
                 extra={'proposal_id': str(proposal_id), 'rejected_by': str(rejected_by)}
             )
-            return None
+            return ServiceResult.error_result(
+                message="Proposal not found",
+                errors=["PROPOSAL_NOT_FOUND"]
+            )
 
         # Validate proposal status
         if proposal.status not in ["submitted", "under_review"]:
@@ -1565,7 +1592,10 @@ class CapExProposalService(BaseService):
                     'rejected_by': str(rejected_by)
                 }
             )
-            raise ValueError(f"Cannot reject proposal in {proposal.status} status")
+            return ServiceResult.error_result(
+                message=f"Cannot reject proposal in {proposal.status} status",
+                errors=["INVALID_STATUS_FOR_REJECTION"]
+            )
 
         # Capture original status for audit
         original_status = proposal.status
@@ -1622,7 +1652,10 @@ class CapExProposalService(BaseService):
             }
         )
 
-        return proposal
+        return ServiceResult.success_result(
+            message="Proposal rejected successfully",
+            data=proposal
+        )
 
     async def validate_aop_project(
         self,
@@ -1880,6 +1913,16 @@ class CapExProposalService(BaseService):
                 errors=[f"Error updating status: {str(e)}"]
             )
 
+    @audit_event(
+        event_type="proposal.deleted",
+        entity_type="proposal",
+        extract_entity_id=lambda result: UUID(result.data.get("proposal_id")) if result.data and result.data.get("proposal_id") else None,
+        extract_payload=lambda args, kwargs, result: {
+            "proposal_id": result.data.get("proposal_id"),
+            "deleted_at": result.data.get("deleted_at")
+        } if result.data else {},
+        extract_actor_id=lambda args, kwargs: kwargs.get("deleted_by")
+    )
     @transactional()
     async def delete_proposal(
         self,
