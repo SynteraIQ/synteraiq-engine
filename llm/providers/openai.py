@@ -212,6 +212,88 @@ class OpenAIProvider(BaseLLMProvider):
         """Public interface for completion - calls the implementation"""
         return await self._complete_impl(request)
     
+    async def _stream_impl(self, request: LLMRequest):
+        """Implementation of streaming completion for OpenAI"""
+        import logging
+        logger = logging.getLogger(__name__)
+        
+        logger.info(
+            "🌊 MAKING OPENAI STREAMING API CALL",
+            extra={
+                "provider": "openai",
+                "model": request.model or self.default_model,
+                "temperature": request.temperature,
+                "max_tokens": request.max_tokens,
+                "api_call": True,
+                "external_service": "openai"
+            }
+        )
+        
+        # Rate limiting
+        await self._rate_limit()
+        
+        try:
+            # Prepare messages
+            messages = self._prepare_messages(request)
+            
+            # Prepare request parameters
+            params = {
+                "model": request.model or self.default_model,
+                "messages": messages,
+                "temperature": request.temperature,
+                "stream": True,  # Enable streaming
+            }
+            
+            if request.max_tokens:
+                params["max_tokens"] = request.max_tokens
+            
+            if request.top_p != 1.0:
+                params["top_p"] = request.top_p
+            
+            if request.stop:
+                params["stop"] = request.stop
+            
+            # Response format (JSON mode)
+            if request.response_format:
+                params["response_format"] = request.response_format
+            
+            # Make streaming API call
+            stream = await self.client.chat.completions.create(**params)
+            
+            # Stream the response
+            async for chunk in stream:
+                if chunk.choices and len(chunk.choices) > 0:
+                    delta = chunk.choices[0].delta
+                    if delta.content:
+                        yield delta.content
+            
+            logger.info(
+                "✅ OPENAI STREAMING API CALL COMPLETED",
+                extra={
+                    "provider": "openai",
+                    "model": request.model or self.default_model,
+                    "api_call": True,
+                    "external_service": "openai"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(
+                "❌ OPENAI STREAMING API CALL FAILED",
+                extra={
+                    "provider": "openai",
+                    "model": request.model or self.default_model,
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "api_call": True,
+                    "external_service": "openai"
+                }
+            )
+            
+            if "rate_limit" in str(e).lower():
+                raise RateLimitError(f"OpenAI rate limit exceeded: {e}")
+            raise ProviderError(f"OpenAI streaming API error: {e}")
+    
     def _prepare_messages(self, request: LLMRequest) -> List[Dict[str, str]]:
         """Prepare messages for OpenAI API"""
         messages = []

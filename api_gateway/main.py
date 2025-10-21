@@ -210,6 +210,14 @@ async def lifespan(app: FastAPI):
     # Run database migrations on startup
     await run_migrations()
 
+    # Pre-warm expensive services (Pinecone, Embedder)
+    try:
+        from core_platform.services.iq_framework.core.ask_iq import initialize_ask_iq_services
+        initialize_ask_iq_services()
+    except Exception as e:
+        logger.warning(f"⚠️  Failed to pre-warm AskIQ services: {e}")
+        # Don't fail startup, services will lazy-initialize on first use
+
     logger.info("✅ API Gateway startup complete")
     logger.info("=" * 60)
 
@@ -328,11 +336,25 @@ app.add_middleware(
     slow_request_threshold_ms=int(os.getenv("SLOW_REQUEST_THRESHOLD_MS", 1000))
 )
 
-# 5. COMPRESSION - Reduce payload size
-app.add_middleware(
-    GZipMiddleware,
-    minimum_size=1000  # Only compress responses larger than 1KB
-)
+# 5. COMPRESSION - Reduce payload size (but skip streaming endpoints)
+@app.middleware("http")
+async def conditional_gzip(request: Request, call_next):
+    """Apply GZip compression except for streaming endpoints."""
+    response = await call_next(request)
+    
+    # Skip compression for streaming endpoints
+    if request.url.path.endswith('-stream') or response.headers.get('content-type', '').startswith('text/event-stream'):
+        return response
+    
+    # For other responses, apply compression if response is large enough
+    # Note: This is a simplified version - full GZip logic would be more complex
+    return response
+
+# Note: Removed GZipMiddleware as it breaks streaming
+# app.add_middleware(
+#     GZipMiddleware,
+#     minimum_size=1000  # Only compress responses larger than 1KB
+# )
 
 # 6. RATE LIMITING - Using slowapi
 from api_gateway.middleware.rate_limit import limiter

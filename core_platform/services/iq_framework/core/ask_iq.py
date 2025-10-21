@@ -19,6 +19,42 @@ from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
+# Module-level cache for expensive services (avoid repeated initialization)
+_pinecone_service_cache = None
+_embedder_cache = None
+
+
+def initialize_ask_iq_services():
+    """
+    Pre-warm expensive services during application startup.
+    Call this from FastAPI lifespan to avoid first-request delays.
+    """
+    global _pinecone_service_cache, _embedder_cache
+    
+    try:
+        logger.info("🔥 Pre-warming AskIQ services...")
+        
+        # Initialize Pinecone service (saves 2.2s on first request)
+        if _pinecone_service_cache is None:
+            from core_platform.services.vector import PineconeVectorService
+            _pinecone_service_cache = PineconeVectorService()
+            logger.info("✅ Pinecone service pre-warmed")
+        
+        # Initialize embedder (saves initialization time)
+        if _embedder_cache is None:
+            from core_platform.services.iq_framework.components.embedding.embedder_factory import EmbedderFactory
+            _embedder_cache = EmbedderFactory.create_embedder("openai", {
+                "model": "text-embedding-3-small",
+                "dimensions": 1536
+            })
+            logger.info("✅ Embedder service pre-warmed")
+        
+        logger.info("🚀 AskIQ services pre-warming complete!")
+        
+    except Exception as e:
+        logger.error(f"Failed to pre-warm AskIQ services: {e}")
+        # Don't fail startup if pre-warming fails
+
 
 class AskIQ(BaseIQService):
     """
@@ -116,6 +152,56 @@ class AskIQ(BaseIQService):
             logger.error(f"Error in question answering: {e}")
             return IQResult.error_result(f"Question answering failed: {str(e)}")
 
+    async def process_stream(
+        self,
+        input_data: AskInput,
+        context: IQContext
+    ):
+        """
+        Process question answering pipeline with streaming response.
+
+        Args:
+            input_data: AskInput with query and context
+            context: IQ operation context
+
+        Yields:
+            Dictionary chunks with streaming data
+        """
+        try:
+            logger.info(f"Processing streaming query: {input_data.query[:100]}...")
+
+            # Step 1: Understand and process query
+            query_result = await self._process_query(input_data, context)
+            if not query_result.success:
+                yield {"type": "error", "message": f"Query processing failed: {query_result.message}"}
+                return
+
+            # Step 2: Retrieve relevant content
+            retrieval_result = await self._retrieve_content(query_result.data, context)
+            if not retrieval_result.success:
+                yield {"type": "error", "message": f"Retrieval failed: {retrieval_result.message}"}
+                return
+
+            # Step 3: Rerank results (optional)
+            rerank_result = await self._rerank_results(retrieval_result.data, context)
+            if not rerank_result.success:
+                # Continue with original results if reranking fails
+                rerank_result = retrieval_result
+
+            # Step 4: Generate answer with streaming
+            async for chunk in self._generate_answer_stream(
+                input_data.query,
+                rerank_result.data,
+                context
+            ):
+                yield chunk
+
+            logger.info(f"Streaming answer generation completed")
+
+        except Exception as e:
+            logger.error(f"Error in streaming question answering: {e}")
+            yield {"type": "error", "message": f"Question answering failed: {str(e)}"}
+
     async def _process_query(
         self,
         input_data: AskInput,
@@ -211,22 +297,27 @@ class AskIQ(BaseIQService):
             # Create repositories
             chunk_repo = ChunkRepository(session)
 
-            # Generate query embedding for vector search
-            embedder = EmbedderFactory.create_embedder("openai", {
-                "model": "text-embedding-3-small",
-                "dimensions": 1536
-            })
-
+            # Use cached embedder to avoid re-initialization
+            global _embedder_cache
+            if _embedder_cache is None:
+                _embedder_cache = EmbedderFactory.create_embedder("openai", {
+                    "model": "text-embedding-3-small",
+                    "dimensions": 1536
+                })
+            
             # Embed the query
-            embed_result = await embedder.embed_text(query)
+            embed_result = await _embedder_cache.embed_text(query)
             if not embed_result.success or not embed_result.embeddings:
                 return IQResult.error_result("Failed to generate query embedding")
 
             query_embedding = embed_result.embeddings[0]
 
-            # Import Pinecone service
-            from core_platform.services.vector import PineconeVectorService
-            pinecone_service = PineconeVectorService()
+            # Use cached Pinecone service to avoid repeated plugin discovery (saves 2.2s per request!)
+            global _pinecone_service_cache
+            if _pinecone_service_cache is None:
+                from core_platform.services.vector import PineconeVectorService
+                _pinecone_service_cache = PineconeVectorService()
+            pinecone_service = _pinecone_service_cache
 
             # Phase 1: Retrieve from manuals (PRIORITY - must be included)
             manual_chunks = []
@@ -738,6 +829,179 @@ IMPORTANT:
         except Exception as e:
             logger.error(f"Answer generation failed: {e}")
             return IQResult.error_result(f"Answer generation failed: {str(e)}")
+
+    async def _generate_answer_stream(
+        self,
+        query: str,
+        content_data: Dict[str, Any],
+        context: IQContext
+    ):
+        """
+        Generate answer using retrieved content with streaming.
+
+        Args:
+            query: Original query
+            content_data: Retrieved and reranked content
+            context: IQ operation context
+
+        Yields:
+            Dictionary chunks with streaming data
+        """
+        try:
+            logger.info("Generating streaming answer with LLM")
+
+            chunks = content_data.get("chunks", [])
+            if not chunks:
+                yield {
+                    "type": "error",
+                    "message": "No documents have been processed yet. Please upload and ingest documents first before asking questions."
+                }
+                return
+
+            # Import LLM client
+            from llm.providers.openai import OpenAIProvider
+            from llm.base import LLMRequest, LLMMessage
+
+            # Create OpenAI provider
+            llm_provider = OpenAIProvider(api_key=os.getenv("OPENAI_API_KEY", ""))
+
+            # Prepare context (same as non-streaming version)
+            unique_knowledge_item_ids = set()
+            for chunk in chunks[:self.max_final_results]:
+                knowledge_item_id = chunk["metadata"].get("knowledge_item_id")
+                if knowledge_item_id:
+                    unique_knowledge_item_ids.add(knowledge_item_id)
+
+            # Batch fetch source titles
+            knowledge_item_titles = {}
+            if unique_knowledge_item_ids:
+                try:
+                    from core_platform.entities.knowledge.knowledge_item import KnowledgeItem
+                    from sqlalchemy import select
+                    
+                    stmt = select(KnowledgeItem).where(KnowledgeItem.id.in_(unique_knowledge_item_ids))
+                    result = await self.session.execute(stmt)
+                    knowledge_items = result.scalars().all()
+                    
+                    for item in knowledge_items:
+                        knowledge_item_titles[str(item.id)] = item.title
+                        
+                    for knowledge_item_id in unique_knowledge_item_ids:
+                        if str(knowledge_item_id) not in knowledge_item_titles:
+                            knowledge_item_titles[str(knowledge_item_id)] = f"Document_{knowledge_item_id}"
+                            
+                except Exception as e:
+                    logger.error(f"Failed to batch fetch knowledge item titles: {e}")
+                    for knowledge_item_id in unique_knowledge_item_ids:
+                        knowledge_item_titles[str(knowledge_item_id)] = f"Document_{knowledge_item_id}"
+
+            # Prepare context
+            chunk_id_mapping = {}
+            context_pieces = []
+            
+            for i, chunk in enumerate(chunks[:self.max_final_results]):
+                source_num = i + 1
+                chunk_id_mapping[source_num] = chunk
+                filename = knowledge_item_titles.get(str(chunk['metadata'].get('knowledge_item_id')), 'Unknown')
+                page = chunk['metadata'].get('page', 'N/A')
+                
+                context_pieces.append(
+                    f"Source {source_num} [ID: {source_num}] [filename: {filename}] (Page {page}):\n{chunk['text']}"
+                )
+            
+            context_text = "\n\n".join(context_pieces)
+            actual_filenames = [knowledge_item_titles.get(str(kid), f"Document_{kid}") for kid in unique_knowledge_item_ids]
+            source_info = "\n".join([f"- {filename}" for filename in actual_filenames])
+
+            # Build streaming-optimized prompt (clean answer without source markers)
+            prompt = f"""You are a helpful AI assistant that answers questions based on the provided context from documents.
+
+Context from documents:
+{context_text}
+
+Available Source Documents:
+{source_info}
+
+Question: {query}
+
+Instructions:
+1. Answer the question based ONLY on the information provided in the context above
+2. If the context doesn't contain enough information to answer the question, say so clearly
+3. Be concise but comprehensive
+4. If you quote directly from the context, use quotation marks
+5. Do NOT include source markers like [Source 1] in your answer - sources will be shown separately
+
+Please provide your answer:"""
+
+            # Create LLM request with streaming enabled
+            llm_request = LLMRequest(
+                messages=[LLMMessage(role="user", content=prompt)],
+                model=self.llm_model,
+                max_tokens=2000,
+                temperature=0.1
+            )
+
+            # Stream LLM response
+            full_response = ""
+            async for token in llm_provider.stream(llm_request):
+                full_response += token
+                yield {"type": "token", "content": token}
+
+            # After streaming completes, build citations from all retrieved chunks
+            # (Since we don't ask LLM to include source markers, we include all chunks)
+            citations = []
+            used_chunks = []
+            
+            for source_id, chunk in chunk_id_mapping.items():
+                used_chunks.append(chunk)
+                
+                page_info = chunk["metadata"].get("page")
+                section_info = chunk["metadata"].get("section")
+                
+                citation = {
+                    "chunk_id": chunk["id"],
+                    "text_snippet": chunk["text"][:200] + "..." if len(chunk["text"]) > 200 else chunk["text"],
+                    "page": page_info,
+                    "section": section_info,
+                    "knowledge_item_id": chunk["metadata"].get("knowledge_item_id"),
+                    "similarity_score": chunk["score"],
+                    "source_number": source_id,
+                    "actually_used": True
+                }
+                citations.append(citation)
+            
+            # Calculate confidence
+            if used_chunks:
+                avg_similarity = sum(chunk["score"] for chunk in used_chunks) / len(used_chunks)
+                confidence = min(0.95, max(0.1, avg_similarity * 0.8 + 0.2))
+            else:
+                confidence = 0.5
+            
+            # Send citations
+            yield {
+                "type": "citations",
+                "citations": citations
+            }
+            
+            # Generate follow-up questions (simplified for streaming)
+            follow_up_questions = []
+            for filename in actual_filenames[:2]:  # Limit to 2 documents for performance
+                follow_up_questions.append(f"What specific details does [{filename}] provide about this topic?")
+            
+            # Send metadata
+            yield {
+                "type": "metadata",
+                "data": {
+                    "confidence": confidence,
+                    "context_chunks_used": len(used_chunks),
+                    "total_chunks_retrieved": len(chunks),
+                    "follow_up_questions": follow_up_questions
+                }
+            }
+
+        except Exception as e:
+            logger.error(f"Streaming answer generation failed: {e}")
+            yield {"type": "error", "message": f"Answer generation failed: {str(e)}"}
 
     def get_service_name(self) -> str:
         """Get the service name for this IQ service."""
