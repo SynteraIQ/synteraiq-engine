@@ -494,7 +494,7 @@ class CapExProposalService(BaseService):
             logger.info(f"Amount conversion: {original_amount} {original_currency} → {converted_amount} {final_currency}")
 
             # Call existing create_proposal method
-            proposal = await self.create_proposal(
+            result = await self.create_proposal(
                 session=self.session,
                 name=data['name'],
                 description=data.get('description', ''),
@@ -515,6 +515,13 @@ class CapExProposalService(BaseService):
                     'aop_project_id', 'department_id', 'department_name'
                 ]}
             )
+
+            # Check if creation was successful
+            if not result.success:
+                return result
+
+            # Get the created proposal from result
+            proposal = result.data
 
             # Prepare response data
             result_data = {
