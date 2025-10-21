@@ -19,32 +19,32 @@ async def get_current_workspace(
 ) -> Workspace:
     """
     Get current workspace from user context.
-    
+
     Args:
         current_user: Current user from JWT token
         session: Database session
-        
+
     Returns:
         Workspace entity for the current user's workspace
-        
+
     Raises:
         HTTPException: If no workspace is found or user has no workspace access
     """
     if not current_user.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No current workspace found for user"
+            detail="Workspace is required for this operation. Please provide X-Workspace-Id header."
         )
-    
+
     # Query workspace from database
     stmt = select(Workspace).where(Workspace.id == current_user.workspace_id)
     result = await session.execute(stmt)
     workspace = result.scalar_one_or_none()
-    
+
     if not workspace:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Workspace not found"
         )
-    
+
     return workspace
