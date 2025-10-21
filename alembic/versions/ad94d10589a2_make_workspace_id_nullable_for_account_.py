@@ -26,56 +26,90 @@ def upgrade() -> None:
     - Account level (workspace_id = NULL)
     - Workspace level (workspace_id = UUID)
     """
+    print("=" * 80)
+    print("MIGRATION: Making workspace_id nullable for account-level operations")
+    print("=" * 80)
+
     # Finance/CapEx entities
+    print("Altering capex_proposals.workspace_id to nullable...")
     op.alter_column('capex_proposals', 'workspace_id',
                     existing_type=sa.UUID(),
                     nullable=True)
+    print("✓ capex_proposals.workspace_id is now nullable")
 
+    print("Altering capex_attachments.workspace_id to nullable...")
     op.alter_column('capex_attachments', 'workspace_id',
                     existing_type=sa.UUID(),
                     nullable=True)
-
+    print("✓ capex_attachments.workspace_id is now nullable")
+    
+    print("Altering aop_projects.workspace_id to nullable...")
     op.alter_column('aop_projects', 'workspace_id',
                     existing_type=sa.UUID(),
                     nullable=True)
-
+    print("✓ aop_projects.workspace_id is now nullable")
+    
+    print("Altering aop_upload_history.workspace_id to nullable...")
     op.alter_column('aop_upload_history', 'workspace_id',
                     existing_type=sa.UUID(),
                     nullable=True)
-
+    print("✓ aop_upload_history.workspace_id is now nullable")
+    
+    print("Altering approval_thresholds.workspace_id to nullable...")
     op.alter_column('approval_thresholds', 'workspace_id',
                     existing_type=sa.UUID(),
                     nullable=True)
-
+    print("✓ approval_thresholds.workspace_id is now nullable")
+    
     # Workflow entities
+    print("\nWorkflow entities:")
+    print("Altering workflow_definitions.workspace_id to nullable...")
     op.alter_column('workflow_definitions', 'workspace_id',
                     existing_type=sa.UUID(),
                     nullable=True)
-
+    print("✓ workflow_definitions.workspace_id is now nullable")
+    
+    print("Altering workflow_runs.workspace_id to nullable...")
     op.alter_column('workflow_runs', 'workspace_id',
                     existing_type=sa.UUID(),
                     nullable=True)
-
+    print("✓ workflow_runs.workspace_id is now nullable")
+    
+    print("Altering step_runs.workspace_id to nullable...")
     op.alter_column('step_runs', 'workspace_id',
                     existing_type=sa.UUID(),
                     nullable=True)
-
+    print("✓ step_runs.workspace_id is now nullable")
+    
     # Knowledge entities
+    print("\nKnowledge entities:")
+    print("Altering kb_items.workspace_id to nullable...")
     op.alter_column('kb_items', 'workspace_id',
                     existing_type=sa.UUID(),
                     nullable=True)
-
+    print("✓ kb_items.workspace_id is now nullable")
+    
     # Chat entities
+    print("\nChat entities:")
+    print("Altering chat_sessions.workspace_id to nullable...")
     op.alter_column('chat_sessions', 'workspace_id',
                     existing_type=sa.UUID(),
                     nullable=True)
-
+    print("✓ chat_sessions.workspace_id is now nullable")
+    
     # Finance entities
+    print("\nFinance entities:")
+    print("Altering budget_allocations.workspace_id to nullable...")
     op.alter_column('budget_allocations', 'workspace_id',
                     existing_type=sa.UUID(),
                     nullable=True)
-
+    print("✓ budget_allocations.workspace_id is now nullable")
+    
     # Note: departments.workspace_id is already nullable
+    print("\nNote: departments.workspace_id is already nullable (skipped)")
+    print("=" * 80)
+    print("✓ Migration complete! All workspace_id columns are now nullable.")
+    print("=" * 80)
 
 
 def downgrade() -> None:
