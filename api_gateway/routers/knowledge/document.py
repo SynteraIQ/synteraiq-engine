@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.workspace import get_current_workspace
+from api_gateway.dependencies.workspace import get_current_workspace, get_current_workspace_optional
 from core_platform.db.async_session import get_async_session
 from api_gateway.contracts.knowledge.document import (
     DocumentUploadInitRequest, DocumentUploadInitResponse,
@@ -66,11 +66,11 @@ async def upload_document(
 ) -> Dict[str, Any]:
     """
     Upload a document with file attachment.
-    
+
     This endpoint accepts multipart/form-data with:
     - 'data' field: JSON string containing document metadata
     - 'file' field: Document file (PDF, Word, text)
-    
+
     Files are automatically stored and processed for ingestion.
     """
     try:
@@ -80,7 +80,7 @@ async def upload_document(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Missing 'data' field with document information"
             )
-        
+
         try:
             request_data = json.loads(data)
 
@@ -109,7 +109,7 @@ async def upload_document(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No file provided"
             )
-        
+
         # Read file content
         file_content = await file.read()
         if len(file_content) > 50 * 1024 * 1024:  # 50MB limit
@@ -117,62 +117,62 @@ async def upload_document(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"File {file.filename} exceeds 50MB limit"
             )
-        
+
         # Convert DOCX to PDF if needed
         original_filename = file.filename
         converted_to_pdf = False
         pdf_filename = None  # Initialize PDF filename variable
-        
+
         # Debug logging for content type
         logger.info(f"File upload debug - filename: {file.filename}, content_type: {file.content_type}")
-        
+
         # Check if file is DOCX based on content_type OR filename extension
         is_docx_file = False
         if file.content_type:
-            is_docx_file = ('word' in file.content_type.lower() or 
+            is_docx_file = ('word' in file.content_type.lower() or
                            'officedocument.wordprocessingml' in file.content_type or
                            file.content_type == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-        
+
         # Also check filename extension as fallback
         if not is_docx_file and file.filename:
             is_docx_file = file.filename.lower().endswith(('.docx', '.doc'))
-        
+
         logger.info(f"DOCX detection result: is_docx_file={is_docx_file}")
-        
+
         if is_docx_file:
             try:
                 from core_platform.services.iq_framework.utils.document_converter import (
                     is_libreoffice_available, convert_contentblob_doc_to_pdf
                 )
-                
+
                 # Check if LibreOffice is available
                 if is_libreoffice_available():
                     logger.info(f"Converting DOCX file {file.filename} to PDF during upload")
-                    
+
                     # Create a simple object for conversion
                     class TempBlob:
                         def __init__(self, content_data, content_type, filename):
                             self.content_data = content_data
                             self.content_type = content_type
                             self.filename = filename
-                    
+
                     temp_blob = TempBlob(file_content, file.content_type, file.filename)
-                    
+
                     # Convert DOCX to PDF
                     pdf_content, temp_dir = convert_contentblob_doc_to_pdf(temp_blob, file.filename)
-                    
+
                     if pdf_content:
                         # Update file content for PDF
                         file_content = pdf_content
                         converted_to_pdf = True
-                        
+
                         # Generate PDF filename (don't modify file.filename directly)
                         from pathlib import Path
                         original_stem = Path(original_filename).stem
                         pdf_filename = f"{original_stem}.pdf"
-                        
+
                         logger.info(f"Successfully converted {original_filename} to PDF ({len(pdf_content)} bytes)")
-                        
+
                         # Clean up temp directory
                         if temp_dir:
                             from core_platform.services.iq_framework.utils.document_converter import cleanup_temp_directory
@@ -181,7 +181,7 @@ async def upload_document(
                         logger.warning(f"Failed to convert {file.filename} to PDF, uploading original DOCX")
                 else:
                     logger.warning("LibreOffice not available, uploading original DOCX file")
-                    
+
             except Exception as e:
                 logger.error(f"Error during DOCX to PDF conversion: {e}")
                 logger.info("Uploading original DOCX file due to conversion error")
@@ -213,7 +213,7 @@ async def upload_document(
         # Determine the final filename and content type
         final_filename = pdf_filename if converted_to_pdf else file.filename
         final_content_type = "application/pdf" if converted_to_pdf else file.content_type
-        
+
         # Create document metadata
         document_metadata = {
             "title": request_data.get("title", final_filename),
@@ -225,17 +225,17 @@ async def upload_document(
             "tags": request_data.get("tags", []),
             "attributes": request_data.get("attributes", {})
         }
-        
+
         # Add conversion metadata if file was converted
         if converted_to_pdf:
             document_metadata["attributes"]["original_filename"] = original_filename
             document_metadata["attributes"]["converted_from"] = "docx"
             document_metadata["attributes"]["converted_to"] = "pdf"
             document_metadata["attributes"]["converted_at_upload"] = True
-        
+
         # Create document record first (without S3 upload)
         from core_platform.entities.enums import KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource
-        
+
         knowledge_item_data = {
             "workspace_id": current_workspace.id,
             "type": KnowledgeItemType.DOCUMENT,
@@ -251,11 +251,11 @@ async def upload_document(
             "attributes": document_metadata.get("attributes", {}),
             "department_id": department_id  # Will be None if not provided
         }
-        
+
         # Create knowledge item using repository
         knowledge_item = await knowledge_iq.knowledge_item_repo.create_from_dict(knowledge_item_data)
         await session.commit()
-        
+
         # Generate S3 URL (without actually uploading yet)
         storage = await knowledge_iq._get_storage_instance()
         if not storage:
@@ -263,7 +263,7 @@ async def upload_document(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Storage service not available"
             )
-        
+
         # Generate S3 key for the file (use final filename for converted files)
         s3_key = storage.generate_s3_key(
             filename=final_filename or "",
@@ -272,7 +272,7 @@ async def upload_document(
             service_type="knowledge"
         )
         s3_url = f"s3://{storage.bucket_name}/{s3_key}"
-        
+
         # Trigger async upload (non-blocking)
         from core_platform.services.knowledge.async_upload_service import AsyncUploadService
 
@@ -281,11 +281,11 @@ async def upload_document(
             current_user_id=current_user.id,
             workspace_id=current_workspace.id
         )
-        
+
         # Update metadata with correct filename for upload service
         upload_metadata = document_metadata.copy()
         upload_metadata["upload_filename"] = final_filename  # Use the final filename (PDF if converted)
-        
+
         # Trigger async upload process
         async_upload_service.trigger_async_upload(
             doc_id=knowledge_item.id,
@@ -293,7 +293,7 @@ async def upload_document(
             file_content=file_content,
             metadata=upload_metadata
         )
-        
+
         # Return success response immediately
         response_data = {
             "doc_id": str(knowledge_item.id),
@@ -302,21 +302,21 @@ async def upload_document(
             "file_size": len(file_content),
             "status": "uploading"
         }
-        
+
         # Add conversion info if file was converted
         if converted_to_pdf:
             response_data["converted"] = True
             response_data["original_filename"] = original_filename
             response_data["converted_from"] = "docx"
             response_data["converted_to"] = "pdf"
-        
+
         return {
             "success": True,
             "data": response_data,
             "message": f"Document upload initiated successfully{' (converted from DOCX to PDF)' if converted_to_pdf else ''}",
             "timestamp": datetime.now().isoformat()
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -337,18 +337,18 @@ async def get_document_status(
 ) -> Dict[str, Any]:
     """
     Get document upload and ingestion status.
-    
+
     **Frontend Integration Guide:**
-    
+
     **Purpose:** Poll this endpoint to check the status of document upload and ingestion.
-    
+
     **Status Values:**
     - `uploading`: File is being uploaded to S3
     - `embedding`: File is being processed (chunking + embedding + vectordb)
     - `finished`: Upload and processing complete
     - `failed`: Upload or processing failed
     - `draft`: Document created but not yet processed
-    
+
     **Response Data:**
     - `doc_id`: UUID of the document
     - `status`: Current processing status
@@ -356,13 +356,13 @@ async def get_document_status(
     - `message`: Human-readable status message
     - `file_url`: S3 URL (available after upload)
     - `error`: Error message (if status is failed)
-    
+
     **Frontend Flow:**
     1. Call after receiving doc_id from upload-init
     2. Poll every 2-3 seconds until status is "finished" or "failed"
     3. Show progress indicators in UI
     4. Handle errors appropriately
-    
+
     **Rate Limit:** 30 requests per minute (for polling)
     **Authentication:** Required (JWT token)
     **Permissions:** User must own the document or have admin rights
@@ -375,27 +375,27 @@ async def get_document_status(
             request_id=request.headers.get("x-request-id", "unknown"),
             workspace_id=current_workspace.id
         )
-        
+
         # Get document by ID
         knowledge_item = await knowledge_iq.knowledge_item_repo.get_by_id(doc_id)
-        
+
         if not knowledge_item:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Document not found"
             )
-        
+
         # Check permissions
         if knowledge_item.workspace_id != current_workspace.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied to this document"
             )
-        
+
         # Determine progress percentage based on status
         progress = 0
         message = ""
-        
+
         if knowledge_item.status == "uploading":
             progress = 25
             message = "Uploading file to S3..."
@@ -411,7 +411,7 @@ async def get_document_status(
         else:
             progress = 0
             message = f"Document status: {knowledge_item.status}"
-        
+
         # Prepare response
         response_data = {
             "doc_id": str(knowledge_item.id),
@@ -422,21 +422,21 @@ async def get_document_status(
             "created_at": knowledge_item.created_at.isoformat() if knowledge_item.created_at else None,
             "updated_at": knowledge_item.updated_at.isoformat() if knowledge_item.updated_at else None
         }
-        
+
         # Add file URL if available
         if knowledge_item.source_uri:
             response_data["file_url"] = knowledge_item.source_uri
-        
+
         # Add error information if failed
         if knowledge_item.status == "failed":
             response_data["error"] = "Document processing failed. Please try uploading again."
-        
+
         return {
             "success": True,
             "data": response_data,
             "timestamp": datetime.now().isoformat()
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -455,13 +455,13 @@ async def get_document(
 ) -> DocumentResponse:
     """
     Get document information.
-    
+
     Returns complete document metadata and attributes.
     """
     logger.info(f"GET document endpoint called for doc_id: {doc_id}")
     logger.info(f"Current user: {current_user.id if current_user else 'None'}")
     logger.info(f"User workspace: {current_workspace.id if current_workspace else 'None'}")
-    
+
     try:
         # Create KnowledgeIQ service - use workspace_id from current_user
         workspace_id = current_user.workspace_id or (current_workspace.id if current_workspace else None)
@@ -470,17 +470,17 @@ async def get_document(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No workspace found for user"
             )
-        
+
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
             request_id="unknown",  # No request object available
             workspace_id=workspace_id
         )
-        
+
         # Get full document information
         result = await knowledge_iq.get_document(doc_id=doc_id)
-        
+
         if result.success and result.data:
             doc_data = result.data
             return DocumentResponse(
@@ -509,7 +509,7 @@ async def get_document(
                 status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-            
+
     except HTTPException:
         raise
     except Exception as e:
@@ -531,34 +531,34 @@ async def start_document_ingestion(
 ) -> DocumentIngestResponse:
     """
     Start document ingestion process.
-    
+
     **Frontend Integration Guide:**
-    
+
     **Purpose:** Triggers the IngestIQ workflow: parse → chunk → embed → index.
-    
+
     **Required Data:**
     - `doc_id`: UUID of the document (from upload-init response)
-    
+
     **Optional Data:**
     - `force_reprocess`: Boolean (default: false) - Force reprocessing even if already processed
-    
+
     **Response Data:**
     - `doc_id`: UUID of the document
     - `status`: Current processing status ("parsing", "chunking", "embedding", "indexing", "ready")
     - `workflow_id`: Temporal workflow ID for tracking (optional)
-    
+
     **Frontend Flow:**
     1. Call after successful file upload to S3
     2. Use returned `workflow_id` for status tracking
     3. Poll `/status` endpoint to monitor progress
     4. Show progress indicators in UI
-    
+
     **Processing Steps:**
     1. **Parsing**: Extract text from PDF/Word documents
     2. **Chunking**: Split text into semantic chunks
     3. **Embedding**: Generate vector embeddings for search
     4. **Indexing**: Add to search index
-    
+
     **Rate Limit:** 5 requests per minute
     **Authentication:** Required (JWT token)
     **Permissions:** User must own the document or have admin rights
@@ -571,13 +571,13 @@ async def start_document_ingestion(
             request_id=request.headers.get("x-request-id", "unknown"),
             workspace_id=current_workspace.id
         )
-        
+
         # Start ingestion using KnowledgeIQ
         result = await knowledge_iq.start_ingestion(
             doc_id=doc_id,
             force_reprocess=request_data.force_reprocess or False
         )
-        
+
         if result.success:
             # Extract status from the ingestion result
             ingestion_data = result.data
@@ -591,7 +591,7 @@ async def start_document_ingestion(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Ingestion failed: {result.message}"
             )
-            
+
     except HTTPException:
         raise
     except Exception as e:
@@ -617,21 +617,22 @@ class DocumentListRequest(BaseModel):
 async def list_documents(
     request_data: DocumentListRequest,
     current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session = Depends(get_async_session)
 ) -> DocumentListResponse:
     """
-    List documents in workspace.
+    List documents in workspace or account level (if no workspace provided).
     """
     try:
+        workspace_id = current_workspace.id if current_workspace else None
         # Create KnowledgeIQ service
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
             request_id="unknown",
-            workspace_id=current_workspace.id
+            workspace_id=workspace_id
         )
-        
+
         # Get documents using KnowledgeIQ with topics filter and search
         result = await knowledge_iq.list_documents(
             page=request_data.page,
@@ -642,7 +643,7 @@ async def list_documents(
             search_query=request_data.search_query,
             department_ids_filter=request_data.department_ids
         )
-        
+
         if result.success:
             return DocumentListResponse(**result.data)
         else:
@@ -650,7 +651,7 @@ async def list_documents(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-            
+
     except HTTPException:
         raise
     except Exception as e:
@@ -670,38 +671,38 @@ async def serve_document_file(
 ):
     """
     Serve document file with optional format conversion.
-    
+
     **Frontend Integration Guide:**
-    
+
     **Purpose:** Returns the document file in the requested format for viewing/downloading.
-    
+
     **Parameters:**
     - `doc_id`: UUID of the document
     - `format`: Optional format parameter ('pdf' to convert to PDF, None for original)
-    
+
     **Response:**
     - Binary file stream in requested format
     - Content-Type varies based on format
     - For DOCX files with format=pdf: Converts to PDF using LibreOffice
-    
+
     **Format Options:**
     - `format=pdf`: Converts DOCX/DOC to PDF, serves PDF files directly
     - `format=None`: Returns original file format
-    
+
     **Frontend Flow:**
     1. Use this endpoint URL directly in iframe or embed tags
     2. Or fetch and display in appropriate viewer component
     3. Can be used for download links
-    
+
     **Example Usage:**
     ```html
     <!-- PDF view -->
     <iframe src="/api/v1/knowledge/documents/{doc_id}/file?format=pdf" />
-    
+
     <!-- Original file download -->
     <a href="/api/v1/knowledge/documents/{doc_id}/file">Download Original</a>
     ```
-    
+
     **Authentication:** Required (JWT token)
     **Permissions:** User must have access to the document
     """
@@ -712,10 +713,10 @@ async def serve_document_file(
         import os
         from pathlib import Path
         import logging
-        
+
         logger = logging.getLogger(__name__)
         logger.info(f"serve_document_file called: doc_id={doc_id}, user={current_user.id}, workspace={current_workspace.id}")
-        
+
         # Create KnowledgeIQ service
         knowledge_iq = KnowledgeIQ(
             session=session,
@@ -723,12 +724,12 @@ async def serve_document_file(
             request_id="unknown",
             workspace_id=current_workspace.id
         )
-        
+
         logger.info(f"Calling knowledge_iq.get_document_file for doc_id={doc_id}")
         # Get document file using KnowledgeIQ
         result = await knowledge_iq.get_document_file(doc_id=doc_id)
         logger.info(f"Service result: success={result.success}, message={result.message if not result.success else 'OK'}")
-        
+
         if not result.success:
             # Check for permission/access errors
             if "permission" in result.message.lower() or "forbidden" in result.message.lower() or "not accessible" in result.message.lower():
@@ -740,22 +741,22 @@ async def serve_document_file(
                 status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         file_path = result.data.get("file_path")
         file_type = result.data.get("file_type", "").lower()
         original_filename = result.data.get("filename", f"document_{doc_id}")
         is_temp_file = result.data.get("is_temp_file", False)
         storage_type = result.data.get("storage_type", "local")
-        
+
         logger.info(f"File details: path={file_path}, type={file_type}, temp={is_temp_file}, storage={storage_type}")
-        
+
         if not file_path or not Path(file_path).exists():
             logger.error(f"File not found at path: {file_path}")
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Document file not found"
             )
-        
+
         # Create helper function for temp file responses
         def create_file_response(path, media_type, filename, cleanup_files=None):
             if is_temp_file or cleanup_files:
@@ -763,7 +764,7 @@ async def serve_document_file(
                     def __init__(self, *args, **kwargs):
                         self._cleanup_files = kwargs.pop('cleanup_files', [])
                         super().__init__(*args, **kwargs)
-                    
+
                     async def __call__(self, scope, receive, send):
                         try:
                             await super().__call__(scope, receive, send)
@@ -776,7 +777,7 @@ async def serve_document_file(
                                         logger.info(f"Cleaned up temporary file: {cleanup_file}")
                                 except Exception as e:
                                     logger.warning(f"Failed to clean up temp file {cleanup_file}: {e}")
-                
+
                 return TempFileResponse(
                     path=path,
                     media_type=media_type,
@@ -789,7 +790,7 @@ async def serve_document_file(
                     media_type=media_type,
                     filename=filename
                 )
-        
+
         # Handle format parameter
         if format == "pdf":
             # If it's already a PDF, serve directly
@@ -807,7 +808,7 @@ async def serve_document_file(
                         media_type="application/pdf",
                         filename=f"{original_filename}.pdf" if not original_filename.endswith(".pdf") else original_filename
                     )
-            
+
             # For Word documents, convert to PDF using our document converter utility
             if file_type in ["docx", "doc"] or file_path.endswith((".docx", ".doc")):
                 try:
@@ -815,7 +816,7 @@ async def serve_document_file(
                     from core_platform.services.iq_framework.utils.document_converter import (
                         docx_to_pdf, is_libreoffice_available
                     )
-                    
+
                     # Check if LibreOffice is available
                     if not is_libreoffice_available():
                         logger.warning("LibreOffice not available for PDF conversion")
@@ -825,32 +826,32 @@ async def serve_document_file(
                             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                             filename=original_filename
                         )
-                    
+
                     # Create temporary directory for conversion
                     temp_dir = tempfile.mkdtemp()
                     logger.info(f"Converting {file_path} to PDF in temp directory: {temp_dir}")
-                    
+
                     try:
                         # Convert Word document to PDF using our utility
                         converted_pdf_path = docx_to_pdf(file_path, temp_dir)
-                        
+
                         logger.info(f"Conversion result - PDF path: {converted_pdf_path}")
-                        
+
                         if converted_pdf_path and Path(converted_pdf_path).exists():
                             pdf_size = Path(converted_pdf_path).stat().st_size
                             logger.info(f"Successfully converted {file_path} to PDF ({pdf_size} bytes)")
-                            
+
                             # Create a custom FileResponse subclass that handles cleanup
                             from fastapi.responses import FileResponse
                             import asyncio
                             import shutil
-                            
+
                             class TempFileResponse(FileResponse):
                                 def __init__(self, *args, **kwargs):
                                     self._temp_dir = kwargs.pop('temp_dir', None)
                                     self._cleanup_files = kwargs.pop('cleanup_files', [])
                                     super().__init__(*args, **kwargs)
-                                
+
                                 async def __call__(self, scope, receive, send):
                                     try:
                                         await super().__call__(scope, receive, send)
@@ -862,7 +863,7 @@ async def serve_document_file(
                                                 logger.info(f"Cleaned up temporary directory: {self._temp_dir}")
                                             except Exception as e:
                                                 logger.warning(f"Failed to clean up temp directory {self._temp_dir}: {e}")
-                                        
+
                                         # Clean up individual files
                                         for cleanup_file in self._cleanup_files:
                                             try:
@@ -871,7 +872,7 @@ async def serve_document_file(
                                                     logger.info(f"Cleaned up temporary file: {cleanup_file}")
                                             except Exception as e:
                                                 logger.warning(f"Failed to clean up temp file {cleanup_file}: {e}")
-                            
+
                             # Return the converted PDF file using custom FileResponse
                             return TempFileResponse(
                                 path=converted_pdf_path,
@@ -884,7 +885,7 @@ async def serve_document_file(
                             logger.warning(f"Expected PDF path: {converted_pdf_path}")
                             if converted_pdf_path:
                                 logger.warning(f"File exists: {Path(converted_pdf_path).exists()}")
-                            
+
                             # Clean up temp directory since conversion failed
                             import shutil
                             try:
@@ -892,7 +893,7 @@ async def serve_document_file(
                                 logger.info(f"Cleaned up temporary directory after failed conversion: {temp_dir}")
                             except Exception as e:
                                 logger.warning(f"Failed to clean up temp directory {temp_dir}: {e}")
-                            
+
                             # Fall back to original file
                             return FileResponse(
                                 path=file_path,
@@ -908,7 +909,7 @@ async def serve_document_file(
                         except Exception as cleanup_e:
                             logger.warning(f"Failed to clean up temp directory {temp_dir}: {cleanup_e}")
                         raise e
-                            
+
                 except Exception as e:
                     logger.error(f"PDF conversion error for {file_path}: {e}")
                     # Fall back to original file
@@ -923,9 +924,9 @@ async def serve_document_file(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Cannot convert {file_type} files to PDF"
                 )
-        
+
         # For original format requests (format=None or no format specified)
-        
+
         # If it's already a PDF, serve directly
         if file_type == "pdf" or file_path.endswith(".pdf"):
             return create_file_response(
@@ -933,7 +934,7 @@ async def serve_document_file(
                 "application/pdf",
                 f"{original_filename}.pdf" if not original_filename.endswith(".pdf") else original_filename
             )
-        
+
         # For Word documents, serve as original format
         if file_type in ["docx", "doc"] or file_path.endswith((".docx", ".doc")):
             return create_file_response(
@@ -941,7 +942,7 @@ async def serve_document_file(
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 original_filename
             )
-        
+
         # For text files, serve as-is
         if file_type in ["txt", "text", "md", "markdown"] or file_path.endswith((".txt", ".md")):
             return create_file_response(
@@ -949,7 +950,7 @@ async def serve_document_file(
                 "text/plain",
                 original_filename
             )
-        
+
         # For other file types, serve with appropriate content type
         import mimetypes
         content_type, _ = mimetypes.guess_type(file_path)
@@ -958,7 +959,7 @@ async def serve_document_file(
             content_type or "application/octet-stream",
             original_filename
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -979,7 +980,7 @@ async def delete_document(
 ):
     """
     Delete a specific document.
-    
+
     This endpoint:
     1. Soft deletes the document from PostgreSQL
     2. Removes all associated chunks from Pinecone vector database
@@ -992,10 +993,10 @@ async def delete_document(
             current_user_id=current_user.id,
             workspace_id=current_workspace.id
         )
-        
+
         # Delete document
         result = await knowledge_iq.delete_document(doc_id)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1007,7 +1008,7 @@ async def delete_document(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=result.message
                 )
-        
+
         # Return deletion response with required fields
         return DocumentDeleteResponse(
             doc_id=result.data.get("doc_id", doc_id),
@@ -1016,7 +1017,7 @@ async def delete_document(
             vector_deleted=True,  # Assume success for now
             message=result.data.get("message", "Document deleted successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1037,12 +1038,12 @@ async def delete_all_documents(
 ):
     """
     Delete all documents in the workspace.
-    
+
     This endpoint:
     1. Soft deletes all documents from PostgreSQL
     2. Removes all associated chunks from Pinecone vector database
     3. Returns bulk deletion status and statistics
-    
+
     WARNING: This operation cannot be undone!
     """
     try:
@@ -1052,16 +1053,16 @@ async def delete_all_documents(
             current_user_id=current_user.id,
             workspace_id=current_workspace.id
         )
-        
+
         # Delete all documents
         result = await knowledge_iq.delete_all_documents()
-        
+
         if not result.success:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=result.message
             )
-        
+
         # Return bulk deletion response
         return DocumentDeleteAllResponse(
             deleted_count=result.data.get("deleted_count", 0),
@@ -1069,7 +1070,7 @@ async def delete_all_documents(
             vector_deleted=result.data.get("vector_deleted", True),
             message=result.data.get("message", "All documents deleted successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1091,13 +1092,13 @@ async def get_document_faqs(
 ) -> GetFAQsResponse:
     """
     Get FAQs for a specific document.
-    
+
     Args:
         doc_id: Document ID
         current_user: Current authenticated user
         current_workspace: Current workspace
         session: Database session
-        
+
     Returns:
         GetFAQsResponse with document FAQs
     """
@@ -1109,10 +1110,10 @@ async def get_document_faqs(
             request_id=f"get_faqs_{doc_id}",
             workspace_id=current_workspace.id
         )
-        
+
         # Get document FAQs
         result = await knowledge_iq.get_document_faqs(doc_id)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1124,14 +1125,14 @@ async def get_document_faqs(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail=result.message
                 )
-        
+
         # Return FAQs response
         return GetFAQsResponse(
             doc_id=result.data.get("doc_id", doc_id),
             faqs=result.data.get("faqs", []),
             message=result.data.get("message", "FAQs retrieved successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1154,14 +1155,14 @@ async def update_document_faqs(
 ) -> UpdateFAQsResponse:
     """
     Update FAQs for a specific document.
-    
+
     Args:
         doc_id: Document ID
         update_request: Request containing updated FAQs
         current_user: Current authenticated user
         current_workspace: Current workspace
         session: Database session
-        
+
     Returns:
         UpdateFAQsResponse with updated FAQs
     """
@@ -1173,10 +1174,10 @@ async def update_document_faqs(
             request_id=f"update_faqs_{doc_id}",
             workspace_id=current_workspace.id
         )
-        
+
         # Update document FAQs
         result = await knowledge_iq.update_document_faqs(doc_id, update_request.faqs)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1188,14 +1189,14 @@ async def update_document_faqs(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail=result.message
                 )
-        
+
         # Return updated FAQs response
         return UpdateFAQsResponse(
             doc_id=result.data.get("doc_id", doc_id),
             faqs=result.data.get("faqs", []),
             message=result.data.get("message", "FAQs updated successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1218,14 +1219,14 @@ async def delete_document_faq(
 ) -> DeleteFAQResponse:
     """
     Delete a specific FAQ from a document by index.
-    
+
     Args:
         doc_id: Document ID
         faq_index: Index of the FAQ to delete
         current_user: Current authenticated user
         current_workspace: Current workspace
         session: Database session
-        
+
     Returns:
         DeleteFAQResponse with remaining FAQs
     """
@@ -1237,10 +1238,10 @@ async def delete_document_faq(
             request_id=f"delete_faq_{doc_id}_{faq_index}",
             workspace_id=current_workspace.id
         )
-        
+
         # Delete the specific FAQ
         result = await knowledge_iq.delete_document_faq(doc_id, faq_index)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1252,14 +1253,14 @@ async def delete_document_faq(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=result.message
                 )
-        
+
         # Return deletion response
         return DeleteFAQResponse(
             doc_id=result.data.get("doc_id", doc_id),
             remaining_faqs=result.data.get("remaining_faqs", []),
             message=result.data.get("message", "FAQ deleted successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1282,14 +1283,14 @@ async def generate_document_faqs(
 ) -> GenerateFAQsResponse:
     """
     Generate FAQs for a specific document using LLM.
-    
+
     Args:
         doc_id: Document ID
         generate_request: Request containing number of FAQs to generate
         current_user: Current authenticated user
         current_workspace: Current workspace
         session: Database session
-        
+
     Returns:
         GenerateFAQsResponse with generated FAQs
     """
@@ -1301,10 +1302,10 @@ async def generate_document_faqs(
             request_id=f"generate_faqs_{doc_id}",
             workspace_id=current_workspace.id
         )
-        
+
         # Generate FAQs for the document
         result = await knowledge_iq.generate_document_faqs(doc_id, generate_request.num_faqs or 5)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1316,7 +1317,7 @@ async def generate_document_faqs(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=result.message
                 )
-        
+
         # Return generated FAQs response
         return GenerateFAQsResponse(
             doc_id=result.data.get("doc_id", doc_id),
@@ -1324,7 +1325,7 @@ async def generate_document_faqs(
             generation_time_ms=result.data.get("generation_time_ms", 0),
             message=result.data.get("message", "FAQs generated successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1353,9 +1354,9 @@ async def get_document_tags(
             request_id=f"get_tags_{doc_id}",
             workspace_id=current_workspace.id
         )
-        
+
         result = await knowledge_iq.get_document_tags(doc_id)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1367,13 +1368,13 @@ async def get_document_tags(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail=result.message
                 )
-        
+
         return GetTagsResponse(
             doc_id=result.data.get("doc_id", doc_id),
             tags=result.data.get("tags", []),
             message=result.data.get("message", "Tags retrieved successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1402,9 +1403,9 @@ async def add_document_tag(
             request_id=f"add_tag_{doc_id}",
             workspace_id=current_workspace.id
         )
-        
+
         result = await knowledge_iq.add_document_tag(doc_id, add_request.tag)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1416,14 +1417,14 @@ async def add_document_tag(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail=result.message
                 )
-        
+
         return AddTagResponse(
             doc_id=result.data.get("doc_id", doc_id),
             tag=result.data.get("tag", ""),
             tags=result.data.get("tags", []),
             message=result.data.get("message", "Tag added successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1452,9 +1453,9 @@ async def remove_document_tag(
             request_id=f"remove_tag_{doc_id}_{tag_index}",
             workspace_id=current_workspace.id
         )
-        
+
         result = await knowledge_iq.remove_document_tag(doc_id, tag_index)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1466,14 +1467,14 @@ async def remove_document_tag(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=result.message
                 )
-        
+
         return RemoveTagResponse(
             doc_id=result.data.get("doc_id", doc_id),
             tag=result.data.get("tag", ""),
             remaining_tags=result.data.get("remaining_tags", []),
             message=result.data.get("message", "Tag removed successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1502,9 +1503,9 @@ async def update_document_tags(
             request_id=f"update_tags_{doc_id}",
             workspace_id=current_workspace.id
         )
-        
+
         result = await knowledge_iq.update_document_tags(doc_id, update_request.tags)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1516,13 +1517,13 @@ async def update_document_tags(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail=result.message
                 )
-        
+
         return UpdateTagsResponse(
             doc_id=result.data.get("doc_id", doc_id),
             tags=result.data.get("tags", []),
             message=result.data.get("message", "Tags updated successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1551,9 +1552,9 @@ async def get_document_topics(
             request_id=f"get_topics_{doc_id}",
             workspace_id=current_workspace.id
         )
-        
+
         result = await knowledge_iq.get_document_topics(doc_id)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1565,13 +1566,13 @@ async def get_document_topics(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail=result.message
                 )
-        
+
         return GetTopicsResponse(
             doc_id=result.data.get("doc_id", doc_id),
             topics=result.data.get("topics", []),
             message=result.data.get("message", "Topics retrieved successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1600,9 +1601,9 @@ async def add_document_topic(
             request_id=f"add_topic_{doc_id}",
             workspace_id=current_workspace.id
         )
-        
+
         result = await knowledge_iq.add_document_topic(doc_id, add_request.topic)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1614,14 +1615,14 @@ async def add_document_topic(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail=result.message
                 )
-        
+
         return AddTopicResponse(
             doc_id=result.data.get("doc_id", doc_id),
             topic=result.data.get("topic", ""),
             topics=result.data.get("topics", []),
             message=result.data.get("message", "Topic added successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1650,9 +1651,9 @@ async def remove_document_topic(
             request_id=f"remove_topic_{doc_id}_{topic_index}",
             workspace_id=current_workspace.id
         )
-        
+
         result = await knowledge_iq.remove_document_topic(doc_id, topic_index)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1664,14 +1665,14 @@ async def remove_document_topic(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=result.message
                 )
-        
+
         return RemoveTopicResponse(
             doc_id=result.data.get("doc_id", doc_id),
             topic=result.data.get("topic", ""),
             remaining_topics=result.data.get("remaining_topics", []),
             message=result.data.get("message", "Topic removed successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1700,9 +1701,9 @@ async def update_document_topics(
             request_id=f"update_topics_{doc_id}",
             workspace_id=current_workspace.id
         )
-        
+
         result = await knowledge_iq.update_document_topics(doc_id, update_request.topics)
-        
+
         if not result.success:
             if result.status == ServiceResultStatus.NOT_FOUND:
                 raise HTTPException(
@@ -1714,13 +1715,13 @@ async def update_document_topics(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail=result.message
                 )
-        
+
         return UpdateTopicsResponse(
             doc_id=result.data.get("doc_id", doc_id),
             topics=result.data.get("topics", []),
             message=result.data.get("message", "Topics updated successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1738,35 +1739,36 @@ async def get_all_tags(
     request: Request,
     filter_request: GlobalTagsRequest,
     current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> GlobalTagsResponse:
-    """Get all unique tags across user's documents with optional filtering."""
+    """Get all unique tags across user's documents with optional filtering (account or workspace level)."""
     try:
+        workspace_id = current_workspace.id if current_workspace else None
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
-            request_id=f"get_all_tags_{current_workspace.id}",
-            workspace_id=current_workspace.id
+            request_id=f"get_all_tags_{workspace_id or 'account'}",
+            workspace_id=workspace_id
         )
-        
+
         result = await knowledge_iq.get_all_tags(
             filter_topics=filter_request.filter_topics
         )
-        
+
         if not result.success:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         return GlobalTagsResponse(
             tags=result.data.get("tags", []),
             total_documents=result.data.get("total_documents", 0),
             filtered_documents=result.data.get("filtered_documents", 0),
             message=result.data.get("message", "Tags retrieved successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1794,24 +1796,24 @@ async def get_all_topics(
             request_id=f"get_all_topics_{current_workspace.id}",
             workspace_id=current_workspace.id
         )
-        
+
         result = await knowledge_iq.get_all_topics(
             filter_tags=filter_request.filter_tags
         )
-        
+
         if not result.success:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         return GlobalTopicsResponse(
             topics=result.data.get("topics", []),
             total_documents=result.data.get("total_documents", 0),
             filtered_documents=result.data.get("filtered_documents", 0),
             message=result.data.get("message", "Topics retrieved successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -1839,25 +1841,25 @@ async def get_all_faqs(
             request_id=f"get_all_faqs_{current_workspace.id}",
             workspace_id=current_workspace.id
         )
-        
+
         result = await knowledge_iq.get_all_faqs(
             filter_tags=filter_request.filter_tags,
             filter_topics=filter_request.filter_topics
         )
-        
+
         if not result.success:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         return GlobalFAQsResponse(
             faqs=result.data.get("faqs", []),
             total_documents=result.data.get("total_documents", 0),
             filtered_documents=result.data.get("filtered_documents", 0),
             message=result.data.get("message", "FAQs retrieved successfully")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
