@@ -66,7 +66,8 @@ class EventStoreService(BaseService):
         account_id: UUID,
         payload: Dict[str, Any],
         actor_id: Optional[UUID] = None,
-        metadata: Optional[Dict[str, Any]] = None
+        metadata: Optional[Dict[str, Any]] = None,
+        entity_audit_id: Optional[UUID] = None
     ) -> ServiceResult:
         """
         Store a new audit event.
@@ -79,6 +80,7 @@ class EventStoreService(BaseService):
             payload: Event data
             actor_id: User who performed action
             metadata: Request context
+            entity_audit_id: Link to entity-specific audit table (workspace_audit_logs, etc.)
 
         Returns:
             ServiceResult with created event or error
@@ -122,7 +124,8 @@ class EventStoreService(BaseService):
                 payload=payload,
                 stream_id=stream_id,
                 actor_id=actor_id,
-                event_metadata=metadata
+                event_metadata=metadata,
+                entity_audit_id=entity_audit_id
             )
 
             logger.info(

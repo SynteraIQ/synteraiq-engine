@@ -222,14 +222,20 @@ class WorkspaceService(BaseService):
             if type is not None:
                 update_data["type"] = type
 
-            updated_workspace = await workspace_repo.update_workspace(workspace_id, **update_data)
+            # Pass updated_by for audit logging
+            if updated_by is not None:
+                update_data["updated_by"] = updated_by
+
+            # Repository now returns (workspace, audit_log_id)
+            updated_workspace, audit_log_id = await workspace_repo.update_workspace(workspace_id, **update_data)
 
             # Store entity reference for audit
             self._last_entity = updated_workspace
 
             return ServiceResult.success_result(
                 message="Workspace updated successfully",
-                data=self._workspace_to_dict(updated_workspace)
+                data=self._workspace_to_dict(updated_workspace),
+                metadata={'entity_audit_id': audit_log_id} if audit_log_id else None
             )
 
         except Exception as e:

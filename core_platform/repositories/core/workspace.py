@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from core_platform.entities.core.workspace import Workspace
+from core_platform.entities.audit.core.workspace import WorkspaceAuditLog
 from core_platform.repositories.base_repository import BaseRepository
 
 
@@ -79,16 +80,16 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         self,
         workspace_id: UUID,
         **updates
-    ) -> Optional[Workspace]:
+    ) -> tuple[Optional[Workspace], Optional[UUID]]:
         """
-        Update a workspace.
+        Update a workspace and create audit log.
 
         Args:
             workspace_id: Workspace ID
-            **updates: Fields to update
+            **updates: Fields to update (including updated_by for audit)
 
         Returns:
-            Updated workspace if found, None otherwise
+            Tuple of (updated workspace, audit_log_id) if found, (None, None) otherwise
         """
         # Define allowed update fields (exclude system fields)
         ALLOWED_UPDATE_FIELDS = {
@@ -98,12 +99,22 @@ class WorkspaceRepository(BaseRepository[Workspace]):
 
         workspace = await self.get_by_id(workspace_id)
         if not workspace:
-            return None
+            return None, None
 
-        # Filter and update only allowed fields
+        # Capture old values for audit (only fields being updated)
+        old_values = {}
+        new_values = {}
+        changed_fields = []
+
         for field, value in updates.items():
             if field in ALLOWED_UPDATE_FIELDS and hasattr(workspace, field):
-                setattr(workspace, field, value)
+                old_value = getattr(workspace, field)
+                # Only track if value actually changed
+                if old_value != value:
+                    old_values[field] = old_value
+                    new_values[field] = value
+                    changed_fields.append(field)
+                    setattr(workspace, field, value)
 
         # Always update the updated_at timestamp
         workspace.updated_at = datetime.now(timezone.utc)
@@ -111,7 +122,31 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         await self.session.flush()
         await self.session.refresh(workspace)
 
-        return workspace
+        # Write to workspace_audit_logs
+        audit_log_id = None
+        if changed_fields:  # Only create audit if something actually changed
+            audit_log = WorkspaceAuditLog(
+                entity_id=workspace_id,
+                action="UPDATE_WORKSPACE",
+                performed_by=updates.get('updated_by'),  # Extract from updates
+                old_values=old_values,
+                new_values=new_values,
+                changed_fields=changed_fields,
+                # Workspace-specific fields
+                account_id=workspace.account_id,
+                workspace_slug=workspace.slug,
+                workspace_name=workspace.name,
+                # Request context (if provided in updates)
+                request_id=updates.get('request_id'),
+                session_id=updates.get('session_id'),
+                ip_address=updates.get('ip_address'),
+                user_agent=updates.get('user_agent')
+            )
+            self.session.add(audit_log)
+            await self.session.flush()  # Flush to get audit_log.id
+            audit_log_id = audit_log.id
+
+        return workspace, audit_log_id
 
     async def delete_workspace(
         self,

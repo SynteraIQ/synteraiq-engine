@@ -56,6 +56,13 @@ class AuditEvent(Base):
     account_id = Column(PG_UUID(as_uuid=True), nullable=False)  # Multi-tenancy
     actor_id = Column(PG_UUID(as_uuid=True), nullable=True)  # Who performed action
 
+    # Link to entity-specific audit tables
+    entity_audit_id = Column(
+        PG_UUID(as_uuid=True),
+        nullable=True,
+        comment="FK to entity-specific audit table (workspace_audit_logs, etc.)"
+    )
+
     # Event data
     payload = Column(JSONB, nullable=False)  # Full event data
     event_metadata = Column("metadata", JSONB, nullable=True)  # Request context
@@ -94,6 +101,7 @@ class AuditEvent(Base):
             "entity_id": str(self.entity_id),
             "account_id": str(self.account_id),
             "actor_id": str(self.actor_id) if self.actor_id else None,
+            "entity_audit_id": str(self.entity_audit_id) if self.entity_audit_id else None,
             "payload": self.payload,
             "metadata": self.event_metadata,
             "timestamp": self.timestamp.isoformat(),
@@ -111,12 +119,17 @@ class AuditEvent(Base):
         Returns:
             AuditEvent instance
         """
+        entity_audit_id = data.get("entity_audit_id")
+        if entity_audit_id and isinstance(entity_audit_id, str):
+            entity_audit_id = UUID(entity_audit_id)
+
         return cls(
             event_type=data["event_type"],
             entity_type=data["entity_type"],
             entity_id=UUID(data["entity_id"]) if isinstance(data["entity_id"], str) else data["entity_id"],
             account_id=UUID(data["account_id"]) if isinstance(data["account_id"], str) else data["account_id"],
             actor_id=UUID(data["actor_id"]) if data.get("actor_id") and isinstance(data["actor_id"], str) else data.get("actor_id"),
+            entity_audit_id=entity_audit_id,
             payload=data["payload"],
             event_metadata=data.get("metadata"),
             stream_id=data["stream_id"]

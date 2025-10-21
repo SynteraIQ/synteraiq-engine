@@ -44,7 +44,8 @@ class EventStoreRepository(BaseRepository[AuditEvent]):
         payload: Dict[str, Any],
         stream_id: str,
         actor_id: Optional[UUID] = None,
-        event_metadata: Optional[Dict[str, Any]] = None
+        event_metadata: Optional[Dict[str, Any]] = None,
+        entity_audit_id: Optional[UUID] = None
     ) -> AuditEvent:
         """
         Create and persist a new audit event.
@@ -58,6 +59,7 @@ class EventStoreRepository(BaseRepository[AuditEvent]):
             stream_id: Redis stream name
             actor_id: User who performed the action
             event_metadata: Request context (request_id, ip, etc.)
+            entity_audit_id: Link to entity-specific audit table (workspace_audit_logs, etc.)
 
         Returns:
             Created AuditEvent
@@ -86,7 +88,8 @@ class EventStoreRepository(BaseRepository[AuditEvent]):
                 payload=payload,
                 event_metadata=event_metadata,
                 timestamp=datetime.now(timezone.utc),
-                stream_id=stream_id
+                stream_id=stream_id,
+                entity_audit_id=entity_audit_id
             )
 
             self.session.add(event)

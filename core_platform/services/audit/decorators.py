@@ -188,6 +188,13 @@ async def _emit_audit_event(
         # Extract metadata from kwargs if available
         metadata = kwargs.get("metadata") or kwargs.get("request_metadata")
 
+        # Extract entity_audit_id from result.metadata (if provided by repository)
+        entity_audit_id = None
+        if result.metadata and isinstance(result.metadata, dict):
+            entity_audit_id = result.metadata.get("entity_audit_id")
+            if entity_audit_id and isinstance(entity_audit_id, str):
+                entity_audit_id = UUID(entity_audit_id)
+
         # Get session from first arg (self should be a service with session)
         service_instance = args[0] if args else None
         if not service_instance or not hasattr(service_instance, 'session'):
@@ -212,7 +219,8 @@ async def _emit_audit_event(
                     account_id=account_id,
                     payload=payload,
                     actor_id=actor_id,
-                    metadata=metadata
+                    metadata=metadata,
+                    entity_audit_id=entity_audit_id
                 )
                 # Commit the session
                 await session.commit()
