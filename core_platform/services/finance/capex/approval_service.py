@@ -13,6 +13,7 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
+from core_platform.services.audit.decorators import audit_event
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.entities.workflow import WorkflowRun
 
@@ -1774,6 +1775,20 @@ class ApprovalService:
                 errors=[str(e)]
             )
     
+    @audit_event(
+        event_type="proposal.held",
+        entity_type="proposal",
+        extract_entity_id=lambda result: result.data.get("proposal_id") if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "proposal_no": result.data.get("proposal_no"),
+            "proposal_name": result.data.get("proposal_name"),
+            "status": result.data.get("status"),
+            "held_by": result.data.get("held_by"),
+            "reason": kwargs.get("reason")
+        } if result.data else {},
+        extract_account_id=lambda args, kwargs: None,  # Will extract from result.data.account_id
+        extract_actor_id=lambda args, kwargs: kwargs.get("user_id")
+    )
     @transactional()
     async def hold_workflow(
         self,
@@ -1783,7 +1798,7 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Put a workflow on hold (pause it).
-        
+
         This method delegates to WorkflowExecutionService to pause the workflow.
         """
         try:
@@ -1840,7 +1855,8 @@ class ApprovalService:
                     "proposal_name": proposal.name,
                     "status": "on_hold",
                     "held_by": str(user_id),
-                    "held_at": datetime.now().isoformat()
+                    "held_at": datetime.now().isoformat(),
+                    "account_id": str(account_id)  # For audit event extraction
                 }
             )
             
@@ -1868,6 +1884,20 @@ class ApprovalService:
             )
         return await self.hold_workflow(proposal.workflow_run_id, user_id, reason)
     
+    @audit_event(
+        event_type="proposal.released",
+        entity_type="proposal",
+        extract_entity_id=lambda result: result.data.get("proposal_id") if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "proposal_no": result.data.get("proposal_no"),
+            "proposal_name": result.data.get("proposal_name"),
+            "status": result.data.get("status"),
+            "released_by": result.data.get("released_by"),
+            "reason": kwargs.get("reason")
+        } if result.data else {},
+        extract_account_id=lambda args, kwargs: None,  # Will extract from result.data.account_id
+        extract_actor_id=lambda args, kwargs: kwargs.get("user_id")
+    )
     @transactional()
     async def release_workflow(
         self,
@@ -1877,7 +1907,7 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Release a workflow from hold (resume it).
-        
+
         This method delegates to WorkflowExecutionService to resume the workflow.
         """
         try:
@@ -1939,7 +1969,8 @@ class ApprovalService:
                     "proposal_name": proposal.name,
                     "status": "pending_approval",
                     "released_by": str(user_id),
-                    "released_at": datetime.now().isoformat()
+                    "released_at": datetime.now().isoformat(),
+                    "account_id": str(account_id)  # For audit event extraction
                 }
             )
             
