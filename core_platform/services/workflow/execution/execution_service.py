@@ -42,7 +42,7 @@ TEMPORAL_TASK_QUEUE = "workflow-execution-queue"
 APPROVAL_AMOUNT_THRESHOLDS = [100000, 1000000, 10000000]  # 1 Lac, 10 Lacs, 1 Crore
 DOP_THRESHOLDS = {
     'L1': 100000,   # 1 Lac
-    'L2': 1000000,  # 10 Lacs  
+    'L2': 1000000,  # 10 Lacs
     'L3': 10000000, # 1 Crore
     'Board': float('inf')
 }
@@ -62,15 +62,15 @@ class WorkflowExecutionService:
         self._definition_repo = WorkflowDefinitionRepository(session)
         self._run_repo = WorkflowRunRepository(session)
         self._step_repo = StepRunRepository(session)
-        
+
         # Initialize service logger
         self.logger = get_logger(__name__)
-    
+
     @property
     def temporal_client(self):
         """Lazy-load the Temporal client when needed."""
         return self._temporal_client
-    
+
     async def _ensure_temporal_client(self):
         """Ensure Temporal client is initialized."""
         if not self._temporal_client:
@@ -81,7 +81,7 @@ class WorkflowExecutionService:
             except Exception as e:
                 self.logger.warning(f"Failed to initialize Temporal client: {e}")
                 # Continue without Temporal - allows DB operations to work
-    
+
     def get_service_name(self) -> str:
         """Required by BaseService"""
         return "WorkflowExecutionService"
@@ -136,7 +136,7 @@ class WorkflowExecutionService:
                     'target_entity_id': str(target_entity_id) if target_entity_id else None
                 }
             )
-            
+
             # Resolve the canonical definition
             definition = await self._resolve_definition(
                 account_id=account_id,
@@ -145,7 +145,7 @@ class WorkflowExecutionService:
                 slug=slug,
                 version=version
             )
-            
+
             if definition:
                 self.logger.debug(
                     f"Successfully resolved workflow definition",
@@ -164,7 +164,7 @@ class WorkflowExecutionService:
                     rule="definition_not_found",
                     entity_type="WorkflowDefinition"
                 )
-                
+
                 return ServiceResult.error_result(
                     message="Workflow definition not found",
                     errors=["No workflow definition matches the provided criteria"],
@@ -182,7 +182,7 @@ class WorkflowExecutionService:
                     entity_id=definition.id,
                     context={"current_status": definition.status, "required_status": "published"}
                 )
-                
+
                 return ServiceResult.error_result(
                     message=f"Workflow definition is not published",
                     errors=[f"Workflow definition status: {definition.status}"],
@@ -238,7 +238,7 @@ class WorkflowExecutionService:
                     'steps_count': len(first_steps)
                 }
             )
-            
+
             # Log audit trail
             log_audit_trail(
                 action="START",
@@ -254,7 +254,7 @@ class WorkflowExecutionService:
                     }
                 }
             )
-            
+
             # Transaction committed automatically by @transactional decorator
 
             result_data = {
@@ -550,7 +550,7 @@ class WorkflowExecutionService:
     def _get_dop_threshold(self, dop_level: str, amount: float) -> float:
         """Get Delegation of Power threshold for a level."""
         return DOP_THRESHOLDS.get(dop_level, 0)
-    
+
     async def pause_workflow(
         self,
         workflow_run_id: UUID,
@@ -559,17 +559,17 @@ class WorkflowExecutionService:
     ) -> bool:
         """
         Pause a workflow run.
-        
+
         Args:
             workflow_run_id: The workflow run to pause
             user_id: The user pausing the workflow
             reason: Optional reason for pausing
-            
+
         Returns:
             True if successfully paused
         """
         workflow_run = await self._run_repo.get_by_id(workflow_run_id)
-        
+
         if not workflow_run:
             self.service_logger.log_validation_error(
                 field="workflow_run_id",
@@ -578,7 +578,7 @@ class WorkflowExecutionService:
                 entity_type="WorkflowRun"
             )
             raise ValueError(f"Workflow run {workflow_run_id} not found")
-        
+
         if workflow_run.status not in ['running', 'pending']:
             self.service_logger.log_business_rule_violation(
                 rule="workflow_must_be_running_or_pending_to_pause",
@@ -587,7 +587,7 @@ class WorkflowExecutionService:
                 context={"current_status": workflow_run.status, "allowed_statuses": ["running", "pending"]}
             )
             raise ValueError(f"Cannot pause workflow in {workflow_run.status} status")
-        
+
         # Update workflow run status
         workflow_run.status = 'paused'
         workflow_run.context = {
@@ -596,9 +596,9 @@ class WorkflowExecutionService:
             'paused_by': str(user_id),
             'pause_reason': reason
         }
-        
+
         await self.session.flush()
-        
+
         # Log workflow pause event
         log_workflow_event(
             event=LogEvent.WORKFLOW_PAUSED,
@@ -611,7 +611,7 @@ class WorkflowExecutionService:
                 'new_status': 'paused'
             }
         )
-        
+
         # If using Temporal, send pause signal
         if self.temporal_client:
             try:
@@ -627,9 +627,9 @@ class WorkflowExecutionService:
                     success=False,
                     error=str(e)
                 )
-        
+
         return True
-    
+
     async def resume_workflow(
         self,
         workflow_run_id: UUID,
@@ -637,16 +637,16 @@ class WorkflowExecutionService:
     ) -> bool:
         """
         Resume a paused workflow run.
-        
+
         Args:
             workflow_run_id: The workflow run to resume
             user_id: The user resuming the workflow
-            
+
         Returns:
             True if successfully resumed
         """
         workflow_run = await self._run_repo.get_by_id(workflow_run_id)
-        
+
         if not workflow_run:
             self.service_logger.log_validation_error(
                 field="workflow_run_id",
@@ -655,7 +655,7 @@ class WorkflowExecutionService:
                 entity_type="WorkflowRun"
             )
             raise ValueError(f"Workflow run {workflow_run_id} not found")
-        
+
         if workflow_run.status != 'paused':
             self.service_logger.log_business_rule_violation(
                 rule="workflow_must_be_paused_to_resume",
@@ -664,7 +664,7 @@ class WorkflowExecutionService:
                 context={"current_status": workflow_run.status, "required_status": "paused"}
             )
             raise ValueError(f"Workflow is not paused (status: {workflow_run.status})")
-        
+
         # Update workflow run status
         workflow_run.status = 'running'
         workflow_run.context = {
@@ -672,9 +672,9 @@ class WorkflowExecutionService:
             'resumed_at': datetime.utcnow().isoformat(),
             'resumed_by': str(user_id)
         }
-        
+
         await self.session.flush()
-        
+
         # Log workflow resume event
         log_workflow_event(
             event=LogEvent.WORKFLOW_RESUMED,
@@ -686,7 +686,7 @@ class WorkflowExecutionService:
                 'new_status': 'running'
             }
         )
-        
+
         # If using Temporal, send resume signal
         if self.temporal_client:
             try:
@@ -702,9 +702,9 @@ class WorkflowExecutionService:
                     success=False,
                     error=str(e)
                 )
-        
+
         return True
-    
+
     async def send_approval_decision(
         self,
         workflow_run_id: UUID,
@@ -715,26 +715,26 @@ class WorkflowExecutionService:
     ) -> bool:
         """
         Send approval decision signal to Temporal workflow.
-        
+
         Args:
             workflow_run_id: The workflow run to signal
             step_run_id: The step being approved/rejected
             user_id: The user making the decision
             decision: The decision (approved/rejected)
             comment: Optional comment
-            
+
         Returns:
             True if signal sent successfully
         """
         # Validate workflow run exists
         workflow_run = await self._run_repo.get_by_id(workflow_run_id)
-        
+
         if not workflow_run:
             self.logger.warning(
                 f"Cannot send approval signal - workflow run {workflow_run_id} not found"
             )
             return False
-        
+
         # Log the approval decision event
         log_workflow_event(
             event=LogEvent.WORKFLOW_APPROVAL_DECISION,
@@ -748,14 +748,14 @@ class WorkflowExecutionService:
                 'workflow_status': workflow_run.status
             }
         )
-        
+
         # Ensure Temporal client is initialized
         await self._ensure_temporal_client()
-        
+
         # If using Temporal, send approval decision signal
         if self._temporal_client:
             try:
-                handle = self._temporal_client.get_workflow_handle(
+                handle = await self._temporal_client.get_workflow_handle(
                     workflow_id=str(workflow_run_id)
                 )
                 await handle.signal("approval_decision", {
@@ -765,11 +765,11 @@ class WorkflowExecutionService:
                     "comment": comment,
                     "timestamp": datetime.utcnow().isoformat()
                 })
-                
+
                 self.logger.info(
                     f"Successfully sent {decision} signal to Temporal workflow {workflow_run_id}"
                 )
-                
+
             except Exception as e:
                 # Log but don't fail - workflow might not be in Temporal
                 self.logger.warning(
@@ -787,9 +787,9 @@ class WorkflowExecutionService:
             self.logger.debug(
                 "Temporal client not configured - approval decision not sent to workflow engine"
             )
-        
+
         return True
-    
+
     async def send_workflow_pause(
         self,
         workflow_run_id: UUID,
@@ -798,12 +798,12 @@ class WorkflowExecutionService:
     ) -> bool:
         """
         Send pause signal to Temporal workflow.
-        
+
         Args:
             workflow_run_id: The workflow run ID
             user_id: User who is pausing the workflow
             reason: Optional reason for pausing
-            
+
         Returns:
             True if signal sent successfully, False otherwise
         """
@@ -812,7 +812,7 @@ class WorkflowExecutionService:
         if not workflow_run:
             self.logger.warning(f"Workflow run {workflow_run_id} not found")
             return False
-        
+
         self.logger.info(
             f"Sending pause signal for workflow {workflow_run_id}",
             extra={
@@ -822,10 +822,10 @@ class WorkflowExecutionService:
                 'workflow_status': workflow_run.status
             }
         )
-        
+
         # Ensure Temporal client is initialized
         await self._ensure_temporal_client()
-        
+
         # Send pause signal to Temporal workflow
         if self._temporal_client:
             try:
@@ -837,12 +837,12 @@ class WorkflowExecutionService:
                     "reason": reason,
                     "timestamp": datetime.utcnow().isoformat()
                 })
-                
+
                 self.logger.info(
                     f"Successfully sent pause signal to Temporal workflow {workflow_run_id}"
                 )
                 return True
-                
+
             except Exception as e:
                 # Log but don't fail - workflow might not be in Temporal
                 self.logger.warning(
@@ -859,7 +859,7 @@ class WorkflowExecutionService:
                 "Temporal client not configured - pause signal not sent to workflow engine"
             )
             return False
-    
+
     async def send_workflow_resume(
         self,
         workflow_run_id: UUID,
@@ -868,12 +868,12 @@ class WorkflowExecutionService:
     ) -> bool:
         """
         Send resume signal to Temporal workflow.
-        
+
         Args:
             workflow_run_id: The workflow run ID
             user_id: User who is resuming the workflow
             reason: Optional reason for resuming
-            
+
         Returns:
             True if signal sent successfully, False otherwise
         """
@@ -882,7 +882,7 @@ class WorkflowExecutionService:
         if not workflow_run:
             self.logger.warning(f"Workflow run {workflow_run_id} not found")
             return False
-        
+
         self.logger.info(
             f"Sending resume signal for workflow {workflow_run_id}",
             extra={
@@ -892,10 +892,10 @@ class WorkflowExecutionService:
                 'workflow_status': workflow_run.status
             }
         )
-        
+
         # Ensure Temporal client is initialized
         await self._ensure_temporal_client()
-        
+
         # Send resume signal to Temporal workflow
         if self._temporal_client:
             try:
@@ -907,12 +907,12 @@ class WorkflowExecutionService:
                     "reason": reason,
                     "timestamp": datetime.utcnow().isoformat()
                 })
-                
+
                 self.logger.info(
                     f"Successfully sent resume signal to Temporal workflow {workflow_run_id}"
                 )
                 return True
-                
+
             except Exception as e:
                 # Log but don't fail - workflow might not be in Temporal
                 self.logger.warning(
@@ -929,76 +929,76 @@ class WorkflowExecutionService:
                 "Temporal client not configured - resume signal not sent to workflow engine"
             )
             return False
-    
+
     async def get_workflow_run_by_id(self, run_id: UUID) -> Optional[WorkflowRun]:
         """
         Get a workflow run by ID.
-        
+
         Args:
             run_id: The workflow run ID
-            
+
         Returns:
             WorkflowRun or None if not found
         """
         return await self._run_repo.get_by_id(run_id)
-    
+
     async def get_workflow_run(self, run_id: UUID) -> Optional[WorkflowRun]:
         """
         Get a workflow run by ID (alias for compatibility).
-        
+
         Args:
             run_id: The workflow run ID
-            
+
         Returns:
             WorkflowRun or None if not found
         """
         return await self._run_repo.get(run_id)
-    
+
     async def get_steps_for_run(self, run_id: UUID) -> List[Any]:
         """
         Get all steps for a workflow run.
-        
+
         Args:
             run_id: The workflow run ID
-            
+
         Returns:
             List of step runs
         """
         return await self._step_repo.find_by_workflow_run(run_id)
-    
+
     async def get_step_run_by_id(self, step_run_id: UUID) -> Optional[Any]:
         """
         Get a step run by ID.
-        
+
         Args:
             step_run_id: The step run ID
-            
+
         Returns:
             Step run entity or None
         """
         return await self._step_repo.get_by_id(step_run_id)
-    
+
     async def get_enhanced_workflow_run(
-        self, 
-        run_id: UUID, 
+        self,
+        run_id: UUID,
         account_id: Optional[UUID] = None,
         include_steps: bool = True
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get enhanced workflow run with user details and calculated fields.
-        
+
         Args:
             run_id: The workflow run ID
             account_id: Optional account ID for tenant isolation
             include_steps: Whether to include step details (default True)
-            
+
         Returns:
             ServiceResult containing enhanced workflow run data
         """
         try:
             from sqlalchemy import select
             from core_platform.entities.core.user import User
-            
+
             # Get the workflow run
             workflow_run = await self.get_workflow_run_by_id(run_id)
             if not workflow_run:
@@ -1007,7 +1007,7 @@ class WorkflowExecutionService:
                     errors=[f"No workflow run with ID {run_id}"],
                     metadata={"run_id": str(run_id)}
                 )
-            
+
             # Tenant isolation check
             if account_id and workflow_run.account_id != account_id:
                 return ServiceResult.error_result(
@@ -1015,7 +1015,7 @@ class WorkflowExecutionService:
                     errors=["ACCESS_DENIED"],
                     metadata={"run_id": str(run_id)}
                 )
-            
+
             # Get steps conditionally
             steps = []
             enhanced_steps = []
@@ -1023,10 +1023,10 @@ class WorkflowExecutionService:
                 steps = await self.get_steps_for_run(run_id)
                 # Enhance steps with assignee details and due dates
                 enhanced_steps = await self._enhance_steps(steps)
-            
+
             # Enhance context with user information
             enhanced_context = workflow_run.context.copy() if workflow_run.context else {}
-            
+
             # Get submitter details
             if enhanced_context.get('submitter_id'):
                 try:
@@ -1034,28 +1034,28 @@ class WorkflowExecutionService:
                     # Handle both string and UUID types
                     if isinstance(submitter_id, str):
                         submitter_id = UUID(submitter_id)
-                    
+
                     stmt = select(User).where(User.id == submitter_id)
                     result = await self.session.execute(stmt)
                     submitter = result.scalar_one_or_none()
-                    
+
                     if submitter:
                         enhanced_context['submitter_name'] = f"{submitter.first_name or ''} {submitter.last_name or ''}".strip() or "Unknown"
                         enhanced_context['submitter_email'] = submitter.email
                 except Exception as e:
                     # If we can't get user details, just continue without them
                     pass
-            
+
             # Calculate SLA and progress
             workflow_progress = self._calculate_workflow_progress(workflow_run, steps)
-            
+
             result_data = {
                 'workflow_run': workflow_run,
                 'enhanced_context': enhanced_context,
                 'steps': enhanced_steps,
                 'workflow_progress': workflow_progress
             }
-            
+
             return ServiceResult.success_result(
                 message="Enhanced workflow run retrieved successfully",
                 data=result_data,
@@ -1066,7 +1066,7 @@ class WorkflowExecutionService:
                     "progress_percentage": workflow_progress.get('progress_percentage', 0)
                 }
             )
-            
+
         except Exception as e:
             self.logger.error(
                 f"Failed to get enhanced workflow run: {e}",
@@ -1081,23 +1081,23 @@ class WorkflowExecutionService:
                 errors=[f"System error: {str(e)}"],
                 metadata={"run_id": str(run_id), "error_type": type(e).__name__}
             )
-    
+
     def _calculate_workflow_progress(self, workflow_run: WorkflowRun, steps: List[Any]) -> Dict[str, Any]:
         """Calculate workflow progress metrics."""
         from datetime import datetime, timezone, timedelta
-        
+
         total_steps = len(steps) if steps else 0
         completed_steps = sum(1 for s in steps if s.status == 'completed') if steps else 0
-        
+
         # Calculate estimated completion
         avg_step_duration = timedelta(hours=48)  # Default 48 hours per step
         remaining_steps = total_steps - completed_steps
         estimated_completion = None
-        
+
         if workflow_run.started_at and remaining_steps > 0:
             now = datetime.now(timezone.utc)
             estimated_completion = now + (avg_step_duration * remaining_steps)
-        
+
         return {
             'total_steps': total_steps,
             'completed_steps': completed_steps,
@@ -1107,13 +1107,13 @@ class WorkflowExecutionService:
             'is_on_track': True,  # TODO: Calculate based on SLA
             'is_escalated': False  # TODO: Check escalation status
         }
-    
+
     async def _enhance_steps(self, steps: List[Any]) -> List[Any]:
         """Enhance steps with user details and calculated fields."""
         from datetime import datetime, timezone, timedelta
-        
+
         enhanced_steps = []
-        
+
         for step in steps:
             # Calculate due date based on timeout
             due_date = None
@@ -1121,7 +1121,7 @@ class WorkflowExecutionService:
                 timeout_hours = step.context.get('step_config', {}).get('timeout_hours', DEFAULT_STEP_TIMEOUT_HOURS)
                 if step.created_at:
                     due_date = step.created_at + timedelta(hours=timeout_hours)
-            
+
             # Get eligible approvers based on role
             eligible_approvers = []
             if hasattr(step, 'context') and step.context:
@@ -1131,31 +1131,31 @@ class WorkflowExecutionService:
                     # TODO: Implement proper role-based user lookup
                     # This would require joining UserRole with Role table to match by role name
                     eligible_approvers = []  # Will be populated later when role system is ready
-            
+
             # Add enhanced data to step context
             if not hasattr(step, 'context') or not step.context:
                 step.context = {}
-            
+
             step.context.update({
                 'due_date': due_date.isoformat() if due_date else None,
                 'eligible_approvers': eligible_approvers,
                 'sla_status': self._calculate_sla_status(step, due_date)
             })
-            
+
             enhanced_steps.append(step)
-        
+
         return enhanced_steps
-    
+
     def _calculate_sla_status(self, step: Any, due_date: datetime) -> str:
         """Calculate SLA status for a step."""
         from datetime import datetime, timezone
-        
+
         if step.status == 'completed':
             return 'completed'
-        
+
         if not due_date:
             return 'unknown'
-        
+
         now = datetime.now(timezone.utc)
         if now > due_date:
             return 'overdue'
@@ -1163,7 +1163,7 @@ class WorkflowExecutionService:
             return 'at_risk'
         else:
             return 'on_track'
-    
+
     async def list_runs_by_entity(
         self,
         target_entity_type: str,
@@ -1173,13 +1173,13 @@ class WorkflowExecutionService:
     ) -> Tuple[List[WorkflowRun], int]:
         """
         List workflow runs by target entity.
-        
+
         Args:
             target_entity_type: Type[Any]of the target entity
             target_entity_id: ID of the target entity
             skip: Number of items to skip
             limit: Maximum number of items to return
-            
+
         Returns:
             Tuple of (runs, total_count)
         """
@@ -1189,7 +1189,7 @@ class WorkflowExecutionService:
             skip=skip,
             limit=limit
         )
-    
+
     async def list_runs_by_workflow(
         self,
         workflow_id: UUID,
@@ -1198,12 +1198,12 @@ class WorkflowExecutionService:
     ) -> Tuple[List[WorkflowRun], int]:
         """
         List workflow runs by workflow ID.
-        
+
         Args:
             workflow_id: The workflow ID
             skip: Number of items to skip
             limit: Maximum number of items to return
-            
+
         Returns:
             Tuple of (runs, total_count)
         """
@@ -1212,7 +1212,7 @@ class WorkflowExecutionService:
             skip=skip,
             limit=limit
         )
-    
+
     async def list_runs_by_status(
         self,
         status: str,
@@ -1221,12 +1221,12 @@ class WorkflowExecutionService:
     ) -> Tuple[List[WorkflowRun], int]:
         """
         List workflow runs by status.
-        
+
         Args:
             status: The workflow run status
             skip: Number of items to skip
             limit: Maximum number of items to return
-            
+
         Returns:
             Tuple of (runs, total_count)
         """
@@ -1235,7 +1235,7 @@ class WorkflowExecutionService:
             skip=skip,
             limit=limit
         )
-    
+
     async def approve_workflow_step(
         self,
         workflow_run_id: UUID,
@@ -1244,18 +1244,18 @@ class WorkflowExecutionService:
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Approve the current pending step in a workflow.
-        
+
         This method:
         1. Finds the current pending step
         2. Marks it as approved
         3. Triggers the next step (if any)
         4. Updates proposal status when workflow completes
-        
+
         Args:
             workflow_run_id: The workflow run ID
             user_id: User performing the approval
             comment: Optional approval comment
-            
+
         Returns:
             ServiceResult with step approval details
         """
@@ -1266,19 +1266,19 @@ class WorkflowExecutionService:
                 StepRun.workflow_run_id == workflow_run_id,
                 StepRun.status.in_(["pending", "running"])
             ).order_by(StepRun.created_at)
-            
+
             result = await self.session.execute(stmt)
             current_step = result.first()
-            
+
             if not current_step:
                 return ServiceResult.error_result(
                     message="No pending approval step found",
                     errors=["NO_PENDING_STEP"]
                 )
-            
+
             step_run = current_step[0]
             self.logger.info(f"Found pending step: {step_run.id} - {step_run.step_name}")
-            
+
             # Send approval signal to Temporal
             signal_sent = await self.send_approval_decision(
                 workflow_run_id=workflow_run_id,
@@ -1287,31 +1287,31 @@ class WorkflowExecutionService:
                 decision="approved",
                 comment=comment
             )
-            
+
             if not signal_sent:
                 self.logger.warning(f"Failed to send approval signal to Temporal for step {step_run.id}")
-            
+
             # Update step status to completed
             step_run.status = "completed"
             step_run.completed_at = datetime.now()
             step_run.actor_id = user_id
             step_run.action = "approved"
             step_run.result = {"comment": comment} if comment else {}
-            
+
             await self.session.flush()
-            
+
             # Check if there are more steps
             stmt = select(StepRun).where(
                 StepRun.workflow_run_id == workflow_run_id,
                 StepRun.status == "pending"
             ).order_by(StepRun.created_at)
-            
+
             result = await self.session.execute(stmt)
             next_steps = result.all()
-            
+
             workflow_complete = len(next_steps) == 0
             next_step_name = None
-            
+
             if not workflow_complete and next_steps:
                 # Mark the next step as running (not in_progress - that's not a valid status)
                 next_step = next_steps[0][0]
@@ -1319,7 +1319,7 @@ class WorkflowExecutionService:
                 next_step.started_at = datetime.now()
                 next_step_name = next_step.step_name
                 await self.session.flush()
-            
+
             # Update workflow run status if complete
             if workflow_complete:
                 workflow_run = await self._run_repo.get_by_id(workflow_run_id)
@@ -1327,7 +1327,7 @@ class WorkflowExecutionService:
                     workflow_run.status = "completed"
                     workflow_run.completed_at = datetime.now()
                     await self.session.flush()
-                
+
                 # Update proposal status to approved
                 from core_platform.entities.finance.capex import CapExProposal
                 stmt = select(CapExProposal).where(
@@ -1340,7 +1340,7 @@ class WorkflowExecutionService:
                     proposal.approved_by = user_id
                     proposal.approved_at = datetime.now()
                     await self.session.flush()
-            
+
             return ServiceResult.success_result(
                 message=f"Step '{step_run.step_name}' approved successfully",
                 data={
@@ -1354,14 +1354,14 @@ class WorkflowExecutionService:
                     "is_complete": workflow_complete
                 }
             )
-            
+
         except Exception as e:
             self.logger.error(f"Error approving workflow step: {e}")
             return ServiceResult.error_result(
                 message="Failed to approve workflow step",
                 errors=[str(e)]
             )
-    
+
     async def reject_workflow_step(
         self,
         workflow_run_id: UUID,
@@ -1370,18 +1370,18 @@ class WorkflowExecutionService:
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Reject the current pending step in a workflow.
-        
+
         This method:
         1. Finds the current pending step
         2. Marks it as rejected
         3. Stops the workflow
         4. Updates proposal status to rejected
-        
+
         Args:
             workflow_run_id: The workflow run ID
             user_id: User performing the rejection
             reason: Rejection reason
-            
+
         Returns:
             ServiceResult with step rejection details
         """
@@ -1392,19 +1392,19 @@ class WorkflowExecutionService:
                 StepRun.workflow_run_id == workflow_run_id,
                 StepRun.status.in_(["pending", "running"])
             ).order_by(StepRun.created_at)
-            
+
             result = await self.session.execute(stmt)
             current_step = result.first()
-            
+
             if not current_step:
                 return ServiceResult.error_result(
                     message="No pending approval step found",
                     errors=["NO_PENDING_STEP"]
                 )
-            
+
             step_run = current_step[0]
             self.logger.info(f"Found pending step to reject: {step_run.id} - {step_run.step_name}")
-            
+
             # Send rejection signal to Temporal
             signal_sent = await self.send_approval_decision(
                 workflow_run_id=workflow_run_id,
@@ -1413,10 +1413,10 @@ class WorkflowExecutionService:
                 decision="rejected",
                 comment=reason
             )
-            
+
             if not signal_sent:
                 self.logger.warning(f"Failed to send rejection signal to Temporal for step {step_run.id}")
-            
+
             # Update step status to completed with rejected action
             step_run.status = "completed"  # Use completed status (rejected is stored in action field)
             step_run.completed_at = datetime.now()
@@ -1424,16 +1424,16 @@ class WorkflowExecutionService:
             step_run.action = "rejected"
             step_run.result = {"reason": reason} if reason else {}
             step_run.error_message = reason
-            
+
             await self.session.flush()
-            
+
             # Update workflow run status to failed
             workflow_run = await self._run_repo.get_by_id(workflow_run_id)
             if workflow_run:
                 workflow_run.status = "failed"
                 workflow_run.completed_at = datetime.now()
                 await self.session.flush()
-            
+
             # Update proposal status to rejected
             from core_platform.entities.finance.capex import CapExProposal
             stmt = select(CapExProposal).where(
@@ -1446,7 +1446,7 @@ class WorkflowExecutionService:
                 proposal.rejection_reason = reason
                 proposal.updated_by = user_id
                 await self.session.flush()
-            
+
             return ServiceResult.success_result(
                 message=f"Step '{step_run.step_name}' rejected",
                 data={
@@ -1460,14 +1460,14 @@ class WorkflowExecutionService:
                     "proposal_status": "rejected"
                 }
             )
-            
+
         except Exception as e:
             self.logger.error(f"Error rejecting workflow step: {e}")
             return ServiceResult.error_result(
                 message="Failed to reject workflow step",
                 errors=[str(e)]
             )
-    
+
     async def list_all_runs(
         self,
         skip: int = 0,
@@ -1475,11 +1475,11 @@ class WorkflowExecutionService:
     ) -> Tuple[List[WorkflowRun], int]:
         """
         List all workflow runs.
-        
+
         Args:
             skip: Number of items to skip
             limit: Maximum number of items to return
-            
+
         Returns:
             Tuple of (runs, total_count)
         """
@@ -1487,7 +1487,7 @@ class WorkflowExecutionService:
             skip=skip,
             limit=limit
         )
-    
+
     async def update_run_status(
         self,
         run_id: UUID,
@@ -1497,13 +1497,13 @@ class WorkflowExecutionService:
     ) -> bool:
         """
         Update the status of a workflow run.
-        
+
         Args:
             run_id: The workflow run ID
             status: New status
             result: Optional result data
             error: Optional error message
-            
+
         Returns:
             True if updated successfully
         """
@@ -1513,7 +1513,7 @@ class WorkflowExecutionService:
             result=result,
             error=error
         )
-    
+
     async def cancel_workflow_with_reason(
         self,
         run_id: UUID,
@@ -1523,13 +1523,13 @@ class WorkflowExecutionService:
     ) -> Optional[WorkflowRun]:
         """
         Cancel a workflow run with proper reason tracking.
-        
+
         Args:
             run_id: Workflow run ID to cancel
             reason: Cancellation reason
             cancelled_by_user_id: User ID who cancelled
             cancelled_by_email: Email of user who cancelled
-            
+
         Returns:
             Updated workflow run or None if not found
         """
@@ -1543,7 +1543,7 @@ class WorkflowExecutionService:
                 entity_type="WorkflowRun"
             )
             return None
-        
+
         # Verify run can be cancelled
         if workflow_run.status not in ["pending", "running", "paused"]:
             self.service_logger.log_business_rule_violation(
@@ -1558,14 +1558,14 @@ class WorkflowExecutionService:
             raise ValidationException(
                 f"Cannot cancel run with status: {workflow_run.status}"
             )
-        
+
         # Update status with cancellation info
         await self.update_run_status(
             run_id=run_id,
             status="cancelled",
             error=f"Cancelled by {cancelled_by_email}: {reason}"
         )
-        
+
         # Get updated run and add cancellation context
         updated_run = await self.get_workflow_run(run_id)
         if updated_run:
@@ -1576,7 +1576,7 @@ class WorkflowExecutionService:
                 "cancelled_at": datetime.now().isoformat(),
                 "reason": reason
             }
-            
+
             # Log workflow cancellation event
             log_workflow_event(
                 event=LogEvent.WORKFLOW_CANCELLED,
@@ -1590,7 +1590,7 @@ class WorkflowExecutionService:
                     'new_status': 'cancelled'
                 }
             )
-            
+
             # Log audit trail for cancellation
             log_audit_trail(
                 action="CANCEL",
@@ -1603,15 +1603,15 @@ class WorkflowExecutionService:
                     "cancelled_by": cancelled_by_email
                 }
             )
-            
+
             # Context update committed with service transaction
-        
+
         return updated_run
-    
+
     # ========================================
     # Batch Operations for Performance
     # ========================================
-    
+
     async def get_workflow_runs_batch(
         self,
         entity_ids: List[UUID],
@@ -1619,65 +1619,65 @@ class WorkflowExecutionService:
     ) -> Dict[UUID, WorkflowRun]:
         """
         Get workflow runs for multiple entities in a single query.
-        
+
         Args:
             entity_ids: List of entity IDs to fetch workflow runs for
             entity_type: Type of entity (e.g., 'capex_proposal', 'purchase_order')
-            
+
         Returns:
             Dict mapping entity_id to WorkflowRun
         """
         if not entity_ids:
             return {}
-        
+
         try:
             # Use repository pattern
             runs = await self._run_repo.get_runs_by_entity_ids(
                 entity_ids=entity_ids,
                 entity_type=entity_type
             )
-            
+
             # Map by entity_id
             runs_map = {}
             for run in runs:
                 runs_map[run.entity_id] = run
-            
+
             return runs_map
-            
+
         except Exception as e:
             self.logger.warning(f"Error getting workflow runs batch: {e}")
             return {}
-    
+
     async def process_workflow_data_batch(
         self,
         workflow_runs: Dict[UUID, WorkflowRun]
     ) -> Dict[UUID, Dict[str, Any]]:
         """
         Process workflow data for multiple runs efficiently.
-        
+
         Args:
             workflow_runs: Dict mapping entity_id to WorkflowRun
-            
+
         Returns:
             Dict mapping entity_id to processed workflow data
         """
         results = {}
-        
+
         for entity_id, workflow_run in workflow_runs.items():
             results[entity_id] = await self.process_single_workflow_data(workflow_run)
-        
+
         return results
-    
+
     async def process_single_workflow_data(
         self,
         workflow_run: Optional[WorkflowRun]
     ) -> Dict[str, Any]:
         """
         Process workflow metrics data.
-        
+
         Args:
             workflow_run: The workflow run to process
-            
+
         Returns:
             Dict containing progress metrics
         """
@@ -1687,25 +1687,25 @@ class WorkflowExecutionService:
                 'current_step': None,
                 'workflow_status': None
             }
-        
+
         result = {}
-        
+
         # Process workflow progress
         if workflow_run.steps:
             total_steps = len(workflow_run.steps)
             completed_steps = 0
             current_step = None
-            
+
             for step in workflow_run.steps:
                 if step.status == 'completed':
                     completed_steps += 1
                 elif step.status in ['running', 'pending'] and not current_step:
                     # Found the current active step
                     current_step = step
-            
+
             # Calculate progress
             progress_percentage = int((completed_steps / total_steps) * 100) if total_steps > 0 else 0
-            
+
             result['progress'] = {
                 'total_steps': total_steps,
                 'completed_steps': completed_steps,
@@ -1717,9 +1717,9 @@ class WorkflowExecutionService:
             result['progress'] = None
             result['current_step'] = None
             result['workflow_status'] = workflow_run.status
-        
+
         return result
-    
+
     async def get_workflow_run_with_steps(
         self,
         run_id: UUID,
@@ -1735,7 +1735,7 @@ class WorkflowExecutionService:
             account_id=account_id,
             include_steps=include_steps
         )
-    
+
     async def get_workflow_detail(
         self,
         run_id: UUID,
@@ -1744,12 +1744,12 @@ class WorkflowExecutionService:
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get workflow run detail with flattened, UI-friendly data.
-        
+
         Args:
             run_id: The workflow run ID
             account_id: Account ID for tenant isolation
             current_user_id: Current user ID for permissions
-            
+
         Returns:
             ServiceResult containing flattened workflow detail
         """
@@ -1759,7 +1759,7 @@ class WorkflowExecutionService:
             from core_platform.entities.core.workspace import Workspace
             from core_platform.entities.core.department import Department
             from api_gateway.mappers.workflow.workflow_detail_mapper import WorkflowDetailMapper
-            
+
             # Get the workflow run with steps
             workflow_run = await self.get_workflow_run_by_id(run_id)
             if not workflow_run:
@@ -1768,7 +1768,7 @@ class WorkflowExecutionService:
                     errors=[f"No workflow run with ID {run_id}"],
                     metadata={"run_id": str(run_id)}
                 )
-            
+
             # Tenant isolation check
             if workflow_run.account_id != account_id:
                 return ServiceResult.error_result(
@@ -1776,17 +1776,17 @@ class WorkflowExecutionService:
                     errors=["ACCESS_DENIED"],
                     metadata={"run_id": str(run_id)}
                 )
-            
+
             # Get all steps for the workflow
             steps = await self.get_steps_for_run(run_id)
-            
+
             # Collect all user IDs we need to resolve
             user_ids = set()
-            
+
             # Add started_by user
             if workflow_run.started_by:
                 user_ids.add(workflow_run.started_by)
-            
+
             # Add submitter from context
             if workflow_run.context and workflow_run.context.get('submitter_id'):
                 submitter_id = workflow_run.context.get('submitter_id')
@@ -1797,13 +1797,13 @@ class WorkflowExecutionService:
                         pass
                 elif isinstance(submitter_id, UUID):
                     user_ids.add(submitter_id)
-            
+
             # Add users from steps
             for step in steps:
                 # StepRun uses actor_id for the user who performed the action
                 if hasattr(step, 'actor_id') and step.actor_id:
                     user_ids.add(step.actor_id)
-                
+
                 # Check context for assigned users
                 if hasattr(step, 'context') and step.context:
                     assigned_to_list = step.context.get('assigned_to', [])
@@ -1816,7 +1816,7 @@ class WorkflowExecutionService:
                                     pass
                             elif isinstance(user_id, UUID):
                                 user_ids.add(user_id)
-                    
+
                     # Also check for completed_by in context
                     if step.context.get('completed_by'):
                         completed_by = step.context.get('completed_by')
@@ -1827,30 +1827,30 @@ class WorkflowExecutionService:
                                 pass
                         elif isinstance(completed_by, UUID):
                             user_ids.add(completed_by)
-            
+
             # Batch fetch all users
             users_map = {}
             if user_ids:
                 stmt = select(User).where(User.id.in_(list(user_ids)))
                 result = await self.session.execute(stmt)
                 users = result.scalars().all()
-                
+
                 for user in users:
                     users_map[str(user.id)] = {
                         'name': f"{user.first_name or ''} {user.last_name or ''}".strip() or "Unknown",
                         'email': user.email
                     }
-            
+
             # Get workspace and department info
             workspace_info = {}
             if workflow_run.workspace_id:
                 stmt = select(Workspace).where(Workspace.id == workflow_run.workspace_id)
                 result = await self.session.execute(stmt)
                 workspace = result.scalar_one_or_none()
-                
+
                 if workspace:
                     workspace_info['workspace_name'] = workspace.name
-            
+
             # Get departments for the user who started the workflow
             department_ids = []
             department_names = []
@@ -1866,7 +1866,7 @@ class WorkflowExecutionService:
                     )
                     result = await self.session.execute(stmt)
                     user_departments = result.all()
-                    
+
                     for user_dept, dept in user_departments:
                         department_ids.append(str(dept.id))
                         department_names.append(dept.name)
@@ -1885,10 +1885,10 @@ class WorkflowExecutionService:
                                     department_names.append(department.name)
                             except:
                                 pass
-            
+
             workspace_info['department_ids'] = department_ids
             workspace_info['department_names'] = department_names
-            
+
             # Get workflow definition name from context or relationship
             workflow_name = 'Workflow'
             if workflow_run.context and isinstance(workflow_run.context, dict):
@@ -1898,7 +1898,7 @@ class WorkflowExecutionService:
                     # Try from definition snapshot in context
                     if workflow_run.context.get('definition'):
                         workflow_name = workflow_run.context['definition'].get('name', 'Workflow')
-            
+
             # Convert workflow run to dictionary for mapper
             workflow_run_dict = {
                 'id': str(workflow_run.id),
@@ -1917,7 +1917,7 @@ class WorkflowExecutionService:
                 'context': workflow_run.context or {},
                 'steps': []
             }
-            
+
             # Convert steps to dictionaries
             for step in steps:
                 # Get assigned user from context or actor_id
@@ -1926,14 +1926,14 @@ class WorkflowExecutionService:
                     assigned_to_list = step.context.get('assigned_to', [])
                     if assigned_to_list and isinstance(assigned_to_list, list):
                         assigned_to = str(assigned_to_list[0])
-                
+
                 # Get completed_by from context or use actor_id if step is completed
                 completed_by = None
                 if step.status == 'completed' and hasattr(step, 'actor_id') and step.actor_id:
                     completed_by = str(step.actor_id)
                 elif hasattr(step, 'context') and step.context and step.context.get('completed_by'):
                     completed_by = str(step.context.get('completed_by'))
-                
+
                 step_dict = {
                     'id': str(step.id),
                     'step_id': step.step_id,
@@ -1949,7 +1949,7 @@ class WorkflowExecutionService:
                     'context': step.context if hasattr(step, 'context') and step.context else {}
                 }
                 workflow_run_dict['steps'].append(step_dict)
-            
+
             # Use mapper to transform to flattened response
             workflow_detail = WorkflowDetailMapper.to_workflow_detail(
                 workflow_run=workflow_run_dict,
@@ -1957,10 +1957,10 @@ class WorkflowExecutionService:
                 workspace_info=workspace_info,
                 current_user_id=str(current_user_id) if current_user_id else None
             )
-            
+
             # Convert Pydantic model to dict for response
             detail_dict = workflow_detail.model_dump()
-            
+
             return ServiceResult.success_result(
                 message="Workflow detail retrieved successfully",
                 data=detail_dict,
@@ -1970,7 +1970,7 @@ class WorkflowExecutionService:
                     "steps_count": len(steps)
                 }
             )
-            
+
         except Exception as e:
             self.logger.error(
                 f"Failed to get workflow detail: {e}",
@@ -1985,4 +1985,4 @@ class WorkflowExecutionService:
                 errors=[f"System error: {str(e)}"],
                 metadata={"run_id": str(run_id), "error_type": type(e).__name__}
             )
-    
+
