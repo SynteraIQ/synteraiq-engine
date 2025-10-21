@@ -9,7 +9,10 @@ Handles question answering with RAG (Retrieval-Augmented Generation):
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
+import json
+import asyncio
 
 from api_gateway.dependencies.auth import get_current_user
 from api_gateway.dependencies.workspace import get_current_workspace
@@ -390,6 +393,146 @@ async def ask_question_to_documents(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=error_msg
         )
+
+
+@router.post("/ask-documents-stream")
+async def ask_question_to_documents_stream(
+    request: Request,
+    question_request: DocumentQuestionRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session = Depends(get_async_session)
+):
+    """
+    Stream answers to questions about specific documents.
+    
+    Returns Server-Sent Events (SSE) stream with incremental answer tokens.
+    
+    **Purpose:** Enable real-time streaming of answers as they're generated.
+    
+    **Features:**
+    - Document-filtered vector similarity search
+    - LLM-powered answer generation with streaming
+    - Real-time token-by-token response
+    - Source attribution with document context
+    
+    **Events:**
+    - token: Individual answer tokens
+    - citations: Citation data (sent after answer complete)
+    - metadata: Additional metadata (confidence, timing, etc.)
+    - done: Stream completion signal
+    - error: Error information
+    """
+    
+    async def event_generator():
+        """Generate SSE events for streaming response."""
+        try:
+            # Handle chat session management
+            from core_platform.services.chat.chat_session_service import ChatSessionService
+            
+            chat_service = ChatSessionService(
+                session=session,
+                current_user_id=current_user.id,
+                request_id=request.headers.get("x-request-id", "unknown")
+            )
+            
+            # If no session_id provided, create a new chat session
+            chat_session_id = question_request.chat_session_id
+            if not chat_session_id:
+                chat_session = await chat_service.create_session(
+                    user_id=current_user.id,
+                    workspace_id=current_workspace.id,
+                    title=None,  # Will be generated asynchronously
+                    context_metadata={"query_type": "document-specific"}
+                )
+                chat_session_id = chat_session.id
+                
+                # Send session_id to client
+                yield f"data: {json.dumps({'type': 'session_id', 'session_id': str(chat_session_id)})}\n\n"
+            
+            # Store user question as a message
+            await chat_service.add_message(
+                session_id=chat_session_id,
+                role="user",
+                content=question_request.question,
+                citation_metadata=None
+            )
+            
+            # Create KnowledgeIQ service
+            knowledge_iq = KnowledgeIQ(
+                session=session,
+                current_user_id=current_user.id,
+                request_id=request.headers.get("x-request-id", "unknown"),
+                workspace_id=current_workspace.id
+            )
+            
+            # Prepare context with document IDs and manual IDs
+            context = question_request.context or {}
+            if question_request.document_ids:
+                context["document_ids"] = [str(doc_id) for doc_id in question_request.document_ids]
+            if question_request.manual_ids:
+                context["manual_ids"] = [str(manual_id) for manual_id in question_request.manual_ids]
+            
+            # Stream answer using KnowledgeIQ
+            full_answer = ""
+            
+            async for chunk in knowledge_iq.ask_question_stream(
+                query=question_request.question,
+                context=context,
+                max_results=question_request.max_results
+            ):
+                if chunk["type"] == "token":
+                    full_answer += chunk["content"]
+                    yield f"data: {json.dumps(chunk)}\n\n"
+                    await asyncio.sleep(0)  # Yield control to ensure flushing
+                elif chunk["type"] == "citations":
+                    yield f"data: {json.dumps(chunk)}\n\n"
+                elif chunk["type"] == "metadata":
+                    yield f"data: {json.dumps(chunk)}\n\n"
+                elif chunk["type"] == "error":
+                    yield f"data: {json.dumps(chunk)}\n\n"
+                    return
+            
+            # Store assistant answer as a message
+            if full_answer:
+                await chat_service.add_message(
+                    session_id=chat_session_id,
+                    role="assistant",
+                    content=full_answer,
+                    citation_metadata={"citations": []}  # Citations sent separately
+                )
+            
+            # Generate session title asynchronously if this is a new session
+            if not question_request.chat_session_id:
+                asyncio.create_task(
+                    chat_service.generate_session_title(chat_session_id, question_request.question)
+                )
+            
+            # Send done signal
+            yield f"data: {json.dumps({'type': 'done', 'session_id': str(chat_session_id)})}\n\n"
+            
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Streaming Q&A error: {e}", exc_info=True)
+            
+            error_msg = str(e)
+            if "OPENAI_API_KEY" in error_msg:
+                error_msg = "AI service is not configured. Please contact administrator."
+            elif "connection" in error_msg.lower():
+                error_msg = "Unable to connect to AI service. Please try again later."
+            
+            yield f"data: {json.dumps({'type': 'error', 'message': error_msg})}\n\n"
+    
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"  # Disable nginx buffering
+        }
+    )
 
 
 @router.get("/suggestions")

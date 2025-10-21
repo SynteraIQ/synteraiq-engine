@@ -239,6 +239,58 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             logger.error(f"Error in question answering: {e}")
             return ServiceResult.error_result("Question answering failed")
     
+    async def ask_question_stream(
+        self,
+        query: str,
+        context: Optional[Dict[str, Any]] = None,
+        max_results: int = 5
+    ):
+        """
+        Ask a question using AskIQ with streaming response.
+        
+        Args:
+            query: Question to ask
+            context: Optional context for the question
+            max_results: Maximum number of results to return
+            
+        Yields:
+            Dictionary chunks with type and content:
+            - {"type": "token", "content": "..."}
+            - {"type": "citations", "citations": [...]}
+            - {"type": "metadata", "data": {...}}
+            - {"type": "error", "message": "..."}
+        """
+        try:
+            # Create IQ context
+            iq_context = IQContext(
+                user_id=self.current_user_id,
+                workspace_id=self.workspace_id,
+                request_id=self.request_id,
+                session=self.session
+            )
+            
+            # Create ask input
+            from core_platform.services.iq_framework.base.iq_service_protocols import AskInput
+            ask_input = AskInput(
+                query=query,
+                context=context,
+                max_results=max_results
+            )
+            
+            # Get AskIQ service
+            ask_service = self.get_service("AskIQ")
+            if not ask_service:
+                yield {"type": "error", "message": "AskIQ service not available"}
+                return
+            
+            # Stream question answering
+            async for chunk in ask_service.process_stream(ask_input, iq_context):
+                yield chunk
+                
+        except Exception as e:
+            logger.error(f"Error in streaming question answering: {e}")
+            yield {"type": "error", "message": f"Question answering failed: {str(e)}"}
+    
     async def search_content(
         self,
         query: str,
