@@ -19,7 +19,7 @@ from core_platform.entities.mixins import StandardEntityMixin
 class BudgetAllocation(BaseEntity, StandardEntityMixin):
     """
     Budget allocation entity for managing departmental and categorical budgets.
-    
+
     Tracks budget allocations by:
     - Fiscal year
     - Department
@@ -27,28 +27,28 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
     - Cost center
     - Project
     """
-    
+
     __tablename__ = "budget_allocations"
-    
+
     # Foreign Keys
-    workspace_id: Mapped[UUID] = mapped_column(
+    workspace_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),
-        nullable=False
+        nullable=True  # Nullable for account-level budget allocations
     )
     department_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("departments.id", ondelete="SET NULL"),
         nullable=True
     )
-    
+
     # Fiscal Period
     fiscal_year: Mapped[int] = mapped_column(Integer, nullable=False)  # e.g., 2024, 2025
-    
+
     # Budget Classification
     budget_type: Mapped[str] = mapped_column(String(20), default="capex")  # capex, opex
     category: Mapped[Optional[str]] = mapped_column(String(100))  # IT, Infrastructure, etc.
     cost_center: Mapped[Optional[str]] = mapped_column(String(50))
     project_id: Mapped[Optional[UUID]] = mapped_column(PGUUID(as_uuid=True))
-    
+
     # Budget Amounts (in smallest currency unit to avoid float precision issues)
     total_budget: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
@@ -67,25 +67,25 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
         Numeric(20, 2),
         default=Decimal("0.00")
     )
-    
+
     # Currency
     currency: Mapped[str] = mapped_column(String(3), default="INR")
-    
+
     # Status and Control
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_locked: Mapped[bool] = mapped_column(Boolean, default=False)  # Prevent modifications
     approval_required_above: Mapped[Optional[Decimal]] = mapped_column(
         Numeric(20, 2)  # Amount above which approval is required
     )
-    
+
     # Notes and Metadata
     description: Mapped[Optional[str]] = mapped_column(Text)
     notes: Mapped[Optional[str]] = mapped_column(Text)
-    
+
     # Relationships
     workspace: Mapped["Workspace"] = relationship()
     department: Mapped[Optional["Department"]] = relationship()
-    
+
     # Indexes for performance
     __table_args__ = (
         # Unique constraint for budget allocation
@@ -103,36 +103,36 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
         Index("ix_budget_dept", "department_id", "fiscal_year"),
         Index("ix_budget_active", "is_active", "fiscal_year"),
     )
-    
+
     @property
     def available_budget(self) -> Decimal:
         """Calculate available budget."""
         return self.total_budget - self.allocated_amount
-    
+
     @property
     def uncommitted_budget(self) -> Decimal:
         """Calculate uncommitted budget."""
         return self.allocated_amount - self.committed_amount
-    
+
     @property
     def unspent_budget(self) -> Decimal:
         """Calculate unspent budget."""
         return self.committed_amount - self.spent_amount
-    
+
     @property
     def utilization_percentage(self) -> float:
         """Calculate budget utilization percentage."""
         if self.total_budget == 0:
             return 0.0
         return float((self.spent_amount / self.total_budget) * 100)
-    
+
     @property
     def commitment_percentage(self) -> float:
         """Calculate commitment percentage."""
         if self.total_budget == 0:
             return 0.0
         return float((self.committed_amount / self.total_budget) * 100)
-    
+
     def __repr__(self) -> str:
         return (
             f"<BudgetAllocation("

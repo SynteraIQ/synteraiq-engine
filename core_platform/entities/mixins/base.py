@@ -26,12 +26,16 @@ class WorkspaceScopedMixin:
     """
     Adds workspace scoping (logical unit under Account).
     Must be used together with TenantScopedMixin to remain safe.
+
+    Note: workspace_id is nullable to support both:
+    - Account-level entities (workspace_id = None)
+    - Workspace-level entities (workspace_id = UUID)
     """
     workspace_id = Column(
         UUID(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="RESTRICT"),
-        nullable=False, index=True,
-        comment="Workspace within an account"
+        nullable=True, index=True,  # Changed to nullable=True for account-level operations
+        comment="Workspace within an account (nullable for account-level entities)"
     )
 
 class SoftDeleteMixin:
@@ -39,37 +43,37 @@ class SoftDeleteMixin:
     Soft delete with tombstone pattern.
     Tracks deletion timestamp, user, and reason.
     """
-    
+
     deleted_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
         index=True,
         comment="Soft delete timestamp"
     )
-    
+
     deleted_by: Mapped[Optional[UUID_TYPE]] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="User who deleted this record"
     )
-    
+
     delete_reason: Mapped[Optional[str]] = mapped_column(
         String(500),
         nullable=True,
         comment="Reason for deletion"
     )
-    
+
     @hybrid_property
     def is_deleted(self) -> bool:
         """Check if record is soft deleted."""
         return self.deleted_at is not None
-    
+
     @hybrid_property
     def is_active(self) -> bool:
         """Check if record is active (not deleted)."""
         return self.deleted_at is None
-    
+
     def soft_delete(
         self,
         user_id: Optional[UUID_TYPE] = None,
@@ -80,13 +84,13 @@ class SoftDeleteMixin:
         self.deleted_by = user_id
         if reason:
             self.delete_reason = reason[:500]
-    
+
     def restore(self, user_id: Optional[UUID_TYPE] = None) -> None:
         """Restore this soft-deleted record."""
         self.deleted_at = None
         self.deleted_by = None
         self.delete_reason = None
-        
+
         if hasattr(self, 'updated_by'):
             self.updated_by = user_id
         if hasattr(self, 'updated_at'):

@@ -20,6 +20,7 @@ from core_platform.entities.core.department import Department
 from core_platform.repositories.core.department import DepartmentRepository
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.services.audit import audit_event
 
 logger = get_logger(__name__)
 
@@ -41,6 +42,18 @@ class DepartmentService(BaseService):
     # Core CRUD Operations
     # ========================================================================
 
+    @audit_event(
+        event_type="department.created",
+        entity_type="department",
+        extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "code": result.data.code,
+            "name": result.data.name,
+            "parent_id": str(result.data.parent_id) if result.data.parent_id else None,
+            "manager_id": str(result.data.manager_id) if result.data.manager_id else None
+        } if result.data else {},
+        extract_actor_id=lambda args, kwargs: kwargs.get("created_by")
+    )
     async def create_department(
         self,
         account_id: UUID,
@@ -221,9 +234,21 @@ class DepartmentService(BaseService):
                 metadata={"code": code, "error_type": type(e).__name__}
             )
 
+    @audit_event(
+        event_type="department.updated",
+        entity_type="department",
+        extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "code": result.data.code,
+            "name": result.data.name,
+            "updated_fields": list(kwargs.get("updates", {}).keys()) if "updates" in kwargs else list(kwargs.keys())
+        } if result.data else {},
+        extract_actor_id=lambda args, kwargs: kwargs.get("updated_by")
+    )
     async def update_department(
         self,
         department_id: UUID,
+        account_id: UUID,
         updated_by: Optional[UUID] = None,
         **updates
     ) -> ServiceResult[Optional[Department]]:
@@ -232,6 +257,7 @@ class DepartmentService(BaseService):
 
         Args:
             department_id: Department ID
+            account_id: Account ID
             updated_by: User who is updating the department
             **updates: Fields to update
 
@@ -243,6 +269,10 @@ class DepartmentService(BaseService):
             existing = await self._repo.get_by_id(department_id)
             if not existing:
                 return ServiceResult.error_result("Department not found")
+
+            # Verify department belongs to account
+            if existing.account_id != account_id:
+                return ServiceResult.error_result("Department not found in this account")
 
             # Validate code if being updated
             if 'code' in updates and updates['code'] != existing.code:
@@ -321,29 +351,56 @@ class DepartmentService(BaseService):
                 metadata={"department_id": str(department_id), "error_type": type(e).__name__}
             )
 
-    async def delete_department(self, department_id: UUID, deleted_by: Optional[UUID] = None) -> ServiceResult[bool]:
+    @audit_event(
+        event_type="department.deleted",
+        entity_type="department",
+        extract_entity_id=lambda result: UUID(result.data.get("department_id")) if result.data.get("department_id") else None,
+        extract_payload=lambda args, kwargs, result: {
+            "department_id": str(kwargs.get("department_id")),
+            "deleted": result.data.get("deleted", False)
+        },
+        extract_actor_id=lambda args, kwargs: kwargs.get("deleted_by")
+    )
+    async def delete_department(
+        self,
+        department_id: UUID,
+        account_id: UUID,
+        deleted_by: Optional[UUID] = None
+    ) -> ServiceResult[bool]:
         """
         Soft delete a department.
 
         Args:
             department_id: Department ID
+            account_id: Account ID
             deleted_by: User who deleted the department
 
         Returns:
             ServiceResult containing success status
         """
         try:
+            # Verify department exists and belongs to account
+            department = await self._repo.get_by_id(department_id)
+            if not department:
+                return ServiceResult.error_result("Department not found")
+
+            if department.account_id != account_id:
+                return ServiceResult.error_result("Department not found in this account")
+
             success = await self._repo.soft_delete_department(department_id, deleted_by)
 
             if not success:
-                return ServiceResult.error_result("Department not found")
+                return ServiceResult.error_result("Failed to delete department")
 
             logger.info(f"Deleted department: {department_id}", extra={
                 "department_id": str(department_id),
                 "deleted_by": str(deleted_by) if deleted_by else None
             })
 
-            return ServiceResult.success_result("Operation successful", True)
+            return ServiceResult.success_result(
+                "Operation successful",
+                {"deleted": True, "department_id": str(department_id)}
+            )
 
         except ValueError as e:
             logger.warning(f"Department deletion validation error: {str(e)}", extra={

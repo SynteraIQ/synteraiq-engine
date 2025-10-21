@@ -530,14 +530,8 @@ async def upload_aop_projects(
 
     handler = ServiceHandler(session, current_user)
 
-    # Get user's default workspace
+    # Get workspace from X-Workspace-Id header (optional - AOP can be account-level)
     workspace_id = await get_user_default_workspace(current_user, session)
-    if not workspace_id:
-        handler.error_response(
-            message="User has no workspace access",
-            code="NO_WORKSPACE",
-            status_code=400
-        )
 
     # Validate file format
     if not file.filename:
@@ -1040,14 +1034,8 @@ async def get_project_metadata(
     """
     handler = ServiceHandler(session, current_user)
 
-    # Get user's default workspace
+    # Get workspace from X-Workspace-Id header (optional - AOP can be account-level)
     workspace_id = await get_user_default_workspace(current_user, session)
-    if not workspace_id:
-        handler.error_response(
-            message="User has no workspace access",
-            code="NO_WORKSPACE",
-            status_code=400
-        )
 
     # Call service method to get metadata using ServiceHandler
     service_result = await handler.execute_service(

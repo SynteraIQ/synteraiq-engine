@@ -39,21 +39,21 @@ async def get_current_user(
 ) -> CurrentUser:
     """
     Get current user from JWT token with workspace information.
-    
-    Returns CurrentUser object with user information from token payload 
+
+    Returns CurrentUser object with user information from token payload
     and default workspace ID from database.
     """
     try:
         token = credentials.credentials
         payload = decode_token(token)
-        
+
         if not payload:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid authentication credentials",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        
+
         # Validate required fields
         if not payload.get("account_id"):
             raise HTTPException(
@@ -61,7 +61,7 @@ async def get_current_user(
                 detail="User must belong to an account",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        
+
         user_id = UUID(payload.get("sub") or payload.get("user_id"))
         account_id = UUID(payload["account_id"])
 
@@ -119,7 +119,7 @@ async def get_current_user(
                 logger = get_logger(__name__)
                 logger.error(f"Failed to get workspace for user {user_id}: {str(e)}")
                 workspace_id = None
-        
+
         # Convert payload dict to CurrentUser object
         return CurrentUser(
             id=user_id,
@@ -133,7 +133,7 @@ async def get_current_user(
             roles=payload.get("roles", []),
             permissions=payload.get("permissions", [])
         )
-        
+
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -144,7 +144,7 @@ async def get_current_user(
 async def get_db_session():
     """
     Get database session.
-    
+
     Returns:
         AsyncSession instance
     """
@@ -158,16 +158,16 @@ async def get_current_user_with_db(
 ) -> CurrentUser:
     """
     Get current user from JWT token with database validation.
-    
+
     Validates that the user and account exist in the database.
-    
+
     Args:
         credentials: Bearer token from Authorization header
         session: Database session
-        
+
     Returns:
         Current user context
-        
+
     Raises:
         HTTPException: If token is invalid or user/account not found
     """
@@ -180,27 +180,27 @@ async def get_current_user_with_db(
                 detail="Invalid authentication credentials",
                 headers={"WWW-Authenticate": "Bearer"}
             )
-        
+
         user_id = payload.get("sub") or payload.get("user_id")
         if not user_id:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid token format"
             )
-        
+
         # Get user from database
         stmt = select(User).where(
             User.id == UUID(user_id)
         )
         result = await session.execute(stmt)
         user = result.scalar_one_or_none()
-        
+
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="User not found"
             )
-        
+
         # Get account_id from JWT payload first, fallback to membership lookup
         account_id = None
 
@@ -235,7 +235,7 @@ async def get_current_user_with_db(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Account not found"
                 )
-        
+
         # Get workspace_id from JWT payload first, fallback to membership lookup
         workspace_id = None
 
@@ -259,7 +259,7 @@ async def get_current_user_with_db(
             except Exception:
                 # If workspace lookup fails, continue without workspace_id
                 workspace_id = None
-        
+
         return CurrentUser(
             id=user.id,
             email=user.email,
@@ -272,7 +272,7 @@ async def get_current_user_with_db(
             roles=payload.get("roles", ["User"]),
             permissions=payload.get("permissions", [])
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -288,11 +288,11 @@ async def get_user_workspaces(
 ) -> List[UUID]:
     """
     Get all workspace IDs that the user has access to.
-    
+
     Args:
         current_user: Current authenticated user
         session: Database session
-        
+
     Returns:
         List of workspace UUIDs the user can access
     """
@@ -308,43 +308,29 @@ async def get_user_default_workspace(
     session: AsyncSession
 ) -> Optional[UUID]:
     """
-    Get the user's default/primary workspace using smart selection logic.
+    Get user's workspace ID from X-Workspace-Id header.
 
-    Selection priority:
-    1. User's current workspace_id from token (if available)
-    2. User's first workspace membership
-    3. Account's default workspace (for account admins)
-    4. None if no workspace access
+    No fallback - if no workspace header provided, returns None.
+    This allows for account-level operations when workspace is not required.
 
     Args:
         current_user: Current authenticated user
         session: Database session
 
     Returns:
-        UUID of default workspace or None if user has no workspace access
+        UUID from X-Workspace-Id header, or None if not provided
     """
     from core_platform.utils.logging import get_logger
-    from core_platform.services.core.workspace_service import WorkspaceService
 
     logger = get_logger(__name__)
 
-    # If user already has a workspace_id from authentication, return it
+    # Return workspace_id from X-Workspace-Id header (or None if not provided)
     if current_user.workspace_id:
-        logger.info(f"get_user_default_workspace for {current_user.email}: using workspace from token {current_user.workspace_id}")
-        return current_user.workspace_id
+        logger.info(f"get_user_default_workspace for {current_user.email}: using workspace from header {current_user.workspace_id}")
+    else:
+        logger.info(f"get_user_default_workspace for {current_user.email}: no workspace header provided, returning None")
 
-    # Use workspace service for intelligent selection
-    workspace_service = WorkspaceService(session)
-    result = await workspace_service.select_default_workspace(
-        user_id=current_user.id,
-        account_id=current_user.account_id,
-        user_roles=current_user.roles
-    )
-
-    workspace_id = result.data if result.success else None
-    logger.info(f"get_user_default_workspace for {current_user.email}: selected {workspace_id}")
-
-    return workspace_id
+    return current_user.workspace_id
 
 
 async def require_workspace_access(
@@ -354,15 +340,15 @@ async def require_workspace_access(
 ) -> bool:
     """
     Verify that the user has access to the specified workspace.
-    
+
     Args:
         workspace_id: Workspace to check access for
         current_user: Current authenticated user
         session: Database session
-        
+
     Returns:
         True if user has access, False otherwise
-        
+
     Raises:
         HTTPException: If user doesn't have access to workspace
     """
@@ -372,13 +358,13 @@ async def require_workspace_access(
     )
     result = await session.execute(stmt)
     membership = result.scalar_one_or_none()
-    
+
     if not membership:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"User does not have access to workspace {workspace_id}"
         )
-    
+
     return True
 
 
@@ -387,7 +373,7 @@ async def require_admin(
 ) -> CurrentUser:
     """
     Require admin role for the current user.
-    
+
     TODO: Implement proper role checking
     """
     # For now, just return the user

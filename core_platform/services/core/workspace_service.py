@@ -116,9 +116,9 @@ class WorkspaceService(BaseService):
     async def create_workspace(
         self,
         account_id: UUID,
-        name: str,
-        slug: str,
-        description: Optional[str] = None,
+            name: str,
+            slug: str,
+            description: Optional[str] = None,
         is_default: bool = False,
         type: str = "department",
         parent_id: Optional[UUID] = None,
@@ -168,7 +168,7 @@ class WorkspaceService(BaseService):
 
             if not workspace or workspace.account_id != account_id:
                 return ServiceResult.error_result(
-                message="Workspace not found",
+                    message="Workspace not found",
                     errors=["WORKSPACE_NOT_FOUND"]
                 )
 
@@ -226,16 +226,21 @@ class WorkspaceService(BaseService):
             if updated_by is not None:
                 update_data["updated_by"] = updated_by
 
-            # Repository now returns (workspace, audit_log_id)
-            updated_workspace, audit_log_id = await workspace_repo.update_workspace(workspace_id, **update_data)
+            # Repository returns workspace only
+            updated_workspace = await workspace_repo.update_workspace(workspace_id, **update_data)
+
+            if not updated_workspace:
+                return ServiceResult.error_result(
+                    message="Workspace not found",
+                    errors=["WORKSPACE_NOT_FOUND"]
+                )
 
             # Store entity reference for audit
             self._last_entity = updated_workspace
 
             return ServiceResult.success_result(
                 message="Workspace updated successfully",
-                data=self._workspace_to_dict(updated_workspace),
-                metadata={'entity_audit_id': audit_log_id} if audit_log_id else None
+                data=self._workspace_to_dict(updated_workspace)
             )
 
         except Exception as e:
@@ -268,7 +273,7 @@ class WorkspaceService(BaseService):
 
             if not workspace or workspace.account_id != account_id:
                 return ServiceResult.error_result(
-                message="Workspace not found",
+                    message="Workspace not found",
                     errors=["WORKSPACE_NOT_FOUND"]
                 )
 
@@ -306,7 +311,7 @@ class WorkspaceService(BaseService):
                     errors=["WORKSPACE_NOT_FOUND"]
                 )
 
-            memberships = await membership_repo.list_by_workspace(workspace_id)
+            memberships = await membership_repo.list_users(workspace_id)
 
             return ServiceResult.success_result(
                 message=f"Found {len(memberships)} members",

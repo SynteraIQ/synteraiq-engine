@@ -140,6 +140,7 @@ async def update_department(
         service_class=DepartmentService,
         method_name="update_department",
         department_id=department_id,
+        account_id=current_user.account_id,
         updated_by=current_user.id,
         **update_data
     )
@@ -175,6 +176,7 @@ async def delete_department(
         service_class=DepartmentService,
         method_name="delete_department",
         department_id=department_id,
+        account_id=current_user.account_id,
         deleted_by=current_user.id
     )
 

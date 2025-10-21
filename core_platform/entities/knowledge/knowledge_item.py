@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Dict, List, Optional, Any
 from sqlalchemy import (
-    Column, String, Text, DateTime, ForeignKey, Index, 
+    Column, String, Text, DateTime, ForeignKey, Index,
     JSON, ARRAY, Integer, Boolean
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -14,7 +14,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..base import BaseEntity
 from ..enums import (
-    KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource, 
+    KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource,
     KnowledgeItemVisibility
 )
 
@@ -22,20 +22,20 @@ from ..enums import (
 class KnowledgeItem(BaseEntity):
     """
     Type-agnostic root entity for all knowledge items.
-    
+
     Supports documents, FAQs, procedures, assets, workflows, images, videos, policies.
     """
     __tablename__ = "kb_items"
 
     # Core identification
-    workspace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), 
+    workspace_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,  # Nullable for account-level knowledge items
         index=True,
-        comment="Workspace this knowledge item belongs to"
+        comment="Workspace this knowledge item belongs to (nullable for account-level items)"
     )
-    
+
     # Type and status
     type: Mapped[str] = mapped_column(
         String(50),
@@ -50,7 +50,7 @@ class KnowledgeItem(BaseEntity):
         index=True,
         comment="Current status in lifecycle"
     )
-    
+
     # Content metadata
     title: Mapped[str] = mapped_column(
         String(500),
@@ -62,7 +62,7 @@ class KnowledgeItem(BaseEntity):
         nullable=True,
         comment="Brief summary/description"
     )
-    
+
     # Source information
     source: Mapped[str] = mapped_column(
         String(20),
@@ -81,7 +81,7 @@ class KnowledgeItem(BaseEntity):
         index=True,
         comment="SHA-256 hash of original file"
     )
-    
+
     # Department association
     department_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
@@ -110,7 +110,7 @@ class KnowledgeItem(BaseEntity):
         nullable=True,
         comment="Access control list (permissions)"
     )
-    
+
     # Versioning
     version: Mapped[int] = mapped_column(
         Integer,
@@ -133,7 +133,7 @@ class KnowledgeItem(BaseEntity):
         nullable=True,
         comment="Human-readable revision number"
     )
-    
+
     # Lineage
     origin_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
@@ -146,7 +146,7 @@ class KnowledgeItem(BaseEntity):
         nullable=True,
         comment="List of items this was derived from (splits/extracts)"
     )
-    
+
     # Flexible metadata
     tags: Mapped[Optional[List[str]]] = mapped_column(
         ARRAY(String(100)),
@@ -163,14 +163,14 @@ class KnowledgeItem(BaseEntity):
         nullable=True,
         comment="Type-specific attributes (document_type, sop_no, etc.)"
     )
-    
+
     # FAQ content
     faqs: Mapped[Optional[List[str]]] = mapped_column(
         ARRAY(Text),
         nullable=True,
         comment="Generated or manually added FAQs for this document"
     )
-    
+
     # Publication tracking
     published_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),
@@ -182,7 +182,7 @@ class KnowledgeItem(BaseEntity):
         nullable=True,
         comment="Soft delete timestamp"
     )
-    
+
     # Relationships
     department = relationship(
         "Department",
@@ -196,7 +196,7 @@ class KnowledgeItem(BaseEntity):
     )
     chunks = relationship(
         "Chunk",
-        back_populates="knowledge_item", 
+        back_populates="knowledge_item",
         cascade="all, delete-orphan"
     )
     reviews = relationship(
@@ -204,7 +204,7 @@ class KnowledgeItem(BaseEntity):
         back_populates="knowledge_item",
         cascade="all, delete-orphan"
     )
-    
+
     # Indexes for performance
     __table_args__ = (
         Index("ix_kb_items_workspace_status", "workspace_id", "status"),

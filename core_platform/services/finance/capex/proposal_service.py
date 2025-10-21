@@ -504,12 +504,13 @@ class CapExProposalService(BaseService):
                 justification=data.get('justification', ''),
                 workspace_id=data['workspace_id'],
                 created_by=data['created_by'],
+                account_id=data['account_id'],  # Required - always need account context
                 aop_project_id=data.get('aop_project_id'),
                 department_id=data.get('department_id'),
                 department_name=data.get('department_name'),
                 **{k: v for k, v in data.items() if k not in [
                     'name', 'description', 'amount', 'currency', 'category', 'priority',
-                    'justification', 'workspace_id', 'created_by',
+                    'justification', 'workspace_id', 'created_by', 'account_id',
                     'aop_project_id', 'department_id', 'department_name'
                 ]}
             )
@@ -663,6 +664,7 @@ class CapExProposalService(BaseService):
         justification: str,
         workspace_id: Optional[UUID],  # Optional - account-level if None
         created_by: UUID,
+        account_id: UUID,  # Required - always need account context
         aop_project_id: Optional[UUID] = None,
         department_id: Optional[UUID] = None,
         department_name: Optional[str] = None,
@@ -720,13 +722,8 @@ class CapExProposalService(BaseService):
         filtered_additional = {k: v for k, v in additional_data.items()
                              if k not in invalid_fields and k not in explicit_fields}
 
-        # Get account_id from workspace
-        from sqlalchemy import select
-        from core_platform.entities.core.workspace import Workspace
-
-        stmt = select(Workspace.account_id).where(Workspace.id == workspace_id)
-        result = await session.execute(stmt)
-        account_id = result.scalar_one()
+        # account_id is now passed as a parameter (required)
+        # workspace_id is optional (None for account-level operations)
 
         # Smart department resolution with logging
         self.logger.debug(

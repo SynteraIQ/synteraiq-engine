@@ -494,6 +494,7 @@ async def create_proposal(
     # Add required fields for service
     validated_data["workspace_id"] = current_user.workspace_id
     validated_data["created_by"] = current_user.id
+    validated_data["account_id"] = current_user.account_id
 
     # Ensure amount is a Decimal
     if "amount" in validated_data:
