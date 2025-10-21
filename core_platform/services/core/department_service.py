@@ -192,10 +192,17 @@ class DepartmentService(BaseService):
             department_id: Department ID
 
         Returns:
-            ServiceResult containing the department or None
+            ServiceResult containing the department or error if not found
         """
         try:
             department = await self._repo.get_by_id(department_id)
+
+            if not department:
+                return ServiceResult.error_result(
+                    message="Department not found",
+                    errors=["DEPARTMENT_NOT_FOUND"]
+                )
+
             return ServiceResult.success_result("Operation successful", department)
         except Exception as e:
             logger.error(f"Failed to get department {department_id}: {str(e)}", exc_info=True, extra={
