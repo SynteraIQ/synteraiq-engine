@@ -2169,6 +2169,26 @@ class UserService(BaseService):
                     }
                 )
 
+                # Emit audit event for password reset request
+                if user.account_id:
+                    try:
+                        event_service = EventStoreService(self.session)
+                        await event_service.store_event(
+                            event_type="auth.password_reset_requested",
+                            entity_type="user",
+                            entity_id=user.id,
+                            account_id=user.account_id,
+                            payload={
+                                "user_id": str(user.id),
+                                "email": email,
+                                "token_expires": reset_expires.isoformat()
+                            },
+                            actor_id=user.id,
+                            metadata=None
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for password reset request: {e}")
+
                 # TODO: Send actual email
                 await self._send_password_reset_email(user, reset_token)
 
@@ -2271,6 +2291,26 @@ class UserService(BaseService):
                 }
             )
 
+            # Emit audit event for password reset completion
+            if user.account_id:
+                try:
+                    event_service = EventStoreService(self.session)
+                    await event_service.store_event(
+                        event_type="auth.password_reset_completed",
+                        entity_type="user",
+                        entity_id=user.id,
+                        account_id=user.account_id,
+                        payload={
+                            "user_id": str(user.id),
+                            "email": user.email,
+                            "reset_method": "token"
+                        },
+                        actor_id=user.id,
+                        metadata=None
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to emit audit event for password reset completion: {e}")
+
             return {
                 "success": True,
                 "message": "Password has been reset successfully",
@@ -2369,6 +2409,26 @@ class UserService(BaseService):
             )
 
             logger.info(f"Password reset successful for user: {updated_user.id}")
+
+            # Emit audit event for direct password reset
+            if user.account_id:
+                try:
+                    event_service = EventStoreService(self.session)
+                    await event_service.store_event(
+                        event_type="auth.password_reset_completed",
+                        entity_type="user",
+                        entity_id=user.id,
+                        account_id=user.account_id,
+                        payload={
+                            "user_id": str(user.id),
+                            "email": user.email,
+                            "reset_method": "direct"
+                        },
+                        actor_id=user.id,
+                        metadata=None
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to emit audit event for direct password reset: {e}")
 
             return {
                 "success": True,

@@ -37,6 +37,7 @@ from core_platform.utils.transaction import transactional, TransactionMode
 from core_platform.utils.audit_decorator import audit_action, audit_security
 from ..base_service import BaseService
 from ..interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.services.audit.event_store_service import EventStoreService
 
 logger = get_logger(__name__)
 
@@ -219,6 +220,28 @@ class MembershipService(BaseService):
 
                     # Use flush instead of commit to maintain transaction boundary
                     await self.session.flush()
+
+                    # Emit audit event
+                    try:
+                        event_service = EventStoreService(self.session)
+                        await event_service.store_event(
+                            event_type="membership.added",
+                            entity_type="account_membership",
+                            entity_id=membership.id,
+                            account_id=account_id,
+                            payload={
+                                "membership_id": str(membership.id),
+                                "account_id": str(account_id),
+                                "user_id": str(user_id),
+                                "user_email": user.email,
+                                "role": role,
+                                "auto_add_to_workspace": auto_add_to_default_workspace
+                            },
+                            actor_id=self.current_user_id,
+                            metadata={"request_id": self.request_id}
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for account membership: {e}")
 
                     logger.info(
                         f"User added to account successfully",
@@ -456,6 +479,28 @@ class MembershipService(BaseService):
                     # Use flush instead of commit to maintain transaction boundary
                     await self.session.flush()
 
+                    # Emit audit event
+                    try:
+                        event_service = EventStoreService(self.session)
+                        await event_service.store_event(
+                            event_type="workspace.member_added",
+                            entity_type="workspace_membership",
+                            entity_id=membership.id,
+                            account_id=workspace.account_id,
+                            payload={
+                                "membership_id": str(membership.id),
+                                "workspace_id": str(workspace_id),
+                                "workspace_name": workspace.name,
+                                "user_id": str(user_id),
+                                "user_email": user.email,
+                                "role": role
+                            },
+                            actor_id=self.current_user_id,
+                            metadata={"request_id": self.request_id}
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for workspace membership: {e}")
+
                     logger.info(
                         f"User added to workspace successfully",
                         extra={
@@ -500,6 +545,13 @@ class MembershipService(BaseService):
             logger.info(f"Removing user {user_id} from workspace {workspace_id}")
 
             async with DatabaseContext(self.session) as db_session:
+                # Get workspace and user info for audit
+                workspace_repo = WorkspaceRepository(db_session)
+                workspace = await workspace_repo.get_by_id(workspace_id)
+
+                user_repo = UserRepository(db_session)
+                user = await user_repo.get_by_id(user_id)
+
                 membership_repo = WorkspaceMembershipRepository(
                     db_session,
                     current_user_id=self.current_user_id,
@@ -519,6 +571,28 @@ class MembershipService(BaseService):
 
                 # Use flush instead of commit to maintain transaction boundary
                 await db_session.flush()
+
+                # Emit audit event
+                if workspace and user:
+                    try:
+                        event_service = EventStoreService(db_session)
+                        await event_service.store_event(
+                            event_type="workspace.member_removed",
+                            entity_type="workspace_membership",
+                            entity_id=None,  # Membership was deleted
+                            account_id=workspace.account_id,
+                            payload={
+                                "workspace_id": str(workspace_id),
+                                "workspace_name": workspace.name,
+                                "user_id": str(user_id),
+                                "user_email": user.email,
+                                "reason": reason or "Removed by admin"
+                            },
+                            actor_id=self.current_user_id,
+                            metadata={"request_id": self.request_id}
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for workspace member removal: {e}")
 
                 logger.info(f"User {user_id} removed from workspace {workspace_id}")
                 return True

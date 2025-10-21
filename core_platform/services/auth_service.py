@@ -39,6 +39,7 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger
+from core_platform.services.audit.event_store_service import EventStoreService
 
 logger = get_logger(__name__)
 
@@ -119,6 +120,28 @@ class AuthService(BaseService):
             # Check password
             if not user.check_password(password):
                 logger.warning(f"Authentication failed - invalid password for: {email}")
+
+                # Emit audit event for failed login (invalid password)
+                if user.account_id:
+                    try:
+                        event_service = EventStoreService(session)
+                        await event_service.store_event(
+                            event_type="auth.login_failed",
+                            entity_type="user",
+                            entity_id=user.id,
+                            account_id=user.account_id,
+                            payload={
+                                "user_id": str(user.id),
+                                "email": email,
+                                "failure_reason": "invalid_password",
+                                "authentication_method": "password"
+                            },
+                            actor_id=user.id,
+                            metadata=None
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for failed login: {e}")
+
                 return {
                     "success": False,
                     "message": "Invalid email or password"
@@ -194,6 +217,29 @@ class AuthService(BaseService):
                 derived_account_status = "setup_incomplete"
             else:
                 derived_account_status = "active"
+
+            # Emit audit event for successful login
+            try:
+                event_service = EventStoreService(session)
+                await event_service.store_event(
+                    event_type="auth.login_success",
+                    entity_type="user",
+                    entity_id=user.id,
+                    account_id=auth_context["account"]["id"],
+                    payload={
+                        "user_id": str(user.id),
+                        "email": email,
+                        "account_slug": auth_context["account"]["slug"],
+                        "account_id": str(auth_context["account"]["id"]),
+                        "authentication_method": "password",
+                        "roles_count": len(roles_and_perms.get("roles", [])),
+                        "permissions_count": len(roles_and_perms.get("permissions", []))
+                    },
+                    actor_id=user.id,
+                    metadata=None
+                )
+            except Exception as e:
+                logger.warning(f"Failed to emit audit event for successful login: {e}")
 
             return {
                 "success": True,
@@ -318,6 +364,29 @@ class AuthService(BaseService):
                 derived_account_status = "setup_incomplete"
             else:
                 derived_account_status = "active"
+
+            # Emit audit event for successful SSO login
+            try:
+                event_service = EventStoreService(session)
+                await event_service.store_event(
+                    event_type="auth.login_success",
+                    entity_type="user",
+                    entity_id=user.id,
+                    account_id=auth_context["account"]["id"],
+                    payload={
+                        "user_id": str(user.id),
+                        "email": email,
+                        "account_slug": auth_context["account"]["slug"],
+                        "account_id": str(auth_context["account"]["id"]),
+                        "authentication_method": "sso",
+                        "roles_count": len(roles_and_perms.get("roles", [])),
+                        "permissions_count": len(roles_and_perms.get("permissions", []))
+                    },
+                    actor_id=user.id,
+                    metadata=None
+                )
+            except Exception as e:
+                logger.warning(f"Failed to emit audit event for successful SSO login: {e}")
 
             return {
                 "success": True,
@@ -578,6 +647,30 @@ class AuthService(BaseService):
             Dictionary with success status
         """
         logger.info(f"Logout for user: {user_id}")
+
+        # Emit audit event for logout
+        if self.session:
+            try:
+                # Get user to find account_id
+                user_repo = UserRepository(self.session)
+                user = await user_repo.get_by_id(user_id)
+
+                if user and user.account_id:
+                    event_service = EventStoreService(self.session)
+                    await event_service.store_event(
+                        event_type="auth.logout",
+                        entity_type="user",
+                        entity_id=user_id,
+                        account_id=user.account_id,
+                        payload={
+                            "user_id": str(user_id),
+                            "email": user.email
+                        },
+                        actor_id=user_id,
+                        metadata=None
+                    )
+            except Exception as e:
+                logger.warning(f"Failed to emit audit event for logout: {e}")
 
         # For now, logout is client-side token removal
         # In the future, we could implement server-side token blacklisting

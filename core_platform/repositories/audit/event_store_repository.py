@@ -6,9 +6,10 @@ Provides CRUD operations for the audit_events table with:
 - Structured error handling
 - Query optimization
 - Time-range filtering
+- Streaming for large exports
 """
 
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, AsyncIterator
 from uuid import UUID
 from datetime import datetime, timezone
 
@@ -347,6 +348,192 @@ class EventStoreRepository(BaseRepository[AuditEvent]):
                 extra={
                     "entity_type": entity_type,
                     "entity_id": str(entity_id),
+                    "error_type": type(e).__name__,
+                    "error_message": str(e)
+                },
+                exc_info=True
+            )
+            raise
+
+    # ========================================================================
+    # Streaming Methods for Large Exports
+    # ========================================================================
+
+    async def stream_entity_events(
+        self,
+        entity_type: str,
+        entity_id: UUID,
+        batch_size: int = 100,
+        max_records: Optional[int] = None
+    ) -> AsyncIterator[List[AuditEvent]]:
+        """
+        Stream events for an entity in batches to avoid loading all into memory.
+
+        This is the recommended approach for exports that could return large datasets.
+        Memory usage is constant regardless of total record count.
+
+        Args:
+            entity_type: Type of entity
+            entity_id: Entity UUID
+            batch_size: Number of records per batch (default 100)
+            max_records: Maximum total records to stream (for limit support)
+
+        Yields:
+            Batches of AuditEvents
+
+        Example:
+            async for batch in repo.stream_entity_events('user', user_id):
+                for event in batch:
+                    process(event)
+        """
+        try:
+            logger.info(
+                f"Starting event stream | type={entity_type} | id={entity_id} | batch_size={batch_size}",
+                extra={
+                    "entity_type": entity_type,
+                    "entity_id": str(entity_id),
+                    "batch_size": batch_size,
+                    "max_records": max_records
+                }
+            )
+
+            offset = 0
+            total_yielded = 0
+
+            while True:
+                # Calculate batch size considering max_records limit
+                current_batch_size = batch_size
+                if max_records is not None:
+                    remaining = max_records - total_yielded
+                    if remaining <= 0:
+                        break
+                    current_batch_size = min(batch_size, remaining)
+
+                # Fetch batch
+                batch = await self.get_entity_events(
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    limit=current_batch_size,
+                    offset=offset
+                )
+
+                if not batch:
+                    break
+
+                yield batch
+                total_yielded += len(batch)
+                offset += len(batch)
+
+                # If we got fewer records than requested, we've reached the end
+                if len(batch) < current_batch_size:
+                    break
+
+            logger.info(
+                f"✅ Stream completed | type={entity_type} | id={entity_id} | total={total_yielded}",
+                extra={
+                    "entity_type": entity_type,
+                    "entity_id": str(entity_id),
+                    "total_streamed": total_yielded
+                }
+            )
+
+        except Exception as e:
+            logger.error(
+                f"❌ Failed to stream entity events | type={entity_type} | id={entity_id} | error={type(e).__name__}",
+                extra={
+                    "entity_type": entity_type,
+                    "entity_id": str(entity_id),
+                    "error_type": type(e).__name__,
+                    "error_message": str(e)
+                },
+                exc_info=True
+            )
+            raise
+
+    async def stream_account_events(
+        self,
+        account_id: UUID,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        event_types: Optional[List[str]] = None,
+        batch_size: int = 100,
+        max_records: Optional[int] = None
+    ) -> AsyncIterator[List[AuditEvent]]:
+        """
+        Stream events for an account in batches with filtering support.
+
+        Memory-efficient approach for large account activity exports.
+
+        Args:
+            account_id: Account UUID
+            start_time: Filter events after this time
+            end_time: Filter events before this time
+            event_types: Filter by event types
+            batch_size: Number of records per batch (default 100)
+            max_records: Maximum total records to stream
+
+        Yields:
+            Batches of AuditEvents
+        """
+        try:
+            logger.info(
+                f"Starting account event stream | account={account_id} | batch_size={batch_size}",
+                extra={
+                    "account_id": str(account_id),
+                    "batch_size": batch_size,
+                    "max_records": max_records,
+                    "start_time": start_time.isoformat() if start_time else None,
+                    "end_time": end_time.isoformat() if end_time else None,
+                    "event_types": event_types
+                }
+            )
+
+            offset = 0
+            total_yielded = 0
+
+            while True:
+                # Calculate batch size considering max_records limit
+                current_batch_size = batch_size
+                if max_records is not None:
+                    remaining = max_records - total_yielded
+                    if remaining <= 0:
+                        break
+                    current_batch_size = min(batch_size, remaining)
+
+                # Fetch batch
+                batch = await self.get_events_by_account(
+                    account_id=account_id,
+                    start_time=start_time,
+                    end_time=end_time,
+                    event_types=event_types,
+                    limit=current_batch_size,
+                    offset=offset
+                )
+
+                if not batch:
+                    break
+
+                yield batch
+                total_yielded += len(batch)
+                offset += len(batch)
+
+                # If we got fewer records than requested, we've reached the end
+                if len(batch) < current_batch_size:
+                    break
+
+            logger.info(
+                f"✅ Account stream completed | account={account_id} | total={total_yielded}",
+                extra={
+                    "account_id": str(account_id),
+                    "total_streamed": total_yielded
+                }
+            )
+
+        except Exception as e:
+            logger.error(
+                f"❌ Failed to stream account events | account={account_id} | error={type(e).__name__}",
+                extra={
+                    "account_id": str(account_id),
                     "error_type": type(e).__name__,
                     "error_message": str(e)
                 },

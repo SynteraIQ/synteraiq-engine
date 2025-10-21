@@ -14,6 +14,7 @@ from sqlalchemy import select, and_, or_, func
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
+from core_platform.services.audit import audit_event
 from core_platform.repositories import UserRoleRepository, RoleRepository, UserRepository
 from core_platform.entities.core.rbac import UserRole, Role
 from core_platform.entities.core.user import User
@@ -49,6 +50,21 @@ class UserRoleService(BaseService):
 
     # ---------- Role Assignment ----------
 
+    @audit_event(
+        event_type="user_role.assigned",
+        entity_type="user_role",
+        extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "user_role_id": str(result.data.id) if result.data else None,
+            "user_id": str(result.data.user_id) if result.data else None,
+            "role_id": str(result.data.role_id) if result.data else None,
+            "account_id": str(result.data.account_id) if result.data else None,
+            "assigned_by": str(kwargs.get("assigned_by")) if kwargs.get("assigned_by") else "system",
+            "expires_at": result.data.expires_at.isoformat() if result.data and result.data.expires_at else None
+        },
+        extract_account_id=lambda args, kwargs: kwargs.get("account_id"),
+        extract_actor_id=lambda args, kwargs: kwargs.get("assigned_by")
+    )
     async def assign_role(
         self,
         user_id: UUID,
@@ -147,15 +163,31 @@ class UserRoleService(BaseService):
                 errors=[str(e)]
             )
 
+    @audit_event(
+        event_type="user_role.revoked",
+        entity_type="user_role",
+        extract_entity_id=lambda result: result.metadata.get("assignment_id") if result.metadata else None,
+        extract_payload=lambda args, kwargs, result: {
+            "user_role_id": result.metadata.get("assignment_id") if result.metadata else None,
+            "user_id": result.metadata.get("user_id") if result.metadata else None,
+            "role_id": result.metadata.get("role_id") if result.metadata else None,
+            "account_id": result.metadata.get("account_id") if result.metadata else None,
+            "role_name": result.metadata.get("role_name") if result.metadata else None
+        },
+        extract_account_id=lambda args, kwargs: None,  # Will be extracted from assignment
+        extract_actor_id=lambda args, kwargs: kwargs.get("removed_by")
+    )
     async def remove_assignment(
         self,
-        assignment_id: UUID
+        assignment_id: UUID,
+        removed_by: Optional[UUID] = None
     ) -> ServiceResult[bool]:
         """
         Remove a role assignment.
 
         Args:
             assignment_id: Assignment ID to remove
+            removed_by: User performing the removal
 
         Returns:
             ServiceResult with success status
@@ -163,16 +195,20 @@ class UserRoleService(BaseService):
         try:
             user_role_repo = UserRoleRepository(self.session)
 
-            # Get assignment
-            stmt = select(UserRole).where(
+            # Get assignment with role info for audit
+            stmt = select(UserRole, Role).join(
+                Role, UserRole.role_id == Role.id
+            ).where(
                 UserRole.id == assignment_id,
                 UserRole.deleted_at.is_(None)
             )
             result = await self.session.execute(stmt)
-            assignment = result.scalar_one_or_none()
+            row = result.one_or_none()
 
-            if not assignment:
+            if not row:
                 raise ResourceNotFoundException(f"Assignment {assignment_id} not found")
+
+            assignment, role = row
 
             # Soft delete
             assignment.deleted_at = datetime.utcnow()
@@ -183,7 +219,13 @@ class UserRoleService(BaseService):
             return ServiceResult.success_result(
                 message="Role assignment removed successfully",
                 data=True,
-                metadata={"assignment_id": str(assignment_id)}
+                metadata={
+                    "assignment_id": str(assignment_id),
+                    "user_id": str(assignment.user_id),
+                    "role_id": str(assignment.role_id),
+                    "role_name": role.name,
+                    "account_id": str(assignment.account_id) if assignment.account_id else None
+                }
             )
 
         except ResourceNotFoundException as e:

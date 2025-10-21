@@ -20,6 +20,7 @@ from core_platform.db.async_session import AsyncSessionLocal as async_session
 from core_platform.utils.database import DatabaseContext
 from core_platform.utils.logging import get_logger
 from core_platform.services.audit import audit_event
+from core_platform.services.audit.event_store_service import EventStoreService
 from core_platform.entities.core.rbac import Role, UserRole, Permission, RolePermission
 from core_platform.repositories.core.role import RoleRepository
 from core_platform.repositories.core.user_role import UserRoleRepository
@@ -710,6 +711,20 @@ class RoleService(BaseService):
                 metadata={"role_id": str(role_id)}
             )
 
+    @audit_event(
+        event_type="role.cloned",
+        entity_type="role",
+        extract_entity_id=lambda result: result.metadata.get("role_id") if result.metadata else None,
+        extract_payload=lambda args, kwargs, result: {
+            "role_id": result.metadata.get("role_id") if result.metadata else None,
+            "source_role_id": result.metadata.get("source_role_id") if result.metadata else None,
+            "role_name": result.data.get("role", {}).get("name") if result.data else None,
+            "source_role_name": result.data.get("role", {}).get("cloned_from", {}).get("name") if result.data else None,
+            "permissions_count": len(result.data.get("role", {}).get("permissions", [])) if result.data else 0
+        },
+        extract_account_id=lambda args, kwargs: kwargs.get("data", {}).get("account_id"),
+        extract_actor_id=lambda args, kwargs: kwargs.get("data", {}).get("created_by")
+    )
     async def clone(self, role_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Clone an existing role with a new name.
@@ -1093,38 +1108,71 @@ class RoleService(BaseService):
                 metadata={"error": str(e)}
             )
 
+    @audit_event(
+        event_type="user_role.revoked",
+        entity_type="user_role",
+        extract_entity_id=lambda result: result.metadata.get("user_role_id") if result.metadata else None,
+        extract_payload=lambda args, kwargs, result: {
+            "user_role_id": result.metadata.get("user_role_id") if result.metadata else None,
+            "user_id": str(kwargs.get("user_id")) if kwargs.get("user_id") else None,
+            "role_id": str(kwargs.get("role_id")) if kwargs.get("role_id") else None,
+            "role_name": result.metadata.get("role_name") if result.metadata else None
+        },
+        extract_account_id=lambda args, kwargs: None,  # Will be extracted from user_role
+        extract_actor_id=lambda args, kwargs: kwargs.get("user_id")  # User themselves
+    )
     async def remove_role_from_user(
         self,
         user_id: UUID,
         role_id: UUID
-    ) -> bool:
+    ) -> ServiceResult[bool]:
         """Remove a role from a user"""
         try:
             async with DatabaseContext(async_session, "remove_role") as ctx:
+                # Get user_role with role info for audit
                 result = await ctx.session.execute(
-                    select(UserRole).where(
+                    select(UserRole, Role).join(
+                        Role, UserRole.role_id == Role.id
+                    ).where(
                         and_(
                             UserRole.user_id == user_id,
                             UserRole.role_id == role_id
                         )
                     )
                 )
-                user_role = result.scalar_one_or_none()
+                row = result.one_or_none()
 
-                if not user_role:
-                    raise ResourceNotFoundException("Role assignment not found")
+                if not row:
+                    return ServiceResult.error_result(
+                        message="Role assignment not found",
+                        errors=["ROLE_ASSIGNMENT_NOT_FOUND"]
+                    )
+
+                user_role, role = row
 
                 await ctx.session.delete(user_role)
                 await ctx.commit()
 
                 logger.info(f"Removed role {role_id} from user {user_id}")
-                return True
 
-        except ResourceNotFoundException:
-            raise
+                return ServiceResult.success_result(
+                    message=f"Role {role.name} removed from user successfully",
+                    data=True,
+                    metadata={
+                        "user_role_id": str(user_role.id),
+                        "user_id": str(user_id),
+                        "role_id": str(role_id),
+                        "role_name": role.name,
+                        "account_id": str(user_role.account_id) if user_role.account_id else None
+                    }
+                )
+
         except Exception as e:
             logger.error(f"Error removing role: {e}")
-            raise
+            return ServiceResult.error_result(
+                message="Failed to remove role from user",
+                errors=[str(e)]
+            )
 
     async def get_user_roles(self, user_id: UUID) -> List[Role]:
         """Get all roles for a user"""
@@ -1249,6 +1297,12 @@ class RoleService(BaseService):
                 if existing.scalar_one_or_none():
                     return False  # Already assigned
 
+                # Get role for audit
+                role_result = await ctx.session.execute(
+                    select(Role).where(Role.id == role_id)
+                )
+                role = role_result.scalar_one_or_none()
+
                 # Create the assignment
                 role_permission = RolePermission(
                     role_id=role_id,
@@ -1256,6 +1310,27 @@ class RoleService(BaseService):
                 )
                 ctx.session.add(role_permission)
                 await ctx.commit()
+
+                # Emit audit event
+                if role and role.account_id:
+                    try:
+                        event_service = EventStoreService(ctx.session)
+                        await event_service.store_event(
+                            event_type="role.permission_added",
+                            entity_type="role",
+                            entity_id=role_id,
+                            account_id=role.account_id,
+                            payload={
+                                "role_id": str(role_id),
+                                "role_name": role.name,
+                                "permission_key": permission_key,
+                                "permission_id": str(permission.id)
+                            },
+                            actor_id=None,  # TODO: Pass actor_id parameter
+                            metadata=None
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for permission addition: {e}")
 
                 logger.info(f"Added permission '{permission_key}' to role {role_id}")
                 return True
@@ -1297,8 +1372,35 @@ class RoleService(BaseService):
                 if not role_permission:
                     return False  # Not assigned
 
+                # Get role for audit
+                role_result = await ctx.session.execute(
+                    select(Role).where(Role.id == role_id)
+                )
+                role = role_result.scalar_one_or_none()
+
                 await ctx.session.delete(role_permission)
                 await ctx.commit()
+
+                # Emit audit event
+                if role and role.account_id:
+                    try:
+                        event_service = EventStoreService(ctx.session)
+                        await event_service.store_event(
+                            event_type="role.permission_removed",
+                            entity_type="role",
+                            entity_id=role_id,
+                            account_id=role.account_id,
+                            payload={
+                                "role_id": str(role_id),
+                                "role_name": role.name,
+                                "permission_key": permission_key,
+                                "permission_id": str(permission.id)
+                            },
+                            actor_id=None,  # TODO: Pass actor_id parameter
+                            metadata=None
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for permission removal: {e}")
 
                 logger.info(f"Removed permission '{permission_key}' from role {role_id}")
                 return True

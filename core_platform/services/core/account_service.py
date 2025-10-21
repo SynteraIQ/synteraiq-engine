@@ -34,6 +34,7 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.core.user_service import UserService
 from core_platform.services.error_codes import ErrorCode, get_error_metadata
 from core_platform.services.token_service import TokenService
+from core_platform.services.audit.event_store_service import EventStoreService
 from core_platform.db.async_session import get_async_session
 from core_platform.services.core.role_service import RoleService
 from core_platform.services.core.user_role_service import UserRoleService
@@ -208,6 +209,31 @@ class AccountService(BaseService):
                     config={}
                 )
                 logger.info(f"✅ Account created successfully: ID={account.id}, slug={account.slug}")
+
+                # Emit audit event for account creation
+                try:
+                    event_service = EventStoreService(session)
+                    await event_service.store_event(
+                        event_type="account.created",
+                        entity_type="account",
+                        entity_id=account.id,
+                        account_id=account.id,
+                        payload={
+                            "account_id": str(account.id),
+                            "name": account.name,
+                            "slug": account.slug,
+                            "type": account.type,
+                            "status": account.status,
+                            "subscription_tier": account.subscription_tier,
+                            "primary_email": account.primary_email,
+                            "country": account.country,
+                            "currency": account.currency
+                        },
+                        actor_id=None,  # System-created during signup
+                        metadata={"email": email, "is_sso": is_sso}
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to emit audit event for account creation: {e}")
 
             # Check if user already exists (common for SSO)
             logger.info(f"Checking if user exists: {email}")
@@ -390,6 +416,27 @@ class AccountService(BaseService):
                 "slug": final_slug,
                 "status": ACCOUNT_STATUS_ACTIVE
             })
+
+            # Emit audit event for account activation
+            try:
+                event_service = EventStoreService(session)
+                await event_service.store_event(
+                    event_type="account.activated",
+                    entity_type="account",
+                    entity_id=account_id,
+                    account_id=account_id,
+                    payload={
+                        "account_id": str(account_id),
+                        "name": company_name,
+                        "slug": final_slug,
+                        "previous_status": "trial",
+                        "new_status": ACCOUNT_STATUS_ACTIVE
+                    },
+                    actor_id=user_id,
+                    metadata={"setup_completed_by": str(user_id)}
+                )
+            except Exception as e:
+                logger.warning(f"Failed to emit audit event for account activation: {e}")
 
             # Capture account details immediately after update to avoid lazy loading issues
             setup_account_id = account.id
@@ -592,6 +639,26 @@ class AccountService(BaseService):
             if update_data:
                 updated_account = await account_repo.update_by_id(account_id, **update_data)
                 await self.session.commit()
+
+                # Emit audit event for account update
+                try:
+                    event_service = EventStoreService(session)
+                    await event_service.store_event(
+                        event_type="account.updated",
+                        entity_type="account",
+                        entity_id=account_id,
+                        account_id=account_id,
+                        payload={
+                            "account_id": str(account_id),
+                            "updated_fields": list(update_data.keys()),
+                            "changes": update_data
+                        },
+                        actor_id=None,  # TODO: Pass updated_by parameter
+                        metadata=None
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to emit audit event for account update: {e}")
+
                 logger.info(f"Account updated successfully: {account_id}")
                 return updated_account
             return account
