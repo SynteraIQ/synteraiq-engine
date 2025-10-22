@@ -445,4 +445,82 @@ class WorkflowBuilderService(BaseService):
                 "success": False,
                 "error": str(e)
             }
+    
+    # ============================================================================
+    # React Flow Builder Support Methods
+    # ============================================================================
+    
+    async def get_agent_types(
+        self,
+        workspace_id: Optional[UUID] = None,
+        domain: Optional[str] = None
+    ) -> ServiceResult[List[Dict[str, Any]]]:
+        """
+        Get available agent types from the agent registry.
+        
+        Returns agent configurations directly from the registry, ensuring
+        frontend always has the latest agent metadata.
+        
+        Args:
+            workspace_id: Optional workspace ID to include custom agents
+            domain: Optional domain filter (e.g., 'finance', 'hr', 'procurement')
+            
+        Returns:
+            ServiceResult with list of agent configurations from registry
+        """
+        try:
+            from flow.agents.registry import agent_registry
+            
+            # Get agents from registry
+            agents = agent_registry.list_available_agents(
+                workspace_id=workspace_id,
+                domain=domain
+            )
+            
+            # Convert AgentInfo to dict format for API response
+            agents_data = []
+            for agent_info in agents:
+                agents_data.append({
+                    "agent_id": agent_info.agent_id,
+                    "name": agent_info.name,
+                    "description": agent_info.description,
+                    "agent_type": agent_info.agent_type,  # core, domain, custom
+                    "domain": agent_info.domain,
+                    "version": agent_info.version,
+                    "input_schema": agent_info.input_schema,
+                    "output_schema": agent_info.output_schema,
+                    "config_schema": agent_info.config_schema,
+                    "workspace_id": str(agent_info.workspace_id) if agent_info.workspace_id else None
+                })
+            
+            logger.info(
+                f"Retrieved {len(agents_data)} agents from registry",
+                extra={
+                    "workspace_id": str(workspace_id) if workspace_id else None,
+                    "domain": domain,
+                    "agent_count": len(agents_data)
+                }
+            )
+            
+            return ServiceResult.success_result(
+                message=f"Retrieved {len(agents_data)} agents from registry",
+                data=agents_data,
+                metadata={
+                    "agent_count": len(agents_data),
+                    "domain_filter": domain,
+                    "workspace_id": str(workspace_id) if workspace_id else None,
+                    "agent_types": {
+                        "core": len([a for a in agents if a.agent_type == "core"]),
+                        "domain": len([a for a in agents if a.agent_type == "domain"]),
+                        "custom": len([a for a in agents if a.agent_type == "custom"])
+                    }
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting agent types from registry: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve agent types from registry",
+                errors=[str(e)]
+            )
 
