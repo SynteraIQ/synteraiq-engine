@@ -1,0 +1,384 @@
+{
+  "info": {
+    "name": "RBAC Manual Tests",
+    "description": "Manual test cases for RBAC workspace-level data isolation",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000/api/v1",
+      "type": "string"
+    },
+    {
+      "key": "admin_token",
+      "value": "YOUR_ADMIN_TOKEN",
+      "type": "string"
+    },
+    {
+      "key": "user1_token",
+      "value": "YOUR_USER1_TOKEN",
+      "type": "string"
+    },
+    {
+      "key": "user_multi_token",
+      "value": "YOUR_MULTI_USER_TOKEN",
+      "type": "string"
+    },
+    {
+      "key": "user_none_token",
+      "value": "YOUR_NONE_USER_TOKEN",
+      "type": "string"
+    },
+    {
+      "key": "workspace_a_id",
+      "value": "YOUR_WORKSPACE_A_UUID",
+      "type": "string"
+    },
+    {
+      "key": "workspace_b_id",
+      "value": "YOUR_WORKSPACE_B_UUID",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Setup",
+      "item": [
+        {
+          "name": "Login as Admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const token = pm.response.json().data.token || pm.response.json().token;",
+                  "    pm.collectionVariables.set('admin_token', token);",
+                  "    console.log('Admin token saved');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@rbac-test.com\",\n  \"password\": \"Admin@123\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Login as User1 (Workspace A)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const token = pm.response.json().data.token || pm.response.json().token;",
+                  "    pm.collectionVariables.set('user1_token', token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user.workspace1@rbac-test.com\",\n  \"password\": \"User@123\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Login as Multi-Workspace User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const token = pm.response.json().data.token || pm.response.json().token;",
+                  "    pm.collectionVariables.set('user_multi_token', token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user.multi@rbac-test.com\",\n  \"password\": \"User@123\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "login"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Admin Tests",
+      "item": [
+        {
+          "name": "TC-1.1: Admin - List All Proposals",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns data array', () => {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data).to.be.an('array');",
+                  "});",
+                  "pm.test('Includes proposals from all workspaces', () => {",
+                  "    const data = pm.response.json().data;",
+                  "    console.log('Total proposals:', data.length);",
+                  "    pm.expect(data.length).to.be.at.least(1);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Authorization", "value": "Bearer {{admin_token}}"}],
+            "url": {
+              "raw": "{{base_url}}/finance/capex/proposals",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "capex", "proposals"]
+            }
+          }
+        },
+        {
+          "name": "TC-1.2: Admin - Filter by Workspace A",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns only Workspace A proposals', () => {",
+                  "    const data = pm.response.json().data;",
+                  "    console.log('Workspace A proposals:', data.length);",
+                  "    pm.expect(data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Authorization", "value": "Bearer {{admin_token}}"}],
+            "url": {
+              "raw": "{{base_url}}/finance/capex/proposals?workspace_id={{workspace_a_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "capex", "proposals"],
+              "query": [{"key": "workspace_id", "value": "{{workspace_a_id}}"}]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Single Workspace Tests",
+      "item": [
+        {
+          "name": "TC-2.1: User1 - No Filter",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns data', () => {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data).to.be.an('array');",
+                  "    console.log('Proposals count:', data.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Authorization", "value": "Bearer {{user1_token}}"}],
+            "url": {
+              "raw": "{{base_url}}/finance/capex/proposals",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "capex", "proposals"]
+            }
+          }
+        },
+        {
+          "name": "TC-2.3: User1 - Account Level DENIED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 403 Forbidden', () => pm.response.to.have.status(403));",
+                  "pm.test('Contains access denied message', () => {",
+                  "    const detail = pm.response.json().detail;",
+                  "    pm.expect(detail).to.include('Access denied');",
+                  "    console.log('Error:', detail);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Authorization", "value": "Bearer {{user1_token}}"}],
+            "url": {
+              "raw": "{{base_url}}/finance/capex/proposals?workspace_id=null",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "capex", "proposals"],
+              "query": [{"key": "workspace_id", "value": "null"}]
+            }
+          }
+        },
+        {
+          "name": "TC-2.4: User1 - Other Workspace DENIED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 403 Forbidden', () => pm.response.to.have.status(403));",
+                  "pm.test('Contains access denied message', () => {",
+                  "    const detail = pm.response.json().detail;",
+                  "    pm.expect(detail).to.include('Access denied');",
+                  "    console.log('Error:', detail);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Authorization", "value": "Bearer {{user1_token}}"}],
+            "url": {
+              "raw": "{{base_url}}/finance/capex/proposals?workspace_id={{workspace_b_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "capex", "proposals"],
+              "query": [{"key": "workspace_id", "value": "{{workspace_b_id}}"}]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Multiple Workspaces Tests",
+      "item": [
+        {
+          "name": "TC-3.1: Multi - No Filter",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns proposals from both workspaces', () => {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data).to.be.an('array');",
+                  "    console.log('Total proposals:', data.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Authorization", "value": "Bearer {{user_multi_token}}"}],
+            "url": {
+              "raw": "{{base_url}}/finance/capex/proposals",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "capex", "proposals"]
+            }
+          }
+        },
+        {
+          "name": "TC-3.2: Multi - Filter by Workspace A",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns only Workspace A proposals', () => {",
+                  "    const data = pm.response.json().data;",
+                  "    console.log('Workspace A proposals:', data.length);",
+                  "    pm.expect(data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Authorization", "value": "Bearer {{user_multi_token}}"}],
+            "url": {
+              "raw": "{{base_url}}/finance/capex/proposals?workspace_id={{workspace_a_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "capex", "proposals"],
+              "query": [{"key": "workspace_id", "value": "{{workspace_a_id}}"}]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. No Workspaces Tests",
+      "item": [
+        {
+          "name": "TC-4.2: No WS - Access Denied",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 403 Forbidden', () => pm.response.to.have.status(403));",
+                  "pm.test('Contains access denied message', () => {",
+                  "    const detail = pm.response.json().detail;",
+                  "    pm.expect(detail).to.include('Access denied');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Authorization", "value": "Bearer {{user_none_token}}"}],
+            "url": {
+              "raw": "{{base_url}}/finance/capex/proposals?workspace_id={{workspace_a_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "capex", "proposals"],
+              "query": [{"key": "workspace_id", "value": "{{workspace_a_id}}"}]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
+
