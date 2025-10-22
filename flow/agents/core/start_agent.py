@@ -44,7 +44,18 @@ class StartAgent(BaseAgent):
     def input_schema(self) -> Dict[str, Any]:
         return {
             "type": "object",
-            "properties": {},
+            "properties": {
+                "trigger_event": {
+                    "type": "string",
+                    "description": "Business event that triggered this workflow",
+                    "examples": [
+                        "proposal.submitted",
+                        "invoice.received",
+                        "employee.onboarding_started",
+                        "purchase_order.approved"
+                    ]
+                }
+            },
             "additionalProperties": False
         }
     
@@ -56,17 +67,29 @@ class StartAgent(BaseAgent):
                 "started_at": {
                     "type": "string",
                     "description": "ISO timestamp when workflow started"
+                },
+                "trigger_event": {
+                    "type": "string",
+                    "description": "Business event that triggered this workflow"
                 }
             }
         }
     
     async def execute(self, input: AgentExecutionInput) -> AgentExecutionResult:
-        """Mark workflow as started"""
+        """Mark workflow as started and capture trigger event"""
+        
+        trigger_event = input.inputs.get("trigger_event", "manual_trigger")
         
         return AgentExecutionResult(
             success=True,
-            outputs={"started_at": datetime.utcnow().isoformat()},
+            outputs={
+                "started_at": datetime.utcnow().isoformat(),
+                "trigger_event": trigger_event
+            },
             error=None,
-            metadata={"node_type": "start"}
+            metadata={
+                "node_type": "start",
+                "trigger_event": trigger_event
+            }
         )
 
