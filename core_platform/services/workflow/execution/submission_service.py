@@ -639,6 +639,9 @@ class WorkflowSubmissionService(BaseService):
                 from sqlalchemy import select
                 from core_platform.entities.core.rbac import UserRole, Role
                 from core_platform.entities.core.user import User
+                from core_platform.entities.core.memberships import WorkspaceMembership
+
+                # Base query: Users with this role
                 stmt = select(User.id).join(UserRole, User.id == UserRole.user_id).join(
                     Role, UserRole.role_id == Role.id
                 ).where(
@@ -647,9 +650,17 @@ class WorkflowSubmissionService(BaseService):
                     UserRole.deleted_at.is_(None),
                     User.status == 'active'
                 )
-                # For non-global roles, apply workspace filter
-                if role_slug not in ['admin', 'account_admin', 'account_owner']:
-                    stmt = stmt.where(UserRole.workspace_id == workspace_id)
+
+                # For non-global roles, apply workspace filter via WorkspaceMembership
+                if workspace_id and role_slug not in ['admin', 'account_admin', 'account_owner']:
+                    stmt = stmt.join(
+                        WorkspaceMembership,
+                        User.id == WorkspaceMembership.user_id
+                    ).where(
+                        WorkspaceMembership.workspace_id == workspace_id,
+                        WorkspaceMembership.status == 'active'
+                    )
+
                 result_local = await self.session.execute(stmt)
                 return [str(uid) for uid in result_local.scalars().all()]
 
