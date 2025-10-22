@@ -18,7 +18,7 @@ from sqlalchemy import select, and_, update, delete, func
 from sqlalchemy.orm import selectinload, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.base_service import BaseService
-from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import (
     get_logger,
@@ -40,23 +40,23 @@ logger = get_logger(__name__)
 
 class AOPProjectService(BaseService, SafeUpdateMixin):
     """Service for managing AOP Projects with production patterns."""
-    
+
     def __init__(self, session: AsyncSession):
         """Initialize service with database session."""
         super().__init__(session)
-        
+
         # Initialize repositories
         self._project_repo = AOPProjectRepository(session)
         self._year_repo = AOPProjectYearRepository(session)
         self._budget_repo = BudgetAllocationRepository(session)
-        
+
         # Required for SafeUpdateMixin
         self.entity_class = AOPProject
         self.special_fields = {'year_allocations'}  # Fields that need special handling
-        
+
         # Keep repository for backward compatibility
         self.repository = self._project_repo
-    
+
     def get_service_name(self) -> str:
         """Return the service name for logging and metrics."""
         return "AOPProjectService"
@@ -88,7 +88,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         """
         try:
             logger.info(f"Creating AOP project for account {account_id}")
-            
+
             # Validate required fields
             if not project_data.get('project_no'):
                 self.service_logger.log_validation_error(
@@ -114,7 +114,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     errors=["name field is required"],
                     metadata={"validation_error": True}
                 )
-                
+
             # Check for duplicate project number using repository
             existing = await self._project_repo.find_by_project_no(
                 project_data['project_no'],  # project_no first
@@ -130,7 +130,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         "existing_project_id": str(existing.id)
                     }
                 )
-                
+
                 return ServiceResult.error_result(
                     message=f"Project number '{project_data['project_no']}' already exists",
                     errors=[f"Duplicate project number: {project_data['project_no']}"],
@@ -141,7 +141,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             if 'department_id' not in project_data or not project_data['department_id']:
                 from core_platform.services.core import DepartmentService
                 dept_service = DepartmentService(self.session)
-                
+
                 # Use provided department name or default to 'General'
                 dept_name = project_data.get('department', 'General')
                 department = await dept_service.get_or_create_by_name(
@@ -150,7 +150,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     user_id=user_id
                 )
                 project_data['department_id'] = department.id
-            
+
             # Create project using repository
             project_entity = AOPProject(
                 account_id=account_id,
@@ -171,7 +171,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 created_by=user_id,
                 updated_by=user_id
             )
-            
+
             project = await self._project_repo.create_entity(project_entity)
 
             # Add year allocations if provided using repository
@@ -190,7 +190,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         updated_by=user_id
                     )
                     await self._year_repo.create_entity(year_entity)
-                    
+
                     # Accumulate total budget from planned amounts
                     total_project_budget += year_entity.planned
 
@@ -263,7 +263,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     )
                     # The savepoint will be rolled back automatically, but project remains saved
                     # This is intentional - we want the project to succeed even if budget allocation fails
-            
+
             logger.info(f"Created AOP project {project.project_no} with ID {project.id}")
 
             # Log successful AOP project creation with audit trail
@@ -284,7 +284,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     "year_allocations_count": len(project_data.get('year_allocations', []))
                 }
             )
-            
+
             return ServiceResult.success_result(
                 message=f"AOP project '{project.project_no}' created successfully",
                 data=project,
@@ -297,7 +297,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     "budget_allocation_created": total_project_budget > 0
                 }
             )
-            
+
         except ValidationException as e:
             logger.error(
                 f"AOP project creation validation error: {e}",
@@ -342,11 +342,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> ServiceResult[Optional[AOPProject]]:
         """
         Get a project by ID.
-        
+
         Args:
             project_id: Project UUID
             account_id: Account UUID for security
-            
+
         Returns:
             AOPProject if found and belongs to account
         """
@@ -360,11 +360,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             selectinload(AOPProject.years),
             joinedload(AOPProject.department_entity)
         )
-        
+
         try:
             result = await self.session.execute(stmt)
             project = result.scalar_one_or_none()
-            
+
             if project:
                 return ServiceResult.success_result(
                     message="AOP project found",
@@ -377,7 +377,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     rule="project_exists_in_account",
                     entity_type="AOPProject"
                 )
-                
+
                 return ServiceResult.success_result(
                     message="AOP project not found",
                     data=None
@@ -421,7 +421,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List projects with filters using repository pagination.
-        
+
         Args:
             account_id: Account UUID
             workspace_id: Optional workspace filter
@@ -431,7 +431,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             fiscal_year: Optional fiscal year filter
             limit: Max results
             offset: Pagination offset
-            
+
         Returns:
             ServiceResult with items and total count
         """
@@ -439,17 +439,18 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             # Calculate page from offset and limit
             page = (offset // limit) + 1 if limit > 0 else 1
             page_size = limit
-            
-            # Build filters
+
+            # Build filters (workspace_id should be pre-validated by API layer)
             filters = {"account_id": account_id}
             if workspace_id:
                 filters["workspace_id"] = workspace_id
+
             if department:
                 filters["department_id"] = department
             if status:
                 filters["status"] = status
             # Note: fiscal_year filter would need special handling with join
-            
+
             # Use repository's list_by_account method with workspace support
             projects = await self._project_repo.list_by_account(
                 account_id=account_id,
@@ -461,7 +462,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 limit=limit,
                 offset=offset
             )
-            
+
             # Get total count with same filters
             # Note: count_by_account also needs fiscal_year support for accurate counts
             total = await self._project_repo.count_by_account(
@@ -471,7 +472,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 status=status
             )
             total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-            
+
             return ServiceResult.success_result(
                 message=f"Found {len(projects)} AOP projects",
                 data={
@@ -530,7 +531,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     'user_id': str(user_id)
                 }
             )
-            
+
             # Use safe_update from mixin
             result = await self.safe_update(
                 entity_id=project_id,
@@ -538,7 +539,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 user_id=user_id,
                 verify_ownership={'account_id': account_id}
             )
-            
+
             if result:
                 # Log successful update with audit trail
                 log_audit_trail(
@@ -552,7 +553,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         "project_name": result.name
                     }
                 )
-                
+
                 return ServiceResult.success_result(
                     message=f"AOP project {result.project_no} updated successfully",
                     data=result
@@ -562,7 +563,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     message=f"AOP project {project_id} not found or access denied",
                     errors=["PROJECT_NOT_FOUND"]
                 )
-                
+
         except Exception as e:
             logger.error(f"Error updating AOP project: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -578,7 +579,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> None:
         """
         Handle special fields that need custom processing.
-        
+
         Args:
             entity_id: Entity (project) UUID
             special_data: Dict[str, Any]ionary containing special fields
@@ -591,16 +592,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 special_data['year_allocations'],
                 user_id
             )
-    
+
     async def _get_entity_by_id(self, entity_id: UUID) -> Optional[AOPProject]:
         """
         Get entity by ID with eager loading for years.
-        
+
         Override the base method to include eager loading.
-        
+
         Args:
             entity_id: Entity UUID
-            
+
         Returns:
             AOPProject with years loaded or None if not found
         """
@@ -613,10 +614,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             selectinload(AOPProject.years),
             joinedload(AOPProject.department_entity)
         )
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def _update_year_allocations(
         self,
         project_id: UUID,
@@ -625,7 +626,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> None:
         """
         Update year allocations for a project.
-        
+
         Args:
             project_id: Project UUID
             year_allocations: List of year allocation data
@@ -634,16 +635,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         # For now, delete existing years and recreate
         # In future, could do more intelligent update
         from sqlalchemy import delete
-        
+
         # Delete existing year allocations
         stmt = delete(AOPProjectYear).where(AOPProjectYear.project_id == project_id)
         await self.session.execute(stmt)
-        
+
         # Get account_id from project
         project_stmt = select(AOPProject.account_id).where(AOPProject.id == project_id)
         result = await self.session.execute(project_stmt)
         account_id = result.scalar_one()
-        
+
         # Create new year allocations
         for year_data in year_allocations:
             year = AOPProjectYear(
@@ -686,9 +687,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 entity_type="AOPProject"
             )
             return False
-        
+
         project = project_result.data
-            
+
         # Soft delete
         stmt = (
             update(AOPProject)
@@ -699,7 +700,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             )
         )
         await self.session.execute(stmt)
-        
+
         # Log project deletion with audit trail
         log_audit_trail(
             action="SOFT_DELETE",
@@ -713,7 +714,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 "deleted_by": str(user_id)
             }
         )
-        
+
         logger.info(f"Soft deleted AOP project {project_id}")
         return True
 
@@ -726,13 +727,13 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> ServiceResult[AOPProject]:
         """
         Update project status.
-        
+
         Args:
             project_id: Project UUID
             account_id: Account UUID
             status: New status
             user_id: User making the change
-            
+
         Returns:
             ServiceResult containing updated project if found
         """
@@ -751,11 +752,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> Dict[str, Any]:
         """
         Get statistics for AOP projects.
-        
+
         Args:
             account_id: Account UUID
             workspace_id: Optional workspace filter
-            
+
         Returns:
             Statistics dictionary
         """
@@ -765,21 +766,21 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 AOPProject.deleted_at.is_(None)
             )
         )
-        
+
         if workspace_id:
             base_query = base_query.where(AOPProject.workspace_id == workspace_id)
-            
+
         # Total count
         total_result = await self.session.execute(base_query)
         total = total_result.scalar() or 0
-        
+
         # Count by status
         status_counts = {}
         for status in ['draft', 'planned', 'approved', 'in_progress', 'completed']:
             status_query = base_query.where(AOPProject.status == status)
             result = await self.session.execute(status_query)
             status_counts[status] = result.scalar() or 0
-            
+
         # Calculate total budget
         budget_query = select(
             func.sum(AOPProjectYear.planned)
@@ -793,13 +794,13 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 AOPProject.deleted_at.is_(None)
             )
         )
-        
+
         if workspace_id:
             budget_query = budget_query.where(AOPProject.workspace_id == workspace_id)
-            
+
         budget_result = await self.session.execute(budget_query)
         total_budget = budget_result.scalar() or Decimal('0')
-        
+
         return {
             'total_projects': total,
             'by_status': status_counts,
@@ -832,7 +833,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         updated = 0
         skipped = 0
         errors = []
-        
+
         logger.info(
             f"AOP project bulk operation started",
             extra={
@@ -843,7 +844,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 'user_id': str(user_id)
             }
         )
-        
+
         for project_data in projects_data:
             try:
                 project_no = project_data.get('project_no')
@@ -851,10 +852,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     errors.append("Missing project number")
                     skipped += 1
                     continue
-                    
+
                 # Check if project exists
                 existing = await self._find_by_project_no(account_id, project_no)
-                
+
                 if existing and mode == 'create_only':
                     skipped += 1
                     continue
@@ -879,12 +880,12 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         user_id
                     )
                     created += 1
-                    
+
             except Exception as e:
                 logger.warning(f"Failed to process project: {str(e)}")
                 errors.append(str(e))
                 skipped += 1
-                
+
         # Log bulk operation completion with audit trail
         log_audit_trail(
             action="BULK_OPERATION",
@@ -903,7 +904,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 }
             }
         )
-        
+
         logger.info(
             f"AOP project bulk operation completed",
             extra={
@@ -916,14 +917,14 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 'success_rate': ((created + updated) / len(projects_data)) * 100 if projects_data else 0
             }
         )
-        
+
         result_data = {
             'created': created,
             'updated': updated,
             'skipped': skipped,
             'errors': errors[:10]  # Limit errors in response
         }
-        
+
         return ServiceResult.success_result(
             message=f"Bulk operation completed: {created} created, {updated} updated, {skipped} skipped",
             data=result_data,
@@ -941,11 +942,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> Dict[str, Any]:
         """
         Get summary statistics for AOP projects.
-        
+
         Args:
             account_id: Account UUID
             fiscal_year: Optional fiscal year filter
-            
+
         Returns:
             Summary statistics dictionary
         """
@@ -958,7 +959,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         ).select_from(
             AOPProject
         ).join(
-            AOPProjectYear, 
+            AOPProjectYear,
             AOPProjectYear.project_id == AOPProject.id,  # Changed from aop_project_id
             isouter=True
         ).where(
@@ -967,13 +968,13 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 AOPProject.deleted_at.is_(None)
             )
         )
-        
+
         if fiscal_year:
             query = query.where(AOPProjectYear.fiscal_year == fiscal_year)
-            
+
         result = await self.session.execute(query)
         row = result.one()
-        
+
         return {
             'project_count': row.project_count or 0,
             'total_planned': float(row.total_planned or 0),
@@ -981,7 +982,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             'total_actuals': float(row.total_actuals or 0),
             'total_likely': float(row.total_likely or 0)
         }
-    
+
     @log_timing("get_project_metadata")
     async def get_project_metadata(
         self,
@@ -990,17 +991,17 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get comprehensive metadata for project filtering and analytics.
-        
+
         This method encapsulates all business logic for calculating:
         - Unique departments, statuses, types, natures, priorities
         - Budget ranges and totals
         - Summary statistics
         - Fiscal years
-        
+
         Args:
             account_id: Account UUID
             workspace_id: Optional workspace filter
-            
+
         Returns:
             ServiceResult containing metadata dictionary
         """
@@ -1013,14 +1014,14 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     'operation': 'get_project_metadata'
                 }
             )
-            
+
             # Get all projects (internal method that returns ServiceResult)
             projects_result = await self.list_projects(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 limit=1000  # Get all for metadata
             )
-            
+
             # Handle ServiceResult properly
             if not projects_result.success:
                 return ServiceResult(
@@ -1029,42 +1030,42 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     message="Failed to retrieve projects for metadata",
                     errors=projects_result.errors
                 )
-            
+
             # Extract actual projects list from ServiceResult data dictionary
             projects = projects_result.data.get("items", []) if projects_result.data else []
-            
+
             # Extract unique departments
             departments = self._extract_departments(projects)
-            
+
             # Calculate status counts
             status_counts = self._calculate_status_counts(projects)
             statuses = self._format_status_options(status_counts, len(projects))
-            
+
             # Calculate type counts
             type_counts = self._calculate_type_counts(projects)
             types = self._format_count_options(type_counts)
-            
+
             # Calculate nature counts
             nature_counts = self._calculate_nature_counts(projects)
             natures = self._format_count_options(nature_counts)
-            
+
             # Calculate priority counts
             priority_counts = self._calculate_priority_counts(projects)
             priorities = self._format_count_options(priority_counts)
-            
+
             # Calculate budget metrics
             budget_metrics = self._calculate_budget_metrics(projects)
-            
+
             # Time ranges (static for now)
             time_ranges = self._get_time_range_options()
-            
+
             # Summary statistics
             summary = self._calculate_summary_statistics(
-                projects, 
+                projects,
                 status_counts,
                 budget_metrics
             )
-            
+
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
@@ -1084,7 +1085,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     "summary": summary
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error calculating project metadata: {e}", exc_info=True)
             return ServiceResult(
@@ -1093,9 +1094,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 message="Failed to calculate project metadata",
                 errors=[str(e)]
             )
-    
+
     # Private helper methods for metadata calculation
-    
+
     def _extract_departments(self, projects: List[AOPProject]) -> List[str]:
         """Extract unique departments from projects."""
         departments = set()
@@ -1105,7 +1106,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             else:
                 departments.add('Unknown')
         return sorted(list(departments))
-    
+
     def _calculate_status_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
         """Calculate project counts by status."""
         counts = {}
@@ -1113,7 +1114,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             status = project.status or 'unknown'
             counts[status] = counts.get(status, 0) + 1
         return counts
-    
+
     def _calculate_type_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
         """Calculate project counts by type."""
         counts = {}
@@ -1121,7 +1122,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             proj_type = project.type or 'unknown'
             counts[proj_type] = counts.get(proj_type, 0) + 1
         return counts
-    
+
     def _calculate_nature_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
         """Calculate project counts by nature."""
         counts = {}
@@ -1129,7 +1130,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             nature = project.nature or 'unknown'
             counts[nature] = counts.get(nature, 0) + 1
         return counts
-    
+
     def _calculate_priority_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
         """Calculate project counts by priority."""
         counts = {}
@@ -1137,7 +1138,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             priority = project.priority or 'unknown'
             counts[priority] = counts.get(priority, 0) + 1
         return counts
-    
+
     def _format_status_options(self, status_counts: Dict[str, int], total: int) -> List[Dict[str, Any]]:
         """Format status options with counts."""
         options = [
@@ -1148,14 +1149,14 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             for status, count in status_counts.items()
         ])
         return options
-    
+
     def _format_count_options(self, counts: Dict[str, int]) -> List[Dict[str, Any]]:
         """Format count options for dropdowns."""
         return [
             {"value": key, "label": key.replace('_', ' ').title(), "count": count}
             for key, count in counts.items()
         ]
-    
+
     def _calculate_budget_metrics(self, projects: List[AOPProject]) -> Dict[str, Any]:
         """Calculate budget-related metrics from projects."""
         total_planned = Decimal("0")
@@ -1163,26 +1164,26 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         min_budget = None
         max_budget = None
         fiscal_years = set()
-        
+
         for project in projects:
             # Process year allocations
             if hasattr(project, 'years') and project.years:
                 for year in project.years:
                     fiscal_years.add(year.fiscal_year)
-                    
+
                     planned = year.planned or Decimal("0")
                     actuals = year.actuals_till_date or Decimal("0")
-                    
+
                     total_planned += planned
                     total_actuals += actuals
-                    
+
                     # Track min/max
                     if planned > 0:
                         if min_budget is None or planned < min_budget:
                             min_budget = planned
                         if max_budget is None or planned > max_budget:
                             max_budget = planned
-        
+
         return {
             'total_planned': total_planned,
             'total_actuals': total_actuals,
@@ -1190,7 +1191,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             'max_budget': max_budget,
             'fiscal_years': fiscal_years
         }
-    
+
     def _get_time_range_options(self) -> List[Dict]:
         """Get time range filter options."""
         return [
@@ -1201,9 +1202,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             {"value": "year", "label": "This Year"},
             {"value": "all", "label": "All Time"}
         ]
-    
+
     def _calculate_summary_statistics(
-        self, 
+        self,
         projects: List[AOPProject],
         status_counts: Dict[str, int],
         budget_metrics: Dict[str, Any]
@@ -1211,7 +1212,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         """Calculate summary statistics for dashboard."""
         total_planned = budget_metrics['total_planned']
         total_actuals = budget_metrics['total_actuals']
-        
+
         return {
             "total_projects": len(projects),
             "total_planned": float(total_planned),

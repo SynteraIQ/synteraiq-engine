@@ -984,7 +984,7 @@ class CapExProposalService(BaseService):
     async def list_proposals(
         self,
         account_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID] = None,  # Made optional for KISS approach
         status: Optional[str] = None,
         category: Optional[str] = None,
         priority: Optional[str] = None,
@@ -999,13 +999,17 @@ class CapExProposalService(BaseService):
         try:
             from sqlalchemy import select, func
             from core_platform.entities.core.workspace import Workspace
+            from core_platform.entities.core.user import User
 
             # Build filter conditions once to reuse
             filter_conditions = [
                 CapExProposal.account_id == account_id,  # CRITICAL: Tenant isolation
-                CapExProposal.workspace_id == workspace_id,
                 CapExProposal.deleted_at.is_(None)  # Exclude soft-deleted proposals
             ]
+
+            # Add workspace filtering (workspace_id should be pre-validated by API layer)
+            if workspace_id:
+                filter_conditions.append(CapExProposal.workspace_id == workspace_id)
 
             if status:
                 filter_conditions.append(CapExProposal.status == status)
