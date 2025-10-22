@@ -172,7 +172,7 @@ class UserRepository(BaseRepository[User]):
         offset: int = 0
     ) -> List[User]:
         """
-        Get all users in a workspace.
+        Get all users in a workspace via workspace membership.
 
         Args:
             workspace_id: Workspace ID
@@ -184,17 +184,25 @@ class UserRepository(BaseRepository[User]):
         Returns:
             List of users
         """
-        stmt = select(User).join(UserRole).where(
+        # Join through WorkspaceMembership (not UserRole, as roles are account-level)
+        stmt = select(User).join(
+            WorkspaceMembership,
+            User.id == WorkspaceMembership.user_id
+        ).where(
             and_(
-                UserRole.workspace_id == workspace_id
+                WorkspaceMembership.workspace_id == workspace_id,
+                WorkspaceMembership.status == 'active'
             )
         ).distinct()
 
         if status:
             stmt = stmt.where(User.status == status)
 
+        # If filtering by role, join UserRole
         if role_id:
-            stmt = stmt.where(UserRole.role_id == role_id)
+            stmt = stmt.join(UserRole, User.id == UserRole.user_id).where(
+                UserRole.role_id == role_id
+            )
 
         stmt = stmt.options(
             selectinload(User.user_roles).selectinload(UserRole.role),
@@ -203,6 +211,58 @@ class UserRepository(BaseRepository[User]):
         )
         stmt = stmt.limit(limit).offset(offset)
         stmt = stmt.order_by(User.created_at.desc())
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def get_users_by_role_slug_and_workspace(
+        self,
+        role_slug: str,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None
+    ) -> List[User]:
+        """
+        Get users with a specific role slug, optionally filtered by workspace membership.
+
+        Args:
+            role_slug: Role slug (e.g., 'manager', 'vp', 'ceo')
+            account_id: Account ID
+            workspace_id: Optional workspace ID to filter by workspace membership
+
+        Returns:
+            List of users with the role (and workspace membership if specified)
+        """
+        from core_platform.entities.core.rbac import Role
+
+        # Base query: Users with this role in the account
+        stmt = select(User).join(
+            UserRole,
+            User.id == UserRole.user_id
+        ).join(
+            Role,
+            UserRole.role_id == Role.id
+        ).where(
+            and_(
+                UserRole.account_id == account_id,
+                Role.slug == role_slug,
+                UserRole.deleted_at.is_(None),
+                User.status == 'active'
+            )
+        ).distinct()
+
+        # If workspace specified, filter by workspace membership
+        if workspace_id:
+            stmt = stmt.join(
+                WorkspaceMembership,
+                User.id == WorkspaceMembership.user_id
+            ).where(
+                WorkspaceMembership.workspace_id == workspace_id,
+                WorkspaceMembership.status == 'active'
+            )
+
+        stmt = stmt.options(
+            selectinload(User.user_roles).selectinload(UserRole.role)
+        )
 
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

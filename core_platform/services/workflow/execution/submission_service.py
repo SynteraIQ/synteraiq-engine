@@ -634,35 +634,22 @@ class WorkflowSubmissionService(BaseService):
             from core_platform.entities.core.rbac import UserRole, Role
             from core_platform.entities.core.user import User
 
-            # Helper to query users by role slug with optional workspace scoping
+            # Helper to query users by role slug using repository
             async def _users_for_role_slug(role_slug: str) -> List[str]:
-                from sqlalchemy import select
-                from core_platform.entities.core.rbac import UserRole, Role
-                from core_platform.entities.core.user import User
-                from core_platform.entities.core.memberships import WorkspaceMembership
+                from core_platform.repositories.core.user import UserRepository
 
-                # Base query: Users with this role
-                stmt = select(User.id).join(UserRole, User.id == UserRole.user_id).join(
-                    Role, UserRole.role_id == Role.id
-                ).where(
-                    UserRole.account_id == account_id,
-                    Role.slug == role_slug,
-                    UserRole.deleted_at.is_(None),
-                    User.status == 'active'
+                user_repo = UserRepository(self.session)
+
+                # For non-global roles, filter by workspace membership
+                ws_id = None if role_slug in ['admin', 'account_admin', 'account_owner'] else workspace_id
+
+                users = await user_repo.get_users_by_role_slug_and_workspace(
+                    role_slug=role_slug,
+                    account_id=account_id,
+                    workspace_id=ws_id
                 )
 
-                # For non-global roles, apply workspace filter via WorkspaceMembership
-                if workspace_id and role_slug not in ['admin', 'account_admin', 'account_owner']:
-                    stmt = stmt.join(
-                        WorkspaceMembership,
-                        User.id == WorkspaceMembership.user_id
-                    ).where(
-                        WorkspaceMembership.workspace_id == workspace_id,
-                        WorkspaceMembership.status == 'active'
-                    )
-
-                result_local = await self.session.execute(stmt)
-                return [str(uid) for uid in result_local.scalars().all()]
+                return [str(user.id) for user in users]
 
             # 1) If role provided on step, resolve normally
             if role and role != 'unknown':
