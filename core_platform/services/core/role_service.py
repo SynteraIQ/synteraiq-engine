@@ -25,6 +25,7 @@ from core_platform.entities.core.rbac import Role, UserRole, Permission, RolePer
 from core_platform.repositories.core.role import RoleRepository
 from core_platform.repositories.core.user_role import UserRoleRepository
 from core_platform.repositories.core.permission import PermissionRepository
+from core_platform.utils.permission_catalog import is_valid_permission, get_permission_metadata
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.exceptions import (
@@ -981,32 +982,43 @@ class RoleService(BaseService):
                 if permissions:
                     logger.info(f"Adding {len(permissions)} permissions to role: {permissions}")
 
-                    # Get permission entities (must match account_id)
-                    perm_result = await ctx.session.execute(
-                        select(Permission).where(
-                            and_(
-                                Permission.key.in_(permissions),
-                                Permission.account_id == account_id
+                    permission_repo = PermissionRepository(ctx.session)
+
+                    for perm_key in permissions:
+                        # Validate against catalog
+                        if not is_valid_permission(perm_key):
+                            logger.warning(f"Invalid permission key (not in catalog): {perm_key}")
+                            raise ValidationException(f"Invalid permission: {perm_key}. Permission not found in catalog.")
+
+                        # Try to find existing permission
+                        existing_perm = await permission_repo.get_by_key(perm_key, account_id)
+
+                        if existing_perm:
+                            # Permission exists, link it
+                            permission_entity = existing_perm
+                            logger.debug(f"Found existing permission: {perm_key}")
+                        else:
+                            # Permission doesn't exist, auto-create from catalog
+                            perm_metadata = get_permission_metadata(perm_key)
+                            logger.info(f"Auto-creating permission from catalog: {perm_key}")
+
+                            permission_entity = await permission_repo.create(
+                                key=perm_key,
+                                description=perm_metadata.get('description', perm_key),
+                                account_id=account_id,
+                                created_by=created_by
                             )
-                        )
-                    )
-                    permission_entities = perm_result.scalars().all()
+                            logger.info(f"Created permission entity: {perm_key}")
 
-                    logger.info(f"Found {len(permission_entities)} permission entities in database")
-
-                    if len(permission_entities) != len(permissions):
-                        found_keys = [p.key for p in permission_entities]
-                        missing = set(permissions) - set(found_keys)
-                        logger.warning(f"Some permissions not found in database: {missing}")
-
-                    # Create role-permission mappings
-                    for permission in permission_entities:
+                        # Create role-permission mapping
                         role_permission = RolePermission(
                             role_id=role.id,
-                            permission_id=permission.id
+                            permission_id=permission_entity.id
                         )
                         ctx.session.add(role_permission)
-                        logger.debug(f"Added permission {permission.key} to role")
+                        logger.debug(f"Linked permission {perm_key} to role")
+
+                    logger.info(f"Successfully linked {len(permissions)} permissions to role")
 
                 await ctx.commit()
 
