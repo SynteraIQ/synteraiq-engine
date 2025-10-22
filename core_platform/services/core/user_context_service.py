@@ -143,10 +143,10 @@ class UserContextService(BaseService):
     async def get_user_with_permissions(self, user_id: UUID) -> Optional[User]:
         """
         Get user with their roles and permissions loaded.
-        
+
         Args:
             user_id: User ID to fetch
-            
+
         Returns:
             User entity with permissions property populated
         """
@@ -154,14 +154,14 @@ class UserContextService(BaseService):
         user = await self._user_repo.get_by_id(user_id)
         if not user:
             return None
-        
+
         # Build permissions set from user's roles
         user_permissions = set()
         for user_role in user.user_roles:
             for role_permission in user_role.role.role_permissions:
                 if role_permission.permission:
                     user_permissions.add(role_permission.permission.key)
-        
+
         # Attach permissions as a property
         user.permissions = user_permissions
         return user
@@ -169,10 +169,10 @@ class UserContextService(BaseService):
     async def get_user_workspace_memberships(self, user_id: UUID) -> List[UUID]:
         """
         Get list of workspace IDs user is a member of.
-        
+
         Args:
             user_id: User ID to check
-            
+
         Returns:
             List of workspace UUIDs
         """
@@ -182,10 +182,10 @@ class UserContextService(BaseService):
     async def get_user_department_memberships(self, user_id: UUID) -> List[UUID]:
         """
         Get list of department IDs user is a member of.
-        
+
         Args:
             user_id: User ID to check
-            
+
         Returns:
             List of department UUIDs
         """
