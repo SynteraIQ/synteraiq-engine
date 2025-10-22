@@ -195,6 +195,8 @@ async def create_role(
             created_by=current_user.id
         )
 
+        # Note: Transaction auto-commits via get_async_session dependency
+
         # Audit log role creation (non-blocking)
         try:
             audit_logger.log(

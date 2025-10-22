@@ -952,106 +952,89 @@ class RoleService(BaseService):
     ) -> Role:
         """Create a new role with permissions"""
         try:
-            async with DatabaseContext(async_session, "create_role") as ctx:
-                # Check if role name already exists for this account/workspace
-                existing_query = select(Role).where(
-                    and_(
-                        Role.name == name,
-                        Role.account_id == account_id,
-                        Role.deleted_at.is_(None)
-                    )
-                )
+            # Use injected session from router (clean architecture)
+            session = self.session
 
-                # All roles are account-level (no workspace filtering needed)
+            # Use repository pattern
+            role_repo = RoleRepository(session)
+            permission_repo = PermissionRepository(session)
 
-                existing = await ctx.session.execute(existing_query)
-                if existing.scalar_one_or_none():
-                    raise DuplicateResourceException(f"Role '{name}' already exists")
+            # Generate slug from name - remove special characters
+            slug = name.lower().replace(' ', '_').replace('(', '').replace(')', '')
 
-                # Generate slug from name - remove special characters
-                slug = name.lower().replace(' ', '_').replace('(', '').replace(')', '')
+            # Check if slug already exists using repository
+            slug_exists = await role_repo.get_by_slug(slug, account_id)
+            if slug_exists:
+                raise DuplicateResourceException(f"Role '{name}' already exists")
 
-                # Check if slug already exists - if it does, throw error
-                slug_check_query = select(Role).where(
-                    and_(
-                        Role.slug == slug,
-                        Role.account_id == account_id,
-                        Role.deleted_at.is_(None)
-                    )
-                )
+            # Create the role using repository
+            role = await role_repo.create(
+                name=name,
+                slug=slug,
+                description=description,
+                account_id=account_id,
+                created_by=created_by,
+                updated_by=created_by
+            )
+            
+            await session.flush()  # Flush to get role.id for permissions
 
-                # All roles are account-level (no workspace filtering needed)
+            # Add permissions if provided
+            if permissions:
+                logger.info(f"Adding {len(permissions)} permissions to role: {permissions}")
 
-                slug_check = await ctx.session.execute(slug_check_query)
-                if slug_check.scalar_one_or_none():
-                    raise Exception("A role with a similar name already exists. Please choose a different name.")
+                for perm_key in permissions:
+                    # Validate against catalog
+                    if not is_valid_permission(perm_key):
+                        logger.warning(f"Invalid permission key (not in catalog): {perm_key}")
+                        raise ValidationException(f"Invalid permission: {perm_key}. Permission not found in catalog.")
 
-                # Create the role
-                role = Role(
-                    name=name,
-                    slug=slug,
-                    description=description,
-                    account_id=account_id,
-                    created_by=created_by,
-                    updated_by=created_by
-                )
+                    # Try to find existing permission
+                    existing_perm = await permission_repo.get_by_key(perm_key, account_id)
 
-                ctx.session.add(role)
+                    if existing_perm:
+                        # Permission exists, link it
+                        permission_entity = existing_perm
+                        logger.debug(f"Found existing permission: {perm_key}")
+                    else:
+                        # Permission doesn't exist, auto-create from catalog
+                        perm_metadata = get_permission_metadata(perm_key)
+                        logger.info(f"Auto-creating permission from catalog: {perm_key}")
 
-                # Add permissions if provided
-                if permissions:
-                    logger.info(f"Adding {len(permissions)} permissions to role: {permissions}")
-
-                    permission_repo = PermissionRepository(ctx.session)
-
-                    for perm_key in permissions:
-                        # Validate against catalog
-                        if not is_valid_permission(perm_key):
-                            logger.warning(f"Invalid permission key (not in catalog): {perm_key}")
-                            raise ValidationException(f"Invalid permission: {perm_key}. Permission not found in catalog.")
-
-                        # Try to find existing permission
-                        existing_perm = await permission_repo.get_by_key(perm_key, account_id)
-
-                        if existing_perm:
-                            # Permission exists, link it
-                            permission_entity = existing_perm
-                            logger.debug(f"Found existing permission: {perm_key}")
-                        else:
-                            # Permission doesn't exist, auto-create from catalog
-                            perm_metadata = get_permission_metadata(perm_key)
-                            logger.info(f"Auto-creating permission from catalog: {perm_key}")
-
-                            permission_entity = await permission_repo.create(
-                                key=perm_key,
-                                description=perm_metadata.get('description', perm_key),
-                                account_id=account_id,
-                                created_by=created_by
-                            )
-                            logger.info(f"Created permission entity: {perm_key}")
-
-                        # Create role-permission mapping
-                        role_permission = RolePermission(
-                            role_id=role.id,
-                            permission_id=permission_entity.id
+                        permission_entity = await permission_repo.create(
+                            key=perm_key,
+                            description=perm_metadata.get('description', perm_key),
+                            account_id=account_id,
+                            created_by=created_by
                         )
-                        ctx.session.add(role_permission)
-                        logger.debug(f"Linked permission {perm_key} to role")
+                        logger.info(f"Created permission entity: {perm_key}")
 
-                    logger.info(f"Successfully linked {len(permissions)} permissions to role")
+                    # Create role-permission mapping
+                    role_permission = RolePermission(
+                        role_id=role.id,
+                        permission_id=permission_entity.id
+                    )
+                    session.add(role_permission)
+                    logger.debug(f"Linked permission {perm_key} to role")
 
-                await ctx.commit()
+                logger.info(f"Successfully linked {len(permissions)} permissions to role")
 
-                # Refresh to get the complete role with permissions
-                # Need to reload with eager loading to avoid lazy load issues
-                query = select(Role).options(
-                    selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-                ).where(Role.id == role.id)
-                result = await ctx.session.execute(query)
-                role = result.scalar_one()
+            # Commit is handled by the caller (get_async_session auto-commits)
+            await session.flush()
 
-                logger.info(f"Created role: {role.name} ({role.id})")
-                return role
+            # Refresh to get the complete role with permissions
+            # Use repository get_by_id (inherits from BaseRepository)
+            await session.refresh(role, ['role_permissions'])
+            
+            # Eagerly load permissions
+            query = select(Role).options(
+                selectinload(Role.role_permissions).selectinload(RolePermission.permission)
+            ).where(Role.id == role.id)
+            result = await session.execute(query)
+            role = result.scalar_one()
+
+            logger.info(f"Created role: {role.name} ({role.id})")
+            return role
 
         except DuplicateResourceException:
             raise
