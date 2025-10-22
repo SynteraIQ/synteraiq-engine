@@ -50,8 +50,9 @@ class UserContextService(BaseService):
             return []  # Empty list = admin can see all workspaces
 
         # Get user's workspace memberships via repository
-        memberships = await self._workspace_membership_repo.list_active_by_user(user_id)
-        return [m.workspace_id for m in memberships]
+        memberships = await self._workspace_membership_repo.list_workspaces_for_user(user_id)
+        # Filter for active memberships only
+        return [m.workspace_id for m in memberships if m.status == 'active']
 
     async def get_user_accessible_departments(self, user_id: UUID) -> List[UUID]:
         """
@@ -69,7 +70,7 @@ class UserContextService(BaseService):
             return []  # Empty list = admin can see all departments
 
         # Get user's department memberships via repository
-        memberships = await self._department_membership_repo.list_active_by_user(user_id)
+        memberships = await self._department_membership_repo.list_departments_for_user(user_id, active_only=True)
         return [m.department_id for m in memberships]
 
     async def validate_workspace_access(self, user_id: UUID, workspace_id: UUID) -> bool:
@@ -88,9 +89,9 @@ class UserContextService(BaseService):
             return True
 
         # Check if user has membership in this workspace via repository
-        membership = await self._workspace_membership_repo.get_by_user_and_workspace(
-            user_id=user_id,
-            workspace_id=workspace_id
+        membership = await self._workspace_membership_repo.get(
+            workspace_id=workspace_id,
+            user_id=user_id
         )
         return membership is not None and membership.status == 'active'
 
@@ -110,9 +111,9 @@ class UserContextService(BaseService):
             return True
 
         # Check if user has membership in this department via repository
-        membership = await self._department_membership_repo.get_by_user_and_department(
-            user_id=user_id,
-            department_id=department_id
+        membership = await self._department_membership_repo.get(
+            department_id=department_id,
+            user_id=user_id
         )
         return membership is not None and membership.status == 'active'
 
@@ -176,8 +177,9 @@ class UserContextService(BaseService):
         Returns:
             List of workspace UUIDs
         """
-        memberships = await self._workspace_membership_repo.list_active_by_user(user_id)
-        return [m.workspace_id for m in memberships]
+        memberships = await self._workspace_membership_repo.list_workspaces_for_user(user_id)
+        # Filter for active memberships only
+        return [m.workspace_id for m in memberships if m.status == 'active']
 
     async def get_user_department_memberships(self, user_id: UUID) -> List[UUID]:
         """
@@ -189,5 +191,5 @@ class UserContextService(BaseService):
         Returns:
             List of department UUIDs
         """
-        memberships = await self._department_membership_repo.list_active_by_user(user_id)
+        memberships = await self._department_membership_repo.list_departments_for_user(user_id, active_only=True)
         return [m.department_id for m in memberships]
