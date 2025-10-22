@@ -172,6 +172,8 @@ s3://synteraiq/
 
 **Purpose:** Represents a business playbook (e.g., Capital Expenditure Management)
 
+**Key Design:** Playbooks can exist at **account level** (shared) or **workspace level** (specific)
+
 ```python
 class Playbook(BaseEntity):
     """Business playbook definition"""
@@ -179,6 +181,7 @@ class Playbook(BaseEntity):
 
     # Ownership
     account_id: UUID                     # Which account owns this playbook
+    workspace_id: Optional[UUID]         # NULL = account-level, Value = workspace-level
 
     # Identity
     name: str                            # "Capital Expenditure Management"
@@ -194,23 +197,48 @@ class Playbook(BaseEntity):
     # Relationships
     components: List[PlaybookComponent]
     documents: List[KnowledgeItem]
+    workspace: Optional[Workspace]
 
     # Constraints
-    UNIQUE(account_id, slug)
+    UNIQUE(account_id, workspace_id, slug)  # workspace_id can be NULL
 ```
 
 **Example Data:**
+
+**Account-level Playbook (Shared across all workspaces):**
 ```json
 {
   "id": "uuid-capex-playbook",
   "account_id": "uuid-gmr-account",
+  "workspace_id": null,
   "name": "Capital Expenditure Management",
   "slug": "capex",
   "domain": "finance",
   "status": "active",
   "metadata": {
-    "description": "Annual Operating Plan and CapEx management",
+    "description": "Standard CapEx playbook for all business units",
     "version": "1.0",
+    "shared": true,
+    "ai_generated": false
+  }
+}
+```
+
+**Workspace-level Playbook (Specific to one workspace):**
+```json
+{
+  "id": "uuid-bangalore-capex",
+  "account_id": "uuid-gmr-account",
+  "workspace_id": "uuid-bangalore-workspace",
+  "name": "Bangalore CapEx - Customized",
+  "slug": "capex",
+  "domain": "finance",
+  "status": "active",
+  "metadata": {
+    "description": "Customized CapEx workflow for Bangalore operations",
+    "version": "1.0",
+    "shared": false,
+    "parent_playbook_id": "uuid-capex-playbook",
     "ai_generated": false
   }
 }

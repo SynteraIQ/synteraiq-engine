@@ -22,6 +22,7 @@ from core_platform.entities.workflow import WorkflowDefinition
 from core_platform.entities.workflow.workflow_run import WorkflowRun
 from core_platform.entities.workflow.step_run import StepRun
 from core_platform.entities.finance.capex import CapExProposal
+from core_platform.repositories.core.user import UserRepository
 
 logger = logging.getLogger(__name__)
 
@@ -629,15 +630,8 @@ class WorkflowSubmissionService(BaseService):
 
             logger.info(f"Resolving assignees for step {step.get('name', 'Unknown')} with role: {role}")
 
-            # Import here to avoid circular imports
-            from sqlalchemy import select
-            from core_platform.entities.core.rbac import UserRole, Role
-            from core_platform.entities.core.user import User
-
             # Helper to query users by role slug using repository
             async def _users_for_role_slug(role_slug: str) -> List[str]:
-                from core_platform.repositories.core.user import UserRepository
-
                 user_repo = UserRepository(self.session)
 
                 # For non-global roles, filter by workspace membership
