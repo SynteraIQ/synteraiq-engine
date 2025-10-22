@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
     from core_platform.repositories.core.user import UserRepository
 from core_platform.entities.core.memberships import WorkspaceMembership
-from core_platform.services.interfaces.service_protocols import ServiceResult
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.services.base_service import BaseService
 from core_platform.services.audit import audit_event
 from core_platform.utils.logging import get_logger
@@ -384,8 +384,56 @@ class WorkspaceService(BaseService):
         self,
         workspace_id: UUID,
         user_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult:
+        """
+        Remove a user from a workspace.
+
+        Args:
+            workspace_id: Workspace ID
+            user_id: User to remove
+            account_id: Account ID for validation
+
+        Returns:
+            ServiceResult indicating success or failure
+        """
+        logger.info(f"Removing user {user_id} from workspace {workspace_id}")
+
+        try:
+            membership_repo = await self._get_workspace_membership_repo()
+            
+            # Find and delete the membership
+            from sqlalchemy import delete
+            stmt = delete(WorkspaceMembership).where(
+                WorkspaceMembership.workspace_id == workspace_id,
+                WorkspaceMembership.user_id == user_id
+            )
+            
+            result = await self.session.execute(stmt)
+            await self.session.flush()
+            
+            if result.rowcount == 0:
+                return ServiceResult.error_result(
+                    message=f"User {user_id} is not a member of workspace {workspace_id}",
+                    errors=["MEMBER_NOT_FOUND"]
+                )
+            
+            logger.info(f"User {user_id} removed from workspace {workspace_id}")
+            return ServiceResult.success_result(
+                message="Member removed successfully"
+            )
+
+        except Exception as e:
+            logger.error(f"Error removing workspace member: {str(e)}")
+            return ServiceResult.error_result(
+                message=f"Failed to remove member: {str(e)}",
+                errors=["REMOVE_MEMBER_ERROR"]
+            )
+
+    async def select_default_workspace(
+        self,
+        user_id: UUID,
         account_id: UUID,
-        *,
         user_roles: Optional[List[str]] = None
     ) -> ServiceResult[Optional[UUID]]:
         """

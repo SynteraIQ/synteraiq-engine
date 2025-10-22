@@ -37,6 +37,7 @@ class TrackingEventType(str, PyEnum):
     STEP_SKIPPED = "step_skipped"
     STEP_RETRIED = "step_retried"
     STEP_TIMEOUT = "step_timeout"
+    STEP_WAITING_FOR_EVENT = "step_waiting_for_event"
     
     # Approval events
     APPROVAL_REQUESTED = "approval_requested"

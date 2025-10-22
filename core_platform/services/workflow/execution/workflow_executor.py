@@ -241,6 +241,11 @@ class WorkflowExecutor:
                 created_run.current_step = initial_step_id
                 await self.session.flush()
             
+            # CRITICAL: Commit the transaction BEFORE starting Temporal workflow
+            # The Temporal activity will run in a separate DB session and needs to see the workflow_run record
+            await self.session.commit()
+            logger.debug(f"Committed workflow_run {created_run.id} to database before starting Temporal workflow")
+            
             # Step 6: Prepare Temporal input
             temporal_input = self._prepare_temporal_input(
                 workflow_def=workflow_def,
@@ -393,10 +398,22 @@ class WorkflowExecutor:
         # Convert the workflow definition to FlowWorkflowDefinition
         flow_workflow_def = FlowWorkflowDefinition.from_dict(workflow_def_dict)
         
-        # Extract entity info from context
-        entity_data = workflow_run.context.get("entity", {})
-        entity_type = workflow_run.context.get("entity_type", "capex_proposal")
-        entity_id_raw = workflow_run.context.get("entity_id")
+        # Extract entity info from context, fallback to entity_snapshot if available
+        entity_data = workflow_run.context.get("entity")
+        if not entity_data:
+            # Try entity_snapshot if entity is not in context
+            entity_data = workflow_run.entity_snapshot if hasattr(workflow_run, 'entity_snapshot') and workflow_run.entity_snapshot else {}
+        
+        # Ensure entity_data has at least basic info for validation
+        if not entity_data or entity_data == {}:
+            entity_data = {
+                "id": str(workflow_run.entity_id),
+                "type": workflow_run.entity_type,
+                "_fallback": True
+            }
+        
+        entity_type = workflow_run.entity_type or workflow_run.context.get("entity_type", "capex_proposal")
+        entity_id_raw = workflow_run.entity_id or workflow_run.context.get("entity_id")
         
         # Ensure entity_id is a UUID
         from uuid import UUID as PyUUID

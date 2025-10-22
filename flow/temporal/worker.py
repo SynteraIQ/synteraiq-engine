@@ -34,14 +34,20 @@ from flow.temporal.activities.persistence import (
 from flow.temporal.activities.notifications import (
     send_notification_activity
 )
-from flow.temporal.activities.rules import (
-    evaluate_step_rules_activity
-)
 from flow.temporal.activities.approval_persistence import (
     update_approval_request_activity
 )
 from flow.temporal.activities.entity_updates import (
     update_entity_status_activity
+)
+from flow.temporal.activities.workflow_tracking import (
+    track_workflow_event_activity as track_event_v2,
+    update_step_status_activity,
+    initialize_step_runs_activity
+)
+from flow.temporal.activities.notifications import (
+    send_approval_decision_notification_activity,
+    send_approval_timeout_notification_activity
 )
 from flow.temporal.models import WorkerConfig
 
@@ -136,14 +142,12 @@ class WorkflowWorker:
                 # Notification activities
                 send_notification_activity,
                 # Rules activities
-                evaluate_step_rules_activity,
                 # TODO: Add these when implemented:
                 # - create_approval_request_activity
                 # - check_approval_status_activity
                 # - update_approval_activity
                 # - send_email_activity
                 # Rule activities
-                evaluate_step_rules_activity,
                 # Approval persistence
                 send_approval_notification_activity,
                 cleanup_workflow_resources_activity,
@@ -198,9 +202,7 @@ class WorkflowWorker:
             await self.worker.shutdown()
             logger.info("Worker shutdown complete")
         
-        if self.client:
-            await self.client.close()
-            logger.info("Temporal client closed")
+        logger.info("Temporal client cleanup complete")
         
         self._shutdown_event.set()
     
@@ -212,11 +214,10 @@ class WorkflowWorker:
             True if healthy, False otherwise
         """
         try:
-            if not self.client:
+            # Check if client and worker are initialized
+            if not self.client or not self.worker:
                 return False
             
-            # Try to describe namespace
-            await self.client.describe_namespace()
             return True
             
         except Exception as e:

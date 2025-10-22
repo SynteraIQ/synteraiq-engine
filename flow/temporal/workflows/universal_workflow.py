@@ -156,6 +156,35 @@ class UniversalWorkflow:
                 }
             )
             
+            # Initialize step runs in database
+            await workflow.execute_activity(
+                "initialize_step_runs_activity",
+                args=[{
+                    "workflow_run_id": str(self.workflow_run_id),
+                    "definition": {
+                        "step_groups": [
+                            {
+                                "steps": [
+                                    {
+                                        "id": step.id,
+                                        "name": step.name,
+                                        "type": step.type.value,
+                                        "sequence": idx,
+                                        "inputs": step.inputs
+                                    }
+                                    for idx, step in enumerate(sg.steps)
+                                ]
+                            }
+                            for sg in input.workflow_definition.step_groups
+                        ]
+                    },
+                    "account_id": str(input.account_id) if input.account_id else None,
+                    "workspace_id": str(input.workspace_id) if input.workspace_id else None
+                }],
+                task_queue=ACTIVITY_TASK_QUEUE,
+                start_to_close_timeout=timedelta(seconds=30)
+            )
+            
             # Execute step groups sequentially
             for index, step_group in enumerate(input.workflow_definition.step_groups):
                 self.state.current_step_group_index = index
@@ -363,6 +392,8 @@ class UniversalWorkflow:
             }
         )
         
+        step_start_time = workflow.now()
+        
         try:
             # Track step start
             await self._track_event(
@@ -375,12 +406,22 @@ class UniversalWorkflow:
                 }
             )
             
-            # Handle approval steps specially (wait for signal)
-            if step.type == StepType.APPROVAL:
-                result = await self._execute_approval_step(step, workflow_input)
-            else:
-                # Execute via activity
-                result = await self._execute_regular_step(step, workflow_input)
+            # Update step status to running
+            # Convert to naive datetime for database (remove timezone)
+            await self._update_step_status(
+                step_id=step.id,
+                status="running",
+                started_at=step_start_time.replace(tzinfo=None)
+            )
+            
+            # Execute step via activity (agent handles logic)
+            result = await self._execute_regular_step(step, workflow_input)
+            
+            # Check if step requires waiting for approval based on step type
+            # Don't import agents in workflow - keep workflow deterministic
+            if step.type.value == "approval":
+                # Approval steps need to wait for signals
+                await self._wait_for_approval(step, None)
             
             # Store outputs in context
             self.state.outputs[step.id] = result.outputs
@@ -389,16 +430,29 @@ class UniversalWorkflow:
             # Mark as completed
             self.state.completed_steps.append(step.id)
             
+            # Calculate duration
+            step_end_time = workflow.now()
+            duration_ms = int((step_end_time - step_start_time).total_seconds() * 1000)
+            
             # Track completion
             await self._track_event(
                 event_type="step_completed",
                 step_id=step.id,
                 step_name=step.name,
                 metadata={
-                    "duration_ms": result.duration_ms,
+                    "duration_ms": duration_ms,
                     "outputs": result.outputs,
-                    "status": result.status
+                    "status": result.status,
+                    "agent_type": step.agent_type
                 }
+            )
+            
+            # Update step status to completed
+            await self._update_step_status(
+                step_id=step.id,
+                status="completed",
+                completed_at=step_end_time.replace(tzinfo=None),
+                result=result.outputs
             )
             
             # Update state in database
@@ -426,6 +480,9 @@ class UniversalWorkflow:
             # Mark as failed
             self.state.failed_steps.append(step.id)
             
+            # Calculate failure time
+            step_end_time = workflow.now()
+            
             # Track failure
             await self._track_event(
                 event_type="step_failed",
@@ -435,6 +492,14 @@ class UniversalWorkflow:
                     "error": str(e),
                     "error_type": type(e).__name__
                 }
+            )
+            
+            # Update step status to failed
+            await self._update_step_status(
+                step_id=step.id,
+                status="failed",
+                completed_at=step_end_time.replace(tzinfo=None),
+                error_message=str(e)
             )
             
             # Update state
@@ -519,12 +584,96 @@ class UniversalWorkflow:
         
         return StepExecutionResult(**result)
     
-    async def _execute_approval_step(
+    async def _wait_for_approval(self, step: Step, agent: Any):
+        """
+        Wait for approval decision signal.
+        Agent has already sent notifications to approvers.
+        
+        Args:
+            step: Approval step
+            agent: The approval agent instance
+        """
+        timeout_hours = step.inputs.get("timeout_hours", 72)
+        
+        workflow.logger.info(f"Waiting for approval decision on step {step.id}")
+        
+        # Track that step is waiting for event
+        await self._track_event(
+            event_type="step_waiting_for_event",
+            step_id=step.id,
+            step_name=step.name,
+            metadata={"wait_event": "approval_decision", "timeout_hours": timeout_hours}
+        )
+        
+        # Update step status to waiting
+        await self._update_step_status(
+            step_id=step.id,
+            status="waiting"
+        )
+        
+        try:
+            # Wait for signal without built-in timeout (use workflow timer instead)
+            # The timeout will be handled by an external timer/activity if needed
+            await workflow.wait_condition(
+                lambda: step.id in self._approval_decisions
+            )
+            
+            # Get decision
+            decision = self._approval_decisions[step.id]
+            
+            # Store decision in outputs
+            if step.id not in self.state.outputs:
+                self.state.outputs[step.id] = {}
+            self.state.outputs[step.id].update({
+                "decision": decision.decision,
+                "decided_by": str(decision.actor_id),
+                "comment": decision.comment,
+                "decided_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at)
+            })
+            
+            workflow.logger.info(f"Approval decision received: {decision.decision}")
+            
+            # Let agent handle notification to submitter
+            await workflow.execute_activity(
+                "send_approval_decision_notification_activity",
+                args=[{
+                    "agent_type": step.agent_type,
+                    "decision": decision.decision,
+                    "decided_by": str(decision.actor_id),
+                    "comment": decision.comment,
+                    "context": self.state.context
+                }],
+                task_queue=ACTIVITY_TASK_QUEUE,
+                start_to_close_timeout=timedelta(seconds=30)
+            )
+            
+            # If rejected, fail the step
+            if decision.decision == "rejected":
+                raise Exception(f"Approval rejected: {decision.comment}")
+        
+        except asyncio.TimeoutError:
+            workflow.logger.warning(f"Approval timed out for step {step.id}")
+            
+            # Let agent handle timeout notification
+            await workflow.execute_activity(
+                "send_approval_timeout_notification_activity",
+                args=[{
+                    "agent_type": step.agent_type,
+                    "context": self.state.context
+                }],
+                task_queue=ACTIVITY_TASK_QUEUE,
+                start_to_close_timeout=timedelta(seconds=30)
+            )
+            
+            raise
+    
+    async def _execute_approval_step_OLD(
         self,
         step: Step,
         workflow_input: WorkflowInput
     ) -> StepExecutionResult:
         """
+        OLD METHOD - kept for reference, can be deleted.
         Execute approval step - waits for signal.
         
         Args:
@@ -848,24 +997,21 @@ class UniversalWorkflow:
         actor_id: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None
     ) -> None:
-        """Track workflow event asynchronously"""
+        """Helper to track workflow events"""
         try:
-            from datetime import datetime
             await workflow.execute_activity(
-                "track_workflow_event",
+                "track_workflow_event_activity",
                 args=[{
                     "workflow_run_id": str(self.workflow_run_id),
                     "event_type": event_type,
                     "step_id": step_id,
                     "step_name": step_name,
                     "actor_id": actor_id,
-                    "metadata": metadata or {},
-                    "timestamp": workflow.now().isoformat(),
-                    "workspace_id": self.state.context.get("workspace_id"),
-                    "account_id": self.state.context.get("account_id")
+                    "actor_type": "system",
+                    "metadata": metadata or {}
                 }],
                 task_queue=ACTIVITY_TASK_QUEUE,
-                start_to_close_timeout=timedelta(seconds=10),
+                start_to_close_timeout=timedelta(seconds=30),
                 retry_policy=RetryPolicy(
                     maximum_attempts=3,
                     initial_interval=timedelta(seconds=1)
@@ -875,6 +1021,48 @@ class UniversalWorkflow:
             workflow.logger.error(
                 f"Failed to track event",
                 extra={"event_type": event_type, "error": str(e)}
+            )
+    
+    async def _update_step_status(
+        self,
+        step_id: str,
+        status: str,
+        started_at: Optional[datetime] = None,
+        completed_at: Optional[datetime] = None,
+        result: Optional[Dict[str, Any]] = None,
+        error_message: Optional[str] = None
+    ) -> None:
+        """Helper to update step status"""
+        try:
+            data: Dict[str, Any] = {
+                "workflow_run_id": str(self.workflow_run_id),
+                "step_id": step_id,
+                "status": status
+            }
+            
+            if started_at:
+                data["started_at"] = started_at.isoformat()
+            if completed_at:
+                data["completed_at"] = completed_at.isoformat()
+            if result:
+                data["result"] = result
+            if error_message:
+                data["error_message"] = error_message
+            
+            await workflow.execute_activity(
+                "update_step_status_activity",
+                args=[data],
+                task_queue=ACTIVITY_TASK_QUEUE,
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(
+                    maximum_attempts=3,
+                    initial_interval=timedelta(seconds=1)
+                )
+            )
+        except Exception as e:
+            workflow.logger.error(
+                f"Failed to update step status",
+                extra={"step_id": step_id, "status": status, "error": str(e)}
             )
     
     async def _update_state(self) -> None:
@@ -915,11 +1103,6 @@ class UniversalWorkflow:
                 - actor_id: UUID
                 - comment: str (optional)
         """
-        workflow.logger.info("=" * 80)
-        workflow.logger.info("SIGNAL RECEIVED: approval_decision")
-        workflow.logger.info(f"Signal data: {decision}")
-        workflow.logger.info("=" * 80)
-        
         step_id = decision.get("step_id")
         if not step_id:
             workflow.logger.warning("❌ Received approval decision without step_id")

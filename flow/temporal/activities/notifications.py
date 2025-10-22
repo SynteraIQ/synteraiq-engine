@@ -370,9 +370,15 @@ async def send_bulk_notifications_activity(
     failed_count = 0
     
     for notification in notifications:
+        recipient = notification.get("recipient")
+        if not recipient:
+            failed_count += 1
+            results.append({"sent": False, "error": "Missing recipient"})
+            continue
+        
         result = await send_notification_activity(
             channel=notification.get("channel", "email"),
-            recipient=notification.get("recipient"),
+            recipient=recipient,
             subject=notification.get("subject", "Notification"),
             message=notification.get("message", ""),
             notification_type=notification.get("notification_type", "info"),
@@ -558,3 +564,48 @@ Time: {datetime.utcnow().isoformat()}
             **(metadata or {})
         }
     )
+
+
+@activity.defn
+async def send_approval_decision_notification_activity(data: Dict[str, Any]) -> None:
+    """
+    Let approval agent send decision notification to submitter.
+    
+    This activity delegates to the approval agent's notification method.
+    """
+    from flow.agents.registry import agent_registry
+    
+    agent_type = data["agent_type"]
+    agent = agent_registry.get_agent(agent_type)
+    
+    if hasattr(agent, "send_decision_notification"):
+        await agent.send_decision_notification(  # type: ignore[attr-defined]
+            decision=data["decision"],
+            decided_by=data["decided_by"],
+            comment=data.get("comment", ""),
+            context=data["context"]
+        )
+        logger.info(f"Agent {agent_type} sent decision notification")
+    else:
+        logger.warning(f"Agent {agent_type} does not have send_decision_notification method")
+
+
+@activity.defn
+async def send_approval_timeout_notification_activity(data: Dict[str, Any]) -> None:
+    """
+    Let approval agent send timeout notification to submitter.
+    
+    This activity delegates to the approval agent's notification method.
+    """
+    from flow.agents.registry import agent_registry
+    
+    agent_type = data["agent_type"]
+    agent = agent_registry.get_agent(agent_type)
+    
+    if hasattr(agent, "send_timeout_notification"):
+        await agent.send_timeout_notification(  # type: ignore[attr-defined]
+            context=data["context"]
+        )
+        logger.info(f"Agent {agent_type} sent timeout notification")
+    else:
+        logger.warning(f"Agent {agent_type} does not have send_timeout_notification method")

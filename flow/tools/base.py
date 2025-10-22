@@ -7,13 +7,16 @@ called from workflows to perform specific tasks like API calls, database
 queries, data transformations, etc.
 """
 from abc import ABC, abstractmethod
-from typing import Dict, Any, Type, Optional, Set
+from typing import Dict, Any, Type, Optional, Set, TypeVar, Generic
 from dataclasses import dataclass, field
 from enum import Enum
 from pydantic import BaseModel
 import logging
 
 logger = logging.getLogger(__name__)
+
+InputT = TypeVar('InputT', bound=BaseModel)
+OutputT = TypeVar('OutputT', bound=BaseModel)
 
 
 class ToolCategory(Enum):
@@ -55,7 +58,7 @@ class ToolMetadata:
     examples: list = field(default_factory=list)
 
 
-class BaseTool(ABC):
+class BaseTool(ABC, Generic[InputT, OutputT]):
     """
     Abstract base class for all workflow tools.
     
@@ -107,7 +110,7 @@ class BaseTool(ABC):
         self._initialized = False
     
     @abstractmethod
-    async def execute(self, inputs: BaseModel) -> BaseModel:
+    async def execute(self, inputs: InputT) -> OutputT:
         """
         Execute the tool logic with validated inputs.
         
@@ -197,7 +200,7 @@ class BaseTool(ABC):
             
             # Execute the tool
             self.logger.info(f"Executing tool '{self.name}'")
-            result = await self.execute(validated_inputs)
+            result = await self.execute(validated_inputs)  # type: ignore[arg-type]
             
             # Validate output matches schema
             if not isinstance(result, self.Output):

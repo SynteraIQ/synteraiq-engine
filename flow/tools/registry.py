@@ -20,7 +20,7 @@ import inspect
 import threading
 import logging
 from pathlib import Path
-from typing import Dict, Type, Optional, List, Set, Any
+from typing import Dict, Type, Optional, List, Set, Any, TypeVar, overload, Callable
 from dataclasses import dataclass
 
 from flow.tools.base import BaseTool, ToolMetadata, ToolNotFoundError
@@ -34,8 +34,18 @@ _TOOL_INSTANCES: Dict[str, BaseTool] = {}  # Cached tool instances
 _REGISTRY_LOCK = threading.Lock()
 _DISCOVERED_MODULES: Set[str] = set()
 
+_T = TypeVar('_T', bound=BaseTool)
 
-def register_tool(name: Optional[str] = None):
+@overload
+def register_tool(name: str) -> Callable[[Type[_T]], Type[_T]]: ...
+
+@overload
+def register_tool(name: None = None) -> Callable[[Type[_T]], Type[_T]]: ...
+
+@overload
+def register_tool(name: Type[_T]) -> Type[_T]: ...
+
+def register_tool(name = None):
     """
     Decorator to register a tool class in the global registry.
     
@@ -60,7 +70,7 @@ def register_tool(name: Optional[str] = None):
     Returns:
         Decorator function that registers the tool class
     """
-    def decorator(cls: Type[BaseTool]) -> Type[BaseTool]:
+    def decorator(cls: Type[_T]) -> Type[_T]:
         # Validate that cls is a BaseTool subclass
         if not issubclass(cls, BaseTool):
             logger.error(f"Cannot register {cls.__name__}: must inherit from BaseTool")

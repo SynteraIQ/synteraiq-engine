@@ -238,7 +238,7 @@ class WorkerConfig(BaseModel):
     class Config:
         json_schema_extra = {
             "example": {
-                "task_queue": "workflow-execution-fast",
+                "task_queue": "workflow-execution-queue",
                 "max_concurrent_activities": 100,
                 "max_concurrent_workflows": 100,
                 "namespace": "default"

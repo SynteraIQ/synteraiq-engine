@@ -31,6 +31,7 @@ from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
 from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
 from core_platform.utils.transaction import transactional
+from core_platform.utils.audit_decorator import audit_financial
 from core_platform.utils.logging import (
     get_logger,
     log_timing,

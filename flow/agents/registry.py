@@ -84,26 +84,13 @@ class AgentRegistry:
     def _initialize_core_agents(self):
         """Register core agents (built-in, available to all)"""
         # Import core agents
-        from flow.agents.core.approval import ApprovalAgent
-        from flow.agents.core.notification import NotificationAgent
-        from flow.agents.core.email import EmailAgent
-        from flow.agents.core.validation import ValidationAgent
-        from flow.agents.core.transform import TransformAgent
-        from flow.agents.core.conditional import ConditionalAgent
-        from flow.agents.core.webhook import WebhookAgent
-        from flow.agents.core.http import HttpAgent
-        from flow.agents.core.wait import WaitAgent
-        
-        # Register core agents
-        self.register_core("approval_agent", ApprovalAgent)
-        self.register_core("notification_agent", NotificationAgent)
-        self.register_core("email_agent", EmailAgent)
-        self.register_core("validation_agent", ValidationAgent)
-        self.register_core("transform_agent", TransformAgent)
-        self.register_core("conditional_agent", ConditionalAgent)
-        self.register_core("webhook_agent", WebhookAgent)
-        self.register_core("http_agent", HttpAgent)
-        self.register_core("wait_agent", WaitAgent)
+        from flow.agents.core.start_agent import StartAgent
+        from flow.agents.core.end_agent import EndAgent
+        from flow.agents.core.approval_agent import ApprovalAgent
+
+        self.register_core("start", StartAgent)
+        self.register_core("end", EndAgent)
+        self.register_core("approval", ApprovalAgent)
         
         logger.info(f"Registered {len(self._core_agents)} core agents")
     
@@ -115,6 +102,8 @@ class AgentRegistry:
         from flow.agents.domain.finance.three_way_match import ThreewaymatchAgent
         from flow.agents.domain.finance.gl_posting import GlpostingAgent
         
+        
+
         self.register_domain("budget_check_agent", BudgetCheckAgent)
         self.register_domain("roi_calculator_agent", RoicalculatorAgent)
         self.register_domain("three_way_match_agent", ThreewaymatchAgent)
@@ -211,13 +200,13 @@ class AgentRegistry:
             }
         )
     
-    async def resolve(
+    def get_agent(
         self,
         agent_type: str,
         workspace_id: Optional[UUID] = None
     ) -> BaseAgent:
         """
-        Resolve agent by type with fallback logic.
+        Get agent instance by type (synchronous version of resolve).
         
         Resolution order:
         1. Check workspace custom agents (if workspace_id provided)
@@ -266,15 +255,40 @@ class AgentRegistry:
             )
             return agent_class()
         
-        # 4. Agent not found
+        # 4. Not found
         available_agents = self.list_available_agents(workspace_id)
         available_ids = [agent.agent_id for agent in available_agents]
-        
         raise AgentNotFoundError(
             f"Agent '{agent_type}' not found. "
-            f"Workspace: {workspace_id}. "
             f"Available agents: {', '.join(available_ids)}"
         )
+    
+    async def resolve(
+        self,
+        agent_type: str,
+        workspace_id: Optional[UUID] = None
+    ) -> BaseAgent:
+        """
+        Resolve agent by type with fallback logic (async version for compatibility).
+        
+        Resolution order:
+        1. Check workspace custom agents (if workspace_id provided)
+        2. Check domain agents
+        3. Check core agents
+        4. Raise AgentNotFoundError
+        
+        Args:
+            agent_type: Agent type to resolve
+            workspace_id: Workspace identifier (optional)
+        
+        Returns:
+            Agent instance
+            
+        Raises:
+            AgentNotFoundError: If agent not found
+        """
+        # Delegate to synchronous version
+        return self.get_agent(agent_type, workspace_id)
     
     def list_available_agents(
         self,

@@ -190,26 +190,46 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                     "error": f"Workflow run {workflow_run_id} not found"
                 }
             
-            # Extract step timeout from snapshot if not provided
-            if not timeout_hours and workflow_run.entity_snapshot:
+            # Extract step info from snapshot
+            step_name = params.get("step_name", step_id)  # Default to step_id if not provided
+            step_type = params.get("step_type", "action")  # Default to action if not provided
+            
+            if workflow_run.entity_snapshot:
                 # entity_snapshot is already a dict from the database
                 snapshot_data = workflow_run.entity_snapshot
                 if isinstance(snapshot_data, dict):
                     step_config = _find_step_in_snapshot(snapshot_data, step_id)
                 else:
                     step_config = None
-                if step_config and "timeout_seconds" in step_config:
-                    timeout_hours = step_config["timeout_seconds"] / 3600
-                    due_at = started_at + timedelta(hours=timeout_hours)
+                    
+                if step_config:
+                    # Get step metadata from snapshot
+                    step_name = step_config.get("name", step_name)
+                    step_type = step_config.get("type", step_type)
+                    
+                    # Extract timeout if not provided
+                    if not timeout_hours and "timeout_seconds" in step_config:
+                        timeout_hours = step_config["timeout_seconds"] / 3600
+                        due_at = started_at + timedelta(hours=timeout_hours)
             
             # Upsert step run (idempotent)
+            # Note: assigned_to and due_at are stored in context metadata
+            context_metadata = {
+                "assigned_to": assigned_to,
+                "due_at": due_at.isoformat() if due_at else None,
+                "timeout_hours": timeout_hours
+            }
+            
             stmt = insert(StepRun).values(
                 workflow_run_id=workflow_run_id,
                 step_id=step_id,
+                step_name=step_name,
+                step_type=step_type,
                 status="running",
                 started_at=started_at,
-                assigned_to=assigned_to,
-                due_at=due_at,
+                context=context_metadata,
+                account_id=workflow_run.account_id,
+                workspace_id=workflow_run.workspace_id,
                 created_at=datetime.now(timezone.utc).replace(tzinfo=None),
                 updated_at=datetime.now(timezone.utc).replace(tzinfo=None)
             ).on_conflict_do_update(
@@ -217,8 +237,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                 set_=dict(
                     status="running",
                     started_at=started_at,
-                    assigned_to=assigned_to,
-                    due_at=due_at,
+                    context=context_metadata,
                     updated_at=datetime.now(timezone.utc).replace(tzinfo=None)
                 )
             )
@@ -292,20 +311,23 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
     async for session in get_async_session():
         try:
             # Build metadata with extended status and details
-            metadata = {
+            # Store approval info and metadata in result field
+            result_data = {
                 "extended_status": status,
                 "outputs": outputs,
-                "completed_at": completed_at.isoformat()
+                "completed_at": completed_at.isoformat(),
+                "approvals_received": approvals_received
             }
             
             if error:
-                metadata["error"] = error
+                result_data["error"] = error
             if comments:
-                metadata["comments"] = comments
+                result_data["comments"] = comments
             if meeting_notes:
-                metadata["meeting_notes"] = meeting_notes
+                result_data["meeting_notes"] = meeting_notes
             
             # Update step run
+            # Note: approvals_received and meta_data columns don't exist, using result instead
             stmt = (
                 update(StepRun)
                 .where(
@@ -315,8 +337,8 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 .values(
                     status=core_status,
                     completed_at=completed_at,
-                    approvals_received=approvals_received,
-                    meta_data=metadata,
+                    result=result_data,
+                    error_message=error,
                     updated_at=datetime.now(timezone.utc).replace(tzinfo=None)
                 )
                 .returning(StepRun.id)
@@ -328,16 +350,33 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             if not step_data:
                 # Create if doesn't exist (shouldn't happen normally)
                 from uuid import uuid4
+                
+                # Get workflow_run to get account_id and workspace_id
+                stmt_wf = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
+                result_wf = await session.execute(stmt_wf)
+                workflow_run = result_wf.scalar_one_or_none()
+                
+                if not workflow_run:
+                    logger.error(f"Workflow run {workflow_run_id} not found")
+                    return {
+                        "success": False,
+                        "error": f"Workflow run {workflow_run_id} not found"
+                    }
+                
                 stmt = insert(StepRun).values(
                     id=uuid4(),
                     workflow_run_id=workflow_run_id,
                     step_id=step_id,
+                    step_name=params.get("step_name", step_id),
+                    step_type=params.get("step_type", "action"),
                     status=core_status,
                     completed_at=completed_at,
-                    approvals_received=approvals_received,
-                    meta_data=metadata,
-                    created_at=datetime.now(timezone.utc),
-                    updated_at=datetime.now(timezone.utc)
+                    result=result_data,
+                    error_message=error,
+                    account_id=workflow_run.account_id,
+                    workspace_id=workflow_run.workspace_id,
+                    created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    updated_at=datetime.now(timezone.utc).replace(tzinfo=None)
                 )
                 await session.execute(stmt)
             

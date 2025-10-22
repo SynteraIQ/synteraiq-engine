@@ -32,6 +32,9 @@ class StepType(str, Enum):
     INTEGRATION = "integration"
     HUMAN_TASK = "human_task"
     AI_TASK = "ai_task"
+    ACTION = "action"
+    START = "start"
+    END = "end"
 
 
 class ExecutionType(str, Enum):

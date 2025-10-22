@@ -19,12 +19,17 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # Drop the old constraint
-    op.drop_constraint('ck_step_runs_ck_step_run_status_valid', 'step_runs', type_='check')
+    # Drop the old constraint if it exists
+    # The original constraint name is 'ck_step_run_status_valid' (without 'ck_step_runs_' prefix)
+    try:
+        op.drop_constraint('ck_step_run_status_valid', 'step_runs', type_='check')
+    except Exception:
+        # Constraint doesn't exist, which is fine
+        pass
     
     # Add the new constraint with 'not_started' included
     op.create_check_constraint(
-        'ck_step_runs_ck_step_run_status_valid',
+        'ck_step_run_status_valid',
         'step_runs',
         "status IN ('pending', 'running', 'completed', 'failed', 'skipped', 'cancelled', 'paused', 'not_started')"
     )
@@ -32,11 +37,11 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Drop the new constraint
-    op.drop_constraint('ck_step_runs_ck_step_run_status_valid', 'step_runs', type_='check')
+    op.drop_constraint('ck_step_run_status_valid', 'step_runs', type_='check')
     
     # Restore the old constraint without 'not_started'
     op.create_check_constraint(
-        'ck_step_runs_ck_step_run_status_valid',
+        'ck_step_run_status_valid',
         'step_runs',
         "status IN ('pending', 'running', 'completed', 'failed', 'skipped', 'cancelled', 'paused')"
     )

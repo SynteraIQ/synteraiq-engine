@@ -19,6 +19,7 @@ from sqlalchemy import select, and_, func, delete
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.utils.transaction import transactional
+from core_platform.utils.audit_decorator import audit_financial
 from core_platform.utils.logging import (
     get_logger,
     log_timing,
