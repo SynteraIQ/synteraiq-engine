@@ -39,6 +39,7 @@ Currently, operational documents (AOP uploads, proposal attachments, approval do
 3. **Referential Integrity:** Playbooks → Components → Documents
 4. **AI-Ready:** Storage paths and metadata enable AI understanding
 5. **Scalable:** Support dynamic playbook generation by AI
+6. **Flexible Ownership:** Support both account-level (shared) and workspace-level (specific) playbooks
 
 ---
 
@@ -420,6 +421,85 @@ Output:
 
 ---
 
+## Query Patterns
+
+### Getting Playbooks for a Workspace
+
+When a user is working in a specific workspace, they should see:
+1. Workspace-specific playbooks (workspace_id = their workspace)
+2. Account-level playbooks (workspace_id = NULL)
+
+**Query Logic:**
+```python
+async def get_available_playbooks(
+    account_id: UUID,
+    workspace_id: UUID
+) -> List[Playbook]:
+    """Get all playbooks available to a workspace."""
+    return await session.execute(
+        select(Playbook)
+        .where(
+            Playbook.account_id == account_id,
+            or_(
+                Playbook.workspace_id == workspace_id,  # Workspace-specific
+                Playbook.workspace_id.is_(None)         # Account-level (shared)
+            )
+        )
+    )
+```
+
+### Getting a Specific Playbook (Lookup Pattern)
+
+When looking up a playbook by slug, prefer workspace-specific over account-level:
+
+```python
+async def get_playbook_for_operation(
+    account_id: UUID,
+    workspace_id: UUID,
+    slug: str
+) -> Optional[Playbook]:
+    """
+    Get playbook with workspace-specific preference.
+
+    Priority:
+    1. Workspace-specific playbook (if exists)
+    2. Account-level playbook (fallback)
+    """
+
+    # Try workspace-specific first
+    playbook = await playbook_repo.get_by_slug(
+        account_id=account_id,
+        workspace_id=workspace_id,
+        slug=slug
+    )
+
+    if playbook:
+        return playbook
+
+    # Fallback to account-level
+    return await playbook_repo.get_by_slug(
+        account_id=account_id,
+        workspace_id=None,
+        slug=slug
+    )
+```
+
+### Account-Level Operations
+
+When listing all playbooks for an account (admin view):
+
+```python
+async def list_all_account_playbooks(account_id: UUID) -> List[Playbook]:
+    """Get all playbooks (account + all workspace-specific)."""
+    return await session.execute(
+        select(Playbook)
+        .where(Playbook.account_id == account_id)
+        .order_by(Playbook.workspace_id.is_(None).desc(), Playbook.name)
+    )
+```
+
+---
+
 ## Integration Points
 
 ### 1. AOP Upload Service
@@ -447,14 +527,31 @@ Create AOPUploadHistory
 **Service Integration:**
 ```python
 async def upload_aop(file, filename, account_id, workspace_id, user_id):
-    # 1. Get CapEx playbook and AOP component
-    capex_playbook = await playbook_repo.get_by_slug(account_id, "capex")
+    # 1. Get CapEx playbook - try workspace-specific first, then account-level
+    capex_playbook = await playbook_repo.get_by_slug(
+        account_id=account_id,
+        workspace_id=workspace_id,  # Try workspace-specific first
+        slug="capex"
+    )
+
+    if not capex_playbook:
+        # Fallback to account-level (shared) playbook
+        capex_playbook = await playbook_repo.get_by_slug(
+            account_id=account_id,
+            workspace_id=None,  # Account-level
+            slug="capex"
+        )
+
+    if not capex_playbook:
+        raise ValueError("CapEx playbook not found for this account")
+
     aop_component = await component_repo.get_by_slug(capex_playbook.id, "aop")
 
     # 2. Store document via KnowledgeIQ
+    # Note: workspace_id in knowledge_item determines storage path
     knowledge_item = await knowledge_iq.ingest_document(
         file=file,
-        workspace_id=workspace_id,          # Optional
+        workspace_id=workspace_id,          # Used for storage path
         playbook_id=capex_playbook.id,
         component_id=aop_component.id,
         document_type="aop-upload",
@@ -462,7 +559,8 @@ async def upload_aop(file, filename, account_id, workspace_id, user_id):
         owner_id=user_id,
         attributes={
             "fiscal_year": fiscal_year,
-            "component": "aop"
+            "component": "aop",
+            "playbook_level": "workspace" if capex_playbook.workspace_id else "account"
         }
     )
 
@@ -552,16 +650,23 @@ class S3Storage(BaseStorage):
 
 **Goal:** Create initial playbook structure
 
-1. Create "CapEx" playbook for each account
-2. Create "AOP", "Proposals", "Approvals" components
+1. Create account-level "CapEx" playbook for each account (workspace_id=NULL)
+2. Create "AOP", "Proposals", "Approvals" components for account-level playbook
 3. Verify referential integrity
+4. Do NOT create workspace-level playbooks (created on-demand via API)
 
 **Impact:** Zero - data exists but not used yet
 
+**Seeding Strategy:**
+- Account-level playbooks: Seeded (shared defaults)
+- Workspace-level playbooks: NOT seeded (created as needed)
+
 **Testing:**
 - Query playbooks and components
-- Verify unique constraints
+- Verify workspace_id is NULL for seeded playbooks
+- Verify unique constraints (account_id, workspace_id, slug)
 - Test cascade deletes (in test environment)
+- Verify account-level playbooks accessible from all workspaces
 
 ### Phase 3: Storage Integration
 
@@ -634,8 +739,38 @@ class S3Storage(BaseStorage):
 - `core_platform/repositories/playbook/playbook_repository.py`
 - `core_platform/repositories/playbook/playbook_component_repository.py`
 
+**Key Methods:**
+```python
+class PlaybookRepository:
+    async def get_by_slug(
+        self,
+        account_id: UUID,
+        slug: str,
+        workspace_id: Optional[UUID] = None
+    ) -> Optional[Playbook]:
+        """
+        Get playbook by slug, supporting both levels:
+        - workspace_id provided: get workspace-specific playbook
+        - workspace_id=None: get account-level playbook
+        """
+        pass
+
+    async def list_by_account(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None
+    ) -> List[Playbook]:
+        """
+        List playbooks:
+        - workspace_id provided: return workspace-specific + account-level
+        - workspace_id=None: return only account-level
+        """
+        pass
+```
+
 **Testing:**
-- Repository tests (get_by_slug, list, etc.)
+- Repository tests (get_by_slug with/without workspace_id)
+- Test account-level vs workspace-level queries
 - Test cascade behaviors
 - Performance tests with indexes
 
@@ -643,6 +778,7 @@ class S3Storage(BaseStorage):
 - Repository patterns consistent?
 - Proper use of async/await?
 - Error handling correct?
+- Query logic handles both levels correctly?
 
 ---
 
@@ -652,15 +788,28 @@ class S3Storage(BaseStorage):
 - `alembic/versions/xxx_seed_capex_playbook.py`
 - Seed script for dev/test environments
 
+**Seeding Approach:**
+- **Account-level:** Seed standard CapEx playbook (workspace_id=NULL) for each account
+- **Workspace-level:** Do NOT seed automatically - created via UI/API as needed
+- **Components:** Seed standard components (AOP, Proposals, Approvals) for account-level playbook
+
+**Rationale:**
+- Account-level playbooks provide shared defaults
+- Workspace-level playbooks are customizations created on-demand
+- Keeps seeding simple and predictable
+
 **Testing:**
 - Run seed in dev environment
-- Verify playbook and components created
+- Verify account-level playbook and components created
+- Verify workspace_id is NULL for seeded playbooks
 - Test with multiple accounts
+- Verify unique constraints work correctly
 
 **Review Focus:**
 - Seed data correct?
 - Safe for production (idempotent)?
 - Handles existing data?
+- Only creates account-level playbooks?
 
 ---
 
@@ -851,6 +1000,37 @@ class S3Storage(BaseStorage):
 
 ### Q4: Should workspace be required for playbook documents?
 **Decision:** No, support both account-level and workspace-level.
+
+### Q5: How do account-level and workspace-level playbooks work together?
+**Decision:** Workspace-level playbooks override/customize account-level ones.
+
+**Details:**
+- **Account-level (workspace_id=NULL):** Shared playbooks visible to all workspaces
+- **Workspace-level (workspace_id set):** Customized playbooks specific to one workspace
+- **Lookup priority:** Workspace-specific first, then account-level fallback
+- **Seeding:** Only account-level playbooks are seeded (defaults)
+- **Storage paths:** Include workspace slug for workspace-level docs
+- **Use case:** Start with account-level standard playbooks, customize per workspace as needed
+
+### Q6: Can same slug exist at both account and workspace level?
+**Decision:** Yes, enforced by unique constraint: UNIQUE(account_id, workspace_id, slug)
+
+**Example:**
+```
+account_id=A, workspace_id=NULL, slug="capex"   ✓ Account-level
+account_id=A, workspace_id=W1, slug="capex"     ✓ Workspace-level for W1
+account_id=A, workspace_id=W2, slug="capex"     ✓ Workspace-level for W2
+```
+
+### Q7: How do document storage paths work with both levels?
+**Decision:** workspace_id in KnowledgeItem determines path, not playbook level.
+
+**Examples:**
+- Account-level playbook + workspace upload: `account/workspace/domain/playbook/...`
+- Workspace-level playbook + workspace upload: `account/workspace/domain/playbook/...`
+- Account-level playbook + account upload: `account/domain/playbook/...`
+
+**Rationale:** Document context (which workspace uploaded it) determines storage location, not playbook definition level.
 
 ---
 

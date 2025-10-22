@@ -570,18 +570,38 @@ class RoleService(BaseService):
                     delete(RolePermission).where(RolePermission.role_id == role.id)
                 )
 
-                # Add new permissions
+                # Add new permissions (with auto-create from catalog)
                 if data['permissions']:
-                    perm_result = await session.execute(
-                        select(Permission).where(Permission.key.in_(data['permissions']))
-                    )
-                    permission_entities = perm_result.scalars().all()
+                    permission_repo = PermissionRepository(session)
 
-                    # Create new role-permission mappings
-                    for permission in permission_entities:
+                    for perm_key in data['permissions']:
+                        # Validate against catalog
+                        if not is_valid_permission(perm_key):
+                            logger.warning(f"Invalid permission key (not in catalog): {perm_key}")
+                            raise ValidationException(f"Invalid permission: {perm_key}. Permission not found in catalog.")
+
+                        # Find or create permission
+                        existing_perm = await permission_repo.get_by_key(perm_key, role.account_id)
+
+                        if existing_perm:
+                            permission_entity = existing_perm
+                            logger.debug(f"Found existing permission: {perm_key}")
+                        else:
+                            # Auto-create from catalog
+                            perm_metadata = get_permission_metadata(perm_key)
+                            logger.info(f"Auto-creating permission from catalog: {perm_key}")
+
+                            permission_entity = await permission_repo.create(
+                                key=perm_key,
+                                description=perm_metadata.get('description', perm_key),
+                                account_id=role.account_id,
+                                created_by=data.get('updated_by')
+                            )
+
+                        # Create new role-permission mapping
                         role_permission = RolePermission(
                             role_id=role.id,
-                            permission_id=permission.id
+                            permission_id=permission_entity.id
                         )
                         session.add(role_permission)
 
