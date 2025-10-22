@@ -979,11 +979,25 @@ class RoleService(BaseService):
 
                 # Add permissions if provided
                 if permissions:
-                    # Get permission entities
+                    logger.info(f"Adding {len(permissions)} permissions to role: {permissions}")
+
+                    # Get permission entities (must match account_id)
                     perm_result = await ctx.session.execute(
-                        select(Permission).where(Permission.key.in_(permissions))
+                        select(Permission).where(
+                            and_(
+                                Permission.key.in_(permissions),
+                                Permission.account_id == account_id
+                            )
+                        )
                     )
                     permission_entities = perm_result.scalars().all()
+
+                    logger.info(f"Found {len(permission_entities)} permission entities in database")
+
+                    if len(permission_entities) != len(permissions):
+                        found_keys = [p.key for p in permission_entities]
+                        missing = set(permissions) - set(found_keys)
+                        logger.warning(f"Some permissions not found in database: {missing}")
 
                     # Create role-permission mappings
                     for permission in permission_entities:
@@ -992,6 +1006,7 @@ class RoleService(BaseService):
                             permission_id=permission.id
                         )
                         ctx.session.add(role_permission)
+                        logger.debug(f"Added permission {permission.key} to role")
 
                 await ctx.commit()
 
