@@ -21,6 +21,7 @@ from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
+from core_platform.middleware.rbac_access_middleware import RBACAccessMiddleware
 from api_gateway.validators.finance.capex import ProposalValidator
 from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
 from api_gateway.mappers.finance.capex.attachment import AttachmentMapper
@@ -131,6 +132,7 @@ def ensure_json_serializable(obj):
 # ============================================================================
 @router.get("")
 async def list_proposals(
+    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace (None = account-level, requires admin)"),
     pagination: PaginationParams = Depends(),
     search: SearchParams = Depends(),
     status_filter: Optional[str] = Query(None, description="Filter by status"),
@@ -144,12 +146,19 @@ async def list_proposals(
 
     handler = ServiceHandler(session, current_user)
 
+    # RBAC: Validate workspace access
+    rbac = RBACAccessMiddleware(session)
+    await rbac.validate_workspace_access(
+        user_id=current_user.id,
+        workspace_id=workspace_id
+    )
+
     # Use pagination params properties
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
         method_name="list_proposals",
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=workspace_id,  # Now validated by RBAC
         status=status_filter,
         category=category,
         priority=priority,

@@ -2,19 +2,18 @@
 User Context Service for RBAC Implementation
 
 Provides user workspace and department context for data isolation.
-This service follows clean architecture - it's called from the API layer
-and provides context that services can use without direct DB access.
+This service follows clean architecture - uses repositories for data access.
 """
 
 from typing import List, Optional
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
-from core_platform.entities.core.memberships import WorkspaceMembership, DepartmentMembership
 from core_platform.entities.core.user import User
 from core_platform.services.base_service import BaseService
-from core_platform.services.interfaces.service_protocols import ServiceResult
+from core_platform.repositories.core.user import UserRepository
+from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+from core_platform.repositories.core.department_membership import DepartmentMembershipRepository
 
 
 class UserContextService(BaseService):
@@ -28,6 +27,12 @@ class UserContextService(BaseService):
     This service is called from the API layer to determine
     what data the user can access, then services use this context.
     """
+
+    def __init__(self, session: AsyncSession):
+        super().__init__(session, current_user_id=None)  # RBAC service doesn't need current_user_id
+        self._user_repo = UserRepository(session)
+        self._workspace_membership_repo = WorkspaceMembershipRepository(session)
+        self._department_membership_repo = DepartmentMembershipRepository(session)
 
     async def get_user_accessible_workspaces(self, user_id: UUID) -> List[UUID]:
         """
@@ -44,14 +49,8 @@ class UserContextService(BaseService):
         if await self._user_has_admin_permission(user_id):
             return []  # Empty list = admin can see all workspaces
 
-        # Get user's workspace memberships
-        stmt = select(WorkspaceMembership).where(
-            WorkspaceMembership.user_id == user_id,
-            WorkspaceMembership.status == 'active'
-        )
-        result = await self.session.execute(stmt)
-        memberships = result.scalars().all()
-
+        # Get user's workspace memberships via repository
+        memberships = await self._workspace_membership_repo.list_active_by_user(user_id)
         return [m.workspace_id for m in memberships]
 
     async def get_user_accessible_departments(self, user_id: UUID) -> List[UUID]:
@@ -69,14 +68,8 @@ class UserContextService(BaseService):
         if await self._user_has_admin_permission(user_id):
             return []  # Empty list = admin can see all departments
 
-        # Get user's department memberships
-        stmt = select(DepartmentMembership).where(
-            DepartmentMembership.user_id == user_id,
-            DepartmentMembership.status == 'active'
-        )
-        result = await self.session.execute(stmt)
-        memberships = result.scalars().all()
-
+        # Get user's department memberships via repository
+        memberships = await self._department_membership_repo.list_active_by_user(user_id)
         return [m.department_id for m in memberships]
 
     async def validate_workspace_access(self, user_id: UUID, workspace_id: UUID) -> bool:
@@ -94,16 +87,12 @@ class UserContextService(BaseService):
         if await self._user_has_admin_permission(user_id):
             return True
 
-        # Check if user has membership in this workspace
-        stmt = select(WorkspaceMembership).where(
-            WorkspaceMembership.user_id == user_id,
-            WorkspaceMembership.workspace_id == workspace_id,
-            WorkspaceMembership.status == 'active'
+        # Check if user has membership in this workspace via repository
+        membership = await self._workspace_membership_repo.get_by_user_and_workspace(
+            user_id=user_id,
+            workspace_id=workspace_id
         )
-        result = await self.session.execute(stmt)
-        membership = result.scalar_one_or_none()
-
-        return membership is not None
+        return membership is not None and membership.status == 'active'
 
     async def validate_department_access(self, user_id: UUID, department_id: UUID) -> bool:
         """
@@ -120,16 +109,12 @@ class UserContextService(BaseService):
         if await self._user_has_admin_permission(user_id):
             return True
 
-        # Check if user has membership in this department
-        stmt = select(DepartmentMembership).where(
-            DepartmentMembership.user_id == user_id,
-            DepartmentMembership.department_id == department_id,
-            DepartmentMembership.status == 'active'
+        # Check if user has membership in this department via repository
+        membership = await self._department_membership_repo.get_by_user_and_department(
+            user_id=user_id,
+            department_id=department_id
         )
-        result = await self.session.execute(stmt)
-        membership = result.scalar_one_or_none()
-
-        return membership is not None
+        return membership is not None and membership.status == 'active'
 
     async def _user_has_admin_permission(self, user_id: UUID) -> bool:
         """
@@ -141,11 +126,8 @@ class UserContextService(BaseService):
         Returns:
             bool: True if user has system.admin permission
         """
-        # Get user with roles and permissions
-        stmt = select(User).where(User.id == user_id)
-        result = await self.session.execute(stmt)
-        user = result.scalar_one_or_none()
-
+        # Get user with roles via repository
+        user = await self._user_repo.get_by_id(user_id)
         if not user:
             return False
 
@@ -157,3 +139,55 @@ class UserContextService(BaseService):
                     user_permissions.add(role_permission.permission.key)
 
         return 'system.admin' in user_permissions
+
+    async def get_user_with_permissions(self, user_id: UUID) -> Optional[User]:
+        """
+        Get user with their roles and permissions loaded.
+        
+        Args:
+            user_id: User ID to fetch
+            
+        Returns:
+            User entity with permissions property populated
+        """
+        # Get user with roles via repository
+        user = await self._user_repo.get_by_id(user_id)
+        if not user:
+            return None
+        
+        # Build permissions set from user's roles
+        user_permissions = set()
+        for user_role in user.user_roles:
+            for role_permission in user_role.role.role_permissions:
+                if role_permission.permission:
+                    user_permissions.add(role_permission.permission.key)
+        
+        # Attach permissions as a property
+        user.permissions = user_permissions
+        return user
+
+    async def get_user_workspace_memberships(self, user_id: UUID) -> List[UUID]:
+        """
+        Get list of workspace IDs user is a member of.
+        
+        Args:
+            user_id: User ID to check
+            
+        Returns:
+            List of workspace UUIDs
+        """
+        memberships = await self._workspace_membership_repo.list_active_by_user(user_id)
+        return [m.workspace_id for m in memberships]
+
+    async def get_user_department_memberships(self, user_id: UUID) -> List[UUID]:
+        """
+        Get list of department IDs user is a member of.
+        
+        Args:
+            user_id: User ID to check
+            
+        Returns:
+            List of department UUIDs
+        """
+        memberships = await self._department_membership_repo.list_active_by_user(user_id)
+        return [m.department_id for m in memberships]
