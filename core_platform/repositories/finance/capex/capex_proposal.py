@@ -20,15 +20,15 @@ from core_platform.repositories.base_repository import BaseRepository
 class CapExProposalRepository(BaseRepository[CapExProposal]):
     """
     Repository for CapEx proposal data operations.
-    
+
     Handles CRUD operations and complex queries for CapEx proposals.
     """
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(CapExProposal, session)
-    
+
     # create method inherited from BaseRepository
-    
+
     async def find_by_id(
         self,
         proposal_id: UUID,
@@ -36,11 +36,11 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     ) -> Optional[CapExProposal]:
         """
         Find proposal by ID with optional account filter.
-        
+
         Args:
             proposal_id: Proposal UUID
             account_id: Optional account UUID for security filtering
-            
+
         Returns:
             CapExProposal if found, None otherwise
         """
@@ -52,13 +52,13 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             selectinload(CapExProposal.aop_project),
             selectinload(CapExProposal.submitter)
         )
-        
+
         if account_id:
             stmt = stmt.where(CapExProposal.account_id == account_id)
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def update_proposal(
         self,
         proposal_id: UUID,
@@ -66,38 +66,38 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     ) -> Optional[CapExProposal]:
         """
         Update a CapEx proposal.
-        
+
         Args:
             proposal_id: Proposal UUID
             update_data: Dict[str, Any]ionary of fields to update
-            
+
         Returns:
             Updated proposal if found
         """
         return await super().update(proposal_id, update_data)
-    
+
     async def delete(self, proposal_id: UUID) -> bool:
         """
         Soft delete a CapEx proposal.
-        
+
         Args:
             proposal_id: Proposal UUID
-            
+
         Returns:
             True if deleted, False if not found
         """
         return await super().soft_delete(proposal_id)
-    
+
     async def find_by_workflow_run_id(
         self,
         workflow_run_id: UUID
     ) -> Optional[CapExProposal]:
         """
         Find proposal by workflow run ID.
-        
+
         Args:
             workflow_run_id: Workflow run UUID
-            
+
         Returns:
             CapExProposal if found, None otherwise
         """
@@ -109,7 +109,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def find_by_proposal_no(
         self,
         proposal_no: str,
@@ -117,11 +117,11 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     ) -> Optional[CapExProposal]:
         """
         Find proposal by proposal number within an account.
-        
+
         Args:
             proposal_no: Proposal number
             account_id: Account UUID
-            
+
         Returns:
             CapExProposal if found, None otherwise
         """
@@ -134,89 +134,128 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             selectinload(CapExProposal.aop_project),
             selectinload(CapExProposal.submitter)
         )
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def list_by_account(
         self,
         account_id: UUID,
+        workspace_id: Optional[UUID] = None,
         status: Optional[str] = None,
         category: Optional[str] = None,
+        priority: Optional[str] = None,
+        created_by: Optional[UUID] = None,
         aop_project_id: Optional[UUID] = None,
         submitted_by: Optional[UUID] = None,
         min_budget: Optional[Decimal] = None,
         max_budget: Optional[Decimal] = None,
         from_date: Optional[datetime] = None,
         to_date: Optional[datetime] = None,
+        search_term: Optional[str] = None,
+        search_fields: Optional[List[str]] = None,
         limit: int = 100,
         offset: int = 0
     ) -> List[CapExProposal]:
         """
         List proposals for an account with optional filters.
-        
+
         Args:
             account_id: Account UUID
+            workspace_id: Optional workspace filter
             status: Optional status filter
             category: Optional category filter
+            priority: Optional priority filter
+            created_by: Optional creator filter
             aop_project_id: Optional AOP project filter
             submitted_by: Optional submitter filter
             min_budget: Minimum budget in base currency
             max_budget: Maximum budget in base currency
             from_date: From submission date
             to_date: To submission date
+            search_term: Optional search term
+            search_fields: Fields to search in (default: name, description, proposal_no)
             limit: Maximum results
             offset: Result offset
-            
+
         Returns:
             List of CapExProposal entities
         """
         stmt = select(CapExProposal).where(
             and_(
-                CapExProposal.account_id == account_id
+                CapExProposal.account_id == account_id,
+                CapExProposal.deleted_at.is_(None)
             )
         )
-        
+
+        # Apply workspace filter
+        if workspace_id is not None:
+            stmt = stmt.where(CapExProposal.workspace_id == workspace_id)
+
+        # Apply search filter
+        if search_term:
+            if not search_fields:
+                search_fields = ['name', 'description', 'proposal_no']
+
+            search_conditions = []
+            for field in search_fields:
+                if hasattr(CapExProposal, field):
+                    search_conditions.append(
+                        getattr(CapExProposal, field).ilike(f"%{search_term}%")
+                    )
+
+            if search_conditions:
+                stmt = stmt.where(or_(*search_conditions))
+
         # Apply filters
         if status:
             stmt = stmt.where(CapExProposal.status == status)
-        
+
         if category:
             stmt = stmt.where(CapExProposal.category == category)
 
+        if priority:
+            stmt = stmt.where(CapExProposal.priority == priority)
+
+        if created_by:
+            stmt = stmt.where(CapExProposal.created_by == created_by)
+
         if aop_project_id:
             stmt = stmt.where(CapExProposal.aop_project_id == aop_project_id)
-        
+
         if submitted_by:
             stmt = stmt.where(CapExProposal.submitted_by == submitted_by)
-        
+
         if min_budget is not None:
             stmt = stmt.where(CapExProposal.amount >= min_budget)
-        
+
         if max_budget is not None:
             stmt = stmt.where(CapExProposal.amount <= max_budget)
-        
+
         if from_date:
             stmt = stmt.where(CapExProposal.submitted_at >= from_date)
-        
+
         if to_date:
             stmt = stmt.where(CapExProposal.submitted_at <= to_date)
-        
-        # Order by submission date desc
-        stmt = stmt.order_by(CapExProposal.submitted_at.desc())
-        
+
+        # Order by created_at desc (to match service behavior)
+        stmt = stmt.order_by(CapExProposal.created_at.desc())
+
         # Apply pagination
         stmt = stmt.limit(limit).offset(offset)
-        
-        # Include relationships
+
+        # Include relationships (eager loading for performance)
+        from core_platform.entities.finance.capex import AOPProject
         stmt = stmt.options(
-            selectinload(CapExProposal.aop_project),
-            selectinload(CapExProposal.submitter)
+            joinedload(CapExProposal.department),
+            joinedload(CapExProposal.aop_project).joinedload(AOPProject.department_entity),
+            joinedload(CapExProposal.submitter),
+            selectinload(CapExProposal.attachments)
         )
-        
+
         result = await self.session.execute(stmt)
-        return list(result.scalars().all())
-    
+        return list(result.scalars().unique().all())  # Use unique() due to joinedload
+
     async def count_by_account(
         self,
         account_id: UUID,
@@ -225,12 +264,12 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     ) -> int:
         """
         Count proposals for an account with optional filters.
-        
+
         Args:
             account_id: Account UUID
             status: Optional status filter
             category: Optional category filter
-            
+
         Returns:
             Count of proposals
         """
@@ -239,16 +278,16 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
                 CapExProposal.account_id == account_id
             )
         )
-        
+
         if status:
             stmt = stmt.where(CapExProposal.status == status)
-        
+
         if category:
             stmt = stmt.where(CapExProposal.category == category)
-        
+
         result = await self.session.execute(stmt)
         return result.scalar() or 0
-    
+
     async def get_total_budget_by_status(
         self,
         account_id: UUID,
@@ -257,11 +296,11 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         """
         Get total budget for proposals with specific status.
         Uses amount for multi-currency consistency.
-        
+
         Args:
             account_id: Account UUID
             status: Proposal status
-            
+
         Returns:
             Total budget in base currency
         """
@@ -273,10 +312,10 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
                 CapExProposal.status == status
             )
         )
-        
+
         result = await self.session.execute(stmt)
         return result.scalar() or Decimal("0")
-    
+
     async def get_proposals_by_aop_project(
         self,
         aop_project_id: UUID,
@@ -284,11 +323,11 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     ) -> List[CapExProposal]:
         """
         Get all proposals linked to a specific AOP project.
-        
+
         Args:
             aop_project_id: AOP project UUID
             account_id: Account UUID for security
-            
+
         Returns:
             List of CapExProposal entities
         """
@@ -300,10 +339,10 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         ).options(
             selectinload(CapExProposal.submitter)
         )
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-    
+
     async def get_pending_approvals(
         self,
         account_id: UUID,
@@ -311,11 +350,11 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     ) -> List[CapExProposal]:
         """
         Get proposals pending approval.
-        
+
         Args:
             account_id: Account UUID
             approver_id: Optional approver filter
-            
+
         Returns:
             List of proposals pending approval
         """
@@ -328,22 +367,22 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             selectinload(CapExProposal.aop_project),
             selectinload(CapExProposal.submitter)
         )
-        
+
         # TODO: Add approver filter based on workflow rules
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-    
+
     async def get_statistics(
         self,
         account_id: UUID,
     ) -> Dict[str, Any]:
         """
         Get statistics for proposals in an account.
-        
+
         Args:
             account_id: Account UUID
-            
+
         Returns:
             Dictionary with statistics
         """
@@ -357,40 +396,40 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             func.count(CapExProposal.id),
             func.sum(CapExProposal.amount)
         ).where(base_condition).group_by(CapExProposal.status)
-        
+
         status_result = await self.session.execute(status_stmt)
-        
+
         by_status = {}
         total_budget_by_status = {}
         for status, count, budget in status_result:
             # Status is now a string field, not an enum
             by_status[status] = count
             total_budget_by_status[status] = float(budget or 0)
-        
+
         # Count by category
         category_stmt = select(
             CapExProposal.category,
             func.count(CapExProposal.id),
             func.sum(CapExProposal.amount)
         ).where(base_condition).group_by(CapExProposal.category)
-        
+
         category_result = await self.session.execute(category_stmt)
-        
+
         by_category = {}
         total_budget_by_category = {}
         for category, count, budget in category_result:
             by_category[category.value] = count
             total_budget_by_category[category.value] = float(budget or 0)
-        
+
         # Total budget
         total_stmt = select(
             func.count(CapExProposal.id),
             func.sum(CapExProposal.amount)
         ).where(base_condition)
-        
+
         total_result = await self.session.execute(total_stmt)
         total_count, total_budget = total_result.one()
-        
+
         return {
             'total_proposals': total_count or 0,
             'total_budget_requested': float(total_budget or 0),
@@ -399,7 +438,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             'by_category': by_category,
             'total_budget_by_category': total_budget_by_category
         }
-    
+
     async def generate_proposal_no(
         self,
         account_id: UUID,
@@ -407,18 +446,18 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     ) -> str:
         """
         Generate a unique proposal number for the account.
-        
+
         Args:
             account_id: Account UUID
             prefix: Prefix for proposal number
-            
+
         Returns:
             Unique proposal number
         """
         from datetime import datetime
         import random
         import string
-        
+
         max_attempts = 10
         for _ in range(max_attempts):
             year = datetime.now().year
@@ -426,16 +465,16 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             random_suffix = ''.join(
                 random.choices(string.ascii_uppercase + string.digits, k=5)
             )
-            
+
             proposal_no = f"{prefix}-{year:04d}-{month:02d}-{random_suffix}"
-            
+
             # Check if exists
             existing = await self.find_by_proposal_no(proposal_no, account_id)
             if not existing:
                 return proposal_no
-        
+
         raise ValueError("Could not generate unique proposal number after 10 attempts")
-    
+
     async def get_by_id_with_access(
         self,
         proposal_id: UUID,
@@ -444,12 +483,12 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     ) -> Optional[CapExProposal]:
         """
         Get proposal with access control verification.
-        
+
         Args:
             proposal_id: Proposal ID
             account_id: Account ID for multi-tenancy
             workspace_id: Workspace ID for isolation
-            
+
         Returns:
             CapExProposal if found and accessible, None otherwise
         """
@@ -461,6 +500,6 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
                 CapExProposal.deleted_at.is_(None)
             )
         )
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()

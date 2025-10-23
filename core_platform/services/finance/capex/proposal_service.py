@@ -845,80 +845,6 @@ class CapExProposalService(BaseService):
         # Use repository method for data access
         return await self._proposal_repo.find_by_workflow_run_id(workflow_run_id)
 
-    async def _get_proposals_base(
-        self,
-        account_id: UUID,
-        workspace_id: Optional[UUID] = None,
-        status: Optional[str] = None,
-        category: Optional[str] = None,
-        priority: Optional[str] = None,
-        created_by: Optional[UUID] = None,
-        search_term: Optional[str] = None,
-        search_fields: Optional[List[str]] = None,
-        limit: int = 50,
-        offset: int = 0
-    ) -> List[CapExProposal]:
-        """Internal method to get proposals with eager loading and search support"""
-
-        logger.info(f"_get_proposals_base: Querying with account_id={account_id}, workspace_id={workspace_id}")
-
-        logger.info(f"_get_proposals_base called with workspace_id={workspace_id}, status={status}, category={category}, limit={limit}, offset={offset}")
-
-        # Build base conditions
-        filter_conditions = [
-            CapExProposal.account_id == account_id,  # CRITICAL: Tenant isolation
-            CapExProposal.deleted_at.is_(None)  # Exclude soft-deleted proposals
-        ]
-
-        # Add workspace filter only if provided
-        if workspace_id is not None:
-            filter_conditions.append(CapExProposal.workspace_id == workspace_id)
-
-        stmt = select(CapExProposal).where(*filter_conditions)
-
-        # Apply search if provided
-        if search_term:
-            # Default search fields if not specified
-            if not search_fields:
-                search_fields = ['name', 'description', 'proposal_no']
-
-            # Build search conditions
-            search_conditions = []
-            for field in search_fields:
-                if hasattr(CapExProposal, field):
-                    search_conditions.append(
-                        getattr(CapExProposal, field).ilike(f"%{search_term}%")
-                    )
-
-            if search_conditions:
-                stmt = stmt.where(or_(*search_conditions))
-
-        if status:
-            stmt = stmt.where(CapExProposal.status == status)
-        if category:
-            stmt = stmt.where(CapExProposal.category == category)
-        if priority:
-            stmt = stmt.where(CapExProposal.priority == priority)
-        if created_by:
-            stmt = stmt.where(CapExProposal.created_by == created_by)
-
-        # Eager load relationships
-        stmt = stmt.options(
-            joinedload(CapExProposal.department),
-            joinedload(CapExProposal.aop_project).joinedload(AOPProject.department_entity),
-            joinedload(CapExProposal.submitter),
-            selectinload(CapExProposal.attachments)
-        )
-
-        stmt = stmt.limit(limit).offset(offset).order_by(CapExProposal.created_at.desc())
-
-        result = await self.session.execute(stmt)
-        proposals = result.scalars().unique().all()  # Use unique() due to joinedload
-
-        logger.info(f"_get_proposals_base returned {len(proposals)} proposals")
-
-        return proposals
-
     @log_timing("list_proposals")
     async def list_proposals(
         self,
@@ -949,44 +875,9 @@ class CapExProposalService(BaseService):
 
         logger.info(f"list_proposals called with account_id={account_id}, workspace_id={workspace_id}, status={status}, category={category}, priority={priority}, limit={limit}, offset={offset}")
         try:
-
-            # Build filter conditions once to reuse
-            filter_conditions = [
-                CapExProposal.account_id == account_id,  # CRITICAL: Tenant isolation
-                CapExProposal.deleted_at.is_(None)  # Exclude soft-deleted proposals
-            ]
-
-            # Add workspace filtering (workspace_id should be pre-validated by API layer)
-            if workspace_id:
-                filter_conditions.append(CapExProposal.workspace_id == workspace_id)
-
-            if status:
-                filter_conditions.append(CapExProposal.status == status)
-            if category:
-                filter_conditions.append(CapExProposal.category == category)
-            if priority:
-                filter_conditions.append(CapExProposal.priority == priority)
-            if created_by:
-                filter_conditions.append(CapExProposal.created_by == created_by)
-
-            # Add search conditions
-            if search_term:
-                if not search_fields:
-                    search_fields = ['name', 'description', 'proposal_no']
-
-                search_conditions = []
-                for field in search_fields:
-                    if hasattr(CapExProposal, field):
-                        search_conditions.append(
-                            getattr(CapExProposal, field).ilike(f"%{search_term}%")
-                        )
-
-                if search_conditions:
-                    filter_conditions.append(or_(*search_conditions))
-
-            # Get proposals with eager loading
-            logger.info(f"Getting proposals base with account_id={account_id}, workspace_id={workspace_id}")
-            proposals = await self._get_proposals_base(
+            # Get proposals using repository (clean architecture)
+            logger.info(f"Getting proposals with account_id={account_id}, workspace_id={workspace_id}")
+            proposals = await self._proposal_repo.list_by_account(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 status=status,
@@ -998,7 +889,7 @@ class CapExProposalService(BaseService):
                 limit=limit,
                 offset=offset
             )
-            logger.info(f"_get_proposals_base returned {len(proposals)} proposals")
+            logger.info(f"Repository returned {len(proposals)} proposals")
 
             # Use repository for count query (clean architecture)
             total_count = await self._proposal_repo.count_by_account(
