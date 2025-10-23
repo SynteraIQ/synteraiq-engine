@@ -845,7 +845,7 @@ class CapExProposalService(BaseService):
         account_id: Optional[UUID] = None
     ) -> Optional[CapExProposal]:
         """
-        Get a CapEx proposal by ID.
+        Get a CapEx proposal by ID using repository pattern.
 
         This is the main method for getting proposals.
         The get_proposal_by_id method is kept for backward compatibility.
@@ -853,37 +853,20 @@ class CapExProposalService(BaseService):
         Args:
             proposal_id: Proposal ID
             workspace_id: Optional workspace filter for security
-            session: Optional session override
+            session: Optional session override (ignored, for backward compatibility)
             account_id: Optional account filter for security
 
         Returns:
             CapExProposal entity or None
         """
-        # Use provided session or fall back to instance session
-        db_session = session if session else self.session
+        # Use repository pattern (clean architecture)
+        proposal = await self._proposal_repo.find_by_id(proposal_id, account_id)
 
-        # Use repository pattern when no custom session
-        if not session:
-            # Use find_by_id which supports account filtering
-            proposal = await self._proposal_repo.find_by_id(proposal_id, account_id)
-            if proposal and workspace_id and proposal.workspace_id != workspace_id:
-                return None  # Security check
-            return proposal
+        # Apply workspace security filter if provided
+        if proposal and workspace_id and proposal.workspace_id != workspace_id:
+            return None  # Security check
 
-        # Fallback for custom session
-        stmt = select(CapExProposal).where(
-            CapExProposal.id == proposal_id,
-            CapExProposal.deleted_at.is_(None)
-        )
-
-        if workspace_id:
-            stmt = stmt.where(CapExProposal.workspace_id == workspace_id)
-
-        if account_id:
-            stmt = stmt.where(CapExProposal.account_id == account_id)
-
-        result = await db_session.execute(stmt)
-        return result.scalar_one_or_none()
+        return proposal
 
     async def list_proposals_by_account(
         self,
@@ -1071,9 +1054,6 @@ class CapExProposalService(BaseService):
                 if search_conditions:
                     filter_conditions.append(or_(*search_conditions))
 
-            # Execute count query in parallel with main query for better performance
-            count_stmt = select(func.count(CapExProposal.id)).where(*filter_conditions)
-
             # Get proposals with eager loading
             logger.info(f"Getting proposals base with account_id={account_id}, workspace_id={workspace_id}")
             proposals = await self._get_proposals_base(
@@ -1090,9 +1070,12 @@ class CapExProposalService(BaseService):
             )
             logger.info(f"_get_proposals_base returned {len(proposals)} proposals")
 
-            # Execute count query
-            count_result = await self.session.execute(count_stmt)
-            total_count = count_result.scalar() or 0
+            # Use repository for count query (clean architecture)
+            total_count = await self._proposal_repo.count_by_account(
+                account_id=account_id,
+                status=status,
+                category=category
+            )
 
             # Early return if no proposals
             if not proposals:
@@ -1109,10 +1092,10 @@ class CapExProposalService(BaseService):
                     }
                 )
 
-            # Get workspace info (cached if possible)
-            ws_stmt = select(Workspace).where(Workspace.id == workspace_id)
-            ws_result = await self.session.execute(ws_stmt)
-            workspace = ws_result.scalar_one_or_none()
+            # Get workspace info using repository (clean architecture)
+            from core_platform.repositories import WorkspaceRepository
+            workspace_repo = WorkspaceRepository(self.session)
+            workspace = await workspace_repo.get_by_id(workspace_id) if workspace_id else None
 
             # Use batch enrichment for better performance (includes workflow data fetching)
             # Get workflow runs for all proposals at once for better performance
@@ -1200,9 +1183,8 @@ class CapExProposalService(BaseService):
                 logger.info(f"  {key}: {value}")
         logger.info("-"*40)
 
-        stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
-        result = await session.execute(stmt)
-        proposal = result.scalar_one_or_none()
+        # Use repository to fetch proposal (clean architecture)
+        proposal = await self._proposal_repo.find_by_id(proposal_id)
 
         if not proposal:
             logger.error(f"[ERROR] Proposal {proposal_id} not found in database")
@@ -2172,15 +2154,12 @@ class CapExProposalService(BaseService):
         # Batch fetch all required data in parallel
         # ========================================
 
-        # Fetch departments in batch
+        # Fetch departments in batch using repository (clean architecture)
         departments_map = {}
         if department_ids:
-            from core_platform.entities.core.department import Department
-            from sqlalchemy import select
-
-            dept_stmt = select(Department).where(Department.id.in_(list(department_ids)))
-            dept_result = await self.session.execute(dept_stmt)
-            departments = dept_result.scalars().all()
+            from core_platform.repositories import DepartmentRepository
+            dept_repo = DepartmentRepository(self.session)
+            departments = await dept_repo.get_many_by_ids(list(department_ids))
             departments_map = {d.id: d for d in departments}
 
         # Always try to fetch workflow runs for proposals
@@ -2202,16 +2181,12 @@ class CapExProposalService(BaseService):
             if workflow_runs_map:
                 workflow_data_map = await workflow_service.process_workflow_data_batch(workflow_runs_map)
 
-        # Fetch users using UserService batch method
+        # Fetch users using repository (clean architecture)
         users_map = {}
         if user_ids:
-            from core_platform.entities.core.user import User
-            from sqlalchemy import select
-
-            # Direct fetch users to avoid service filtering issues
-            user_stmt = select(User).where(User.id.in_(list(user_ids)))
-            user_result = await self.session.execute(user_stmt)
-            users = user_result.scalars().all()
+            from core_platform.repositories import UserRepository
+            user_repo = UserRepository(self.session)
+            users = await user_repo.get_many_by_ids(list(user_ids))
 
             for user in users:
                 users_map[user.id] = {
