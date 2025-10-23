@@ -9,21 +9,27 @@ from uuid import UUID
 from decimal import Decimal
 from datetime import datetime, timezone, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, func
-from sqlalchemy.orm import joinedload
+from sqlalchemy import select, and_, or_, func, update
+from sqlalchemy.orm import joinedload, selectinload
 
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.finance.capex import AOPProject
 from core_platform.entities.core.workspace import Workspace
+from core_platform.entities.core.user import User
+from core_platform.entities.core.department import Department
+from core_platform.entities.finance.budget_allocation import BudgetAllocation
 
 from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
 from core_platform.repositories.workflow import WorkflowRunRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+from core_platform.repositories import WorkspaceRepository, DepartmentRepository, UserRepository
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.services.core.user_service import UserService
+from core_platform.services.core.department_service import DepartmentService
+from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import (
     get_logger,
@@ -100,9 +106,6 @@ class CapExProposalService(BaseService):
     ) -> None:
         """Update budget allocation when a proposal is created - increases allocated_amount."""
         try:
-            from sqlalchemy import select, update
-            from core_platform.entities.finance.budget_allocation import BudgetAllocation
-
             # Convert fiscal_year string to integer if needed
             fiscal_year_int = None
             if fiscal_year:
@@ -183,9 +186,6 @@ class CapExProposalService(BaseService):
     ) -> None:
         """Update budget allocation when a proposal is approved - moves from allocated to committed."""
         try:
-            from sqlalchemy import select
-            from core_platform.entities.finance.budget_allocation import BudgetAllocation
-
             # Convert fiscal_year string to integer if needed
             fiscal_year_int = None
             if fiscal_year:
@@ -572,8 +572,6 @@ class CapExProposalService(BaseService):
         5. Create "General" department as fallback
         6. Allow None for maximum flexibility
         """
-        from core_platform.services.core.department_service import DepartmentService
-
         self.logger.info(f"Resolving department for user {user_id}: dept_id={department_id}, dept_name='{department_name}', category={category}")
 
         # Strategy 1: Direct department_id provided
@@ -608,7 +606,6 @@ class CapExProposalService(BaseService):
 
         # Strategy 4: Check if user manages any departments
         try:
-            from core_platform.repositories import DepartmentRepository
             dept_repo = DepartmentRepository(session)
             # Find departments managed by user
             managed_depts = await dept_repo.find_many(
@@ -862,8 +859,6 @@ class CapExProposalService(BaseService):
         offset: int = 0
     ) -> List[CapExProposal]:
         """Internal method to get proposals with eager loading and search support"""
-        from sqlalchemy.orm import joinedload
-        from sqlalchemy import or_
 
         logger.info(f"_get_proposals_base: Querying with account_id={account_id}, workspace_id={workspace_id}")
 
@@ -908,8 +903,6 @@ class CapExProposalService(BaseService):
             stmt = stmt.where(CapExProposal.created_by == created_by)
 
         # Eager load relationships
-        from core_platform.entities.finance.capex import AOPProject
-        from sqlalchemy.orm import selectinload
         stmt = stmt.options(
             joinedload(CapExProposal.department),
             joinedload(CapExProposal.aop_project).joinedload(AOPProject.department_entity),
@@ -956,9 +949,6 @@ class CapExProposalService(BaseService):
 
         logger.info(f"list_proposals called with account_id={account_id}, workspace_id={workspace_id}, status={status}, category={category}, priority={priority}, limit={limit}, offset={offset}")
         try:
-            from sqlalchemy import select, func
-            from core_platform.entities.core.workspace import Workspace
-            from core_platform.entities.core.user import User
 
             # Build filter conditions once to reuse
             filter_conditions = [
@@ -981,7 +971,6 @@ class CapExProposalService(BaseService):
 
             # Add search conditions
             if search_term:
-                from sqlalchemy import or_
                 if not search_fields:
                     search_fields = ['name', 'description', 'proposal_no']
 
@@ -1034,7 +1023,6 @@ class CapExProposalService(BaseService):
                 )
 
             # Get workspace info using repository (clean architecture)
-            from core_platform.repositories import WorkspaceRepository
             workspace_repo = WorkspaceRepository(self.session)
             workspace = await workspace_repo.get_by_id(workspace_id) if workspace_id else None
 
@@ -1046,7 +1034,6 @@ class CapExProposalService(BaseService):
 
             if proposal_ids:
                 # Use WorkflowExecutionService for batch workflow operations
-                from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
                 workflow_service = WorkflowExecutionService(self.session)
 
                 # Get workflow runs in batch
@@ -1738,7 +1725,6 @@ class CapExProposalService(BaseService):
         # Fetch departments in batch using repository (clean architecture)
         departments_map = {}
         if department_ids:
-            from core_platform.repositories import DepartmentRepository
             dept_repo = DepartmentRepository(self.session)
             departments = await dept_repo.get_many_by_ids(list(department_ids))
             departments_map = {d.id: d for d in departments}
@@ -1749,7 +1735,6 @@ class CapExProposalService(BaseService):
 
         if proposals:
             # Use WorkflowExecutionService for batch workflow operations
-            from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
             workflow_service = WorkflowExecutionService(self.session)
 
             # Get workflow runs in batch
@@ -1765,7 +1750,6 @@ class CapExProposalService(BaseService):
         # Fetch users using repository (clean architecture)
         users_map = {}
         if user_ids:
-            from core_platform.repositories import UserRepository
             user_repo = UserRepository(self.session)
             users = await user_repo.get_many_by_ids(list(user_ids))
 

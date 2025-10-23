@@ -460,7 +460,6 @@ class AccountService(BaseService):
             # If user has no roles yet, check if they should be admin
             if len(existing_user_roles) == 0:
                 # Check total user count using repository (clean architecture)
-                from core_platform.repositories import AccountMembershipRepository
                 account_membership_repo = AccountMembershipRepository(session)
                 user_count = await account_membership_repo.count(account_id=account_id)
 

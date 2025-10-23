@@ -804,9 +804,7 @@ class DepartmentService(BaseService):
             return ServiceResult.success_result("No manager specified")
 
         # Check if user exists
-        from core_platform.entities.core.user import User
         # Use repository to validate manager (clean architecture)
-        from core_platform.repositories import UserRepository
         user_repo = UserRepository(self.session)
         user = await user_repo.get_by_id(manager_id)
 

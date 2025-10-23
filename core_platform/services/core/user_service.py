@@ -26,8 +26,6 @@ from core_platform.repositories import AccountMembershipRepository
 from core_platform.repositories import WorkspaceMembershipRepository
 from core_platform.repositories import UserRoleRepository
 from core_platform.repositories import DepartmentMembershipRepository
-
-from core_platform.entities.core.user import User
 from core_platform.entities.core.memberships import AccountMembership, WorkspaceMembership
 from core_platform.entities.enums import UserStatus
 
@@ -109,7 +107,6 @@ class UserService(BaseService):
         )
 
         # Initialize repositories for clean architecture
-        from core_platform.repositories import UserRepository
         self._user_repo = UserRepository(session) if session else None
 
         # Track rate limiting (already in BaseService)
@@ -1726,7 +1723,6 @@ class UserService(BaseService):
             logger.info(f"Batch fetching {len(user_ids)} users")
 
             # Use repository for batch fetch (clean architecture)
-            from core_platform.repositories import UserRepository
             user_repo = self._user_repo or UserRepository(self.session)
             users = await user_repo.get_many_by_ids(user_ids)
 

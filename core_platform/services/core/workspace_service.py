@@ -15,8 +15,6 @@ if TYPE_CHECKING:
     from core_platform.repositories.core.workspace import WorkspaceRepository
     from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
     from core_platform.repositories.core.user import UserRepository
-
-from core_platform.entities.core.workspace import Workspace
 from core_platform.entities.core.memberships import WorkspaceMembership
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.services.base_service import BaseService

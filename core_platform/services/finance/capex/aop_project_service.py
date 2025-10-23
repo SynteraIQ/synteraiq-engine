@@ -13,8 +13,6 @@ from typing import List, Optional, Dict, Any
 from uuid import UUID
 from decimal import Decimal
 from datetime import datetime
-
-from sqlalchemy import select, and_, update, delete, func
 from sqlalchemy.orm import selectinload, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.base_service import BaseService
@@ -617,7 +615,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         """
         # For now, delete existing years and recreate
         # In future, could do more intelligent update
-        from sqlalchemy import delete
 
         # Delete existing year allocations
         stmt = delete(AOPProjectYear).where(AOPProjectYear.project_id == project_id)
