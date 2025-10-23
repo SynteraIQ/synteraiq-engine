@@ -17,7 +17,6 @@ from sqlalchemy import select, and_, or_, delete, func
 from sqlalchemy.orm import selectinload
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
-from core_platform.utils.database import DatabaseContext
 from core_platform.utils.logging import get_logger
 from core_platform.services.audit import audit_event
 from core_platform.services.audit.event_store_service import EventStoreService
@@ -746,86 +745,6 @@ class RoleService(BaseService):
         extract_account_id=lambda args, kwargs: kwargs.get("data", {}).get("account_id"),
         extract_actor_id=lambda args, kwargs: kwargs.get("data", {}).get("created_by")
     )
-    async def clone(self, role_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
-        """
-        Clone an existing role with a new name.
-
-        Args:
-            role_id: Role ID to clone from
-            data: New role data (must include name and account_id)
-
-        Returns:
-            ServiceResult with cloned role data
-        """
-        logger.info(
-            f"Cloning role: {role_id}",
-            extra={
-                'role_id': str(role_id),
-                'new_name': data.get('name'),
-                'operation': 'clone_role'
-            }
-        )
-
-        try:
-            # Validate required fields
-            if not data.get('name'):
-                raise ValidationException("New role name is required")
-            if not data.get('account_id'):
-                raise ValidationException("Account ID is required")
-
-            async with DatabaseContext(self.session or async_session, "clone_role") as ctx:
-                role_repo = RoleRepository(ctx.session)
-                source_role = await role_repo.get_by_id(role_id)
-
-                if not source_role:
-                    raise ResourceNotFoundException(f"Source role {role_id} not found")
-
-                # Create new role with same permissions
-                new_role = await self.create_role(
-                    name=data['name'],
-                    account_id=data['account_id'],
-                    description=data.get('description', f"Cloned from {source_role.name}"),
-                    permissions=[p.key for p in source_role.permissions],
-                    created_by=data.get('created_by') or self.current_user_id
-                )
-
-                role_data = {
-                    "id": str(new_role.id),
-                    "name": new_role.name,
-                    "slug": new_role.slug,
-                    "description": new_role.description,
-                    "account_id": str(new_role.account_id),
-                    "is_system_role": new_role.is_system,
-                    "permissions": [p.key for p in new_role.permissions],
-                    "created_at": new_role.created_at.isoformat() if new_role.created_at else None,
-                    "cloned_from": {
-                        "id": str(source_role.id),
-                        "name": source_role.name
-                    }
-                }
-
-                return ServiceResult.success_result(
-                    message=f"Role cloned successfully from {source_role.name}",
-                    data={"role": role_data},
-                    metadata={
-                        "role_id": str(new_role.id),
-                        "source_role_id": str(role_id)
-                    }
-                )
-
-        except (ResourceNotFoundException, ValidationException, DuplicateResourceException) as e:
-            return ServiceResult.error_result(
-                message=str(e),
-                errors=["VALIDATION_ERROR"],
-                metadata={"source_role_id": str(role_id)}
-            )
-        except Exception as e:
-            logger.error(f"Error cloning role: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to clone role",
-                errors=["SYSTEM_ERROR"],
-                metadata={"source_role_id": str(role_id)}
-            )
 
     # ========================================================================
 
@@ -1288,159 +1207,15 @@ class RoleService(BaseService):
     async def list_permissions(self) -> List[Permission]:
         """List all available permissions"""
         try:
-            async with DatabaseContext(async_session, "list_permissions") as ctx:
-                result = await ctx.session.execute(
-                    select(Permission).order_by(Permission.key)
-                )
-                return result.scalars().all()
+            # Use injected session (clean architecture)
+            permission_repo = PermissionRepository(self.session)
+            return await permission_repo.list_all()
 
         except Exception as e:
             logger.error(f"Error listing permissions: {e}")
             raise
 
-    async def add_permission_to_role(
-        self,
-        role_id: UUID,
-        permission_key: str
-    ) -> bool:
-        """Add a permission to a role"""
-        try:
-            async with DatabaseContext(async_session, "add_permission") as ctx:
-                # Get the permission
-                perm_result = await ctx.session.execute(
-                    select(Permission).where(Permission.key == permission_key)
-                )
-                permission = perm_result.scalar_one_or_none()
 
-                if not permission:
-                    raise ResourceNotFoundException(f"Permission '{permission_key}' not found")
-
-                # Check if already assigned
-                existing = await ctx.session.execute(
-                    select(RolePermission).where(
-                        and_(
-                            RolePermission.role_id == role_id,
-                            RolePermission.permission_id == permission.id
-                        )
-                    )
-                )
-
-                if existing.scalar_one_or_none():
-                    return False  # Already assigned
-
-                # Get role for audit
-                role_result = await ctx.session.execute(
-                    select(Role).where(Role.id == role_id)
-                )
-                role = role_result.scalar_one_or_none()
-
-                # Create the assignment
-                role_permission = RolePermission(
-                    role_id=role_id,
-                    permission_id=permission.id
-                )
-                ctx.session.add(role_permission)
-                await ctx.commit()
-
-                # Emit audit event
-                if role and role.account_id:
-                    try:
-                        event_service = EventStoreService(ctx.session)
-                        await event_service.store_event(
-                            event_type="role.permission_added",
-                            entity_type="role",
-                            entity_id=role_id,
-                            account_id=role.account_id,
-                            payload={
-                                "role_id": str(role_id),
-                                "role_name": role.name,
-                                "permission_key": permission_key,
-                                "permission_id": str(permission.id)
-                            },
-                            actor_id=None,  # TODO: Pass actor_id parameter
-                            metadata=None
-                        )
-                    except Exception as e:
-                        logger.warning(f"Failed to emit audit event for permission addition: {e}")
-
-                logger.info(f"Added permission '{permission_key}' to role {role_id}")
-                return True
-
-        except ResourceNotFoundException:
-            raise
-        except Exception as e:
-            logger.error(f"Error adding permission to role: {e}")
-            raise
-
-    async def remove_permission_from_role(
-        self,
-        role_id: UUID,
-        permission_key: str
-    ) -> bool:
-        """Remove a permission from a role"""
-        try:
-            async with DatabaseContext(async_session, "remove_permission") as ctx:
-                # Get the permission
-                perm_result = await ctx.session.execute(
-                    select(Permission).where(Permission.key == permission_key)
-                )
-                permission = perm_result.scalar_one_or_none()
-
-                if not permission:
-                    raise ResourceNotFoundException(f"Permission '{permission_key}' not found")
-
-                # Find and remove the assignment
-                result = await ctx.session.execute(
-                    select(RolePermission).where(
-                        and_(
-                            RolePermission.role_id == role_id,
-                            RolePermission.permission_id == permission.id
-                        )
-                    )
-                )
-                role_permission = result.scalar_one_or_none()
-
-                if not role_permission:
-                    return False  # Not assigned
-
-                # Get role for audit
-                role_result = await ctx.session.execute(
-                    select(Role).where(Role.id == role_id)
-                )
-                role = role_result.scalar_one_or_none()
-
-                await ctx.session.delete(role_permission)
-                await ctx.commit()
-
-                # Emit audit event
-                if role and role.account_id:
-                    try:
-                        event_service = EventStoreService(ctx.session)
-                        await event_service.store_event(
-                            event_type="role.permission_removed",
-                            entity_type="role",
-                            entity_id=role_id,
-                            account_id=role.account_id,
-                            payload={
-                                "role_id": str(role_id),
-                                "role_name": role.name,
-                                "permission_key": permission_key,
-                                "permission_id": str(permission.id)
-                            },
-                            actor_id=None,  # TODO: Pass actor_id parameter
-                            metadata=None
-                        )
-                    except Exception as e:
-                        logger.warning(f"Failed to emit audit event for permission removal: {e}")
-
-                logger.info(f"Removed permission '{permission_key}' from role {role_id}")
-                return True
-
-        except ResourceNotFoundException:
-            raise
-        except Exception as e:
-            logger.error(f"Error removing permission from role: {e}")
-            raise
 
     async def create_or_update_role_with_populated_permissions(
         self,
@@ -1467,109 +1242,112 @@ class RoleService(BaseService):
         logger.info(f"Creating/updating {role_name} role for account {account_id} with {len(permissions)} permissions")
 
         try:
-            async with DatabaseContext(async_session, f"create_or_update_{role_name}_role") as ctx:
-                # Generate slug from role name
-                slug = role_name.lower().replace(' ', '_').replace('(', '').replace(')', '')
+            # Use injected session (clean architecture)
+            session = self.session
+            role_repo = RoleRepository(session)
+            permission_repo = PermissionRepository(session)
 
-                # Get or create role with existing permissions
-                # All roles are account-level now (no workspace scoping)
-                result = await ctx.session.execute(
-                    select(Role)
-                    .options(selectinload(Role.role_permissions).selectinload(RolePermission.permission))
-                    .where(
+            # Generate slug from role name
+            slug = role_name.lower().replace(' ', '_').replace('(', '').replace(')', '')
+
+            # Get or create role with existing permissions
+            # All roles are account-level now (no workspace scoping)
+            result = await session.execute(
+                select(Role)
+                .options(selectinload(Role.role_permissions).selectinload(RolePermission.permission))
+                .where(
+                    and_(
+                        Role.name == role_name,
+                        Role.account_id == account_id
+                        # All roles are account-level (no workspace_id field)
+                    )
+                )
+            )
+            role = result.scalar_one_or_none()
+
+            if not role:
+                # Create new role (account-level)
+                role = Role(
+                    name=role_name,
+                    slug=slug,
+                    account_id=account_id,
+                    # All roles are account-level (no workspace_id field)
+                    description=description or f"{role_name} role for the account",
+                    is_system=is_system,
+                    created_by=created_by,
+                    updated_by=created_by
+                )
+                session.add(role)
+                await session.flush()
+                logger.info(f"Created new {role_name} role with ID: {role.id}")
+                existing_permission_keys = set()  # New role has no permissions
+            else:
+                # Update description if provided
+                if description:
+                    role.description = description
+
+                # Get existing permission keys on this role (already loaded via selectinload)
+                existing_permission_keys = {
+                    rp.permission.key
+                    for rp in (role.role_permissions or [])
+                    if rp.permission
+                }
+            logger.info(f"{role_name} role has {len(existing_permission_keys)} existing permissions")
+
+            # Convert permissions to keys if they are PermissionDefinition objects
+            permission_keys_to_add = []
+            for perm in permissions:
+                if hasattr(perm, 'key'):
+                    # It's a PermissionDefinition object
+                    permission_keys_to_add.append((perm.key, perm.description))
+                else:
+                    # It's already a permission key string
+                    permission_keys_to_add.append((perm, f"Permission: {perm}"))
+
+            # Filter out permissions that already exist on the role
+            new_permissions = [
+                perm for perm in permission_keys_to_add
+                if perm[0] not in existing_permission_keys
+            ]
+
+            logger.info(f"Found {len(new_permissions)} new permissions to add to {role_name} role")
+
+            # Create and assign only the new permissions
+            for perm_key, perm_desc in new_permissions:
+                # Check if permission exists in database
+                perm_result = await session.execute(
+                    select(Permission).where(
                         and_(
-                            Role.name == role_name,
-                            Role.account_id == account_id
-                            # All roles are account-level (no workspace_id field)
+                            Permission.key == perm_key,
+                            Permission.account_id == account_id
                         )
                     )
                 )
-                role = result.scalar_one_or_none()
+                permission = perm_result.scalar_one_or_none()
 
-                if not role:
-                    # Create new role (account-level)
-                    role = Role(
-                        name=role_name,
-                        slug=slug,
+                if not permission:
+                    # Create permission in database (auto-create from catalog)
+                    permission = Permission(
+                        key=perm_key,
+                        description=perm_desc,
                         account_id=account_id,
-                        # All roles are account-level (no workspace_id field)
-                        description=description or f"{role_name} role for the account",
-                        is_system=is_system,
-                        created_by=created_by,
-                        updated_by=created_by
-                    )
-                    ctx.session.add(role)
-                    await ctx.session.flush()
-                    logger.info(f"Created new {role_name} role with ID: {role.id}")
-                    existing_permission_keys = set()  # New role has no permissions
-                else:
-                    # Update description if provided
-                    if description:
-                        role.description = description
-
-                    # Get existing permission keys on this role (already loaded via selectinload)
-                    existing_permission_keys = {
-                        rp.permission.key
-                        for rp in (role.role_permissions or [])
-                        if rp.permission
-                    }
-                logger.info(f"{role_name} role has {len(existing_permission_keys)} existing permissions")
-
-                # Convert permissions to keys if they are PermissionDefinition objects
-                permission_keys_to_add = []
-                for perm in permissions:
-                    if hasattr(perm, 'key'):
-                        # It's a PermissionDefinition object
-                        permission_keys_to_add.append((perm.key, perm.description))
-                    else:
-                        # It's already a permission key string
-                        permission_keys_to_add.append((perm, f"Permission: {perm}"))
-
-                # Filter out permissions that already exist on the role
-                new_permissions = [
-                    perm for perm in permission_keys_to_add
-                    if perm[0] not in existing_permission_keys
-                ]
-
-                logger.info(f"Found {len(new_permissions)} new permissions to add to {role_name} role")
-
-                # Create and assign only the new permissions
-                for perm_key, perm_desc in new_permissions:
-                    # Check if permission exists in database
-                    perm_result = await ctx.session.execute(
-                        select(Permission).where(
-                            and_(
-                                Permission.key == perm_key,
-                                Permission.account_id == account_id
-                            )
-                        )
-                    )
-                    permission = perm_result.scalar_one_or_none()
-
-                    if not permission:
-                        # Create permission in database
-                        permission = Permission(
-                            key=perm_key,
-                            description=perm_desc,
-                            account_id=account_id,
-                            created_by=created_by
-                        )
-
-                        ctx.session.add(permission)
-                        await ctx.session.flush()
-
-                    # Assign to role (we know it's not already assigned because we filtered)
-                    role_permission = RolePermission(
-                        role_id=role.id,
-                        permission_id=permission.id,
                         created_by=created_by
                     )
-                    ctx.session.add(role_permission)
 
-                await ctx.commit()
+                    session.add(permission)
+                    await session.flush()
+                    logger.info(f"Auto-created permission '{perm_key}' in database")
 
-                logger.info(f"{role_name} role setup complete - total permissions: {len(existing_permission_keys) + len(new_permissions)}")
-                return role
+                # Assign to role (we know it's not already assigned because we filtered)
+                role_permission = RolePermission(
+                    role_id=role.id,
+                    permission_id=permission.id,
+                    created_by=created_by
+                )
+                session.add(role_permission)
+
+            logger.info(f"{role_name} role setup complete - total permissions: {len(existing_permission_keys) + len(new_permissions)}")
+            return role
 
         except Exception as e:
             logger.error(f"Error creating/updating {role_name} role: {e}", exc_info=True)
