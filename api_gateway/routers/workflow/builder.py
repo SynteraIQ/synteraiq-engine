@@ -187,12 +187,12 @@ async def get_latest_workflow_by_type(
     service_result = await handler.execute_service(
         service_class=WorkflowBuilderService,
         method_name="get_latest_workflow_by_type",
-        # workspace_id=current_user.workspace_id,
-        # account_id=current_user.account_id,
-        # workflow_type=workflow_type
-        account_id=UUID("1fe069cd-81f5-4547-9551-1be23edf8ade"),
-        workspace_id=UUID("4a02f2fa-da4d-468e-a518-7b3c1d93eab1"),
-        workflow_type="capex_approval"
+        workspace_id=current_user.workspace_id,
+        account_id=current_user.account_id,
+        workflow_type=workflow_type
+        # account_id=UUID("1fe069cd-81f5-4547-9551-1be23edf8ade"),
+        # workspace_id=UUID("4a02f2fa-da4d-468e-a518-7b3c1d93eab1"),
+        # workflow_type="capex_approval"
     )
     
     if not service_result.success:

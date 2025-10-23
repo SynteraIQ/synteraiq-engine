@@ -1321,20 +1321,20 @@ class CapExProposalService(BaseService):
                 }
             )
 
-    @transactional()
-    @audit_event(
-        event_type="proposal.approved",
-        entity_type="proposal",
-        extract_entity_id=lambda result: result.data.id if result.data else None,
-        extract_payload=lambda args, kwargs, result: {
-            "name": result.data.name,
-            "approved_amount": str(result.data.approved_amount) if result.data.approved_amount else None,
-            "requested_amount": str(result.data.amount),
-            "status": result.data.status,
-            "comments": kwargs.get("comments")
-        } if result.data else {},
-        extract_actor_id=lambda args, kwargs: kwargs.get("approved_by")
-    )
+    # @transactional()
+    # @audit_event(
+    #     event_type="proposal.approved",
+    #     entity_type="proposal",
+    #     extract_entity_id=lambda result: result.data.get('id') if result.data else None,
+    #     extract_payload=lambda args, kwargs, result: {
+    #         "name": result.data.get('name'),
+    #         "approved_amount": str(result.data.get('approved_amount')) if result.data.get('approved_amount') else None,
+    #         "requested_amount": str(result.data.get('amount')),
+    #         "status": result.data.get('status'),
+    #         "comments": kwargs.get("comments")
+    #     } if result.data else {},
+    #     extract_actor_id=lambda args, kwargs: kwargs.get("approved_by")
+    # )
     async def update_proposal_status(
         self,
         proposal_id: UUID,

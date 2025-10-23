@@ -771,7 +771,7 @@ async def submit_proposal(
 
     # Step 3: Trigger workflow if workflow_id is assigned
     workflow_run_id = None
-    workflow_id = getattr(proposal, 'workflow_id', UUID("cc462789-5860-4c3b-9bcb-7fc8236a6c28"))
+    workflow_id = getattr(proposal, 'workflow_definition_id', None) or UUID("8975ad41-fbda-42ae-b63a-5fd6804799e5")
     
     from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
     

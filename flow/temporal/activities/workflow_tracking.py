@@ -163,6 +163,8 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
     This is called at workflow start to pre-create step run records with
     "pending" status, which are then updated as the workflow progresses.
     
+    This activity is idempotent - it will skip creating step runs that already exist.
+    
     Args:
         data: Initialization data containing:
             - workflow_run_id (UUID): The workflow run ID
@@ -172,6 +174,7 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
     """
     from core_platform.db.async_session import get_async_session
     from core_platform.entities.workflow.step_run import StepRun
+    from sqlalchemy import select
     
     async for session in get_async_session():
         definition = data["definition"]
@@ -179,14 +182,36 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
         account_id = UUID(data.get("account_id")) if data.get("account_id") else None
         workspace_id = UUID(data.get("workspace_id")) if data.get("workspace_id") else None
         
-        step_count = 0
+        # Check if step runs already exist for this workflow
+        existing_query = select(StepRun.step_id).where(
+            StepRun.workflow_run_id == workflow_run_id
+        )
+        result = await session.execute(existing_query)
+        existing_step_ids = {row[0] for row in result.fetchall()}
         
-        # Create step runs for all steps
+        step_count = 0
+        skipped_count = 0
+        
+        # Create step runs for all steps that don't already exist
         for step_group in definition.get("step_groups", []):
             for step in step_group.get("steps", []):
+                step_id = step["id"]
+                
+                # Skip if already exists
+                if step_id in existing_step_ids:
+                    skipped_count += 1
+                    logger.debug(
+                        f"Step run already exists for step {step_id}, skipping",
+                        extra={
+                            "workflow_run_id": str(workflow_run_id),
+                            "step_id": step_id
+                        }
+                    )
+                    continue
+                
                 step_run = StepRun(
                     workflow_run_id=workflow_run_id,
-                    step_id=step["id"],
+                    step_id=step_id,
                     step_name=step["name"],
                     step_type=step.get("type", "action"),
                     status="pending",
@@ -198,13 +223,15 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
                 session.add(step_run)
                 step_count += 1
         
-        await session.commit()
+        if step_count > 0:
+            await session.commit()
         
         logger.info(
-            f"Initialized {step_count} step runs for workflow {workflow_run_id}",
+            f"Initialized {step_count} step runs for workflow {workflow_run_id} (skipped {skipped_count} existing)",
             extra={
                 "workflow_run_id": str(workflow_run_id),
-                "step_count": step_count
+                "step_count": step_count,
+                "skipped_count": skipped_count
             }
         )
 

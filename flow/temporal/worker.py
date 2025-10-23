@@ -137,21 +137,21 @@ class WorkflowWorker:
                 execute_step_activity,
                 # Persistence activities
                 create_workflow_run_activity,
-                # update_step_status_activity,
-                # complete_workflow_run_activity,
+                # Workflow tracking activities
+                initialize_step_runs_activity,
+                update_step_status_activity,
+                track_event_v2,
                 # Notification activities
                 send_notification_activity,
-                # Rules activities
-                # TODO: Add these when implemented:
-                # - create_approval_request_activity
-                # - check_approval_status_activity
-                # - update_approval_activity
-                # - send_email_activity
-                # Rule activities
-                # Approval persistence
                 send_approval_notification_activity,
+                send_approval_decision_notification_activity,
+                send_approval_timeout_notification_activity,
+                # Cleanup activities
                 cleanup_workflow_resources_activity,
-                # Workflow persistence activities
+                # Approval persistence
+                update_approval_request_activity,
+                # Entity updates
+                update_entity_status_activity,
             ],
             max_concurrent_activities=self.max_concurrent_activities,
             max_concurrent_workflow_tasks=self.max_concurrent_workflows,
