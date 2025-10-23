@@ -195,19 +195,19 @@ class MembershipService(BaseService):
 
                     # Add to default workspace if requested
                     if auto_add_to_default_workspace:
-                        # Try to find default workspace; fallback to any workspace
-                        from core_platform.entities.core.workspace import Workspace
-                        from sqlalchemy import select
-                        stmt = select(Workspace).where(
-                            Workspace.account_id == account_id,
-                            Workspace.is_default == True
-                        ).limit(1)
-                        result = await self.session.execute(stmt)
-                        default_workspace = result.scalar_one_or_none()
+                        # Try to find default workspace using repository (clean architecture)
+                        workspace_repo = WorkspaceRepository(self.session)
+                        # Try to get default workspace first
+                        workspaces = await workspace_repo.find_many(
+                            account_id=account_id,
+                            is_default=True
+                        )
+                        default_workspace = workspaces[0] if workspaces else None
+
+                        # Fallback to any workspace
                         if not default_workspace:
-                            stmt = select(Workspace).where(Workspace.account_id == account_id).limit(1)
-                            result = await self.session.execute(stmt)
-                            default_workspace = result.scalar_one_or_none()
+                            all_workspaces = await workspace_repo.find_many(account_id=account_id)
+                            default_workspace = all_workspaces[0] if all_workspaces else None
                         if default_workspace:
                             await self.add_workspace_member(
                                 workspace_id=default_workspace.id,

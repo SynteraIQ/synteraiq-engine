@@ -193,22 +193,16 @@ class UserRoleService(BaseService):
             ServiceResult with success status
         """
         try:
+            # Get assignment using repository (clean architecture)
             user_role_repo = UserRoleRepository(self.session)
+            assignment = await user_role_repo.get_by_id(assignment_id)
 
-            # Get assignment with role info for audit
-            stmt = select(UserRole, Role).join(
-                Role, UserRole.role_id == Role.id
-            ).where(
-                UserRole.id == assignment_id,
-                UserRole.deleted_at.is_(None)
-            )
-            result = await self.session.execute(stmt)
-            row = result.one_or_none()
-
-            if not row:
+            if not assignment:
                 raise ResourceNotFoundException(f"Assignment {assignment_id} not found")
 
-            assignment, role = row
+            # Get role info for audit
+            role_repo = RoleRepository(self.session)
+            role = await role_repo.get_by_id(assignment.role_id)
 
             # Soft delete
             assignment.deleted_at = datetime.utcnow()
@@ -329,25 +323,12 @@ class UserRoleService(BaseService):
             ServiceResult with user's roles
         """
         try:
+            # Use repository to get user roles with assignment metadata (clean architecture)
             user_role_repo = UserRoleRepository(self.session)
-
-            # Build query
-            stmt = select(UserRole, Role).join(
-                Role, UserRole.role_id == Role.id
-            ).where(
-                UserRole.user_id == user_id,
-                UserRole.deleted_at.is_(None),
-                Role.deleted_at.is_(None)
+            assignments = await user_role_repo.get_user_role_assignments(
+                user_id=user_id,
+                account_id=account_id
             )
-
-            # Apply filters
-            if account_id:
-                stmt = stmt.where(UserRole.account_id == account_id)
-
-            # All user roles are account-level (no workspace filtering)
-
-            result = await self.session.execute(stmt)
-            assignments = result.all()
 
             # Format response
             roles_data = []
@@ -403,33 +384,16 @@ class UserRoleService(BaseService):
             ServiceResult with users having the role
         """
         try:
-            # Build query
-            stmt = select(UserRole, User).join(
-                User, UserRole.user_id == User.id
-            ).where(
-                UserRole.role_id == role_id,
-                UserRole.deleted_at.is_(None),
-                User.deleted_at.is_(None)
-            )
-
-            # Apply filters
-            if account_id:
-                stmt = stmt.where(UserRole.account_id == account_id)
-
-            # All user roles are account-level (no workspace filtering)
-
-            # Count total
-            count_result = await self.session.execute(
-                select(func.count()).select_from(stmt.subquery())
-            )
-            total = count_result.scalar()
-
-            # Apply pagination
+            # Use repository to get users with role (clean architecture)
+            user_role_repo = UserRoleRepository(self.session)
             offset = (page - 1) * page_size
-            stmt = stmt.offset(offset).limit(page_size)
 
-            result = await self.session.execute(stmt)
-            assignments = result.all()
+            assignments, total = await user_role_repo.get_role_user_assignments(
+                role_id=role_id,
+                account_id=account_id,
+                limit=page_size,
+                offset=offset
+            )
 
             # Format response
             users_data = []
@@ -475,36 +439,33 @@ class UserRoleService(BaseService):
         resource_id: Optional[UUID] = None
     ) -> Optional[UserRole]:
         """
-        Find an existing role assignment.
+        Find an existing role assignment using repository.
 
         Returns None if no assignment exists.
         """
-        stmt = select(UserRole).where(
-            UserRole.user_id == user_id,
-            UserRole.role_id == role_id,
-            UserRole.deleted_at.is_(None)
+        # Use repository for basic lookup (clean architecture)
+        user_role_repo = UserRoleRepository(self.session)
+        assignment = await user_role_repo.get_user_role(
+            user_id=user_id,
+            role_id=role_id,
+            account_id=account_id
         )
 
-        # Match exact context
-        if account_id:
-            stmt = stmt.where(UserRole.account_id == account_id)
-        else:
-            stmt = stmt.where(UserRole.account_id.is_(None))
+        # Additional filtering for resource scope (if repository doesn't support it)
+        if assignment:
+            # Check resource type match
+            if resource_type and assignment.resource_type != resource_type:
+                return None
+            if not resource_type and assignment.resource_type is not None:
+                return None
 
-        # All user roles are account-level (no workspace filtering)
+            # Check resource ID match
+            if resource_id and assignment.resource_id != resource_id:
+                return None
+            if not resource_id and assignment.resource_id is not None:
+                return None
 
-        if resource_type:
-            stmt = stmt.where(UserRole.resource_type == resource_type)
-        else:
-            stmt = stmt.where(UserRole.resource_type.is_(None))
-
-        if resource_id:
-            stmt = stmt.where(UserRole.resource_id == resource_id)
-        else:
-            stmt = stmt.where(UserRole.resource_id.is_(None))
-
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        return assignment
 
     async def bulk_assign_role(
         self,

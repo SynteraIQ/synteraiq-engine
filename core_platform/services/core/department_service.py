@@ -805,11 +805,10 @@ class DepartmentService(BaseService):
 
         # Check if user exists
         from core_platform.entities.core.user import User
-        from sqlalchemy import select
-
-        stmt = select(User).where(User.id == manager_id)
-        result = await self.session.execute(stmt)
-        user = result.scalar_one_or_none()
+        # Use repository to validate manager (clean architecture)
+        from core_platform.repositories import UserRepository
+        user_repo = UserRepository(self.session)
+        user = await user_repo.get_by_id(manager_id)
 
         if not user:
             return ServiceResult.error_result("Manager user not found")

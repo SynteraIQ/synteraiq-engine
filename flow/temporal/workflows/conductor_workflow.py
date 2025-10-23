@@ -400,18 +400,26 @@ class ConductorWorkflow:
         activity_options: ActivityConfig
     ):
         """Initialize workflow run in database."""
+        # Handle both ActivityConfig objects and dicts (after serialization)
+        options_dict = activity_options.__dict__ if hasattr(activity_options, '__dict__') else activity_options
+
+        # Prepare workflow definition dict for activity
+        workflow_definition_dict = {
+            "id": workflow_def.id,
+            "name": workflow_def.name,
+            "version": workflow_def.version,
+            "description": workflow_def.description,
+            "metadata": workflow_def.metadata
+        }
+
         await workflow.execute_activity(
             "create_workflow_run_activity",
             args=[
-                self.workflow_run_id,
-                workflow_def.id,
-                workflow_def.name,
-                account_id,
-                user_id,
+                workflow_definition_dict,
                 context,
-                workflow_def.metadata
+                self.workflow_run_id
             ],
-            **activity_options.__dict__
+            **options_dict
         )
     
     async def _finalize_workflow_run(
@@ -420,6 +428,9 @@ class ConductorWorkflow:
         activity_options: ActivityConfig
     ):
         """Finalize workflow run in database."""
+        # Handle both ActivityConfig objects and dicts (after serialization)
+        options_dict = activity_options.__dict__ if hasattr(activity_options, '__dict__') else activity_options
+
         await workflow.execute_activity(
             "update_workflow_run_status_activity",
             args=[
@@ -431,7 +442,7 @@ class ConductorWorkflow:
                     "outputs": self.outputs
                 }
             ],
-            **activity_options.__dict__
+            **options_dict
         )
     
     async def _execute_parallel_group(

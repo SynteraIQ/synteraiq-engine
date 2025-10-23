@@ -256,6 +256,94 @@ class UserRoleRepository(AuditedRepository[UserRole]):
         result = await self.session.execute(stmt)
         return list(result.scalars().unique().all())
 
+    async def get_user_role_assignments(
+        self,
+        user_id: UUID,
+        account_id: Optional[UUID] = None
+    ) -> List[tuple[UserRole, Role]]:
+        """
+        Get user roles WITH assignment metadata (for services that need UserRole info).
+
+        Args:
+            user_id: User ID
+            account_id: Filter by account (optional)
+
+        Returns:
+            List of (UserRole, Role) tuples
+        """
+        conditions = [UserRole.user_id == user_id]
+
+        if account_id:
+            conditions.append(UserRole.account_id == account_id)
+
+        stmt = (
+            select(UserRole, Role)
+            .join(Role, UserRole.role_id == Role.id)
+            .where(and_(*conditions))
+            .where(UserRole.deleted_at.is_(None))
+            .where(Role.deleted_at.is_(None))
+            .options(
+                selectinload(Role.role_permissions).selectinload(RolePermission.permission)
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        return list(result.all())
+
+    async def get_role_user_assignments(
+        self,
+        role_id: UUID,
+        account_id: Optional[UUID] = None,
+        limit: int = 100,
+        offset: int = 0
+    ) -> tuple[List[tuple[UserRole, Any]], int]:
+        """
+        Get users WITH assignment metadata for a role (paginated).
+
+        Args:
+            role_id: Role ID
+            account_id: Filter by account (optional)
+            limit: Max results
+            offset: Offset for pagination
+
+        Returns:
+            Tuple of (List of (UserRole, User) tuples, total_count)
+        """
+        from core_platform.entities.core.user import User
+
+        conditions = [UserRole.role_id == role_id]
+
+        if account_id:
+            conditions.append(UserRole.account_id == account_id)
+
+        stmt = (
+            select(UserRole, User)
+            .join(User, UserRole.user_id == User.id)
+            .where(and_(*conditions))
+            .where(UserRole.deleted_at.is_(None))
+            .where(User.deleted_at.is_(None))
+        )
+
+        # Get total count
+        count_stmt = select(func.count()).select_from(
+            select(UserRole.id)
+            .join(User, UserRole.user_id == User.id)
+            .where(and_(*conditions))
+            .where(UserRole.deleted_at.is_(None))
+            .where(User.deleted_at.is_(None))
+            .subquery()
+        )
+        count_result = await self.session.execute(count_stmt)
+        total = count_result.scalar() or 0
+
+        # Apply pagination
+        stmt = stmt.offset(offset).limit(limit)
+
+        result = await self.session.execute(stmt)
+        assignments = list(result.all())
+
+        return assignments, total
+
     async def get_user_permissions(
         self,
         user_id: UUID,

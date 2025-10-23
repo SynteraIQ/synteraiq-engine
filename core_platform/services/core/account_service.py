@@ -459,12 +459,10 @@ class AccountService(BaseService):
 
             # If user has no roles yet, check if they should be admin
             if len(existing_user_roles) == 0:
-                # Check total user count to decide if this should be admin
-                stmt = select(func.count()).select_from(AccountMembership).where(
-                    AccountMembership.account_id == account_id
-                )
-                result = await session.execute(stmt)
-                user_count = result.scalar() or 0
+                # Check total user count using repository (clean architecture)
+                from core_platform.repositories import AccountMembershipRepository
+                account_membership_repo = AccountMembershipRepository(session)
+                user_count = await account_membership_repo.count(account_id=account_id)
 
                 logger.info(f"[ACCOUNT_SETUP] Account has {user_count} total users")
 

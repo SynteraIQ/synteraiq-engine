@@ -1719,14 +1719,10 @@ class UserService(BaseService):
             return ServiceResult.success_result(data={}, message="No users requested")
 
         try:
-            from sqlalchemy import select
-            from core_platform.entities.core.user import User
-
             logger.info(f"Batch fetching {len(user_ids)} users")
 
-            stmt = select(User).where(User.id.in_(user_ids))
-            result = await self.session.execute(stmt)
-            users = result.scalars().all()
+            # Use repository for batch fetch (clean architecture)
+            users = await self._user_repo.get_many_by_ids(user_ids)
 
             # Convert to dictionary with user data
             users_dict = {}

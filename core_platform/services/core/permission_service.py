@@ -784,43 +784,38 @@ class PermissionService(BaseService):
             perm_repo = PermissionRepository(self.session)
             filters = filters or {}
 
-            # Build query
-            stmt = select(Permission)
+            # Use repository find_many with filters (clean architecture)
+            filter_kwargs = {}
 
-            # Apply account filter for tenant isolation
             if account_id:
-                stmt = stmt.where(Permission.account_id == account_id)
+                filter_kwargs['account_id'] = account_id
 
-            # Apply filters
             if 'category' in filters:
-                stmt = stmt.where(Permission.category == filters['category'])
+                filter_kwargs['category'] = filters['category']
 
             if 'is_system' in filters:
-                stmt = stmt.where(Permission.is_system_permission == filters['is_system'])
+                filter_kwargs['is_system_permission'] = filters['is_system']
 
+            # Get all permissions matching filters
+            # Note: Search filtering handled in-memory for simplicity
+            all_permissions = await perm_repo.find_many(**filter_kwargs)
+
+            # Apply search filter in-memory if provided
             if 'search' in filters and filters['search']:
-                search_term = f"%{filters['search']}%"
-                stmt = stmt.where(
-                    (Permission.key.ilike(search_term)) |
-                    (Permission.description.ilike(search_term))
-                )
+                search_term = filters['search'].lower()
+                all_permissions = [
+                    p for p in all_permissions
+                    if search_term in p.key.lower() or
+                       (p.description and search_term in p.description.lower())
+                ]
 
-            # Order by category and key
-            stmt = stmt.order_by(Permission.category, Permission.key)
+            # Sort by category and key
+            all_permissions.sort(key=lambda p: (p.category or '', p.key))
 
-            # Execute count query
-            count_result = await self.session.execute(
-                select(func.count()).select_from(stmt.subquery())
-            )
-            total = count_result.scalar()
-
-            # Apply pagination
+            # Calculate pagination
+            total = len(all_permissions)
             offset = (page - 1) * page_size
-            stmt = stmt.offset(offset).limit(page_size)
-
-            # Execute query
-            result = await self.session.execute(stmt)
-            permissions = result.scalars().all()
+            permissions = all_permissions[offset:offset + page_size]
 
             # Format response
             permissions_data = []

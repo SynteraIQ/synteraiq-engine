@@ -140,7 +140,71 @@ Now tries multiple sources in order:
 
 ---
 
-### 4. ✅ **Removed MockTemporalClient**
+### 4. ❌ **ConductorWorkflow Argument Mismatch** Error
+
+**Symptom:**
+```
+TypeError: ConductorWorkflow.run() takes 2 positional arguments but 3 were given
+```
+
+**Root Cause:**
+`ConductorWorkflow.run()` expects a **single** `ConductorInput` object, but submission_service.py was passing **two separate arguments** (workflow_definition dict and context dict).
+
+**File:** `core_platform/services/workflow/execution/submission_service.py:762-776`
+
+**Before (Wrong):**
+```python
+handle = await client.start_workflow(
+    ConductorWorkflow.run,
+    args=[
+        {
+            "id": str(workflow_def.id),
+            "name": workflow_def.name,
+            # ... workflow definition dict
+        },
+        context  # Second argument!
+    ],
+    id=temporal_workflow_id,
+    task_queue=TEMPORAL_TASK_QUEUE
+)
+```
+
+**After (Correct):**
+```python
+from flow.temporal.workflows.conductor_workflow import ConductorWorkflow, ConductorInput
+
+# Create ConductorInput object
+conductor_input = ConductorInput(
+    workflow_definition={
+        "id": str(workflow_def.id),
+        "name": workflow_def.name,
+        "version": workflow_def.version,
+        "description": workflow_def.description or "",
+        "groups": []
+    },
+    context=context,
+    workflow_run_id=str(workflow_run.id),
+    account_id=str(proposal.account_id),
+    user_id=str(proposal.created_by) if proposal.created_by else None
+)
+
+# Start workflow with single argument
+handle = await client.start_workflow(
+    ConductorWorkflow.run,
+    args=[conductor_input],  # Single ConductorInput object
+    id=temporal_workflow_id,
+    task_queue=TEMPORAL_TASK_QUEUE
+)
+```
+
+**Why:**
+- ConductorWorkflow signature: `async def run(self, input_data: ConductorInput)` (conductor_workflow.py:237)
+- Requires single `ConductorInput` dataclass instance
+- Passing two separate dicts caused signature mismatch
+
+---
+
+### 5. ✅ **Removed MockTemporalClient**
 
 **Why:**
 Silent failures are worse than loud failures. Mock client gave false confidence.

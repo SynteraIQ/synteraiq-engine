@@ -828,6 +828,22 @@ class CapExProposalService(BaseService):
 
         return proposal
 
+    async def get_proposal_by_workflow_run_id(
+        self,
+        workflow_run_id: UUID
+    ) -> Optional[CapExProposal]:
+        """
+        Get a proposal by its workflow run ID.
+
+        Args:
+            workflow_run_id: Workflow run ID
+
+        Returns:
+            CapExProposal entity or None
+        """
+        # Use repository method for data access
+        return await self._proposal_repo.find_by_workflow_run_id(workflow_run_id)
+
     async def _get_proposals_base(
         self,
         account_id: UUID,
