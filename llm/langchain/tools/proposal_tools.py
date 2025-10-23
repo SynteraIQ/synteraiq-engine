@@ -455,6 +455,7 @@ class ListApprovalsTool(BaseTool):
 
                 approvals_result = await self.approval_service.list_user_approvals(
                     user_id=effective_user_id,
+                    account_id=account_id,
                     workspace_id=workspace_id,
                     status=status,
                     limit=50
@@ -773,6 +774,7 @@ class GetProposalContextTool(BaseTool):
                 try:
                     approvals_result = await self.approval_service.list_user_approvals(
                         user_id=account_id,  # Using account_id as user_id for now
+                        account_id=account_id,
                         workspace_id=workspace_id,
                         limit=50
                     )
@@ -956,6 +958,7 @@ class GetProposalDetailsTool(BaseTool):
                         try:
                             approvals_result = await self.approval_service.list_user_approvals(
                                 user_id=account_id,
+                                account_id=account_id,
                                 workspace_id=workspace_id,
                                 limit=50
                             )

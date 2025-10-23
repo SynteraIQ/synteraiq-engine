@@ -98,6 +98,7 @@ async def list_all_approvals(
         service_class=ApprovalService,
         method_name="list_user_approvals",
         user_id=current_user.id,
+        account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
         status=status_filter,
         category=category,

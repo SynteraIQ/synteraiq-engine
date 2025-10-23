@@ -73,6 +73,7 @@ class ApprovalService:
     async def list_user_approvals(
         self,
         user_id: UUID,
+        account_id: UUID,
         workspace_id: UUID,
         status: Optional[str] = None,
         category: Optional[str] = None,
@@ -81,34 +82,20 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List approval requests for a specific user in a workspace.
-        
+
         Args:
             user_id: User UUID
+            account_id: Account UUID (from authenticated user)
             workspace_id: Workspace UUID
             status: Optional status filter
             category: Optional category filter
             limit: Maximum results to return
             offset: Number of results to skip
-            
+
         Returns:
             Dictionary with approvals list and metadata
         """
         try:
-            # Get user's account_id from workspace using service
-            workspace = await self.workspace_service.get_workspace(workspace_id)
-            account_id = workspace.account_id if workspace else None
-            
-            if not account_id:
-                return ServiceResult.success_result(
-                    message="No workspace found",
-                    data={
-                        "approvals": [],
-                        "total_count": 0,
-                        "has_next": False,
-                        "has_prev": False
-                    }
-                )
-            
             # Get user roles and permissions using RBAC service
             # Check user permissions
             has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)

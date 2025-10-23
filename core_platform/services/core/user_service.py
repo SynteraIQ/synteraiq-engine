@@ -1193,6 +1193,84 @@ class UserService(BaseService):
 
     # ---------- User Updates ----------
 
+    async def update_user_profile(
+        self,
+        *,
+        user_id: UUID,
+        first_name: Optional[str] = None,
+        last_name: Optional[str] = None,
+        display_name: Optional[str] = None,
+        avatar_url: Optional[str] = None,
+        phone: Optional[str] = None,
+        timezone: Optional[str] = None,
+        language: Optional[str] = None,
+        current_user_id: Optional[UUID] = None,
+        request_id: Optional[str] = None,
+    ) -> User:
+        """
+        Update user profile information (basic fields only).
+        Used when users update their own profile.
+
+        Args:
+            user_id: User to update
+            first_name: New first name
+            last_name: New last name
+            display_name: New display name
+            avatar_url: New avatar URL
+            phone: New phone number
+            timezone: New timezone
+            language: New language preference
+            current_user_id: User performing update
+            request_id: Request ID for tracing
+
+        Returns:
+            Updated user
+        """
+        with LogContext(request_id=request_id):
+            logger.info(
+                "Updating user profile",
+                extra={'user_id': str(user_id)}
+            )
+
+            # Use injected session (clean architecture)
+            user_repo = UserRepository(self.session)
+
+            # Get existing user
+            user = await user_repo.get_by_id(user_id)
+            if not user:
+                raise ResourceNotFoundException(f"User {user_id} not found")
+
+            # Build update data
+            update_data = {}
+            if first_name is not None:
+                update_data['first_name'] = first_name
+            if last_name is not None:
+                update_data['last_name'] = last_name
+            if display_name is not None:
+                update_data['display_name'] = display_name
+            if avatar_url is not None:
+                update_data['avatar_url'] = avatar_url
+            if phone is not None:
+                update_data['phone'] = phone
+            if timezone is not None:
+                update_data['timezone'] = timezone
+            if language is not None:
+                update_data['language'] = language
+
+            if update_data:
+                update_data['updated_by'] = current_user_id
+                user = await user_repo.update_by_id(user_id, **update_data)
+
+                logger.info(
+                    f"Updated user profile: {user_id}",
+                    extra={
+                        'user_id': str(user_id),
+                        'fields_updated': list(update_data.keys())
+                    }
+                )
+
+            return user
+
     # # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def update_user(
