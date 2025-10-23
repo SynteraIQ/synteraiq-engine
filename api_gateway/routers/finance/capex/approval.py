@@ -399,8 +399,8 @@ async def search_approvals(
 # ============================================================================
 # Approve Proposal
 # ============================================================================
-@router.post("/{workflow_run_id}/approve")
-async def approve_workflow_step(
+@router.post("/{workflow_run_id}/decision")
+async def decision_workflow_step(
     workflow_run_id: UUID,
     request_body: Dict[str, Any] = Body(default={}),
     _: bool = Depends(PermissionChecker("capex.approval.approve")),

@@ -31,6 +31,7 @@ from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
 from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
 from core_platform.utils.transaction import transactional
+from core_platform.utils.audit_decorator import audit_financial
 from core_platform.utils.logging import (
     get_logger,
     log_timing,
@@ -1320,20 +1321,20 @@ class CapExProposalService(BaseService):
                 }
             )
 
-    @transactional()
-    @audit_event(
-        event_type="proposal.approved",
-        entity_type="proposal",
-        extract_entity_id=lambda result: result.data.id if result.data else None,
-        extract_payload=lambda args, kwargs, result: {
-            "name": result.data.name,
-            "approved_amount": str(result.data.approved_amount) if result.data.approved_amount else None,
-            "requested_amount": str(result.data.amount),
-            "status": result.data.status,
-            "comments": kwargs.get("comments")
-        } if result.data else {},
-        extract_actor_id=lambda args, kwargs: kwargs.get("approved_by")
-    )
+    # @transactional()
+    # @audit_event(
+    #     event_type="proposal.approved",
+    #     entity_type="proposal",
+    #     extract_entity_id=lambda result: result.data.get('id') if result.data else None,
+    #     extract_payload=lambda args, kwargs, result: {
+    #         "name": result.data.get('name'),
+    #         "approved_amount": str(result.data.get('approved_amount')) if result.data.get('approved_amount') else None,
+    #         "requested_amount": str(result.data.get('amount')),
+    #         "status": result.data.get('status'),
+    #         "comments": kwargs.get("comments")
+    #     } if result.data else {},
+    #     extract_actor_id=lambda args, kwargs: kwargs.get("approved_by")
+    # )
     async def update_proposal_status(
         self,
         proposal_id: UUID,
@@ -1520,15 +1521,27 @@ class CapExProposalService(BaseService):
                         "workflow_run_id": None
                     }
                 )
-
-            # Get workflow status using WorkflowService
-            from flow.workflow_execution_engine import WorkflowService
-            workflow_service = WorkflowService(self.session)
-
-            workflow_status = await workflow_service.get_workflow_status(
-                run_id=str(proposal.workflow_run_id)
-            )
-
+            
+            # Get workflow status from WorkflowRun entity
+            from core_platform.repositories.workflow import WorkflowRunRepository
+            workflow_run_repo = WorkflowRunRepository(self.session)
+            
+            workflow_run = await workflow_run_repo.get_by_id(proposal.workflow_run_id)
+            
+            if not workflow_run:
+                return ServiceResult.error_result(
+                    message="Workflow run not found",
+                    errors=["WORKFLOW_RUN_NOT_FOUND"]
+                )
+            
+            workflow_status = {
+                "status": workflow_run.status,
+                "started_at": workflow_run.started_at.isoformat() if workflow_run.started_at else None,
+                "completed_at": workflow_run.completed_at.isoformat() if workflow_run.completed_at else None,
+                "current_step": workflow_run.current_step,
+                "error": workflow_run.error_message
+            }
+            
             return ServiceResult.success_result(
                 message="Workflow status retrieved successfully",
                 data={

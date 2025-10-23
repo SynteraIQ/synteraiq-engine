@@ -18,8 +18,8 @@ tasks:
         ./venv/bin/python run_api_gateway.py
 
   dev:
-    desc: "Start development server (auto-runs migrations)"
-    deps: [services:up]
+    desc: "Start development server with Temporal worker (auto-runs migrations)"
+    deps: [services:up, temporal:ensure]
     cmds:
       - |
         # Check if virtual environment exists
@@ -44,14 +44,64 @@ tasks:
           echo ""
           exit 1
         fi
+      - |
+        # Clean Temporal and Python cache
+        echo "🧹 Cleaning Temporal and Python cache..."
+        find flow/temporal -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+        find flow/temporal -type f -name "*.pyc" -delete 2>/dev/null || true
+        find flow/agents -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+        find flow/agents -type f -name "*.pyc" -delete 2>/dev/null || true
+        echo "✅ Cache cleaned"
+        echo ""
       - docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} 2>/dev/null || true
       - |
-        echo "🚀 Starting API Gateway..."
-        echo "📚 Docs: http://localhost:8000/docs"
-        echo "🔐 Test: test@example.com / Test@123"
+        echo "🚀 Starting SynteraIQ Engine..."
+        echo ""
+        echo "📚 API Docs: http://localhost:8000/docs"
+        echo "🔐 Test User: test@example.com / Test@123"
+        echo "⏱️  Temporal UI: http://localhost:8233"
         echo "🐍 Python: $(./venv/bin/python --version)"
         echo ""
+        echo "Starting services in parallel..."
+        echo "  - API Gateway on port 8000"
+        echo "  - Temporal Worker (task queue: workflow-execution-queue)"
+        echo ""
+        
+        # Create a wrapper script for cleaner signal handling
+        cat > /tmp/synteraiq-dev-wrapper.sh << 'EOFWRAPPER'
+        #!/bin/bash
+        set -e
+        
+        # Start Temporal worker in background
+        TEMPORAL_TASK_QUEUE=workflow-execution-queue ./venv/bin/python -m flow.temporal.worker > logs/temporal-worker.log 2>&1 &
+        WORKER_PID=$!
+        echo "✅ Temporal Worker started (PID: $WORKER_PID)"
+        echo "   Logs: tail -f logs/temporal-worker.log"
+        echo ""
+        
+        # Cleanup function
+        cleanup() {
+          echo ""
+          echo "🛑 Shutting down services..."
+          if [ -n "$WORKER_PID" ] && kill -0 "$WORKER_PID" 2>/dev/null; then
+            kill "$WORKER_PID" 2>/dev/null || true
+            wait "$WORKER_PID" 2>/dev/null || true
+          fi
+          echo "✅ Services stopped"
+          exit 0
+        }
+        
+        # Set up signal handlers
+        trap cleanup SIGINT SIGTERM EXIT
+        
+        # Start API Gateway (foreground)
+        echo "🚀 Starting API Gateway..."
         ./venv/bin/python run_api_gateway.py
+        EOFWRAPPER
+        
+        # Make it executable and run it
+        chmod +x /tmp/synteraiq-dev-wrapper.sh
+        /tmp/synteraiq-dev-wrapper.sh
   
   compile:
     desc: "Smart compile-time checks on modified files only (types, imports, architecture)"
@@ -411,6 +461,79 @@ tasks:
           sleep 2
         done
 
+  # Temporal commands
+  temporal:ensure:
+    desc: "Ensure Temporal server is running"
+    internal: true
+    cmds:
+      - |
+        mkdir -p logs
+        
+        # Check if Temporal is accessible
+        if curl -s http://localhost:8233 > /dev/null 2>&1; then
+          echo "✅ Temporal server is running"
+        else
+          echo "⚠️  Temporal server not detected on localhost:8233"
+          echo ""
+          echo "To start Temporal server:"
+          echo "  # Using Docker:"
+          echo "  docker run -d -p 7233:7233 -p 8233:8233 temporalio/auto-setup:latest"
+          echo ""
+          echo "  # Or using Temporal CLI:"
+          echo "  temporal server start-dev"
+          echo ""
+          echo "⏭️  Continuing without Temporal (workflows will queue)..."
+        fi
+
+  temporal:start:
+    desc: "Start Temporal worker (standalone)"
+    deps: [services:up, temporal:ensure]
+    cmds:
+      - |
+        # Clean Temporal and Python cache
+        echo "🧹 Cleaning Temporal and Python cache..."
+        find flow/temporal -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+        find flow/temporal -type f -name "*.pyc" -delete 2>/dev/null || true
+        find flow/agents -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+        find flow/agents -type f -name "*.pyc" -delete 2>/dev/null || true
+        echo "✅ Cache cleaned"
+        echo ""
+        
+        mkdir -p logs
+        echo "🚀 Starting Temporal Worker..."
+        echo ""
+        echo "Task Queue: workflow-execution-queue"
+        echo "Temporal Server: localhost:7233"
+        echo "Log File: logs/temporal-worker.log"
+        echo ""
+        echo "Press Ctrl+C to stop"
+        echo ""
+        TEMPORAL_TASK_QUEUE=workflow-execution-queue ./venv/bin/python -m flow.temporal.worker
+
+  temporal:logs:
+    desc: "View Temporal worker logs"
+    cmds:
+      - |
+        if [ -f logs/temporal-worker.log ]; then
+          tail -f logs/temporal-worker.log
+        else
+          echo "❌ No worker logs found at logs/temporal-worker.log"
+          echo "   Start the worker with: task dev  or  task temporal:start"
+        fi
+
+  temporal:ui:
+    desc: "Open Temporal UI in browser"
+    cmds:
+      - |
+        echo "Opening Temporal UI..."
+        if command -v xdg-open > /dev/null; then
+          xdg-open http://localhost:8233
+        elif command -v open > /dev/null; then
+          open http://localhost:8233
+        else
+          echo "Temporal UI: http://localhost:8233"
+        fi
+
   check:
     desc: "Run all validation checks (types, imports)"
     deps: [check:types, check:imports]
@@ -590,6 +713,25 @@ tasks:
     cmds:
       - find . -type d -name "__pycache__" -delete 2>/dev/null || true
       - find . -type f -name "*.pyc" -delete 2>/dev/null || true
+      - echo "✅ Python cache cleaned"
+
+  clean:temporal:
+    desc: "Clean Temporal and workflow cache (use if workflows not updating)"
+    cmds:
+      - |
+        echo "🧹 Cleaning Temporal and workflow cache..."
+        find flow/temporal -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+        find flow/temporal -type f -name "*.pyc" -delete 2>/dev/null || true
+        find flow/agents -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+        find flow/agents -type f -name "*.pyc" -delete 2>/dev/null || true
+        find flow/flows -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+        find flow/flows -type f -name "*.pyc" -delete 2>/dev/null || true
+        find flow/core -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+        find flow/core -type f -name "*.pyc" -delete 2>/dev/null || true
+        echo "✅ Temporal cache cleaned!"
+        echo ""
+        echo "💡 Tip: Restart the Temporal worker for changes to take effect:"
+        echo "   task dev  or  task temporal:start"
 
   # Validation commands
   validate:

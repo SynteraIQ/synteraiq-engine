@@ -163,12 +163,13 @@ class WorkflowQueryService(BaseService):
             Current StepRun waiting for approval or None
         """
         try:
+            # Include 'waiting' for approval steps that are waiting for signals
             stmt = select(StepRun).where(
                 and_(
                     StepRun.workflow_run_id == workflow_run_id,
                     StepRun.account_id == account_id,
                     StepRun.step_type == 'approval',
-                    StepRun.status.in_(['pending', 'running'])
+                    StepRun.status.in_(['pending', 'running', 'waiting'])
                 )
             ).order_by(
                 StepRun.created_at

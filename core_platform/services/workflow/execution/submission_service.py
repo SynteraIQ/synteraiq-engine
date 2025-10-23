@@ -99,6 +99,205 @@ class WorkflowSubmissionService(BaseService):
                 errors=[str(e)]
             )
 
+    async def submit_proposal_with_visual_workflow(
+        self,
+        proposal_id: UUID,
+        account_id: UUID,
+        workspace_id: UUID,
+        submitted_by: UUID,
+        notes: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Submit a proposal using visual workflow (POC approach).
+        
+        This method:
+        1. Finds the default visual workflow for the workspace
+        2. Executes it via VisualWorkflowExecutor
+        3. Updates and locks the proposal
+        4. Falls back to template-based workflow if no visual workflow exists
+        
+        Args:
+            proposal_id: Proposal ID to submit
+            account_id: Account ID
+            workspace_id: Workspace ID
+            submitted_by: User ID who is submitting
+            notes: Optional submission notes
+            
+        Returns:
+            ServiceResult with workflow execution results
+        """
+        logger.info("="*80)
+        logger.info(f"🎨 VISUAL WORKFLOW SUBMISSION - Proposal ID: {proposal_id}")
+        logger.info("="*80)
+        
+        try:
+            # 1. Get the proposal
+            from core_platform.services.finance.capex.proposal_service import CapExProposalService
+            proposal_service = CapExProposalService(self.session)
+            
+            proposal = await proposal_service.get_proposal(proposal_id, workspace_id)
+            if not proposal:
+                return ServiceResult.error_result(
+                    message=f"Proposal {proposal_id} not found",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+            
+            logger.info(f"📄 Proposal: {proposal.proposal_no} - {proposal.name}")
+            logger.info(f"💰 Amount: {proposal.amount}, Category: {proposal.category}")
+            
+            # 2. Find default visual workflow for workspace
+            logger.info(f"🔍 Looking for visual workflow in workspace {workspace_id}...")
+            
+            from sqlalchemy import select, or_
+            stmt = select(WorkflowDefinition).where(
+                WorkflowDefinition.workflow_flavor == 'visual',
+                WorkflowDefinition.is_active == True
+            ).order_by(WorkflowDefinition.created_at.desc())
+            
+            # Apply workspace filter if workspace_id is not None
+            if workspace_id is not None:
+                stmt = stmt.where(WorkflowDefinition.workspace_id == workspace_id)
+            
+            result = await self.session.execute(stmt)
+            workflow_def = result.scalar_one_or_none()
+            
+            if not workflow_def:
+                logger.warning("⚠️  No visual workflow found, falling back to template-based workflow")
+                # Fallback to template-based workflow for backward compatibility
+                return await self.submit_proposal(
+                    proposal_id=proposal_id,
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    submitted_by=submitted_by,
+                    notes=notes
+                )
+            
+            logger.info(f"✅ Found visual workflow: {workflow_def.id} - {workflow_def.name}")
+            
+            # 3. Prepare workflow inputs from proposal
+            workflow_inputs = {
+                "proposal_id": str(proposal.id),
+                "proposal_no": proposal.proposal_no,
+                "title": proposal.name,
+                "amount": float(proposal.amount),
+                "currency": "INR",  # Default to INR for now
+                "department": proposal.department,
+                "category": proposal.category,
+                "priority": proposal.priority,
+                "submitter_id": str(submitted_by),
+                "submitted_at": datetime.now(timezone.utc).isoformat(),
+                "notes": notes or ""
+            }
+            
+            # Get submitter email if available
+            try:
+                from core_platform.entities.core.user import User
+                user_stmt = select(User).where(User.id == submitted_by)
+                user_result = await self.session.execute(user_stmt)
+                user = user_result.scalar_one_or_none()
+                if user and user.email:
+                    workflow_inputs["submitter_email"] = user.email
+            except Exception as e:
+                logger.warning(f"Could not fetch submitter email: {e}")
+                workflow_inputs["submitter_email"] = "unknown@example.com"
+            
+            logger.info(f"📦 Prepared workflow inputs with {len(workflow_inputs)} fields")
+            
+            # 4. Execute visual workflow via VisualWorkflowExecutor
+            logger.info(f"🚀 Starting visual workflow execution via Temporal...")
+            
+            from core_platform.services.workflow.execution.visual_workflow_executor import VisualWorkflowExecutor
+            executor = VisualWorkflowExecutor(self.session)
+            
+            execution_result = await executor.execute_visual_workflow(
+                workflow_id=workflow_def.id,
+                entity_type="proposal",
+                entity_id=proposal.id,
+                inputs=workflow_inputs,
+                account_id=account_id,
+                workspace_id=workspace_id,
+                started_by=submitted_by
+            )
+            
+            if not execution_result.success:
+                logger.error(f"❌ Visual workflow execution failed: {execution_result.message}")
+                return execution_result
+            
+            workflow_run_id = execution_result.data.get("workflow_run_id")
+            logger.info(f"✅ Visual workflow started: WorkflowRun ID = {workflow_run_id}")
+            
+            # 5. Update proposal with workflow information and lock it
+            logger.info(f"🔒 Locking proposal and updating workflow information...")
+            
+            proposal.status = 'pending_approval'
+            proposal.is_locked = True
+            proposal.locked_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            proposal.locked_by = submitted_by
+            proposal.lock_reason = 'submitted_for_approval_visual_workflow'
+            proposal.workflow_definition_id = workflow_def.id
+            proposal.workflow_run_id = workflow_run_id
+            proposal.workflow_state = {
+                'workflow_run_id': str(workflow_run_id),
+                'workflow_type': 'visual',
+                'workflow_name': workflow_def.name,
+                'submitted_at': datetime.now(timezone.utc).isoformat()
+            }
+            proposal.submitted_by = submitted_by
+            proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            proposal.notes_for_approval = notes
+            proposal.updated_by = submitted_by
+            
+            await self.session.flush()
+            
+            logger.info("="*80)
+            logger.info(f"🎆 VISUAL WORKFLOW SUBMISSION COMPLETE")
+            logger.info(f"🎨 Workflow: {workflow_def.name} ({workflow_def.id})")
+            logger.info(f"🏃 Workflow Run: {workflow_run_id}")
+            logger.info(f"📄 Proposal: {proposal.proposal_no} - Status: {proposal.status}")
+            logger.info(f"🔒 Locked: {proposal.is_locked}")
+            logger.info(f"⏱️  Temporal is now executing the workflow automatically!")
+            logger.info("="*80)
+            
+            return ServiceResult.success_result(
+                message=f"Proposal {proposal.proposal_no} submitted with visual workflow successfully",
+                data={
+                    "workflow_definition_id": str(workflow_def.id),
+                    "workflow_run_id": str(workflow_run_id),
+                    "workflow_name": workflow_def.name,
+                    "workflow_type": "visual",
+                    "proposal_status": proposal.status,
+                    "is_locked": proposal.is_locked,
+                    "temporal_workflow_id": f"visual-workflow-run-{workflow_run_id}"
+                },
+                metadata={
+                    "proposal_id": str(proposal.id),
+                    "proposal_no": proposal.proposal_no,
+                    "submission_time": datetime.now(timezone.utc).isoformat()
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to submit proposal with visual workflow: {e}", exc_info=True)
+            
+            # Try to unlock the proposal on error
+            try:
+                if proposal:
+                    proposal.is_locked = False
+                    proposal.workflow_definition_id = None
+                    proposal.workflow_run_id = None
+                    await self.session.flush()
+            except Exception as rollback_error:
+                logger.error(f"Failed to rollback proposal state: {rollback_error}")
+            
+            return ServiceResult.error_result(
+                message="Failed to submit proposal with visual workflow",
+                errors=[str(e)],
+                metadata={
+                    "proposal_id": str(proposal_id) if proposal_id else None,
+                    "error_type": type(e).__name__
+                }
+            )
+
     async def submit_proposal_to_workflow(
         self,
         proposal: CapExProposal,

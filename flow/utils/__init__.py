@@ -6,7 +6,6 @@ This package contains utility modules for workflow management:
 - visualization: Workflow diagram generation
 - templates: Reusable workflow templates
 - retry: Retry and compensation logic
-- hooks: Event hooks and security context
 - monitoring: Logging, tracing, and observability
 - serialization: Data conversion utilities
 """
@@ -19,7 +18,6 @@ from .retry import (
     RetryConfig, RetryManager, CompensationConfig, CompensationManager,
     RetryPolicies, RetryWithTimeout, retry_fast, retry_with_approval_timeout
 )
-from .hooks import HookManager, HookType, SecurityContext
 
 # New utilities
 from .monitoring import (
@@ -58,11 +56,6 @@ __all__ = [
     "RetryWithTimeout",
     "retry_fast",
     "retry_with_approval_timeout",
-    
-    # Hooks and Security
-    "HookManager",
-    "HookType",
-    "SecurityContext",
     
     # Monitoring
     "log_step_result",
