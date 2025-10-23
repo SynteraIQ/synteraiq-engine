@@ -199,14 +199,15 @@ class MembershipService(BaseService):
                         workspace_repo = WorkspaceRepository(self.session)
                         # Try to get default workspace first
                         workspaces = await workspace_repo.find_many(
-                            account_id=account_id,
-                            is_default=True
+                            filters={'account_id': account_id, 'is_default': True}
                         )
                         default_workspace = workspaces[0] if workspaces else None
 
                         # Fallback to any workspace
                         if not default_workspace:
-                            all_workspaces = await workspace_repo.find_many(account_id=account_id)
+                            all_workspaces = await workspace_repo.find_many(
+                                filters={'account_id': account_id}
+                            )
                             default_workspace = all_workspaces[0] if all_workspaces else None
                         if default_workspace:
                             await self.add_workspace_member(

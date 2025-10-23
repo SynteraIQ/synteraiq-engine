@@ -213,12 +213,14 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         # Check if allocation already exists using repository (clean architecture)
                         budget_type = "capex" if not project.type or project.type.upper() in ["CAPEX", "GROWTH"] else project.type.lower()
                         allocations = await self._budget_repo.find_many(
-                            account_id=account_id,
-                            workspace_id=workspace_id,
-                            fiscal_year=fiscal_year,
-                            department_id=project.department_id,
-                            category=(project.category or "General"),
-                            budget_type=budget_type
+                            filters={
+                                'account_id': account_id,
+                                'workspace_id': workspace_id,
+                                'fiscal_year': fiscal_year,
+                                'department_id': project.department_id,
+                                'category': (project.category or "General"),
+                                'budget_type': budget_type
+                            }
                         )
                         existing_allocation = allocations[0] if allocations else None
 
@@ -390,8 +392,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         """
         # Use repository find_many
         projects = await self._project_repo.find_many(
-            account_id=account_id,
-            project_no=project_no
+            filters={
+                'account_id': account_id,
+                'project_no': project_no
+            }
         )
         return projects[0] if projects else None
 

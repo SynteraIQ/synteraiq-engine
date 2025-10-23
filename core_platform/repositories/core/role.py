@@ -74,12 +74,17 @@ class RoleRepository(BaseRepository[Role]):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def find_by_account(self, account_id: UUID) -> List[Role]:
+    async def find_by_account(
+        self,
+        account_id: UUID,
+        load_permissions: bool = False
+    ) -> List[Role]:
         """
         Find all roles for an account.
 
         Args:
             account_id: Account ID
+            load_permissions: If True, eagerly load role permissions
 
         Returns:
             List of roles for the account
@@ -88,8 +93,14 @@ class RoleRepository(BaseRepository[Role]):
             self.model.account_id == account_id
         ).order_by(self.model.name)
 
+        # Optionally eager load permissions
+        if load_permissions:
+            stmt = stmt.options(
+                selectinload(self.model.role_permissions).selectinload(RolePermission.permission)
+            )
+
         result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+        return list(result.scalars().unique().all() if load_permissions else result.scalars().all())
 
     async def create_with_permissions(
         self,

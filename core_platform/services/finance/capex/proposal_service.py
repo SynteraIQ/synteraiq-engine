@@ -609,9 +609,11 @@ class CapExProposalService(BaseService):
             dept_repo = DepartmentRepository(session)
             # Find departments managed by user
             managed_depts = await dept_repo.find_many(
-                account_id=account_id,
-                manager_id=user_id,
-                is_active=True
+                filters={
+                    'account_id': account_id,
+                    'manager_id': user_id,
+                    'is_active': True
+                }
             )
             if managed_depts:
                 managed_dept_id = managed_depts[0].id

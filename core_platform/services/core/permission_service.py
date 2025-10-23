@@ -798,7 +798,7 @@ class PermissionService(BaseService):
 
             # Get all permissions matching filters
             # Note: Search filtering handled in-memory for simplicity
-            all_permissions = await perm_repo.find_many(**filter_kwargs)
+            all_permissions = await perm_repo.find_many(filters=filter_kwargs)
 
             # Apply search filter in-memory if provided
             if 'search' in filters and filters['search']:

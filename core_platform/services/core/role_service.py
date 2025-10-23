@@ -603,7 +603,7 @@ class RoleService(BaseService):
             # Reload role with relationships using repository
             role = await self._role_repo.get_by_id(
                 role.id,
-                load_relationships=['role_permissions', 'role_permissions.permission']
+                load_relationships=['role_permissions']
             )
 
             role_data = {
@@ -802,10 +802,10 @@ class RoleService(BaseService):
 
             # Use repository to find roles by account
             if account_id:
-                # Find all roles for account with relationships loaded
-                all_roles = await role_repo.find_many(
+                # Find all roles for account with permissions loaded
+                all_roles = await role_repo.find_by_account(
                     account_id=account_id,
-                    load_relationships=['role_permissions', 'role_permissions.permission']
+                    load_permissions=True
                 )
 
                 # Filter out system roles if needed
@@ -814,10 +814,8 @@ class RoleService(BaseService):
                 else:
                     roles = all_roles
             else:
-                # No account filter - get all roles with relationships
-                all_roles = await role_repo.find_all(
-                    load_relationships=['role_permissions', 'role_permissions.permission']
-                )
+                # No account filter - get all roles with permissions
+                all_roles = await role_repo.list_all()
 
                 # Filter out system roles if needed
                 if not include_system:
@@ -847,7 +845,7 @@ class RoleService(BaseService):
             # Use repository to fetch role with relationships
             role = await self._role_repo.get_by_id(
                 role_id,
-                load_relationships=['role_permissions', 'role_permissions.permission']
+                load_relationships=['role_permissions']
             )
             return role
         except Exception as e:
@@ -937,7 +935,7 @@ class RoleService(BaseService):
             # Reload role with relationships using repository
             role = await role_repo.get_by_id(
                 role.id,
-                load_relationships=['role_permissions', 'role_permissions.permission']
+                load_relationships=['role_permissions']
             )
 
             logger.info(f"Created role: {role.name} ({role.id})")
@@ -1214,12 +1212,12 @@ class RoleService(BaseService):
 
             # Get or create role with existing permissions using repository
             # All roles are account-level now (no workspace scoping)
-            roles = await role_repo.find_many(
-                name=role_name,
+            roles = await role_repo.find_by_account(
                 account_id=account_id,
-                load_relationships=['role_permissions', 'role_permissions.permission']
+                load_permissions=True
             )
-            role = roles[0] if roles else None
+            # Find the specific role by name
+            role = next((r for r in roles if r.name == role_name), None)
 
             if not role:
                 # Create new role (account-level)
