@@ -108,6 +108,10 @@ class UserService(BaseService):
             user_id=str(current_user_id) if current_user_id else None
         )
 
+        # Initialize repositories for clean architecture
+        from core_platform.repositories import UserRepository
+        self._user_repo = UserRepository(session) if session else None
+
         # Track rate limiting (already in BaseService)
         self._rate_limit_cache: Dict[str, List[datetime]] = {}
 
@@ -1722,7 +1726,9 @@ class UserService(BaseService):
             logger.info(f"Batch fetching {len(user_ids)} users")
 
             # Use repository for batch fetch (clean architecture)
-            users = await self._user_repo.get_many_by_ids(user_ids)
+            from core_platform.repositories import UserRepository
+            user_repo = self._user_repo or UserRepository(self.session)
+            users = await user_repo.get_many_by_ids(user_ids)
 
             # Convert to dictionary with user data
             users_dict = {}
