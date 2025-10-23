@@ -1634,98 +1634,98 @@ class UserService(BaseService):
 
         try:
             with LogContext(request_id=request_id):
-                async with DatabaseContext(async_session, "list_users") as ctx:
-                    user_repo = UserRepository(ctx.session)
+                # Use injected session (clean architecture)
+                user_repo = UserRepository(self.session)
 
-                    # Calculate page from offset and limit
-                    page = (offset // limit) + 1 if limit > 0 else 1
+                # Calculate page from offset and limit
+                page = (offset // limit) + 1 if limit > 0 else 1
 
-                    # Get paginated users with filters using established pattern
-                    users, total, total_pages = await user_repo.find_by_account_with_pagination(
-                        account_id=account_id,
-                        page=page,
-                        page_size=limit,
-                        search=search,
-                        status=status,
-                        workspace_id=workspace_id
+                # Get paginated users with filters using established pattern
+                users, total, total_pages = await user_repo.find_by_account_with_pagination(
+                    account_id=account_id,
+                    page=page,
+                    page_size=limit,
+                    search=search,
+                    status=status,
+                    workspace_id=workspace_id
+                )
+
+                logger.info(f"[LIST_USERS] Query returned {len(users)} users, total: {total}")
+
+                # Convert users to dict format with account_id
+                # Use workspace_id from filter if provided, otherwise use current user's workspace
+                display_workspace_id = workspace_id or current_workspace_id
+
+                # Get role service to fetch user roles
+                from .user_role_service import UserRoleService
+                from .department_service import DepartmentService
+                user_role_service = UserRoleService(self.session)
+                department_service = DepartmentService(self.session)
+
+                user_list = []
+                for user in users:
+                    # Get user's roles
+                    user_roles_result = await user_role_service.get_user_roles(
+                        user_id=user.id,
+                        account_id=account_id
                     )
 
-                    logger.info(f"[LIST_USERS] Query returned {len(users)} users, total: {total}")
+                    roles = []
+                    if user_roles_result.success and user_roles_result.data and isinstance(user_roles_result.data, dict):
+                        # Extract roles array from the data dictionary
+                        roles_list = user_roles_result.data.get("roles", [])
+                        for role_data in roles_list:
+                            # Handle both dict and string formats
+                            if isinstance(role_data, dict):
+                                roles.append({
+                                    "id": str(role_data.get("role_id", "")),
+                                    "name": role_data.get("role_name", ""),
+                                    "description": role_data.get("role_description", ""),
+                                    "assigned_at": role_data.get("assigned_at")
+                                })
+                            elif isinstance(role_data, str):
+                                # If it's just a role name string
+                                roles.append({
+                                    "id": "",
+                                    "name": role_data,
+                                    "description": "",
+                                    "assigned_at": None
+                                })
 
-                    # Convert users to dict format with account_id
-                    # Use workspace_id from filter if provided, otherwise use current user's workspace
-                    display_workspace_id = workspace_id or current_workspace_id
-
-                    # Get role service to fetch user roles
-                    from .user_role_service import UserRoleService
-                    from .department_service import DepartmentService
-                    user_role_service = UserRoleService(ctx.session)
-                    department_service = DepartmentService(ctx.session)
-
-                    user_list = []
-                    for user in users:
-                        # Get user's roles
-                        user_roles_result = await user_role_service.get_user_roles(
-                            user_id=user.id,
-                            account_id=account_id
-                        )
-
-                        roles = []
-                        if user_roles_result.success and user_roles_result.data and isinstance(user_roles_result.data, dict):
-                            # Extract roles array from the data dictionary
-                            roles_list = user_roles_result.data.get("roles", [])
-                            for role_data in roles_list:
-                                # Handle both dict and string formats
-                                if isinstance(role_data, dict):
-                                    roles.append({
-                                        "id": str(role_data.get("role_id", "")),
-                                        "name": role_data.get("role_name", ""),
-                                        "description": role_data.get("role_description", ""),
-                                        "assigned_at": role_data.get("assigned_at")
+                    # Get user's departments from loaded memberships
+                    departments = []
+                    try:
+                        if hasattr(user, 'department_memberships') and user.department_memberships:
+                            for dm in user.department_memberships:
+                                if hasattr(dm, 'department') and dm.department:
+                                    departments.append({
+                                        'id': str(dm.department.id),
+                                        'name': dm.department.name,
+                                        'code': dm.department.code
                                     })
-                                elif isinstance(role_data, str):
-                                    # If it's just a role name string
-                                    roles.append({
-                                        "id": "",
-                                        "name": role_data,
-                                        "description": "",
-                                        "assigned_at": None
-                                    })
-
-                        # Get user's departments from loaded memberships
+                    except Exception:
                         departments = []
-                        try:
-                            if hasattr(user, 'department_memberships') and user.department_memberships:
-                                for dm in user.department_memberships:
-                                    if hasattr(dm, 'department') and dm.department:
-                                        departments.append({
-                                            'id': str(dm.department.id),
-                                            'name': dm.department.name,
-                                            'code': dm.department.code
-                                        })
-                        except Exception:
-                            departments = []
 
-                        user_data = {
-                            "id": str(user.id),
-                            "email": user.email,
-                            "first_name": user.first_name,
-                            "last_name": user.last_name,
-                            "display_name": user.display_name,
-                            "status": user.status,
-                            "email_verified": user.email_verified,
-                            "avatar_url": user.avatar_url,
-                            "is_active": user.status == "active",
-                            "is_verified": user.email_verified,
-                            "account_id": str(account_id),
-                            "workspace_id": str(display_workspace_id) if display_workspace_id else None,
-                            "roles": roles,
-                            "departments": departments,
-                            "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
-                            "created_at": user.created_at.isoformat() if user.created_at else None,
-                            "updated_at": user.updated_at.isoformat() if user.updated_at else None
-                        }
-                        user_list.append(user_data)
+                    user_data = {
+                        "id": str(user.id),
+                        "email": user.email,
+                        "first_name": user.first_name,
+                        "last_name": user.last_name,
+                        "display_name": user.display_name,
+                        "status": user.status,
+                        "email_verified": user.email_verified,
+                        "avatar_url": user.avatar_url,
+                        "is_active": user.status == "active",
+                        "is_verified": user.email_verified,
+                        "account_id": str(account_id),
+                        "workspace_id": str(display_workspace_id) if display_workspace_id else None,
+                        "roles": roles,
+                        "departments": departments,
+                        "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+                        "created_at": user.created_at.isoformat() if user.created_at else None,
+                        "updated_at": user.updated_at.isoformat() if user.updated_at else None
+                    }
+                    user_list.append(user_data)
 
                     return ServiceResult.success_result(
                         message=f"Found {len(user_list)} users",
