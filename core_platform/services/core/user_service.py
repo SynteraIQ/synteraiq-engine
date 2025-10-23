@@ -1510,9 +1510,9 @@ class UserService(BaseService):
         with LogContext(request_id=request_id):
             logger.debug(f"Getting user by email: {email}")
 
-            async with DatabaseContext(async_session, "get_user_by_email") as ctx:
-                user_repo = UserRepository(ctx.session)
-                return await user_repo.get_by_email(email)
+            # Use injected session (clean architecture)
+            user_repo = UserRepository(self.session)
+            return await user_repo.get_by_email(email)
 
     # # Removed log_timing decorator
     async def get_user_by_id(

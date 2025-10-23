@@ -132,7 +132,7 @@ def ensure_json_serializable(obj):
 # ============================================================================
 @router.get("")
 async def list_proposals(
-    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace (None = account-level, requires admin)"),
+    workspace_id: Optional[str] = Query(None, description="Filter by workspace (None = account-level, requires admin)"),
     pagination: PaginationParams = Depends(),
     search: SearchParams = Depends(),
     status_filter: Optional[str] = Query(None, description="Filter by status"),
@@ -146,11 +146,22 @@ async def list_proposals(
 
     handler = ServiceHandler(session, current_user)
 
+    # Parse workspace_id - handle string "None" from frontend
+    parsed_workspace_id: Optional[UUID] = None
+    if workspace_id and workspace_id.lower() != "none":
+        try:
+            parsed_workspace_id = UUID(workspace_id)
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"message": "Invalid workspace_id format", "code": "INVALID_WORKSPACE_ID"}
+            )
+
     # RBAC: Validate workspace access
     rbac = RBACAccessMiddleware(session)
     await rbac.validate_workspace_access(
         user_id=current_user.id,
-        workspace_id=workspace_id
+        workspace_id=parsed_workspace_id
     )
 
     # Use pagination params properties
@@ -158,7 +169,7 @@ async def list_proposals(
         service_class=CapExProposalService,
         method_name="list_proposals",
         account_id=current_user.account_id,
-        workspace_id=workspace_id,  # Now validated by RBAC
+        workspace_id=parsed_workspace_id,  # Parsed and validated
         status=status_filter,
         category=category,
         priority=priority,

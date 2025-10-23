@@ -248,7 +248,7 @@ class WorkflowSubmissionService(BaseService):
     async def _get_or_create_workflow_definition(
         self,
         proposal: CapExProposal,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         account_id: UUID,
         current_user_id: UUID
     ) -> WorkflowDefinition:
@@ -263,13 +263,19 @@ class WorkflowSubmissionService(BaseService):
         logger.info(f"  Looking for workflow: {workflow_name}")
 
         # First, check for existing workflow definition with matching name, account, and workspace
-        stmt = select(WorkflowDefinition).where(
+        # Build filter conditions
+        filter_conditions = [
             WorkflowDefinition.account_id == account_id,
-            WorkflowDefinition.workspace_id == workspace_id,
             WorkflowDefinition.workflow_type == 'capex_approval',
             WorkflowDefinition.name == workflow_name,
             WorkflowDefinition.is_active == True
-        )
+        ]
+
+        # Only filter by workspace if provided
+        if workspace_id is not None:
+            filter_conditions.append(WorkflowDefinition.workspace_id == workspace_id)
+
+        stmt = select(WorkflowDefinition).where(*filter_conditions)
 
         result = await self.session.execute(stmt)
         workflow_def = result.scalar_one_or_none()

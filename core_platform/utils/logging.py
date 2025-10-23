@@ -71,19 +71,33 @@ class LogEvent(str, Enum):
     DATA_BREACH_ATTEMPT = "DATA_BREACH_ATTEMPT"
 
 
+class RequestIdFilter(logging.Filter):
+    """Filter to add request_id to LogRecord if missing."""
+
+    def filter(self, record):
+        """Add request_id to record if not present."""
+        if not hasattr(record, 'request_id'):
+            record.request_id = request_id_context.get() or 'no-request-id'
+        return True
+
+
 class StructuredLogger:
     """Enhanced logger with structured logging and context."""
-    
+
     def __init__(self, name: str):
         self.logger = logging.getLogger(name)
         self._setup_formatter()
-    
+
     def _setup_formatter(self):
         """Set up structured log formatting."""
+        # Add filter to ensure request_id is always present
+        request_filter = RequestIdFilter()
+
         formatter = logging.Formatter(
             '%(asctime)s - %(name)s - %(levelname)s - [%(request_id)s] - %(message)s'
         )
         for handler in self.logger.handlers:
+            handler.addFilter(request_filter)
             handler.setFormatter(formatter)
     
     def _add_context(self, extra: Dict[str, Any]) -> Dict[str, Any]:

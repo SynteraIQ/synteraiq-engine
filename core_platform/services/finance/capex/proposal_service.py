@@ -91,7 +91,7 @@ class CapExProposalService(BaseService):
         self,
         session: AsyncSession,
         account_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         department_id: Optional[UUID],
         amount: Decimal,
         fiscal_year: str,
@@ -119,13 +119,19 @@ class CapExProposalService(BaseService):
                 logger.debug(f"Invalid or missing fiscal year format: {fiscal_year}")
                 return
 
-            # Find matching budget allocation
-            query = select(BudgetAllocation).where(
+            # Build filter conditions
+            filter_conditions = [
                 BudgetAllocation.account_id == account_id,
-                BudgetAllocation.workspace_id == workspace_id,
                 BudgetAllocation.fiscal_year == fiscal_year_int,
                 BudgetAllocation.is_active == True
-            )
+            ]
+
+            # Only filter by workspace if provided
+            if workspace_id is not None:
+                filter_conditions.append(BudgetAllocation.workspace_id == workspace_id)
+
+            # Find matching budget allocation
+            query = select(BudgetAllocation).where(*filter_conditions)
 
             if department_id:
                 query = query.where(BudgetAllocation.department_id == department_id)
@@ -164,7 +170,7 @@ class CapExProposalService(BaseService):
         self,
         session: AsyncSession,
         account_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         department_id: Optional[UUID],
         amount: Decimal,
         fiscal_year: str,
@@ -192,13 +198,19 @@ class CapExProposalService(BaseService):
                 logger.debug(f"Invalid or missing fiscal year format: {fiscal_year}")
                 return
 
-            # Find matching budget allocation
-            query = select(BudgetAllocation).where(
+            # Build filter conditions
+            filter_conditions = [
                 BudgetAllocation.account_id == account_id,
-                BudgetAllocation.workspace_id == workspace_id,
                 BudgetAllocation.fiscal_year == fiscal_year_int,
                 BudgetAllocation.is_active == True
-            )
+            ]
+
+            # Only filter by workspace if provided
+            if workspace_id is not None:
+                filter_conditions.append(BudgetAllocation.workspace_id == workspace_id)
+
+            # Find matching budget allocation
+            query = select(BudgetAllocation).where(*filter_conditions)
 
             if department_id:
                 query = query.where(BudgetAllocation.department_id == department_id)
@@ -359,27 +371,31 @@ class CapExProposalService(BaseService):
     async def _validate_proposal_number_unique(
         self,
         proposal_no: str,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         exclude_id: Optional[UUID] = None
     ) -> None:
         """
-        Validate that proposal number is unique within workspace.
+        Validate that proposal number is unique within workspace or account.
 
         Args:
             proposal_no: Proposal number to check
-            workspace_id: Workspace to check within
+            workspace_id: Workspace to check within (None = account-level)
             exclude_id: Proposal ID to exclude (for updates)
 
         Raises:
             DuplicateResourceException: If proposal number exists
         """
-        stmt = select(CapExProposal).where(
-            and_(
-                CapExProposal.proposal_no == proposal_no,
-                CapExProposal.workspace_id == workspace_id,
-                CapExProposal.deleted_at.is_(None)
-            )
-        )
+        # Build filter conditions
+        filter_conditions = [
+            CapExProposal.proposal_no == proposal_no,
+            CapExProposal.deleted_at.is_(None)
+        ]
+
+        # Only filter by workspace if provided
+        if workspace_id is not None:
+            filter_conditions.append(CapExProposal.workspace_id == workspace_id)
+
+        stmt = select(CapExProposal).where(and_(*filter_conditions))
 
         if exclude_id:
             stmt = stmt.where(CapExProposal.id != exclude_id)
@@ -911,7 +927,7 @@ class CapExProposalService(BaseService):
     async def _get_proposals_base(
         self,
         account_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID] = None,
         status: Optional[str] = None,
         category: Optional[str] = None,
         priority: Optional[str] = None,
@@ -929,11 +945,17 @@ class CapExProposalService(BaseService):
 
         logger.info(f"_get_proposals_base called with workspace_id={workspace_id}, status={status}, category={category}, limit={limit}, offset={offset}")
 
-        stmt = select(CapExProposal).where(
+        # Build base conditions
+        filter_conditions = [
             CapExProposal.account_id == account_id,  # CRITICAL: Tenant isolation
-            CapExProposal.workspace_id == workspace_id,
             CapExProposal.deleted_at.is_(None)  # Exclude soft-deleted proposals
-        )
+        ]
+
+        # Add workspace filter only if provided
+        if workspace_id is not None:
+            filter_conditions.append(CapExProposal.workspace_id == workspace_id)
+
+        stmt = select(CapExProposal).where(*filter_conditions)
 
         # Apply search if provided
         if search_term:
@@ -995,6 +1017,19 @@ class CapExProposalService(BaseService):
         offset: int = 0
     ) -> ServiceResult[Dict[str, Any]]:
         """List CapEx proposals with complete data including workflow progress"""
+        # Handle string "None" being passed as workspace_id
+        if isinstance(workspace_id, str):
+            if workspace_id.lower() == "none":
+                workspace_id = None
+            else:
+                try:
+                    workspace_id = UUID(workspace_id)
+                except (ValueError, AttributeError):
+                    return ServiceResult.error_result(
+                        message="Invalid workspace_id format",
+                        errors=["workspace_id must be a valid UUID or None"]
+                    )
+
         logger.info(f"list_proposals called with account_id={account_id}, workspace_id={workspace_id}, status={status}, category={category}, priority={priority}, limit={limit}, offset={offset}")
         try:
             from sqlalchemy import select, func
@@ -2352,7 +2387,7 @@ class CapExProposalService(BaseService):
 
     async def _get_proposals_by_status_internal(
         self,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         statuses: List[str],
         limit: Optional[int] = None
     ) -> List[CapExProposal]:
@@ -2361,7 +2396,7 @@ class CapExProposalService(BaseService):
         Returns basic proposal entities without heavy enrichment.
 
         Args:
-            workspace_id: Workspace ID to filter by
+            workspace_id: Workspace ID to filter by (None = all workspaces)
             statuses: List of statuses to filter by
             limit: Optional limit on results
 
@@ -2371,9 +2406,12 @@ class CapExProposalService(BaseService):
         try:
             # Build conditions based on parameters
             conditions = [
-                CapExProposal.workspace_id == workspace_id,
                 CapExProposal.deleted_at.is_(None)
             ]
+
+            # Only filter by workspace if provided
+            if workspace_id is not None:
+                conditions.append(CapExProposal.workspace_id == workspace_id)
 
             # Add status filter only if statuses is provided
             if statuses:
@@ -2395,7 +2433,7 @@ class CapExProposalService(BaseService):
 
     async def _get_proposals_for_approval_internal(
         self,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         category: Optional[str] = None,
         limit: Optional[int] = None
     ) -> List[CapExProposal]:
@@ -2404,7 +2442,7 @@ class CapExProposalService(BaseService):
         Returns basic proposal entities for approval workflow.
 
         Args:
-            workspace_id: Workspace ID to filter by
+            workspace_id: Workspace ID to filter by (None = all workspaces)
             category: Optional category filter
             limit: Optional limit on results
 
@@ -2416,10 +2454,13 @@ class CapExProposalService(BaseService):
             approval_statuses = ['submitted', 'pending_approval', 'under_review']
 
             conditions = [
-                CapExProposal.workspace_id == workspace_id,
                 CapExProposal.status.in_(approval_statuses),
                 CapExProposal.deleted_at.is_(None)
             ]
+
+            # Only filter by workspace if provided
+            if workspace_id is not None:
+                conditions.append(CapExProposal.workspace_id == workspace_id)
 
             if category:
                 conditions.append(CapExProposal.category == category)

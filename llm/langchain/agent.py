@@ -92,7 +92,7 @@ class LangChainAgent:
         executor = AgentExecutor(
             agent=agent,
             tools=tools,
-            verbose=True,
+            verbose=False,  # Set to False to prevent duplicate output
             handle_parsing_errors=True,
             max_iterations=5
         )

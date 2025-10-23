@@ -366,7 +366,7 @@ class WorkflowDefinitionService:
     async def get_appropriate_workflow(
         self,
         account_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         amount: Decimal,
         is_budgeted: bool = True,
         has_allocated_budget: bool = False,
@@ -374,27 +374,33 @@ class WorkflowDefinitionService:
     ) -> Optional[WorkflowDefinition]:
         """
         Get the appropriate workflow definition based on proposal parameters.
-        
+
         Args:
             account_id: Account ID
-            workspace_id: Workspace ID
+            workspace_id: Workspace ID (None = account-level workflows)
             amount: Proposal amount
             is_budgeted: Whether the project is budgeted
             has_allocated_budget: Whether there's allocated budget
             allocated_budget: The allocated budget amount
-            
+
         Returns:
             The most appropriate workflow definition or None
         """
         try:
-            # Query for active workflow definitions in the workspace
+            # Build filter conditions
+            filter_conditions = [
+                WorkflowDefinition.account_id == account_id,
+                WorkflowDefinition.workflow_type == WORKFLOW_TYPE_CAPEX,
+                WorkflowDefinition.is_active == True
+            ]
+
+            # Only filter by workspace if provided
+            if workspace_id is not None:
+                filter_conditions.append(WorkflowDefinition.workspace_id == workspace_id)
+
+            # Query for active workflow definitions
             stmt = select(WorkflowDefinition).where(
-                and_(
-                    WorkflowDefinition.account_id == account_id,
-                    WorkflowDefinition.workspace_id == workspace_id,
-                    WorkflowDefinition.workflow_type == WORKFLOW_TYPE_CAPEX,
-                    WorkflowDefinition.is_active == True
-                )
+                and_(*filter_conditions)
             ).order_by(WorkflowDefinition.created_at.desc())
             
             result = await self.session.execute(stmt)
