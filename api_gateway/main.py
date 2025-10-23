@@ -43,6 +43,7 @@ from api_gateway.routers.core.role import router as role_router
 from api_gateway.routers.core.permission import router as permission_router
 from api_gateway.routers.core.user_role import router as user_role_router
 from api_gateway.routers.core.department import router as department_router
+from api_gateway.routers.core.department_membership import router as department_membership_router
 from api_gateway.routers.core.settings import router as settings_router
 from api_gateway.routers.core.audit import router as audit_router
 from api_gateway.routers.core.notifications import router as notifications_router
@@ -341,11 +342,11 @@ app.add_middleware(
 async def conditional_gzip(request: Request, call_next):
     """Apply GZip compression except for streaming endpoints."""
     response = await call_next(request)
-    
+
     # Skip compression for streaming endpoints
     if request.url.path.endswith('-stream') or response.headers.get('content-type', '').startswith('text/event-stream'):
         return response
-    
+
     # For other responses, apply compression if response is large enough
     # Note: This is a simplified version - full GZip logic would be more complex
     return response
@@ -489,6 +490,7 @@ app.include_router(role_router,       prefix=f"{API_V1_STR}/core")
 app.include_router(permission_router, prefix=f"{API_V1_STR}/core")
 app.include_router(user_role_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(department_router, prefix=f"{API_V1_STR}/core")
+app.include_router(department_membership_router, prefix=f"{API_V1_STR}/core")
 app.include_router(settings_router,   prefix=f"{API_V1_STR}")
 app.include_router(notifications_router, prefix=f"{API_V1_STR}/core")
 app.include_router(audit_router,      prefix=f"{API_V1_STR}/core")
