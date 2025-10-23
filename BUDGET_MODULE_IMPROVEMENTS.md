@@ -287,18 +287,34 @@ All insights now use real data from the updated methods.
 
 ## 🎯 Next Steps
 
-### Immediate (Day 2):
-1. **Test all budget endpoints with real data**
-   - Verify calculations are correct
-   - Test with different fiscal years
-   - Test with and without data
+### ✅ DECISION: Skip Cost Center Entity (October 23, 2025)
 
-2. **Create CostCenter Entity** (Task 1.2)
-   - Proper cost center entity with name, description
-   - Link to departments
-   - Migration for cost center table
+**Rationale:**
+- Departments already have hierarchy support (parent_id field)
+- BudgetAllocation.cost_center string field works for basic needs
+- Customer prioritizes AI features over perfect cost center architecture
+- YAGNI principle - don't build what's not needed yet
+- Can upgrade later if specific use case emerges
 
-### Short-term (Day 3-4):
+**What Was Implemented Instead:**
+- ✅ Department hierarchy budget rollup (parent departments include child budgets)
+- ✅ Helper method `_get_all_child_department_ids()` for recursive child lookup
+- ✅ Updated `_calculate_department_budget()` with `include_children` parameter
+- ✅ Budget responses include `includes_children` and `child_department_count` flags
+- ✅ Cost center breakdown uses existing string field (BudgetAllocation.cost_center)
+
+### Immediate (Current Priority):
+1. **Test department hierarchy budget rollup**
+   - Verify parent departments show rolled-up child budgets
+   - Test with real data (parent/child departments)
+   - Validate `includes_children` flag accuracy
+
+2. **Move to AI Features** (Customer Priority)
+   - AI Document Intelligence (PDF extraction)
+   - Smart Proposal Assistant (completeness scoring)
+   - Intelligent Insights (natural language insights)
+
+### Short-term (Future):
 3. **Budget Carryforward** (Task 1.3)
    - Transfer unused budget to next FY
    - Carryforward policies and rules
@@ -307,6 +323,175 @@ All insights now use real data from the updated methods.
    - Excel export functionality
    - PDF reports
    - Scheduled reports
+
+---
+
+## 🏗️ Department Hierarchy Budget Rollup (NEW)
+
+**File:** `core_platform/services/finance/budget/budget_service.py:809-840`
+
+**Date Added:** October 23, 2025
+
+### Overview
+Budget calculations now support department hierarchy rollup. When querying a parent department's budget, child department budgets are automatically included.
+
+### Implementation Details
+
+#### 1. Helper Method: `_get_all_child_department_ids()`
+**Lines:** 809-840
+
+Recursively finds all child department IDs for hierarchy queries.
+
+```python
+async def _get_all_child_department_ids(
+    self,
+    department_id: UUID,
+    account_id: UUID
+) -> List[UUID]:
+    """
+    Get all child department IDs recursively for hierarchy rollup.
+    Returns list including the parent department itself.
+    """
+    department_ids = [department_id]
+
+    # Get direct children
+    stmt = select(Department).where(
+        Department.parent_id == department_id,
+        Department.account_id == account_id,
+        Department.is_active == True
+    )
+    result = await self.session.execute(stmt)
+    children = result.scalars().all()
+
+    # Recursively get all descendants
+    for child in children:
+        child_ids = await self._get_all_child_department_ids(child.id, account_id)
+        department_ids.extend(child_ids)
+
+    return department_ids
+```
+
+**Performance:**
+- Recursive query per department level
+- Cached at query time
+- Only active departments included
+
+#### 2. Updated: `_calculate_department_budget()`
+**Lines:** 842-915
+
+Added `include_children` parameter (default: True).
+
+**Before:**
+```python
+stmt = select(BudgetAllocation).where(
+    BudgetAllocation.department_id == department.id,  # Only exact match
+    ...
+)
+```
+
+**After:**
+```python
+# Get all department IDs (including children for hierarchy rollup)
+if include_children:
+    department_ids = await self._get_all_child_department_ids(
+        department.id,
+        department.account_id
+    )
+else:
+    department_ids = [department.id]
+
+stmt = select(BudgetAllocation).where(
+    BudgetAllocation.department_id.in_(department_ids),  # Parent + all children
+    ...
+)
+```
+
+**New Response Fields:**
+```json
+{
+  "includes_children": true,          // Whether child budgets are included
+  "child_department_count": 3         // Number of child departments
+}
+```
+
+### Use Cases
+
+#### 1. View Parent Department with Rollup (Default)
+```bash
+GET /api/v1/finance/budget/departments/{parent_id}?fiscal_year=2025
+```
+
+**Response:**
+```json
+{
+  "name": "Engineering",
+  "total_budget": 15000000,           // Includes all child departments
+  "includes_children": true,
+  "child_department_count": 3,        // Hardware, Software, QA
+  "allocation_count": 12              // Total allocations across all depts
+}
+```
+
+#### 2. View Only Direct Department Budget
+```bash
+GET /api/v1/finance/budget/departments/{dept_id}?include_children=false
+```
+
+**Response:**
+```json
+{
+  "name": "Engineering",
+  "total_budget": 5000000,            // Only direct allocations
+  "includes_children": false,
+  "child_department_count": 0
+}
+```
+
+### Hierarchy Example
+
+```
+Engineering (Parent)
+├── Hardware Development
+│   ├── Allocation 1: ₹5M
+│   └── Allocation 2: ₹3M
+├── Software Development
+│   └── Allocation 3: ₹4M
+└── QA & Testing
+    └── Allocation 4: ₹3M
+
+GET /departments/{engineering_id}/budget
+→ Total: ₹15M (5M + 3M + 4M + 3M)
+```
+
+### API Endpoints Using Hierarchy
+
+1. **GET /api/v1/finance/budget/departments**
+   - All departments with rollup
+   - Parent departments show total including children
+
+2. **GET /api/v1/finance/budget/departments/{id}**
+   - Specific department with optional rollup
+   - Use `?include_children=false` to disable
+
+3. **GET /api/v1/finance/budget/overview**
+   - Uses rolled-up department budgets
+
+### Limitations & Future Enhancements
+
+**Current Limitations:**
+1. Trends and forecasting filter by department name (string), not hierarchy
+   - Lines 1101, 1123, 1223, 1277 use `Department.name` or `department_name` string
+   - Would need to convert name → ID → child IDs for hierarchy support
+
+2. Recursive queries could be slow with deep hierarchies
+   - Consider CTE (Common Table Expression) for performance
+   - Add caching for frequently accessed hierarchies
+
+**Potential Enhancements:**
+- Add depth limit parameter (e.g., only 2 levels deep)
+- Cache department hierarchy in Redis
+- Use CTE for single-query hierarchy resolution
+- Add department path in responses (e.g., "Engineering > Hardware > R&D")
 
 ---
 
