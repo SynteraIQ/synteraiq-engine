@@ -1281,18 +1281,24 @@ class UserService(BaseService):
         last_name: Optional[str] = None,
         display_name: Optional[str] = None,
         avatar_url: Optional[str] = None,
-        # Membership updates (if provided, they will be synced)
+        phone: Optional[str] = None,
+        timezone: Optional[str] = None,
+        language: Optional[str] = None,
+        # Membership updates (accepted but ignored for now - will be handled separately)
         role_ids: Optional[List[UUID]] = None,
         department_ids: Optional[List[UUID]] = None,
         workspace_ids: Optional[List[UUID]] = None,
         default_workspace_id: Optional[UUID] = None,
-        # Context for scoped role operations and auditing
+        # Context for auditing
         account_id: Optional[UUID] = None,
         current_user_id: Optional[UUID] = None,
         request_id: Optional[str] = None,
     ) -> User:
         """
-        Update user profile information.
+        Update user profile information (admin function).
+
+        Note: Membership sync (role_ids, department_ids, workspace_ids) is deferred.
+        Use dedicated membership endpoints for now.
 
         Args:
             user_id: User to update
@@ -1300,6 +1306,9 @@ class UserService(BaseService):
             last_name: New last name
             display_name: New display name
             avatar_url: New avatar URL
+            phone: New phone number
+            timezone: New timezone
+            language: New language preference
             current_user_id: User performing update
             request_id: Request ID for tracing
 
@@ -1308,165 +1317,63 @@ class UserService(BaseService):
         """
         with LogContext(request_id=request_id):
             logger.info(
-                "Updating user",
+                "Updating user (admin)",
                 extra={'user_id': str(user_id)}
             )
 
-            async with DatabaseContext(async_session, "update_user") as ctx:
-                user_repo = UserRepository(ctx.session)
-                user_role_repo = UserRoleRepository(ctx.session, current_user_id=current_user_id, request_id=request_id)
-                dept_repo = DepartmentMembershipRepository(ctx.session)
-                ws_repo = WorkspaceMembershipRepository(ctx.session)
+            # Use injected session (clean architecture)
+            user_repo = UserRepository(self.session)
 
-                # Get existing user
-                user = await user_repo.get_by_id(user_id)
-                if not user:
-                    raise ResourceNotFoundException(f"User {user_id} not found")
+            # Get existing user
+            user = await user_repo.get_by_id(user_id)
+            if not user:
+                raise ResourceNotFoundException(f"User {user_id} not found")
 
-                # Build update data
-                update_data = {}
-                if first_name is not None:
-                    update_data['first_name'] = first_name
-                if last_name is not None:
-                    update_data['last_name'] = last_name
-                if display_name is not None:
-                    update_data['display_name'] = display_name
-                if avatar_url is not None:
-                    update_data['avatar_url'] = avatar_url
+            # Build update data (basic fields only for now)
+            update_data = {}
+            if first_name is not None:
+                update_data['first_name'] = first_name
+            if last_name is not None:
+                update_data['last_name'] = last_name
+            if display_name is not None:
+                update_data['display_name'] = display_name
+            if avatar_url is not None:
+                update_data['avatar_url'] = avatar_url
+            if phone is not None:
+                update_data['phone'] = phone
+            if timezone is not None:
+                update_data['timezone'] = timezone
+            if language is not None:
+                update_data['language'] = language
 
-                if update_data:
-                    update_data['updated_by'] = current_user_id
+            if update_data:
+                update_data['updated_by'] = current_user_id
+                user = await user_repo.update_by_id(user_id, **update_data)
 
-                    # Update user in transaction
-                    async with ctx.transaction("update_user_profile"):
-                        user = await user_repo.update_by_id(user_id, **update_data)
+                logger.info(
+                    f"Updated user: {user_id}",
+                    extra={
+                        'user_id': str(user_id),
+                        'fields_updated': list(update_data.keys())
+                    }
+                )
 
-                        logger.info(
-                            f"Updated user: {user_id}",
-                            extra={
-                                'user_id': str(user_id),
-                                'fields_updated': list(update_data.keys())
-                            }
-                        )
-                # Group membership sync + default preference in a single transaction
-                async with ctx.transaction("sync_memberships_and_preferences"):
-                    # --- Sync role assignments if provided ---
-                    if role_ids is not None:
-                        # Current roles (account-scoped)
-                        current_roles = await user_role_repo.get_user_roles(
-                            user_id=user_id,
-                            account_id=account_id,
-                            workspace_id=None,
-                            include_inherited=False
-                        )
-                        current_role_ids = {r.id for r in current_roles}
-                        desired_role_ids = set(role_ids)
+            # TODO: Membership sync deferred - handle via separate endpoints:
+            # - POST /users/{id}/roles
+            # - POST /users/{id}/departments
+            # - POST /users/{id}/workspaces
+            if role_ids is not None or department_ids is not None or workspace_ids is not None:
+                logger.warning(
+                    "Membership sync in update_user is deferred - use dedicated endpoints",
+                    extra={
+                        'user_id': str(user_id),
+                        'role_ids_count': len(role_ids) if role_ids else 0,
+                        'department_ids_count': len(department_ids) if department_ids else 0,
+                        'workspace_ids_count': len(workspace_ids) if workspace_ids else 0
+                    }
+                )
 
-                    # Remove roles not desired
-                    for rid in current_role_ids - desired_role_ids:
-                        try:
-                            async with ctx.transaction("remove_role"):
-                                await user_role_repo.remove_role(
-                                    user_id=user_id,
-                                    role_id=rid,
-                                    account_id=account_id,
-                                    workspace_id=None,
-                                    hard_delete=False
-                                )
-                        except Exception:
-                            logger.warning("Failed removing role during sync", exc_info=True)
-
-                        # Add missing roles
-                    for rid in desired_role_ids - current_role_ids:
-                        try:
-                            async with ctx.transaction("assign_role"):
-                                await user_role_repo.assign_role(
-                                    user_id=user_id,
-                                    role_id=rid,
-                                    account_id=account_id,
-                                    workspace_id=None
-                                )
-                        except Exception:
-                            logger.warning("Failed assigning role during sync", exc_info=True)
-
-                    # --- Sync department memberships if provided ---
-                    if department_ids is not None:
-                        current_depts = await dept_repo.list_departments_for_user(user_id)
-                        current_dept_ids = {m.department_id for m in current_depts}
-                        desired_dept_ids = set(department_ids)
-
-                        # Remove memberships not desired
-                        for did in current_dept_ids - desired_dept_ids:
-                            try:
-                                async with ctx.transaction("remove_department_membership"):
-                                    await dept_repo.remove(department_id=did, user_id=user_id, hard=True)
-                            except Exception:
-                                logger.warning("Failed removing department during sync", exc_info=True)
-
-                        # Add missing memberships
-                        for did in desired_dept_ids - current_dept_ids:
-                            try:
-                                async with ctx.transaction("add_department_membership"):
-                                    await dept_repo.add(
-                                        department_id=did,
-                                        user_id=user_id,
-                                        role='member',
-                                        status='active',
-                                        created_by=current_user_id
-                                    )
-                            except Exception:
-                                logger.warning("Failed adding department during sync", exc_info=True)
-
-                    # --- Sync workspace memberships if provided ---
-                    if workspace_ids is not None:
-                        current_ws = await ws_repo.list_workspaces_for_user(user_id)
-                        current_ws_ids = {m.workspace_id for m in current_ws}
-                        desired_ws_ids = set(workspace_ids)
-
-                        # If a default is set but not in desired, include it
-                        if default_workspace_id is not None and default_workspace_id not in desired_ws_ids:
-                            desired_ws_ids.add(default_workspace_id)
-
-                        # Remove memberships not desired
-                        for wid in current_ws_ids - desired_ws_ids:
-                            try:
-                                async with ctx.transaction("remove_workspace_membership"):
-                                    await ws_repo.remove(workspace_id=wid, user_id=user_id, hard=True)
-                            except Exception:
-                                logger.warning("Failed removing workspace during sync", exc_info=True)
-
-                        # Add missing memberships
-                        for wid in desired_ws_ids - current_ws_ids:
-                            try:
-                                async with ctx.transaction("add_workspace_membership"):
-                                    await ws_repo.add(
-                                        workspace_id=wid,
-                                        user_id=user_id,
-                                        status='active',
-                                        created_by=current_user_id
-                                    )
-                            except Exception:
-                                logger.warning("Failed adding workspace during sync", exc_info=True)
-
-                    # --- Persist default workspace preference if provided ---
-                    if default_workspace_id is not None:
-                        # Validate membership if workspace_ids not provided
-                        if workspace_ids is None:
-                            current_ws = await ws_repo.list_workspaces_for_user(user_id)
-                            current_ws_ids = {m.workspace_id for m in current_ws}
-                            if default_workspace_id not in current_ws_ids:
-                                raise ValidationException("default_workspace_id must be one of the user's workspaces")
-
-                        # Store in user.settings as preference
-                        settings = dict(user.settings or {})
-                        settings['default_workspace_id'] = str(default_workspace_id) if default_workspace_id else None
-                        async with ctx.transaction("persist_default_workspace"):
-                            await user_repo.update_by_id(user_id, settings=settings)
-
-                # Persist all updates and membership syncs
-                await ctx.commit()
-
-                return user
+            return user
 
     # # Removed log_timing decorator
     async def change_password(
