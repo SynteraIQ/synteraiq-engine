@@ -221,6 +221,24 @@ class RoleRepository(BaseRepository[Role]):
 
         return True
 
+    async def remove_all_permissions(self, role_id: UUID) -> int:
+        """
+        Remove all permissions from a role.
+
+        Args:
+            role_id: Role ID
+
+        Returns:
+            Number of permissions removed
+        """
+        from sqlalchemy import delete as sql_delete
+
+        stmt = sql_delete(RolePermission).where(RolePermission.role_id == role_id)
+        result = await self.session.execute(stmt)
+        await self.session.flush()
+
+        return result.rowcount
+
     async def get_permissions(self, role_id: UUID) -> List[Permission]:
         """
         Get all permissions for a role.

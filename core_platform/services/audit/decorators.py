@@ -56,9 +56,9 @@ def audit_event(
         extract_payload: Function to extract payload from execution context
             Signature: (args, kwargs, result: ServiceResult) -> Dict
             Default: result.data
-        extract_account_id: Function to extract account_id from args/kwargs
-            Signature: (args, kwargs) -> UUID
-            Default: kwargs.get("account_id") or args[1] (first arg after self)
+        extract_account_id: Function to extract account_id from args/kwargs/result
+            Signature: (args, kwargs, result) -> UUID
+            Default: kwargs.get("account_id") or args[1] or result.data.get("account_id")
         extract_actor_id: Function to extract actor_id from context
             Signature: (args, kwargs) -> Optional[UUID]
             Default: None (system events)
@@ -154,16 +154,26 @@ async def _emit_audit_event(
 
         # Extract account_id
         if extract_account_id_fn:
-            account_id = extract_account_id_fn(args, kwargs)
+            account_id = extract_account_id_fn(args, kwargs, result)
         else:
-            # Default: kwargs.get("account_id") or second arg (args[1], after self)
+            # Default: Try multiple sources in order
+            # 1. kwargs.get("account_id")
             account_id = kwargs.get("account_id")
+
+            # 2. Second arg (args[1], after self)
             if not account_id and len(args) > 1:
-                # Try to find account_id in positional args
-                # Common pattern: method(self, account_id, ...)
                 potential_account_id = args[1]
                 if isinstance(potential_account_id, UUID):
                     account_id = potential_account_id
+
+            # 3. result.data.get("account_id")
+            if not account_id and result.data:
+                account_id_str = result.data.get("account_id")
+                if account_id_str:
+                    try:
+                        account_id = UUID(account_id_str) if isinstance(account_id_str, str) else account_id_str
+                    except (ValueError, TypeError):
+                        pass
 
         if not account_id:
             logger.warning(

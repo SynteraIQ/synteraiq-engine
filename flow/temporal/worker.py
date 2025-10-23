@@ -112,14 +112,23 @@ class WorkflowWorker:
                 # Add more workflows here as needed
             ],
             activities=[
-                execute_step_activity,
+                # Execution activities
+                run_step_activity,
                 validate_step_activity,
-                create_approval_request_activity,
-                check_approval_status_activity,
-                update_approval_activity,
+                get_agent_info_activity,
+                # Persistence activities
+                create_workflow_run_activity,
+                update_step_status_activity,
+                complete_workflow_run_activity,
+                # Notification activities
                 send_notification_activity,
-                send_email_activity,
-                # Add more activities here as needed
+                # Rules activities
+                evaluate_step_rules_activity,
+                # TODO: Add these when implemented:
+                # - create_approval_request_activity
+                # - check_approval_status_activity
+                # - update_approval_activity
+                # - send_email_activity
             ],
             activity_executor=self.executor,
             max_concurrent_activities=self.max_concurrent_activities,

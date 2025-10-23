@@ -74,13 +74,9 @@ class WorkflowExecutionService:
     async def _ensure_temporal_client(self):
         """Ensure Temporal client is initialized."""
         if not self._temporal_client:
-            try:
-                from flow.temporal.client import get_temporal_client
-                self._temporal_client = await get_temporal_client()
-                self.logger.info("Temporal client initialized successfully")
-            except Exception as e:
-                self.logger.warning(f"Failed to initialize Temporal client: {e}")
-                # Continue without Temporal - allows DB operations to work
+            from flow.temporal.client import get_temporal_client
+            self._temporal_client = await get_temporal_client()
+            self.logger.info("Temporal client initialized successfully")
 
     def get_service_name(self) -> str:
         """Required by BaseService"""

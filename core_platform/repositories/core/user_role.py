@@ -472,6 +472,36 @@ class UserRoleRepository(AuditedRepository[UserRole]):
 
         return transferred
 
+    async def count_users_per_role(self, role_ids: List[UUID]) -> Dict[UUID, int]:
+        """
+        Count users for multiple roles efficiently in a single query.
+
+        Args:
+            role_ids: List of role IDs to count users for
+
+        Returns:
+            Dictionary mapping role_id to user count
+        """
+        if not role_ids:
+            return {}
+
+        stmt = select(
+            UserRole.role_id,
+            func.count(UserRole.user_id).label('user_count')
+        ).where(
+            UserRole.role_id.in_(role_ids),
+            UserRole.deleted_at.is_(None)
+        ).group_by(UserRole.role_id)
+
+        result = await self.session.execute(stmt)
+
+        # Convert to dictionary
+        user_counts = {}
+        for row in result:
+            user_counts[row.role_id] = row.user_count
+
+        return user_counts
+
     def _get_scope_string(
         self,
         account_id: Optional[UUID],

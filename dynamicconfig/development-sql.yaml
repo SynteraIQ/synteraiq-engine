@@ -1,0 +1,49 @@
+# Temporal Dynamic Configuration for Development
+# This file configures runtime behavior of Temporal server
+
+# System settings
+system.forceSearchAttributesCacheRefreshOnRead:
+  - value: true
+    constraints: {}
+
+# History settings
+history.maxAutoResetPoints:
+  - value: 20
+    constraints: {}
+
+# Matching settings
+matching.numTaskqueueReadPartitions:
+  - value: 4
+    constraints: {}
+
+matching.numTaskqueueWritePartitions:
+  - value: 4
+    constraints: {}
+
+# Worker settings
+worker.buildIdScavengerEnabled:
+  - value: true
+    constraints: {}
+
+# Frontend settings
+frontend.enableUpdateWorkflowExecution:
+  - value: true
+    constraints: {}
+
+frontend.enableUpdateWorkflowExecutionAsyncAccepted:
+  - value: true
+    constraints: {}
+
+# Development-friendly settings
+frontend.keepAliveMinTime:
+  - value: 10s
+    constraints: {}
+
+frontend.keepAliveMaxConnectionIdle:
+  - value: 2m
+    constraints: {}
+
+# Visibility settings for better UI experience
+frontend.visibilityListMaxQPS:
+  - value: 10
+    constraints: {}

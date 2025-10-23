@@ -13,9 +13,6 @@ from typing import List, Optional, Tuple, Dict, Any
 from uuid import UUID
 from datetime import datetime
 
-from sqlalchemy import select, and_, or_, delete, func
-from sqlalchemy.orm import selectinload
-
 from core_platform.db.async_session import AsyncSessionLocal as async_session
 from core_platform.utils.logging import get_logger
 from core_platform.services.audit import audit_event
@@ -528,11 +525,9 @@ class RoleService(BaseService):
             # Use the session provided by the router
             session = self.session
 
-            # Query role directly
+            # Use repository to fetch role
             logger.info(f"Looking up role {role_id}")
-            stmt = select(Role).where(Role.id == role_id)
-            result = await session.execute(stmt)
-            role = result.scalar_one_or_none()
+            role = await self._role_repo.get_by_id(role_id)
 
             if not role:
                 logger.error(f"Role {role_id} not found in database")
@@ -564,10 +559,9 @@ class RoleService(BaseService):
 
             # Update permissions if provided
             if 'permissions' in data:
-                # Delete existing permissions
-                await session.execute(
-                    delete(RolePermission).where(RolePermission.role_id == role.id)
-                )
+                # Delete existing permissions using repository
+                role_repo = RoleRepository(session)
+                await role_repo.remove_all_permissions(role.id)
 
                 # Add new permissions (with auto-create from catalog)
                 if data['permissions']:
@@ -606,12 +600,11 @@ class RoleService(BaseService):
 
             await session.commit()
 
-            # Reload with eager loading to avoid lazy load issues
-            query = select(Role).options(
-                selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-            ).where(Role.id == role.id)
-            result = await session.execute(query)
-            role = result.scalar_one()
+            # Reload role with relationships using repository
+            role = await self._role_repo.get_by_id(
+                role.id,
+                load_relationships=['role_permissions', 'role_permissions.permission']
+            )
 
             role_data = {
                 "id": str(role.id),
@@ -752,7 +745,7 @@ class RoleService(BaseService):
 
     async def get_role_user_counts(self, role_ids: List[UUID], session=None) -> Dict[UUID, int]:
         """
-        Get user counts for multiple roles efficiently in a single query.
+        Get user counts for multiple roles efficiently using repository.
 
         Args:
             role_ids: List of role IDs to count users for
@@ -767,22 +760,10 @@ class RoleService(BaseService):
 
             # Use provided session or self.session
             db_session = session or self.session
+            user_role_repo = UserRoleRepository(db_session)
 
-            # Count users per role efficiently
-            query = select(
-                UserRole.role_id,
-                func.count(UserRole.user_id).label('user_count')
-            ).where(
-                UserRole.role_id.in_(role_ids),
-                UserRole.deleted_at.is_(None)
-            ).group_by(UserRole.role_id)
-
-            result = await db_session.execute(query)
-
-            # Convert to dictionary
-            user_counts = {}
-            for row in result:
-                user_counts[row.role_id] = row.user_count
+            # Use repository to count users per role
+            user_counts = await user_role_repo.count_users_per_role(role_ids)
 
             # Ensure all role_ids have a count (default to 0)
             for role_id in role_ids:
@@ -821,31 +802,28 @@ class RoleService(BaseService):
 
             # Use repository to find roles by account
             if account_id:
-                roles = await role_repo.find_by_account(account_id)
+                # Find all roles for account with relationships loaded
+                all_roles = await role_repo.find_many(
+                    account_id=account_id,
+                    load_relationships=['role_permissions', 'role_permissions.permission']
+                )
 
                 # Filter out system roles if needed
                 if not include_system:
-                    roles = [r for r in roles if not r.is_system]
-
-                # Eager load permissions
-                role_ids = [r.id for r in roles]
-                if role_ids:
-                    query = select(Role).options(
-                        selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-                    ).where(Role.id.in_(role_ids))
-                    result = await session.execute(query)
-                    roles = list(result.scalars().unique().all())
+                    roles = [r for r in all_roles if not r.is_system]
+                else:
+                    roles = all_roles
             else:
-                # No account filter - get all roles
-                query = select(Role).options(
-                    selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-                ).where(Role.deleted_at.is_(None))
+                # No account filter - get all roles with relationships
+                all_roles = await role_repo.find_all(
+                    load_relationships=['role_permissions', 'role_permissions.permission']
+                )
 
+                # Filter out system roles if needed
                 if not include_system:
-                    query = query.where(Role.is_system == False)
-
-                result = await session.execute(query)
-                roles = result.scalars().all()
+                    roles = [r for r in all_roles if not r.is_system]
+                else:
+                    roles = all_roles
 
             # Optionally add user counts
             if include_user_counts and roles:
@@ -866,14 +844,12 @@ class RoleService(BaseService):
     async def get_role(self, role_id: UUID) -> Optional[Role]:
         """Get a specific role by ID"""
         try:
-            # Use injected session (clean architecture)
-            session = self.session
-
-            query = select(Role).options(
-                selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-            ).where(Role.id == role_id)
-            result = await session.execute(query)
-            return result.scalar_one_or_none()
+            # Use repository to fetch role with relationships
+            role = await self._role_repo.get_by_id(
+                role_id,
+                load_relationships=['role_permissions', 'role_permissions.permission']
+            )
+            return role
         except Exception as e:
             logger.error(f"Error getting role {role_id}: {e}")
             raise
@@ -958,16 +934,11 @@ class RoleService(BaseService):
             # Commit is handled by the caller (get_async_session auto-commits)
             await session.flush()
 
-            # Refresh to get the complete role with permissions
-            # Use repository get_by_id (inherits from BaseRepository)
-            await session.refresh(role, ['role_permissions'])
-
-            # Eagerly load permissions
-            query = select(Role).options(
-                selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-            ).where(Role.id == role.id)
-            result = await session.execute(query)
-            role = result.scalar_one()
+            # Reload role with relationships using repository
+            role = await role_repo.get_by_id(
+                role.id,
+                load_relationships=['role_permissions', 'role_permissions.permission']
+            )
 
             logger.info(f"Created role: {role.name} ({role.id})")
             return role
@@ -1123,21 +1094,12 @@ class RoleService(BaseService):
             )
 
     async def get_user_roles(self, user_id: UUID) -> List[Role]:
-        """Get all roles for a user"""
+        """Get all roles for a user using repository"""
         try:
-            # Use injected session (clean architecture)
-            session = self.session
-
-            result = await session.execute(
-                select(Role)
-                .join(UserRole, UserRole.role_id == Role.id)
-                .where(UserRole.user_id == user_id)
-                .where(Role.deleted_at.is_(None))  # Check for soft-deleted roles
-                .options(
-                    selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-                )
-            )
-            return result.scalars().all()
+            # Use repository to get user's roles with permissions
+            user_role_repo = UserRoleRepository(self.session)
+            roles = await user_role_repo.get_user_roles(user_id=user_id)
+            return roles
 
         except Exception as e:
             logger.error(f"Error getting user roles: {e}")
@@ -1250,20 +1212,14 @@ class RoleService(BaseService):
             # Generate slug from role name
             slug = role_name.lower().replace(' ', '_').replace('(', '').replace(')', '')
 
-            # Get or create role with existing permissions
+            # Get or create role with existing permissions using repository
             # All roles are account-level now (no workspace scoping)
-            result = await session.execute(
-                select(Role)
-                .options(selectinload(Role.role_permissions).selectinload(RolePermission.permission))
-                .where(
-                    and_(
-                        Role.name == role_name,
-                        Role.account_id == account_id
-                        # All roles are account-level (no workspace_id field)
-                    )
-                )
+            roles = await role_repo.find_many(
+                name=role_name,
+                account_id=account_id,
+                load_relationships=['role_permissions', 'role_permissions.permission']
             )
-            role = result.scalar_one_or_none()
+            role = roles[0] if roles else None
 
             if not role:
                 # Create new role (account-level)
@@ -1314,28 +1270,17 @@ class RoleService(BaseService):
 
             # Create and assign only the new permissions
             for perm_key, perm_desc in new_permissions:
-                # Check if permission exists in database
-                perm_result = await session.execute(
-                    select(Permission).where(
-                        and_(
-                            Permission.key == perm_key,
-                            Permission.account_id == account_id
-                        )
-                    )
-                )
-                permission = perm_result.scalar_one_or_none()
+                # Check if permission exists in database using repository
+                permission = await permission_repo.get_by_key(perm_key, account_id)
 
                 if not permission:
-                    # Create permission in database (auto-create from catalog)
-                    permission = Permission(
+                    # Create permission in database using repository (auto-create from catalog)
+                    permission = await permission_repo.create(
                         key=perm_key,
                         description=perm_desc,
                         account_id=account_id,
                         created_by=created_by
                     )
-
-                    session.add(permission)
-                    await session.flush()
                     logger.info(f"Auto-created permission '{perm_key}' in database")
 
                 # Assign to role (we know it's not already assigned because we filtered)

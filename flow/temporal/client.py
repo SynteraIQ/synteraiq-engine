@@ -72,52 +72,16 @@ async def get_temporal_client() -> Client:
             )
             logger.info(f"Connected to Temporal at {host} (namespace: {namespace})")
         except Exception as e:
-            logger.error(f"Failed to connect to Temporal: {str(e)}")
-            # For MVP, create a mock client
-            _temporal_client = MockTemporalClient()
-    
+            logger.error(f"Failed to connect to Temporal server at {host}: {str(e)}")
+            logger.error(
+                "Temporal server is required for workflow execution. "
+                "Please ensure Temporal is running. "
+                "Start it with: docker compose up -d temporal"
+            )
+            raise RuntimeError(
+                f"Cannot connect to Temporal server at {host}. "
+                "Workflows require Temporal to be running. "
+                "Start Temporal with: docker compose up -d temporal"
+            ) from e
+
     return _temporal_client
-
-
-class MockTemporalClient:
-    """
-    Mock Temporal client for development/testing when Temporal server is not available.
-    
-    This allows the application to run without a real Temporal server by:
-    - Accepting workflow submissions without error
-    - Returning mock handles and results
-    - Logging what would have been sent to Temporal
-    
-    Useful for:
-    - Local development without Temporal setup
-    - Unit testing
-    - MVP demonstrations
-    
-    Note: No actual workflow execution occurs with the mock client.
-    """
-    
-    async def start_workflow(self, workflow, *args, **kwargs):
-        """Mock workflow start."""
-        logger.warning("Using mock Temporal client - workflow not actually started")
-        
-        class MockHandle:
-            id = f"mock-workflow-{kwargs.get('id', 'unknown')}"
-            result_run_id = "mock-run-id"
-            
-            async def result(self):
-                return {"status": "mocked"}
-        
-        return MockHandle()
-    
-    async def get_workflow_handle(self, workflow_id: str):
-        """Mock getting workflow handle."""
-        class MockHandle:
-            id = workflow_id
-            
-            async def query(self, query_name: str):
-                return {"status": "running"}
-            
-            async def signal(self, signal_name: str, *args):
-                logger.info(f"Mock signal {signal_name} sent to {workflow_id}")
-        
-        return MockHandle()

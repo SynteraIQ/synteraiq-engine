@@ -84,16 +84,12 @@ class WorkflowService:
         logger.info("="*80)
         logger.info("🔧 INITIALIZING WORKFLOW EXECUTION ENGINE")
         logger.info("="*80)
-        
-        try:
-            logger.info("🌌 Attempting to connect to Temporal...")
-            self.temporal_client = await get_temporal_client()
-            logger.info("✅ Workflow service initialized with Temporal client")
-            logger.info("🔗 Temporal UI: http://localhost:8233")
-        except Exception as e:
-            logger.warning(f"⚠️ Running without Temporal (local execution mode): {e}")
-            self.temporal_client = None
-        
+
+        logger.info("🌌 Connecting to Temporal...")
+        self.temporal_client = await get_temporal_client()
+        logger.info("✅ Workflow service initialized with Temporal client")
+        logger.info("🔗 Temporal UI: http://localhost:8233")
+
         logger.info("="*80)
     
     async def start_workflow_run(
