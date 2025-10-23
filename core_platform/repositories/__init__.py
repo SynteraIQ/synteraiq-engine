@@ -19,6 +19,7 @@ from .repository_factory import RepositoryFactory
 from .core.account import AccountRepository
 from .core.user import UserRepository
 from .core.workspace import WorkspaceRepository
+from .core.department import DepartmentRepository
 
 # Membership repositories
 from .core.account_membership import AccountMembershipRepository
@@ -55,30 +56,32 @@ __all__ = [
     "CacheMixin",
     "RepositoryMonitor",
     "RepositoryFactory",
-    
+
     # Core repositories
     "AccountRepository",
     "UserRepository",
     "WorkspaceRepository",
-    
+    "DepartmentRepository",
+
     # Membership repositories
     "AccountMembershipRepository",
     "WorkspaceMembershipRepository",
-    
+    "DepartmentMembershipRepository",
+
     # RBAC repositories
     "PermissionRepository",
     "RoleRepository",
     "UserRoleRepository",
-    
+
     # Finance repositories
     "CapExProposalRepository",
-    
+
     # Workflow repositories
     "WorkflowDefinitionRepository",
     "WorkflowRunRepository",
     "StepRunRepository",
     "WorkflowTemplateRepository",
-    
+
     # KnowledgeIQ repositories
     "KnowledgeItemRepository",
     "ContentBlobRepository",
