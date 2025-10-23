@@ -206,3 +206,107 @@ class WorkflowTemplateResponse(BaseModel):
             }
         }
 
+
+class WorkflowCreateRequest(BaseModel):
+    """Request to create a new workflow"""
+    
+    name: str = Field(..., description="Workflow name", min_length=1, max_length=255)
+    description: Optional[str] = Field(None, description="Workflow description")
+    react_flow: Dict[str, Any] = Field(..., description="React Flow JSON (nodes, edges, viewport)")
+    workflow_type: str = Field(..., description="Type of workflow (e.g., 'capex_approval')")
+    
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "name": "Approval Flow",
+                "description": "Approval workflow",
+                "workflow_type": "approval",
+                "react_flow": {
+                    "nodes": [
+                        {
+                            "id": "start-1",
+                            "type": "start",
+                            "position": {"x": 400, "y": 100},
+                            "data": {
+                                "nodeType": "start",
+                                "label": "On Proposal Submit"
+                            }
+                        }
+                    ],
+                    "edges": []
+                }
+            }
+        }
+
+
+class UpdateWorkflowRequest(BaseModel):
+    """Request to update an existing workflow"""
+    
+    react_flow: Dict[str, Any] = Field(..., description="Updated React Flow JSON (nodes, edges, viewport)")
+    
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "react_flow": {
+                    "nodes": [
+                        {
+                            "id": "start-1",
+                            "type": "start",
+                            "position": {"x": 400, "y": 100},
+                            "data": {
+                                "nodeType": "start",
+                                "label": "On Proposal Submit"
+                            }
+                        }
+                    ],
+                    "edges": []
+                }
+            }
+        }
+
+
+class WorkflowDefinitionResponse(BaseModel):
+    """Workflow definition response with React Flow and executable format"""
+    
+    id: UUID = Field(..., description="Workflow definition UUID")
+    name: str = Field(..., description="Workflow name")
+    description: Optional[str] = Field(None, description="Workflow description")
+    workflow_type: str = Field(..., description="Type of workflow (e.g., 'capex_approval')")
+    workflow_flavor: str = Field(..., description="How workflow was created: 'visual', 'code', 'template'")
+    is_active: bool = Field(..., description="Whether workflow is active")
+    react_flow: Optional[Dict[str, Any]] = Field(None, description="React Flow JSON (ui_definition)")
+    definition: Dict[str, Any] = Field(..., description="Executable workflow definition (steps)")
+    settings: Optional[Dict[str, Any]] = Field(None, description="Workflow settings and metadata")
+    created_at: str = Field(..., description="Creation timestamp")
+    updated_at: str = Field(..., description="Last update timestamp")
+    created_by: Optional[UUID] = Field(None, description="User who created the workflow")
+    updated_by: Optional[UUID] = Field(None, description="User who last updated the workflow")
+    
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "id": "550e8400-e29b-41d4-a716-446655440003",
+                "name": "CapEx Approval Flow",
+                "description": "Three-level approval workflow",
+                "workflow_type": "capex_approval",
+                "workflow_flavor": "visual",
+                "is_active": True,
+                "react_flow": {
+                    "nodes": [],
+                    "edges": []
+                },
+                "definition": {
+                    "steps": []
+                },
+                "settings": {
+                    "node_count": 5,
+                    "edge_count": 4,
+                    "step_count": 3
+                },
+                "created_at": "2025-10-22T00:00:00Z",
+                "updated_at": "2025-10-22T00:00:00Z",
+                "created_by": "550e8400-e29b-41d4-a716-446655440001",
+                "updated_by": "550e8400-e29b-41d4-a716-446655440001"
+            }
+        }
+

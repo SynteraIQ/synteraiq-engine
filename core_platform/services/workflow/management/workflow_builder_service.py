@@ -447,6 +447,140 @@ class WorkflowBuilderService(BaseService):
             }
     
     # ============================================================================
+    # Workflow Retrieval Methods
+    # ============================================================================
+    
+    async def get_workflow_by_id(
+        self,
+        workflow_id: UUID
+    ) -> ServiceResult[WorkflowDefinition]:
+        """
+        Get a specific workflow definition by ID.
+        
+        Returns both the executable definition and React Flow JSON (ui_definition).
+        
+        Args:
+            workflow_id: Workflow definition ID
+            
+        Returns:
+            ServiceResult with WorkflowDefinition entity
+        """
+        try:
+            workflow = await self.definition_repository.get_by_id(workflow_id)
+            
+            if not workflow:
+                return ServiceResult.error_result(
+                    message=f"Workflow not found: {workflow_id}",
+                    errors=["Workflow does not exist"]
+                )
+            
+            logger.info(
+                f"Retrieved workflow by ID",
+                extra={
+                    "workflow_id": str(workflow_id),
+                    "workflow_name": workflow.name,
+                    "workflow_type": workflow.workflow_type
+                }
+            )
+            
+            return ServiceResult.success_result(
+                message="Workflow retrieved successfully",
+                data=workflow,
+                metadata={
+                    "workflow_id": str(workflow_id),
+                    "workflow_name": workflow.name,
+                    "workflow_type": workflow.workflow_type,
+                    "workflow_flavor": workflow.workflow_flavor,
+                    "is_active": workflow.is_active
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error retrieving workflow: {str(e)}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve workflow",
+                errors=[str(e)]
+            )
+    
+    async def get_latest_workflow_by_type(
+        self,
+        workspace_id: UUID,
+        account_id: UUID,
+        workflow_type: str
+    ) -> ServiceResult[WorkflowDefinition]:
+        """
+        Get the latest active workflow definition by type.
+        
+        Returns the most recently updated active workflow of the specified type.
+        If no active workflow exists, returns the latest inactive workflow.
+        
+        Args:
+            workspace_id: Workspace ID
+            account_id: Account ID
+            workflow_type: Type of workflow (e.g., 'capex_approval')
+            
+        Returns:
+            ServiceResult with WorkflowDefinition entity or error if not found
+        """
+        try:
+            # Get workflows by type using repository
+            workflows = await self.definition_repository.list_by_type(
+                account_id=account_id,
+                workflow_type=workflow_type,
+                workspace_id=workspace_id,
+                active_only=False  # Get all, we'll prioritize active ones
+            )
+            
+            if not workflows:
+                return ServiceResult.error_result(
+                    message=f"No workflow found for type: {workflow_type}",
+                    errors=[f"No workflows of type '{workflow_type}' exist in this workspace"],
+                    metadata={
+                        "workflow_type": workflow_type,
+                        "workspace_id": str(workspace_id)
+                    }
+                )
+            
+            # Prioritize active workflows, then by updated_at
+            active_workflows = [w for w in workflows if w.is_active]
+            latest_workflow = active_workflows[0] if active_workflows else workflows[0]
+            
+            logger.info(
+                f"Retrieved latest workflow by type",
+                extra={
+                    "workflow_id": str(latest_workflow.id),
+                    "workflow_name": latest_workflow.name,
+                    "workflow_type": workflow_type,
+                    "is_active": latest_workflow.is_active,
+                    "total_found": len(workflows),
+                    "active_found": len(active_workflows)
+                }
+            )
+            
+            return ServiceResult.success_result(
+                message=f"Latest workflow retrieved for type: {workflow_type}",
+                data=latest_workflow,
+                metadata={
+                    "workflow_id": str(latest_workflow.id),
+                    "workflow_type": workflow_type,
+                    "is_active": latest_workflow.is_active,
+                    "total_workflows": len(workflows),
+                    "active_workflows": len(active_workflows)
+                }
+            )
+            
+        except Exception as e:
+            logger.error(
+                f"Error retrieving workflow by type: {str(e)}",
+                extra={"workflow_type": workflow_type},
+                exc_info=True
+            )
+            return ServiceResult.error_result(
+                message=f"Failed to retrieve workflow for type: {workflow_type}",
+                errors=[str(e)]
+            )
+    
+    # ============================================================================
     # React Flow Builder Support Methods
     # ============================================================================
     

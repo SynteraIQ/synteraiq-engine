@@ -79,11 +79,16 @@ class WorkflowBuilder:
         step_groups = self._build_step_groups(react_flow, steps)
         logger.info(f"Created {len(step_groups)} step groups")
         
-        # 3. Create workflow definition
+        # 3. Extract triggers from start node
+        triggers = self._extract_triggers(react_flow)
+        logger.info(f"Extracted {len(triggers)} triggers")
+        
+        # 4. Create workflow definition
         workflow_def = WorkflowDefinition(
             name=name or "Untitled Workflow",
             description="Workflow created from visual builder",
             step_groups=step_groups,
+            triggers=triggers,
             metadata=self._build_metadata(react_flow)
         )
         
@@ -370,6 +375,44 @@ class WorkflowBuilder:
         flush_sequential_chain()
         
         return groups
+    
+    def _extract_triggers(self, react_flow: ReactFlowWorkflow) -> List[Dict[str, Any]]:
+        """
+        Extract triggers from start node.
+        
+        Args:
+            react_flow: React Flow workflow
+            
+        Returns:
+            List of trigger configurations
+        """
+        triggers = []
+        
+        # Find start node
+        start_node = next(
+            (n for n in react_flow.nodes if n.type == NodeType.START),
+            None
+        )
+        
+        if not start_node:
+            return triggers
+        
+        # Extract trigger information from start node data
+        data = start_node.data
+        metadata = data.get('metadata', {})
+        
+        # Check for trigger_event in metadata.input
+        input_data = metadata.get('input', {})
+        trigger_event = input_data.get('trigger_event')
+        
+        if trigger_event:
+            triggers.append({
+                'type': 'event',
+                'event': trigger_event,
+                'description': data.get('label', 'Workflow trigger')
+            })
+        
+        return triggers
     
     def _build_metadata(self, react_flow: ReactFlowWorkflow) -> Dict[str, Any]:
         """

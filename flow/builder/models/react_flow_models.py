@@ -23,7 +23,7 @@ from uuid import uuid4
 # ============================================================================
 
 class NodeType(str, Enum):
-    """
+    """ 
     Type-safe node types.
     
     Using Enum prevents typos and provides autocomplete.
@@ -36,8 +36,10 @@ class NodeType(str, Enum):
     COMPUTATION = "computation"
     INTEGRATION = "integration"
     DECISION = "decision"
-    PARALLEL_GATEWAY = "parallelGateway"
-    JOIN_GATEWAY = "joinGateway"
+    PARALLEL = "parallel"
+    SEQUENTIAL = "sequential"
+    JOIN = "join"
+    SPLIT = "split"
 
 
 class EdgeType(str, Enum):

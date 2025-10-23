@@ -295,6 +295,9 @@ class ReactFlowParser:
             # Skip group container nodes
             if node.get('type') in ['sequential', 'parallel']:
                 continue
+                
+            if node.get('type') == 'role':
+                node['type'] = 'approval'
             
             # Normalize node type
             if node.get('type') == 'emailNotification':
@@ -303,13 +306,29 @@ class ReactFlowParser:
             # Handle approval nodes with selectedUser format
             if node.get('type') == 'approval' and node.get('data'):
                 data = node['data']
+                
+                # Convert selectedUser to approvers array
                 if 'selectedUser' in data and 'approvers' not in data:
-                    # Convert selectedUser to approvers array
                     selected_user = data['selectedUser']
                     data['approvers'] = [selected_user.get('id') or selected_user.get('email')]
                     # Keep other user info in the data
                     data['approver_name'] = selected_user.get('full_name') or selected_user.get('name')
                     data['approver_email'] = selected_user.get('email')
+                
+                # Convert selectedRole to approvers array (role-based approval)
+                if 'selectedRole' in data and 'approvers' not in data:
+                    selected_role = data['selectedRole']
+                    role_id = selected_role.get('id')
+                    
+                    # For role-based approvals, store role info in a special format
+                    # The approvers field will contain the role ID with a prefix
+                    if role_id:
+                        data['approvers'] = [f"role:{role_id}"]
+                        # Keep role metadata for reference
+                        data['approval_type'] = 'role'
+                        data['role_id'] = role_id
+                        data['role_name'] = selected_role.get('name')
+                        data['role_description'] = selected_role.get('description')
             
             # Handle notification nodes with single recipient
             if node.get('type') == 'notification' and node.get('data'):
