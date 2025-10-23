@@ -6,7 +6,7 @@ from typing import Any, List, Optional
 from uuid import UUID
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -30,6 +30,18 @@ class CurrentUser(BaseModel):
     role: Optional[str]  # Primary role
     roles: List[str] = []  # All roles assigned to the user
     permissions: List[str] = []  # Aggregated permissions from all roles
+
+    @field_validator('workspace_id', mode='before')
+    @classmethod
+    def validate_workspace_id(cls, v):
+        """Validate workspace_id and handle string 'None' case."""
+        if v is None:
+            return None
+        # Handle string "None", "null", or "undefined" as actual None
+        if isinstance(v, str) and v in ("None", "null", "undefined", ""):
+            return None
+        # Let Pydantic handle UUID conversion for valid strings
+        return v
 
 security = HTTPBearer()
 
@@ -70,7 +82,8 @@ async def get_current_user(
 
         # First, check if workspace_id is in the JWT payload
         workspace_id_str = payload.get("workspace_id")
-        if workspace_id_str:
+        # Handle string "None" or "null" as actual None
+        if workspace_id_str and workspace_id_str not in ("None", "null", "undefined"):
             try:
                 workspace_id = UUID(workspace_id_str)
             except (ValueError, TypeError):

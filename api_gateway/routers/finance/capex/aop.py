@@ -45,27 +45,6 @@ router = APIRouter(prefix="/aop", tags=["AOP"])
 # ============================================================================
 # Helper Functions
 # ============================================================================
-def parse_workspace_id(workspace_id: Optional[UUID]) -> Optional[UUID]:
-    """
-    Parse workspace_id handling string 'None' case.
-
-    Frontend sometimes sends 'None' as a string which needs to be converted to None.
-    """
-    if workspace_id is None:
-        return None
-
-    # Handle case where workspace_id might be a string "None"
-    if isinstance(workspace_id, str):
-        if workspace_id.lower() == "none":
-            return None
-        try:
-            return UUID(workspace_id)
-        except (ValueError, AttributeError):
-            return None
-
-    return workspace_id
-
-
 def transform_project_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
     """
     Transform project entities (or dict-like objects) to response format using mapper.
@@ -119,14 +98,12 @@ async def list_aop_projects(
 
     handler = ServiceHandler(session, current_user)
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     service_result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="list_projects",
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id,
+        workspace_id=current_user.workspace_id,
         search=search.search,
         status=status,
         fiscal_year=year,
@@ -204,12 +181,10 @@ async def search_aop_projects_get(
     if nature:
         filters["nature"] = nature
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     search_req = SearchRequest(
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id,
+        workspace_id=current_user.workspace_id,
         search_term=search or "",
         filters=filters,
         sort_by=sort_by,
@@ -284,12 +259,10 @@ async def search_aop_projects(
 
     handler = ServiceHandler(session, current_user)
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     search_req = SearchRequest(
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id,
+        workspace_id=current_user.workspace_id,
         search_term=search_request.get("search_term", ""),
         filters=search_request.get("filters", {}),
         sort_by=search_request.get("sort_by", "created_at"),
@@ -351,14 +324,12 @@ async def get_aop_project_search_metadata(
 
     handler = ServiceHandler(session, current_user)
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     # Get metadata from search service
     search_service = AOPProjectSearchService(session)
     service_result = await search_service.get_search_metadata(
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id
+        workspace_id=current_user.workspace_id
     )
 
     if not service_result.success:
@@ -432,8 +403,6 @@ async def create_aop_project(
 
     handler = ServiceHandler(session, current_user)
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     # Validate input
     validated_data = AOPValidator.validate_create_project(request_data)
@@ -443,7 +412,7 @@ async def create_aop_project(
         service_class=AOPProjectService,
         method_name="create_project",
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id,
+        workspace_id=current_user.workspace_id,
         project_data=validated_data,
         user_id=current_user.id
     )
@@ -687,8 +656,6 @@ async def import_aop_projects(
     # Read file content
     file_content = await file.read()
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     # Execute service (ServiceHandler manages transactions)
     if validate_only:
@@ -698,7 +665,7 @@ async def import_aop_projects(
             file_content=file_content,
             filename=file.filename,
             account_id=current_user.account_id,
-            workspace_id=parsed_workspace_id
+            workspace_id=current_user.workspace_id
         )
     else:
         service_result = await handler.execute_service(
@@ -707,7 +674,7 @@ async def import_aop_projects(
             file_content=file_content,
             filename=file.filename,
             account_id=current_user.account_id,
-            workspace_id=parsed_workspace_id,
+            workspace_id=current_user.workspace_id,
             user_id=current_user.id
         )
 
@@ -739,15 +706,13 @@ async def export_aop_projects(
 
     handler = ServiceHandler(session, current_user)
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     service_result = await handler.execute_service(
         service_class=AOPUploadService,
         method_name="export_projects_to_file",
         format=format,
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id,
+        workspace_id=current_user.workspace_id,
         year=year,
         status=status
     )
@@ -789,14 +754,12 @@ async def get_upload_history(
 
     handler = ServiceHandler(session, current_user)
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     service_result = await handler.execute_service(
         service_class=AOPUploadService,
         method_name="get_upload_history",
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id,
+        workspace_id=current_user.workspace_id,
         limit=pagination.limit,
         offset=pagination.offset
     )
@@ -868,12 +831,10 @@ async def search_upload_history_get(
     if uploaded_before:
         filters["date_to"] = uploaded_before.isoformat()
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     search_req = SearchRequest(
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id,
+        workspace_id=current_user.workspace_id,
         search_term=search or "",
         filters=filters,
         sort_by=sort_by,
@@ -947,13 +908,11 @@ async def search_upload_history(
 
     handler = ServiceHandler(session, current_user)
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     # Use service to build search request - no business logic in router
     search_req = AOPUploadHistorySearchService.build_search_request_from_body(
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id,
+        workspace_id=current_user.workspace_id,
         search_body=search_request
     )
 
@@ -1006,14 +965,12 @@ async def get_upload_metadata(
 
     handler = ServiceHandler(session, current_user)
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     service_result = await handler.execute_service(
         service_class=AOPUploadHistorySearchService,
         method_name="get_search_metadata",
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id
+        workspace_id=current_user.workspace_id
     )
 
     if not service_result.success:
@@ -1042,14 +999,12 @@ async def get_aop_statistics(
 
     handler = ServiceHandler(session, current_user)
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(current_user.workspace_id)
 
     service_result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="get_project_statistics",
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id,
+        workspace_id=current_user.workspace_id,
         year=year
     )
 
@@ -1094,15 +1049,13 @@ async def get_project_metadata(
     # Get workspace from X-Workspace-Id header (optional - AOP can be account-level)
     workspace_id = await get_user_default_workspace(current_user, session)
 
-    # Parse workspace_id to handle string "None"
-    parsed_workspace_id = parse_workspace_id(workspace_id)
 
     # Call service method to get metadata using ServiceHandler
     service_result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="get_project_metadata",
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id
+        workspace_id=current_user.workspace_id
     )
 
     # Handle service result
