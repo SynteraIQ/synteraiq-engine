@@ -1576,15 +1576,15 @@ class UserService(BaseService):
                 }
             )
 
-            async with DatabaseContext(async_session, "search_users") as ctx:
-                user_repo = UserRepository(ctx.session)
+            # Use injected session (clean architecture)
+            user_repo = UserRepository(self.session)
 
-                return await user_repo.search_users(
-                    search=search,
-                    status=status,
-                    page=page,
-                    page_size=page_size
-                )
+            return await user_repo.search_users(
+                search=search,
+                status=status,
+                page=page,
+                page_size=page_size
+            )
 
     # ---------- User Status Management ----------
 
