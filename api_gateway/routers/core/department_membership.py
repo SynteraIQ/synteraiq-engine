@@ -16,9 +16,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from core_platform.db.async_session import get_async_session
-from core_platform.middleware.auth import get_current_user
-from core_platform.middleware.permissions import PermissionChecker
-from core_platform.models.auth import CurrentUser
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.services.core.department_membership_service import DepartmentMembershipService
 from sqlalchemy.ext.asyncio import AsyncSession
 
