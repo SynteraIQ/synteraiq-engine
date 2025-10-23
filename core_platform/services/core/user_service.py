@@ -156,49 +156,28 @@ class UserService(BaseService):
             if not data.get('last_name'):
                 raise ValidationException("Last name is required")
 
-            # Use session if provided in data, otherwise use service session
-            session = data.get('session') or self.session
-            if not session:
-                async with DatabaseContext(async_session, "create_user_clean") as ctx:
-                    session = ctx.session
-                    user, temp_password = await self.create_user(
-                        session=session,
-                        email=data['email'],
-                        first_name=data['first_name'],
-                        last_name=data['last_name'],
-                        password=data.get('password'),
-                        account_id=data.get('account_id'),
-                        workspace_ids=data.get('workspace_ids'),
-                        role_ids=data.get('role_ids'),  # Support multiple roles
-                        department_ids=data.get('department_ids'),  # Support multiple departments
-                        role_slug=data.get('role_slug'),  # Backward compatibility
-                        send_welcome_email=data.get('send_welcome_email', True),
-                        current_user_id=data.get('current_user_id') or self.current_user_id,
-                        request_id=data.get('request_id') or self.request_id,
-                        phone=data.get('phone'),
-                        timezone=data.get('timezone'),
-                        language=data.get('language')
-                    )
-                    await ctx.commit()
-            else:
-                user, temp_password = await self.create_user(
-                    session=session,
-                    email=data['email'],
-                    first_name=data['first_name'],
-                    last_name=data['last_name'],
-                    password=data.get('password'),
-                    account_id=data.get('account_id'),
-                    workspace_ids=data.get('workspace_ids'),
-                    role_ids=data.get('role_ids'),  # Support multiple roles
-                    department_ids=data.get('department_ids'),  # Support multiple departments
-                    role_slug=data.get('role_slug'),  # Backward compatibility
-                    send_welcome_email=data.get('send_welcome_email', True),
-                    current_user_id=data.get('current_user_id') or self.current_user_id,
-                    request_id=data.get('request_id') or self.request_id,
-                    phone=data.get('phone'),
-                    timezone=data.get('timezone'),
-                    language=data.get('language')
-                )
+            # Use session from service (clean architecture)
+            # Always use self.session (injected by FastAPI dependency)
+            session = self.session
+
+            user, temp_password = await self.create_user(
+                session=session,
+                email=data['email'],
+                first_name=data['first_name'],
+                last_name=data['last_name'],
+                password=data.get('password'),
+                account_id=data.get('account_id'),
+                workspace_ids=data.get('workspace_ids'),
+                role_ids=data.get('role_ids'),  # Support multiple roles
+                department_ids=data.get('department_ids'),  # Support multiple departments
+                role_slug=data.get('role_slug'),  # Backward compatibility
+                send_welcome_email=data.get('send_welcome_email', True),
+                current_user_id=data.get('current_user_id') or self.current_user_id,
+                request_id=data.get('request_id') or self.request_id,
+                phone=data.get('phone'),
+                timezone=data.get('timezone'),
+                language=data.get('language')
+            )
 
             user_data = {
                 "id": str(user.id),
