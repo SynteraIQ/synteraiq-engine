@@ -19,7 +19,7 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.finance.capex.approval_service import ApprovalService
-from core_platform.services.finance.capex.aop_service import AOPProjectService
+from core_platform.services.finance.capex.aop_project_service import AOPProjectService
 
 logger = logging.getLogger(__name__)
 
