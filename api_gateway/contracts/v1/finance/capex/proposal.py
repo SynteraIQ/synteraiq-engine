@@ -142,6 +142,12 @@ class CreateProposalRequest(BaseRequest):
         description="Expected project completion date"
     )
     
+    # Workflow Integration
+    workflow_definition_id: Optional[UUID] = Field(
+        None,
+        description="Workflow definition ID to use for this proposal (optional)"
+    )
+    
     @field_validator('name')
     @classmethod
     def validate_name(cls, v: str) -> str:

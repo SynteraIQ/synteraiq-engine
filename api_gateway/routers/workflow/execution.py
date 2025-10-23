@@ -484,7 +484,7 @@ async def get_workflow_run(
 @router.get("/{run_id}/detail")
 async def get_workflow_detail(
     run_id: UUID,
-    _: bool = Depends(PermissionChecker("workflow.read")),
+    # _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

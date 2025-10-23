@@ -21,6 +21,9 @@ from flow.tools.registry import (
     get_registry,
 )
 
+# Import builtin tools to register them
+from flow.tools.builtin import notification_tools
+
 __all__ = [
     # Base classes
     "BaseTool",

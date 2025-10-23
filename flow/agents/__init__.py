@@ -1,23 +1,28 @@
 """
-Flow Agents Package
+Workflow Agent System
 
-Essential agents for workflow orchestration and step execution.
+Dynamic agent resolution and execution.
 """
 
-from .base import (
-    BaseStepAgent,
-    StepConfig,
-    StepResult,
-    ExecutionContext,
-    StepStatus
-)
-from .approval import ApprovalAgent
+from .base_agent import BaseAgent, AgentNotFoundError, AgentExecutionError
+from .registry import AgentRegistry, AgentInfo, agent_registry
+
+# Import and register core agents
+from .core.start_agent import StartAgent
+from .core.end_agent import EndAgent
+from .core.approval_agent import ApprovalAgent
+
+# Register core agents on import
+
 
 __all__ = [
-    "BaseStepAgent",
-    "StepConfig", 
-    "StepResult",
-    "ExecutionContext",
-    "StepStatus",
-    "ApprovalAgent"
+    "BaseAgent",
+    "AgentNotFoundError",
+    "AgentExecutionError",
+    "AgentRegistry",
+    "AgentInfo",
+    "agent_registry",
+    "StartAgent",
+    "EndAgent",
+    "ApprovalAgent",
 ]

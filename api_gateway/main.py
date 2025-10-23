@@ -46,6 +46,7 @@ from api_gateway.routers.core.department import router as department_router
 from api_gateway.routers.core.settings import router as settings_router
 from api_gateway.routers.core.audit import router as audit_router
 from api_gateway.routers.core.notifications import router as notifications_router
+# from api_gateway.routers.core.notification_test import router as notification_test_router
 
 # Finance routers
 from api_gateway.routers.finance.capex import capex_router
@@ -58,6 +59,8 @@ from api_gateway.routers.engineering import router as engineering_router
 # Workflow routers
 from api_gateway.routers.workflow.execution import router as workflow_execution_router
 from api_gateway.routers.workflow.definition import router as workflow_definition_router
+from api_gateway.routers.workflow.workflows import router as workflows_router
+from api_gateway.routers.workflow.builder import router as workflow_builder_router
 
 # Other routers
 from api_gateway.routers.chat import router as chat_router
@@ -492,6 +495,7 @@ app.include_router(department_router, prefix=f"{API_V1_STR}/core")
 app.include_router(settings_router,   prefix=f"{API_V1_STR}")
 app.include_router(notifications_router, prefix=f"{API_V1_STR}/core")
 app.include_router(audit_router,      prefix=f"{API_V1_STR}/core")
+# app.include_router(notification_test_router, prefix=f"{API_V1_STR}/core")  # Test endpoints
 # Finance routers
 app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
 app.include_router(budget_router,     prefix=f"{API_V1_STR}/finance")
@@ -503,6 +507,8 @@ app.include_router(engineering_router, prefix=f"{API_V1_STR}", tags=["Engineerin
 # Workflow routers
 app.include_router(workflow_execution_router,  prefix=API_V1_STR, tags=["Workflow Execution"])
 app.include_router(workflow_definition_router, prefix=API_V1_STR, tags=["Workflow Definition"])
+app.include_router(workflows_router,           prefix=API_V1_STR, tags=["Workflows"])
+app.include_router(workflow_builder_router,    prefix=API_V1_STR, tags=["Workflow Builder"])
 
 # Other routers
 # Analytics router removed - will implement insights properly later

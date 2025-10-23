@@ -18,17 +18,18 @@ Usage:
 Note: This is for SUBMITTING workflows. The actual EXECUTION happens in worker.py
 """
 import os
-from typing import Optional
+from typing import Optional, Any, Dict, Union
 import logging
 
-from temporalio.client import Client, TLSConfig
+from temporalio.client import Client
+from temporalio.service import TLSConfig
 
 logger = logging.getLogger(__name__)
 
-_temporal_client: Optional[Client] = None
+_temporal_client: Optional[Union[Client, "MockTemporalClient"]] = None
 
 
-async def get_temporal_client() -> Client:
+async def get_temporal_client() -> Union[Client, "MockTemporalClient"]:
     """
     Get or create Temporal client instance for submitting workflows.
     
@@ -58,18 +59,19 @@ async def get_temporal_client() -> Client:
         
         # TLS configuration (optional)
         tls_config = None
-        if os.getenv("TEMPORAL_TLS_CERT") and os.getenv("TEMPORAL_TLS_KEY"):
+        tls_cert = os.getenv("TEMPORAL_TLS_CERT")
+        tls_key = os.getenv("TEMPORAL_TLS_KEY")
+        if tls_cert and tls_key:
             tls_config = TLSConfig(
-                client_cert=open(os.getenv("TEMPORAL_TLS_CERT"), "rb").read(),
-                client_private_key=open(os.getenv("TEMPORAL_TLS_KEY"), "rb").read()
+                client_cert=open(tls_cert, "rb").read(),
+                client_private_key=open(tls_key, "rb").read()
             )
         
         try:
-            _temporal_client = await Client.connect(
-                host,
-                namespace=namespace,
-                tls=tls_config
-            )
+            connect_kwargs: Dict[str, Any] = {"target_host": host, "namespace": namespace}
+            if tls_config:
+                connect_kwargs["tls"] = tls_config
+            _temporal_client = await Client.connect(**connect_kwargs)
             logger.info(f"Connected to Temporal at {host} (namespace: {namespace})")
         except Exception as e:
             logger.error(f"Failed to connect to Temporal server at {host}: {str(e)}")

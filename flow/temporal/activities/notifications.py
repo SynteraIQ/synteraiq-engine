@@ -295,34 +295,42 @@ async def _send_in_app(
     """
     logger.debug(f"[Notifications] Creating in-app notification for {recipient}")
     
-    from flow.core.db import get_async_session
-    from flow.core.entities import Notification
-    from uuid import UUID, uuid4
-    
+    # TODO: Implement Notification entity in core_platform.entities
+    # For now, just log the notification
     try:
-        async with get_async_session() as session:
-            notification = Notification(
-                id=uuid4(),
-                user_id=UUID(recipient) if recipient else None,
-                type=notification_type,
-                subject=subject,
-                message=message,
-                metadata=metadata or {},
-                read=False,
-                created_at=datetime.utcnow()
-            )
-            
-            session.add(notification)
-            await session.commit()
-            
-            # TODO: Trigger WebSocket event
-            # await websocket_manager.send_notification(recipient, notification)
-            
-            return {
-                "sent": True,
-                "message_id": str(notification.id),
-                "stored": True
-            }
+        logger.info(
+            f"[Notifications] In-app notification: "
+            f"recipient={recipient}, type={notification_type}, "
+            f"subject={subject}, message={message[:100] if message else 'N/A'}"
+        )
+        
+        # TODO: Once Notification entity is created:
+        # from core_platform.db.async_session import AsyncSessionLocal
+        # from core_platform.entities.notification import Notification
+        # from uuid import UUID, uuid4
+        # 
+        # async with AsyncSessionLocal() as session:
+        #     notification = Notification(
+        #         id=uuid4(),
+        #         user_id=UUID(recipient) if recipient else None,
+        #         type=notification_type,
+        #         subject=subject,
+        #         message=message,
+        #         metadata=metadata or {},
+        #         read=False,
+        #         created_at=datetime.utcnow()
+        #     )
+        #     session.add(notification)
+        #     await session.commit()
+        #     
+        # TODO: Trigger WebSocket event
+        # await websocket_manager.send_notification(recipient, notification)
+        
+        return {
+            "sent": True,
+            "message_id": f"in-app-{datetime.utcnow().timestamp()}",
+            "stored": False  # Not actually stored until Notification entity is implemented
+        }
             
     except Exception as e:
         logger.error(f"[Notifications] Failed to create in-app notification: {str(e)}")
@@ -362,9 +370,15 @@ async def send_bulk_notifications_activity(
     failed_count = 0
     
     for notification in notifications:
+        recipient = notification.get("recipient")
+        if not recipient:
+            failed_count += 1
+            results.append({"sent": False, "error": "Missing recipient"})
+            continue
+        
         result = await send_notification_activity(
             channel=notification.get("channel", "email"),
-            recipient=notification.get("recipient"),
+            recipient=recipient,
             subject=notification.get("subject", "Notification"),
             message=notification.get("message", ""),
             notification_type=notification.get("notification_type", "info"),
@@ -550,3 +564,77 @@ Time: {datetime.utcnow().isoformat()}
             **(metadata or {})
         }
     )
+
+
+@activity.defn
+async def send_approval_decision_notification_activity(data: Dict[str, Any]) -> None:
+    """
+    Let approval agent send decision notification to submitter.
+    
+    This activity delegates to the approval agent's notification method.
+    """
+    from flow.agents.registry import agent_registry
+    
+    agent_type = data["agent_type"]
+    decision = data["decision"]
+    decided_by = data["decided_by"]
+    comment = data.get("comment", "")
+    context = data["context"]
+    
+    logger.info(f"send_approval_decision_notification_activity called")
+    logger.info(f"  agent_type: {agent_type}")
+    logger.info(f"  decision: {decision}")
+    logger.info(f"  decided_by: {decided_by}")
+    logger.info(f"  context keys: {list(context.keys())}")
+    logger.info(f"  entity: {context.get('entity')}")
+    
+    try:
+        agent = agent_registry.get_agent(agent_type)
+        logger.info(f"Agent {agent_type} resolved: {agent.__class__.__name__}")
+        
+        if hasattr(agent, "send_decision_notification"):
+            logger.info(f"Calling agent.send_decision_notification()")
+            result = await agent.send_decision_notification(  # type: ignore[attr-defined]
+                decision=decision,
+                decided_by=decided_by,
+                comment=comment,
+                context=context
+            )
+            logger.info(f"Agent {agent_type} sent decision notification: {result}")
+        else:
+            logger.warning(f"Agent {agent_type} does not have send_decision_notification method")
+    except Exception as e:
+        logger.error(f"Failed to send decision notification: {e}", exc_info=True)
+
+
+@activity.defn
+async def send_approval_timeout_notification_activity(data: Dict[str, Any]) -> None:
+    """
+    Let approval agent send timeout notification to submitter.
+    
+    This activity delegates to the approval agent's notification method.
+    """
+    from flow.agents.registry import agent_registry
+    
+    agent_type = data["agent_type"]
+    context = data["context"]
+    
+    logger.info(f"send_approval_timeout_notification_activity called")
+    logger.info(f"  agent_type: {agent_type}")
+    logger.info(f"  context keys: {list(context.keys())}")
+    logger.info(f"  entity: {context.get('entity')}")
+    
+    try:
+        agent = agent_registry.get_agent(agent_type)
+        logger.info(f"Agent {agent_type} resolved: {agent.__class__.__name__}")
+        
+        if hasattr(agent, "send_timeout_notification"):
+            logger.info(f"Calling agent.send_timeout_notification()")
+            result = await agent.send_timeout_notification(  # type: ignore[attr-defined]
+                context=context
+            )
+            logger.info(f"Agent {agent_type} sent timeout notification: {result}")
+        else:
+            logger.warning(f"Agent {agent_type} does not have send_timeout_notification method")
+    except Exception as e:
+        logger.error(f"Failed to send timeout notification: {e}", exc_info=True)

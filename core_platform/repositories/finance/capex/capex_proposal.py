@@ -69,13 +69,13 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
 
         Args:
             proposal_id: Proposal UUID
-            update_data: Dict[str, Any]ionary of fields to update
-
+            update_data: Dictionary of fields to update
+            
         Returns:
             Updated proposal if found
         """
-        return await super().update(proposal_id, update_data)
-
+        return await super().update_by_id(proposal_id, **update_data)
+    
     async def delete(self, proposal_id: UUID) -> bool:
         """
         Soft delete a CapEx proposal.
@@ -86,8 +86,8 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         Returns:
             True if deleted, False if not found
         """
-        return await super().soft_delete(proposal_id)
-
+        return await super().delete_by_id(proposal_id, soft=True)
+    
     async def find_by_workflow_run_id(
         self,
         workflow_run_id: UUID

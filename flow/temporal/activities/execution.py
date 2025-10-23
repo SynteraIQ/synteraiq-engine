@@ -1,154 +1,165 @@
 """
 Step execution activities.
 
-Clean, focused activities for executing workflow steps using agents.
+Type-safe activities for executing workflow steps using the agent registry.
 """
 from typing import Dict, Any, Optional
 import logging
-import json
 from datetime import datetime
+from uuid import UUID
 
 from temporalio import activity
+
+from flow.temporal.models import StepExecutionInput, StepExecutionResult, AgentExecutionInput, AgentExecutionResult
 
 logger = logging.getLogger(__name__)
 
 
-@activity.defn
-async def run_step_activity(
-    step_dict: Dict[str, Any],
-    context_dict: Dict[str, Any]
-) -> Dict[str, Any]:
+@activity.defn(name="execute_step_activity")
+async def execute_step_activity(input: StepExecutionInput) -> Dict[str, Any]:
     """
-    Execute a single step using the appropriate agent.
+    Execute a workflow step using the agent registry.
     
-    This is the core activity that executes workflow steps by:
-    1. Looking up the agent from registry
-    2. Calling agent.run() with the step configuration
-    3. Wrapping the result in a serialized format
+    This is the core activity that:
+    1. Resolves the agent from the registry based on step.agent_type
+    2. Calls agent.execute() with type-safe inputs
+    3. Returns the execution result
     
     Args:
-        step_dict: Step configuration containing:
-            - id: Step identifier
-            - name: Step name
-            - type: Step type (task, approval, notification)
-            - uses: Agent type to use from registry
-            - inputs: Step-specific inputs
-        context_dict: Execution context with workflow data
+        input: Type-safe step execution input
         
     Returns:
-        Serialized StepResult as dictionary:
-            - step_id: Step identifier
-            - status: success/failed/error
-            - outputs: Step outputs
-            - error: Error message if failed
-            - duration_ms: Execution duration
+        StepExecutionResult as dictionary
     """
     start_time = datetime.utcnow()
-    step_id = step_dict.get("id", "unknown")
-    step_name = step_dict.get("name", step_id)
-    agent_type = step_dict.get("uses") or step_dict.get("type", "default")
+    step = input.step
+    step_id = step.id
+    step_name = step.name
+    agent_type = step.agent_type
     
-    logger.info(f"[Execution] Starting step '{step_name}' (ID: {step_id}) using agent '{agent_type}'")
+    logger.info(
+        f"Executing step '{step_name}' (ID: {step_id}) using agent '{agent_type}'",
+        extra={
+            "step_id": step_id,
+            "step_name": step_name,
+            "agent_type": agent_type,
+            "workflow_run_id": str(input.workflow_run_id)
+        }
+    )
     
     try:
-        # Import here to avoid circular dependencies
-        from flow.core.registry import agent_registry
-        from flow.agents.base import StepConfig, ExecutionContext
+        # Import agent registry (lazy to avoid circular deps)
+        from flow.agents import agent_registry
         
-        # Get agent from registry
-        agent = agent_registry.get(agent_type)
-        
-        if not agent:
-            logger.error(f"[Execution] No agent found for type '{agent_type}'")
+        # Resolve agent from registry
+        try:
+            agent = await agent_registry.resolve(
+                agent_type=agent_type,
+                workspace_id=input.workspace_id
+            )
+        except Exception as e:
+            logger.error(
+                f"Failed to resolve agent '{agent_type}': {e}",
+                extra={"step_id": step_id, "agent_type": agent_type},
+                exc_info=True
+            )
+            duration_ms = int((datetime.utcnow() - start_time).total_seconds() * 1000)
             return {
                 "step_id": step_id,
-                "status": "error",
-                "error": f"Agent type '{agent_type}' not found in registry",
+                "status": "failed",
                 "outputs": {},
-                "duration_ms": 0
+                "error": f"Agent '{agent_type}' not found: {str(e)}",
+                "duration_ms": duration_ms
             }
         
-        # Prepare step configuration
-        step_config = StepConfig(
-            id=step_id,
-            name=step_name,
-            type=step_dict.get("type", "task"),
-            inputs=step_dict.get("inputs", {})
+        # Prepare agent execution input
+        agent_input = AgentExecutionInput(
+            step_type=step.type,
+            agent_type=agent_type,
+            step_id=step_id,
+            inputs=step.inputs,
+            context=input.context,
+            entity_type=input.entity_type,
+            entity_id=input.entity_id,
+            workspace_id=input.workspace_id,
+            account_id=input.account_id
         )
         
-        # Prepare execution context
-        exec_context = ExecutionContext(
-            workflow_run_id=context_dict.get("workflow_run_id", ""),
-            account_id=context_dict.get("account_id", ""),
-            user_id=context_dict.get("user_id", ""),
-            inputs={**context_dict, **step_dict.get("inputs", {})}
-        )
+        # Log detailed input for debugging
+        logger.info(f"Agent execution input for step '{step_id}':")
+        logger.info(f"  agent_type: {agent_type}")
+        logger.info(f"  step.inputs: {step.inputs}")
+        logger.info(f"  context: {input.context}")
+        logger.info(f"  entity_type: {input.entity_type}")
+        logger.info(f"  entity_id: {input.entity_id}")
+        logger.info(f"  workspace_id: {input.workspace_id}")
+        logger.info(f"  account_id: {input.account_id}")
         
-        # Execute step using agent
-        logger.debug(f"[Execution] Calling agent.execute() for step '{step_id}'")
-        result = await agent.execute(step_config, exec_context)
+        # Execute agent
+        logger.info(f"Calling agent.execute() for step '{step_id}'")
+        agent_result: AgentExecutionResult = await agent.execute(agent_input)
+        
+        # Log the result
+        logger.info(f"Agent execution result for step '{step_id}':")
+        logger.info(f"  success: {agent_result.success}")
+        logger.info(f"  outputs: {agent_result.outputs}")
+        logger.info(f"  error: {agent_result.error}")
         
         # Calculate duration
         duration_ms = int((datetime.utcnow() - start_time).total_seconds() * 1000)
         
-        # Serialize result
-        step_result = {
+        # Build result
+        result = {
             "step_id": step_id,
-            "status": result.status.value if hasattr(result.status, 'value') else str(result.status),
-            "outputs": result.outputs if result.outputs else {},
-            "error": result.error,
+            "status": "completed" if agent_result.success else "failed",
+            "outputs": agent_result.outputs or {},
+            "error": agent_result.error,
             "duration_ms": duration_ms
         }
         
         logger.info(
-            f"[Execution] Step '{step_name}' completed with status '{step_result['status']}' "
-            f"in {duration_ms}ms"
+            f"Step '{step_name}' completed with status '{result['status']}' in {duration_ms}ms",
+            extra={
+                "step_id": step_id,
+                "status": result['status'],
+                "duration_ms": duration_ms,
+                "has_error": bool(agent_result.error)
+            }
         )
         
-        return step_result
-        
-    except ImportError as e:
-        logger.error(f"[Execution] Import error: {str(e)}")
-        return {
-            "step_id": step_id,
-            "status": "error",
-            "error": f"Import error: {str(e)}",
-            "outputs": {},
-            "duration_ms": int((datetime.utcnow() - start_time).total_seconds() * 1000)
-        }
+        return result
         
     except Exception as e:
-        logger.error(f"[Execution] Step '{step_name}' failed with error: {str(e)}")
+        logger.error(
+            f"Step '{step_name}' failed with exception: {e}",
+            extra={"step_id": step_id, "step_name": step_name},
+            exc_info=True
+        )
+        
+        duration_ms = int((datetime.utcnow() - start_time).total_seconds() * 1000)
+        
         return {
             "step_id": step_id,
-            "status": "error",
-            "error": str(e),
+            "status": "failed",
             "outputs": {},
-            "duration_ms": int((datetime.utcnow() - start_time).total_seconds() * 1000)
+            "error": str(e),
+            "duration_ms": duration_ms
         }
 
 
-@activity.defn
-async def validate_step_activity(
-    step_dict: Dict[str, Any],
-    context_dict: Dict[str, Any]
-) -> Dict[str, Any]:
+@activity.defn(name="validate_step_activity")
+async def validate_step_activity(step_dict: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Validate a step before execution.
-    
-    Quick validation to check if a step can be executed.
+    Validate a step configuration before execution.
     
     Args:
         step_dict: Step configuration
-        context_dict: Execution context
         
     Returns:
-        Validation result:
-            - valid: Boolean indicating if step is valid
-            - errors: List of validation errors
-            - warnings: List of warnings
+        Validation result with errors and warnings
     """
-    logger.info(f"[Execution] Validating step '{step_dict.get('id', 'unknown')}'")
+    step_id = step_dict.get("id", "unknown")
+    logger.info(f"Validating step '{step_id}'")
     
     errors = []
     warnings = []
@@ -157,31 +168,38 @@ async def validate_step_activity(
     if not step_dict.get("id"):
         errors.append("Step ID is required")
     
-    if not step_dict.get("type"):
-        warnings.append("Step type not specified, defaulting to 'task'")
+    if not step_dict.get("name"):
+        warnings.append("Step name not specified")
     
-    # Check for agent availability
-    agent_type = step_dict.get("uses") or step_dict.get("type", "default")
+    if not step_dict.get("agent_type"):
+        errors.append("agent_type is required")
     
-    try:
-        from flow.core.registry import agent_registry
-        
-        if not agent_registry.get(agent_type):
-            errors.append(f"Agent type '{agent_type}' not found in registry")
-    except:
-        warnings.append("Could not verify agent availability")
-    
-    # Check required inputs
-    required_inputs = step_dict.get("required_inputs", [])
-    for input_key in required_inputs:
-        if input_key not in context_dict and input_key not in step_dict.get("inputs", {}):
-            errors.append(f"Required input '{input_key}' not found")
+    # Check agent availability
+    agent_type = step_dict.get("agent_type")
+    if agent_type:
+        try:
+            from flow.agents import agent_registry
+            
+            # Try to resolve the agent
+            agent = await agent_registry.resolve(
+                agent_type=agent_type,
+                workspace_id=None  # Validation doesn't need workspace context
+            )
+            
+            # Validate agent has required properties
+            if not hasattr(agent, 'agent_id'):
+                errors.append(f"Agent '{agent_type}' missing agent_id property")
+            
+            if not hasattr(agent, 'execute'):
+                errors.append(f"Agent '{agent_type}' missing execute method")
+                
+        except Exception as e:
+            errors.append(f"Agent '{agent_type}' validation failed: {str(e)}")
     
     is_valid = len(errors) == 0
     
     logger.info(
-        f"[Execution] Validation result for step '{step_dict.get('id')}': "
-        f"valid={is_valid}, errors={len(errors)}, warnings={len(warnings)}"
+        f"Validation for step '{step_id}': valid={is_valid}, errors={len(errors)}, warnings={len(warnings)}"
     )
     
     return {
@@ -191,7 +209,7 @@ async def validate_step_activity(
     }
 
 
-@activity.defn
+@activity.defn(name="get_agent_info_activity")
 async def get_agent_info_activity(agent_type: str) -> Dict[str, Any]:
     """
     Get information about an agent from the registry.
@@ -200,31 +218,40 @@ async def get_agent_info_activity(agent_type: str) -> Dict[str, Any]:
         agent_type: Type of agent to look up
         
     Returns:
-        Agent information or error
+        Agent information
     """
-    logger.info(f"[Execution] Getting info for agent type '{agent_type}'")
+    logger.info(f"Getting info for agent type '{agent_type}'")
     
     try:
-        from flow.core.registry import agent_registry
+        from flow.agents import agent_registry
         
-        agent = agent_registry.get(agent_type)
-        
-        if not agent:
-            return {
-                "found": False,
-                "error": f"Agent type '{agent_type}' not found"
-            }
+        agent = await agent_registry.resolve(agent_type=agent_type)
         
         return {
             "found": True,
             "agent_type": agent_type,
+            "agent_id": agent.agent_id,
+            "name": agent.name,
+            "description": agent.description,
             "agent_class": agent.__class__.__name__,
-            "agent_module": agent.__class__.__module__
+            "agent_module": agent.__class__.__module__,
+            "input_schema": agent.input_schema,
+            "output_schema": agent.output_schema
         }
         
     except Exception as e:
-        logger.error(f"[Execution] Error getting agent info: {str(e)}")
+        logger.error(f"Error getting agent info for '{agent_type}': {e}")
         return {
             "found": False,
+            "agent_type": agent_type,
             "error": str(e)
         }
+
+
+# Legacy alias for backward compatibility
+@activity.defn(name="run_step_activity")
+async def run_step_activity(input: StepExecutionInput) -> Dict[str, Any]:
+    """
+    Legacy alias for execute_step_activity.
+    """
+    return await execute_step_activity(input)

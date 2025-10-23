@@ -51,6 +51,8 @@ class WorkflowRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         Index("ix_workflow_run_workspace_status", "workspace_id", "status"),
         Index("ix_workflow_run_started", "started_at"),
         CheckConstraint("current_step >= 0", name="ck_workflow_run_valid_step"),
+        # SLA monitoring index
+        CheckConstraint("progress_percentage >= 0 AND progress_percentage <= 100", name="workflow_runs_progress_percentage_check"),
     )
     
     # ========== Workflow Reference ==========
@@ -120,6 +122,35 @@ class WorkflowRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         comment="Workflow execution context and data"
     )
     
+    # ========== Entity Snapshot & Audit Trail ==========
+    entity_snapshot = Column(
+        JSON,
+        nullable=False,
+        default=dict,
+        comment="Immutable snapshot of entity at workflow start time - used for audit trail and historical reference"
+    )
+    
+    # ========== SLA Tracking ==========
+    sla_deadline = Column(
+        DateTime,
+        nullable=True,
+        comment="Deadline for workflow completion based on SLA configuration"
+    )
+    
+    sla_status = Column(
+        String(20),
+        nullable=True,
+        comment="SLA status: on_track (within SLA), at_risk (approaching deadline), breached (past deadline)"
+    )
+    
+    # ========== Progress Tracking ==========
+    progress_percentage = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        comment="Workflow completion progress: 0 (not started) to 100 (completed)"
+    )
+    
     # ========== Error Handling ==========
     error_message = Column(
         Text,
@@ -182,6 +213,22 @@ class WorkflowRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     canceller = relationship(
         "User",
         foreign_keys=[cancelled_by]
+    )
+    
+    approval_requests = relationship(
+        "ApprovalRequest",
+        back_populates="workflow_run",
+        cascade="all, delete-orphan",
+        lazy="selectin"
+    )
+    
+    # Tracking events relationship
+    tracking_events = relationship(
+        "WorkflowTrackingEvent",
+        back_populates="workflow_run",
+        cascade="all, delete-orphan",
+        order_by="WorkflowTrackingEvent.timestamp",
+        lazy="dynamic"
     )
     
     # Step runs relationship - defined via backref in StepRun entity

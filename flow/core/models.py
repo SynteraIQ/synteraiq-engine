@@ -32,12 +32,17 @@ class StepType(str, Enum):
     INTEGRATION = "integration"
     HUMAN_TASK = "human_task"
     AI_TASK = "ai_task"
+    ACTION = "action"
+    START = "start"
+    END = "end"
 
 
 class ExecutionType(str, Enum):
     """How steps in a group should be executed."""
     SEQUENTIAL = "sequential"
     PARALLEL = "parallel"
+    CONCURRENT = "concurrent"
+    DYNAMIC = "dynamic"
 
 
 class StepStatus(str, Enum):
@@ -48,6 +53,11 @@ class StepStatus(str, Enum):
     ERROR = "error"
     SKIPPED = "skipped"
     CANCELLED = "cancelled"
+    FAILED = "failed"
+    COMPLETED = "completed"
+    WAITING = "waiting"
+    PAUSED = "paused"
+    EXPIRED = "expired"
 
 
 class WorkflowStatus(str, Enum):
@@ -58,6 +68,9 @@ class WorkflowStatus(str, Enum):
     ERROR = "error"
     CANCELLED = "cancelled"
     PAUSED = "paused"
+    FAILED = "failed"
+    COMPLETED = "completed"
+    EXPIRED = "expired"
 
 
 class RuleOperator(str, Enum):

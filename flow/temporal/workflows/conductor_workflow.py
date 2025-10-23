@@ -18,7 +18,6 @@ import uuid
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 from temporalio.workflow import (
-    ActivityConfig,
     ChildWorkflowConfig,
     ParentClosePolicy
 )
@@ -85,6 +84,7 @@ class ConductorInput:
     context: Dict[str, Any]  # Execution context with inputs
     workflow_run_id: Optional[str] = None  # Optional pre-assigned ID
     account_id: Optional[str] = None
+    workspace_id: Optional[str] = None
     user_id: Optional[str] = None
 
 
@@ -127,7 +127,7 @@ class StepWorkflow:
         step: Dict[str, Any],
         context: Dict[str, Any],
         workflow_run_id: str
-    ) -> StepResult:
+    ) -> Dict[str, Any]:
         """
         Execute a single step as a child workflow.
         
@@ -146,46 +146,67 @@ class StepWorkflow:
         timeout_minutes = step.get("timeout_minutes", 60)
         retry_attempts = step.get("retry_attempts", 3)
         
-        activity_options = ActivityConfig(
-            start_to_close_timeout=timedelta(minutes=timeout_minutes),
-            schedule_to_close_timeout=timedelta(minutes=timeout_minutes * 2),
-            retry_policy=RetryPolicy(
+        activity_options = {
+            "start_to_close_timeout": timedelta(minutes=timeout_minutes),
+            "schedule_to_close_timeout": timedelta(minutes=timeout_minutes * 2),
+            "retry_policy": RetryPolicy(
                 initial_interval=timedelta(seconds=2),
                 maximum_interval=timedelta(minutes=1),
                 maximum_attempts=retry_attempts,
                 backoff_coefficient=2.0,
                 non_retryable_error_types=["ValueError", "ValidationError"]
             )
-        )
+        }
         
         try:
             # Update step status to RUNNING
             await workflow.execute_activity(
                 "update_step_status_activity",
                 args=[workflow_run_id, step_id, StepStatus.RUNNING.value, {}],
-                **activity_options.__dict__
+                **activity_options
             )
             
             # Execute the step via activity
             result = await workflow.execute_activity(
                 "execute_step_activity",
                 args=[step, context, {}],
-                **activity_options.__dict__
+                **activity_options
             )
             
-            # Update step status to COMPLETED
+            # Check if this is an approval step that needs to wait for signal
+            step_type = step.get("type", "")
+            if step_type == "approval":
+                # Mark as PENDING and return - conductor will wait for approval signal
+                await workflow.execute_activity(
+                    "update_step_status_activity",
+                    args=[workflow_run_id, step_id, StepStatus.PENDING.value, result],
+                    **activity_options
+                )
+                
+                workflow.logger.info(
+                    f"[StepWorkflow] Step {step_id} is approval type, returning PENDING status"
+                )
+                
+                return {
+                    "step_id": step_id,
+                    "status": StepStatus.PENDING.value,  # Convert enum to string
+                    "outputs": result.get("outputs", {}),
+                    "error": None
+                }
+            
+            # For non-approval steps, mark as COMPLETED
             await workflow.execute_activity(
                 "update_step_status_activity",
                 args=[workflow_run_id, step_id, StepStatus.COMPLETED.value, result],
-                **activity_options.__dict__
+                **activity_options
             )
             
-            return StepResult(
-                step_id=step_id,
-                status=StepStatus.COMPLETED,
-                outputs=result.get("outputs", {}),
-                error=None
-            )
+            return {
+                "step_id": step_id,
+                "status": StepStatus.COMPLETED.value,  # Convert enum to string
+                "outputs": result.get("outputs", {}),
+                "error": None
+            }
             
         except Exception as e:
             error_msg = str(e)
@@ -195,15 +216,15 @@ class StepWorkflow:
             await workflow.execute_activity(
                 "update_step_status_activity",
                 args=[workflow_run_id, step_id, StepStatus.FAILED.value, {"error": error_msg}],
-                **activity_options.__dict__
+                **activity_options
             )
             
-            return StepResult(
-                step_id=step_id,
-                status=StepStatus.FAILED,
-                outputs={},
-                error=error_msg
-            )
+            return {
+                "step_id": step_id,
+                "status": StepStatus.FAILED.value,  # Convert enum to string
+                "outputs": {},
+                "error": error_msg
+            }
 
 
 @workflow.defn
@@ -232,6 +253,7 @@ class ConductorWorkflow:
         self.is_paused = False
         self.pause_data = {}
         self.start_time = None
+        self.approval_decisions = {}  # Store approval decisions from signals
     
     @workflow.run
     async def run(self, input_data: ConductorInput) -> ConductorResult:
@@ -256,16 +278,16 @@ class ConductorWorkflow:
         workflow_def = self._parse_workflow_definition(input_data.workflow_definition)
         
         # Configure default activity options
-        default_activity_options = ActivityConfig(
-            start_to_close_timeout=timedelta(minutes=5),
-            schedule_to_close_timeout=timedelta(minutes=10),
-            retry_policy=RetryPolicy(
+        default_activity_options = {
+            "start_to_close_timeout": timedelta(minutes=5),
+            "schedule_to_close_timeout": timedelta(minutes=10),
+            "retry_policy": RetryPolicy(
                 initial_interval=timedelta(seconds=1),
                 maximum_interval=timedelta(seconds=30),
                 maximum_attempts=3,
                 backoff_coefficient=2.0
             )
-        )
+        }
         
         # Initialize workflow run in database
         await self._initialize_workflow_run(
@@ -287,7 +309,7 @@ class ConductorWorkflow:
                 # Wait while workflow is paused
                 while self.is_paused:
                     workflow.logger.info(f"[Conductor] Workflow paused at group {group.id}")
-                    await workflow.sleep(timedelta(seconds=5))  # Check every 5 seconds
+                    await workflow.asyncio.sleep(5)  # type: ignore 
                     if self.is_cancelled:
                         break
                 
@@ -324,8 +346,8 @@ class ConductorWorkflow:
             # Determine final status
             final_status = self._determine_final_status(workflow_def)
             
-            # Update workflow run status in database
-            await self._finalize_workflow_run(final_status, default_activity_options)
+            # Update workflow run status in database (and entity status)
+            await self._finalize_workflow_run(final_status, default_activity_options, input_data.context)
             
             # Calculate duration
             duration = (workflow.now() - self.start_time).total_seconds()
@@ -347,8 +369,8 @@ class ConductorWorkflow:
         except Exception as e:
             workflow.logger.error(f"[Conductor] Workflow failed with error: {str(e)}")
             
-            # Update workflow status to failed
-            await self._finalize_workflow_run("failed", default_activity_options)
+            # Update workflow status to failed (and entity status)
+            await self._finalize_workflow_run("failed", default_activity_options, input_data.context)
             
             duration = (workflow.now() - self.start_time).total_seconds()
             
@@ -369,18 +391,45 @@ class ConductorWorkflow:
     def _parse_workflow_definition(self, definition: Dict[str, Any]) -> WorkflowDefinition:
         """Parse workflow definition from dictionary."""
         groups = []
-        for group_data in definition.get("groups", []):
+        # Support both "groups" and "step_groups" for backward compatibility
+        group_list = definition.get("step_groups", definition.get("groups", []))
+        
+        workflow.logger.info(f"[Conductor] Parsing workflow definition with {len(group_list)} groups")
+        
+        for group_data in group_list:
             steps = []
-            for step_data in group_data.get("steps", []):
-                steps.append(StepDefinition(**step_data))
+            step_list = group_data.get("steps", [])
+            workflow.logger.info(f"[Conductor] Group '{group_data.get('id')}' has {len(step_list)} steps")
+            
+            for step_data in step_list:
+                # Map fields from workflow definition format to StepDefinition format
+                mapped_step = {
+                    "id": step_data.get("id"),
+                    "name": step_data.get("name"),
+                    "type": step_data.get("type"),
+                    "uses": step_data.get("agent_type", step_data.get("uses")),  # Map agent_type -> uses
+                    "inputs": step_data.get("inputs", {}),
+                    "outputs": step_data.get("outputs_schema", step_data.get("outputs", {})),
+                    "rules": step_data.get("rules"),
+                    "timeout_minutes": step_data.get("timeout_seconds", 300) // 60,  # Convert seconds to minutes
+                    "retry_attempts": step_data.get("retries", step_data.get("retry_attempts", 3)),
+                    "critical": not step_data.get("continue_on_failure", False)
+                }
+                steps.append(StepDefinition(**mapped_step))
+            
+            # Support both "mode" and "execution_type" for backward compatibility
+            execution_mode = group_data.get("execution_type", group_data.get("mode", "sequential"))
             
             groups.append(StepGroup(
                 id=group_data.get("id"),
                 name=group_data.get("name"),
-                mode=GroupExecutionMode(group_data.get("mode", "sequential")),
+                mode=GroupExecutionMode(execution_mode),
                 steps=steps,
-                continue_on_failure=group_data.get("continue_on_failure", False)
+                continue_on_failure=group_data.get("continue_on_failure", 
+                                                   not group_data.get("stop_on_failure", True))
             ))
+        
+        workflow.logger.info(f"[Conductor] Parsed {len(groups)} groups total")
         
         return WorkflowDefinition(
             id=definition.get("id", "unknown"),
@@ -397,7 +446,7 @@ class ConductorWorkflow:
         context: Dict[str, Any],
         account_id: Optional[str],
         user_id: Optional[str],
-        activity_options: ActivityConfig
+        activity_options: Dict[str, Any]
     ):
         """Initialize workflow run in database."""
         # Handle both ActivityConfig objects and dicts (after serialization)
@@ -425,14 +474,15 @@ class ConductorWorkflow:
     async def _finalize_workflow_run(
         self,
         status: str,
-        activity_options: ActivityConfig
+        activity_options: Dict[str, Any],
+        context: Optional[Dict[str, Any]] = None
     ):
         """Finalize workflow run in database."""
         # Handle both ActivityConfig objects and dicts (after serialization)
         options_dict = activity_options.__dict__ if hasattr(activity_options, '__dict__') else activity_options
 
         await workflow.execute_activity(
-            "update_workflow_run_status_activity",
+            "complete_workflow_run_activity",
             args=[
                 self.workflow_run_id,
                 status,
@@ -444,13 +494,55 @@ class ConductorWorkflow:
             ],
             **options_dict
         )
+        
+        # 2. Update entity status (e.g., proposal) if workflow completed or failed
+        if status in ["completed", "failed"] and context:
+            entity_info = context.get("entity", {})
+            entity_type = entity_info.get("type")
+            entity_id = entity_info.get("id")
+            
+            if entity_type and entity_id:
+                # Determine final entity status based on workflow status
+                final_entity_status = "approved" if status == "completed" else "rejected"
+                
+                # Get last approval decision for user_id and comment
+                last_approval = {}
+                if hasattr(self, "approval_decisions") and self.approval_decisions:
+                    # Get the most recent approval decision
+                    last_approval = list(self.approval_decisions.values())[-1]
+                
+                workflow.logger.info(
+                    f"[Conductor] Updating entity {entity_type}:{entity_id} to {final_entity_status}"
+                )
+                
+                try:
+                    await workflow.execute_activity(
+                        "update_entity_status_activity",
+                        args=[{
+                            "workflow_run_id": self.workflow_run_id,
+                            "entity_type": entity_type,
+                            "entity_id": entity_id,
+                            "final_status": final_entity_status,
+                            "decided_by": last_approval.get("user_id"),
+                            "comment": last_approval.get("comment")
+                        }],
+                        **activity_options
+                    )
+                    workflow.logger.info(
+                        f"[Conductor] Successfully updated entity {entity_type}:{entity_id}"
+                    )
+                except Exception as e:
+                    # Log error but don't fail workflow
+                    workflow.logger.error(
+                        f"[Conductor] Failed to update entity: {str(e)}"
+                    )
     
     async def _execute_parallel_group(
         self,
         group: StepGroup,
         context: Dict[str, Any],
         workflow_run_id: str
-    ) -> List[StepResult]:
+    ) -> List[Dict[str, Any]]:
         """
         Execute all steps in a group in parallel using child workflows.
         
@@ -463,14 +555,6 @@ class ConductorWorkflow:
             List of step results
         """
         workflow.logger.info(f"[Conductor] Executing {len(group.steps)} steps in parallel")
-        
-        # Configure child workflow options
-        child_options = ChildWorkflowConfig(
-            parent_close_policy=ParentClosePolicy.TERMINATE,
-            retry_policy=RetryPolicy(
-                maximum_attempts=1  # Let the child workflow handle its own retries
-            )
-        )
         
         # Start all child workflows
         child_handles = []
@@ -495,7 +579,8 @@ class ConductorWorkflow:
                 StepWorkflow.run,
                 args=[step_dict, step_context, workflow_run_id],
                 id=f"{workflow_run_id}-step-{step.id}",
-                **child_options.__dict__
+                parent_close_policy=ParentClosePolicy.TERMINATE,
+                retry_policy=RetryPolicy(maximum_attempts=1)
             )
             child_handles.append(handle)
         
@@ -508,11 +593,48 @@ class ConductorWorkflow:
             except Exception as e:
                 workflow.logger.error(f"[Conductor] Child workflow failed: {str(e)}")
                 # Create a failed result
-                results.append(StepResult(
-                    step_id="unknown",
-                    status=StepStatus.FAILED,
-                    error=str(e)
-                ))
+                results.append({
+                    "step_id": "unknown",
+                    "status": StepStatus.FAILED.value,
+                    "outputs": {},
+                    "error": str(e)
+                })
+        
+        # Handle pending approvals (steps that need approval decisions)
+        pending_steps = [(r.get("step_id"), i) for i, r in enumerate(results) if r.get("status") == StepStatus.PENDING.value]
+        
+        if pending_steps:
+            workflow.logger.info(
+                f"[Conductor] Waiting for {len(pending_steps)} approval decisions in parallel group"
+            )
+            
+            for step_id, result_index in pending_steps:
+                # Wait for this step's approval
+                await workflow.wait_condition(
+                    lambda sid=step_id: sid in self.approval_decisions
+                )
+                
+                workflow.logger.info(
+                    f"[Conductor] Received approval decision for step {step_id}"
+                )
+                
+                # Update the result
+                result = results[result_index]
+                decision = self.approval_decisions[step_id]
+                
+                if decision.get("decision") == "approved":
+                    result["status"] = StepStatus.COMPLETED.value
+                    result["outputs"].update({
+                        "decision": "approved",
+                        "approved_by": decision.get("user_id"),
+                        "approved_at": decision.get("timestamp"),
+                        "comment": decision.get("comment")
+                    })
+                    workflow.logger.info(f"[Conductor] Step {step_id} approved")
+                else:
+                    result["status"] = StepStatus.FAILED.value
+                    result["error"] = f"Rejected: {decision.get('comment', 'No reason provided')}"
+                    workflow.logger.info(f"[Conductor] Step {step_id} rejected")
         
         return results
     
@@ -521,7 +643,7 @@ class ConductorWorkflow:
         group: StepGroup,
         context: Dict[str, Any],
         workflow_run_id: str
-    ) -> List[StepResult]:
+    ) -> List[Dict[str, Any]]:
         """
         Execute steps in a group sequentially using child workflows.
         
@@ -541,10 +663,12 @@ class ConductorWorkflow:
         for step in group.steps:
             if self.is_cancelled:
                 workflow.logger.info(f"[Conductor] Skipping step {step.id} due to cancellation")
-                results.append(StepResult(
-                    step_id=step.id,
-                    status=StepStatus.CANCELLED
-                ))
+                results.append({
+                    "step_id": step.id,
+                    "status": StepStatus.CANCELLED.value,
+                    "outputs": {},
+                    "error": None
+                })
                 continue
             
             step_dict = {
@@ -562,31 +686,57 @@ class ConductorWorkflow:
             # Merge accumulated context with step inputs
             step_context = {**accumulated_context, **step.inputs}
             
-            # Configure child workflow options
-            child_options = ChildWorkflowConfig(
-                parent_close_policy=ParentClosePolicy.TERMINATE,
-                retry_policy=RetryPolicy(
-                    maximum_attempts=1
-                )
-            )
-            
             try:
                 # Execute step via child workflow
                 result = await workflow.execute_child_workflow(
                     StepWorkflow.run,
                     args=[step_dict, step_context, workflow_run_id],
                     id=f"{workflow_run_id}-step-{step.id}",
-                    **child_options.__dict__
+                    parent_close_policy=ParentClosePolicy.TERMINATE,
+                    retry_policy=RetryPolicy(maximum_attempts=1)
                 )
+                
+                # Handle PENDING status (approval steps)
+                if result.get("status") == StepStatus.PENDING.value:
+                    workflow.logger.info(
+                        f"[Conductor] Step {step.id} is pending approval, waiting for signal..."
+                    )
+                    
+                    # Wait for approval decision signal
+                    await workflow.wait_condition(
+                        lambda: step.id in self.approval_decisions
+                    )
+                    
+                    workflow.logger.info(
+                        f"[Conductor] Received approval decision for step {step.id}"
+                    )
+                    
+                    # Process the decision
+                    decision = self.approval_decisions[step.id]
+                    decision_value = decision.get("decision")
+                    
+                    if decision_value == "approved":
+                        result["status"] = StepStatus.COMPLETED.value
+                        result["outputs"].update({
+                            "decision": "approved",
+                            "approved_by": decision.get("user_id"),
+                            "approved_at": decision.get("timestamp"),
+                            "comment": decision.get("comment")
+                        })
+                        workflow.logger.info(f"[Conductor] Step {step.id} approved")
+                    else:
+                        result["status"] = StepStatus.FAILED.value
+                        result["error"] = f"Rejected: {decision.get('comment', 'No reason provided')}"
+                        workflow.logger.info(f"[Conductor] Step {step.id} rejected")
                 
                 results.append(result)
                 
                 # Add step outputs to accumulated context for next steps
-                if result.status == StepStatus.COMPLETED:
-                    accumulated_context.update(result.outputs)
+                if result.get("status") == StepStatus.COMPLETED.value:
+                    accumulated_context.update(result.get("outputs", {}))
                 
                 # Stop if critical step failed
-                if result.status == StepStatus.FAILED and step.critical:
+                if result.get("status") == StepStatus.FAILED.value and step.critical:
                     workflow.logger.error(
                         f"[Conductor] Critical step {step.id} failed, stopping group execution"
                     )
@@ -594,11 +744,12 @@ class ConductorWorkflow:
                     
             except Exception as e:
                 workflow.logger.error(f"[Conductor] Step {step.id} execution failed: {str(e)}")
-                result = StepResult(
-                    step_id=step.id,
-                    status=StepStatus.FAILED,
-                    error=str(e)
-                )
+                result = {
+                    "step_id": step.id,
+                    "status": StepStatus.FAILED.value,
+                    "outputs": {},
+                    "error": str(e)
+                }
                 results.append(result)
                 
                 if step.critical:
@@ -609,7 +760,7 @@ class ConductorWorkflow:
     def _process_group_results(
         self,
         group: StepGroup,
-        results: List[StepResult]
+        results: List[Dict[str, Any]]
     ) -> bool:
         """
         Process results from group execution.
@@ -624,16 +775,16 @@ class ConductorWorkflow:
         group_failed = False
         
         for result in results:
-            if result.status == StepStatus.COMPLETED:
-                self.completed_steps.append(result.step_id)
-                self.outputs[result.step_id] = result.outputs
-            elif result.status == StepStatus.FAILED:
-                self.failed_steps.append(f"{result.step_id}: {result.error}")
+            if result.get("status") == StepStatus.COMPLETED.value:
+                self.completed_steps.append(result.get("step_id"))
+                self.outputs[result.get("step_id")] = result.get("outputs", {})
+            elif result.get("status") == StepStatus.FAILED.value:
+                self.failed_steps.append(f"{result.get('step_id')}: {result.get('error', 'Unknown error')}")
                 group_failed = True
         
         workflow.logger.info(
             f"[Conductor] Group {group.id} completed: "
-            f"{len([r for r in results if r.status == StepStatus.COMPLETED])}/{len(results)} steps succeeded"
+            f"{len([r for r in results if r.get('status') == StepStatus.COMPLETED.value])}/{len(results)} steps succeeded"
         )
         
         return group_failed
@@ -660,6 +811,11 @@ class ConductorWorkflow:
         """
         Handle approval decision signal from external systems.
         
+        TEMPORAL AS SOURCE OF TRUTH:
+        - Workflow state is the authoritative source
+        - Database is materialized via activity
+        - Idempotent - duplicate signals are ignored
+        
         Args:
             decision_data: Dict containing:
                 - step_id: ID of the step being approved/rejected
@@ -668,24 +824,68 @@ class ConductorWorkflow:
                 - comment: Optional comment/reason
                 - timestamp: When the decision was made
         """
+        step_id = decision_data.get("step_id")
+        
         workflow.logger.info(
-            f"[Conductor] Received approval decision signal: {decision_data}"
+            f"[Conductor] Received approval decision signal",
+            extra={
+                "step_id": step_id,
+                "decision": decision_data.get("decision")
+            }
         )
         
-        # Store the decision for processing by the approval step
-        step_id = decision_data.get("step_id")
-        if step_id:
-            if not hasattr(self, "approval_decisions"):
-                self.approval_decisions = {}
-            self.approval_decisions[step_id] = decision_data
+        # IDEMPOTENCY: Check if already processed
+        if not hasattr(self, "approval_decisions"):
+            self.approval_decisions = {}
+        
+        if step_id in self.approval_decisions:
+            workflow.logger.info(
+                f"[Conductor] Duplicate approval signal for {step_id}, ignoring"
+            )
+            return  # Already processed - idempotent!
+        
+        # STORE IN WORKFLOW STATE (Source of Truth)
+        self.approval_decisions[step_id] = decision_data
+        
+        # Update workflow outputs
+        self.outputs[f"approval_{step_id}"] = {
+            "decision": decision_data.get("decision"),
+            "user_id": decision_data.get("user_id"),
+            "comment": decision_data.get("comment"),
+            "timestamp": decision_data.get("timestamp")
+        }
+        
+        # MATERIALIZE TO DATABASE via Activity
+        # Database is read model derived from workflow state
+        try:
+            await workflow.execute_activity(
+                "update_approval_request_activity",
+                args=[{
+                    "workflow_run_id": self.workflow_run_id,
+                    "step_id": step_id,
+                    "decision": decision_data.get("decision"),
+                    "user_id": decision_data.get("user_id"),
+                    "comment": decision_data.get("comment"),
+                    "timestamp": decision_data.get("timestamp")
+                }],
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(
+                    maximum_attempts=3,
+                    initial_interval=timedelta(seconds=1),
+                    backoff_coefficient=2.0
+                )
+            )
             
-            # Update workflow outputs with approval decision
-            self.outputs[f"approval_{step_id}"] = {
-                "decision": decision_data.get("decision"),
-                "user_id": decision_data.get("user_id"),
-                "comment": decision_data.get("comment"),
-                "timestamp": decision_data.get("timestamp")
-            }
+            workflow.logger.info(
+                f"[Conductor] Approval materialized to database for {step_id}"
+            )
+            
+        except Exception as e:
+            workflow.logger.error(
+                f"[Conductor] Failed to materialize approval to DB: {str(e)}"
+            )
+            # Workflow state is still correct - DB update can be retried
+            # Don't fail the workflow due to DB issues
     
     @workflow.signal
     async def pause(self, pause_data: Dict[str, Any]):
@@ -765,6 +965,24 @@ class ConductorWorkflow:
             return "running_with_errors"
         else:
             return "running"
+    
+    @workflow.query
+    def get_approval_decisions(self) -> Dict[str, Any]:
+        """
+        Query approval decisions received by workflow.
+        
+        Returns:
+            Dict of step_id -> approval decision data
+        """
+        return {
+            step_id: {
+                "decision": data.get("decision"),
+                "user_id": data.get("user_id"),
+                "comment": data.get("comment"),
+                "timestamp": data.get("timestamp")
+            }
+            for step_id, data in self.approval_decisions.items()
+        } if hasattr(self, "approval_decisions") else {}
 
 
 # Legacy aliases for backward compatibility
