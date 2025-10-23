@@ -179,7 +179,7 @@ async def remove_user_from_account(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("account.member.remove"))
-) -> None:
+):
     """Remove a user from an account"""
     try:
         service = AccountMembershipService(session)

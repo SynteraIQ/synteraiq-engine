@@ -185,7 +185,7 @@ async def remove_user_from_department(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("department.member.remove"))
-) -> None:
+):
     """Remove a user from a department"""
     try:
         service = DepartmentMembershipService(session)
