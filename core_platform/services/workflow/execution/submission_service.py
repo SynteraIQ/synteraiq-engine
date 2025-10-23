@@ -26,6 +26,9 @@ from core_platform.repositories.core.user import UserRepository
 
 logger = logging.getLogger(__name__)
 
+# Temporal imports (lazy loaded to avoid import errors if not installed)
+TEMPORAL_TASK_QUEUE = "workflow-queue"
+
 # Workflow constants
 WORKFLOW_TYPE_CAPEX = "capex_approval"
 AUTO_APPROVE_THRESHOLD = 100000  # 1 Lac
@@ -158,6 +161,21 @@ class WorkflowSubmissionService(BaseService):
             # Commit all changes
             await self.session.flush()
 
+            # 5. Start Temporal workflow (if available)
+            temporal_workflow_id = None
+            try:
+                logger.info(f"🚀 [STEP 5/5] Starting Temporal workflow execution...")
+                temporal_workflow_id = await self._start_temporal_workflow(
+                    workflow_def=workflow_def,
+                    workflow_run=workflow_run,
+                    proposal=proposal
+                )
+                logger.info(f"✅ Temporal workflow started: {temporal_workflow_id}")
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to start Temporal workflow (continuing without orchestration): {e}")
+                # Don't fail the submission if Temporal isn't available
+                # The workflow can still be tracked via database
+
             logger.info("="*80)
             logger.info(f"🎆 WORKFLOW SUBMISSION COMPLETE")
             logger.info(f"🏭 Workflow Definition: {workflow_def.id} - {workflow_def.name}")
@@ -165,7 +183,7 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"📋 Steps Created: {step_count}")
             logger.info(f"📄 Proposal Status: {proposal.status}")
             logger.info(f"🔒 Is Locked: {proposal.is_locked}")
-            logger.info(f"⏱️ Next Step: Temporal workflow orchestration (if enabled)")
+            logger.info(f"⏱️ Temporal: {'Started: ' + temporal_workflow_id if temporal_workflow_id else 'Not started (database-only mode)'}")
             logger.info("="*80)
 
             result_data = {
@@ -704,3 +722,69 @@ class WorkflowSubmissionService(BaseService):
             logger.error(f"Error resolving step assignees: {e}", exc_info=True)
             # Fallback to proposal creator
             return [str(proposal.created_by)] if proposal.created_by else []
+
+    async def _start_temporal_workflow(
+        self,
+        workflow_def: WorkflowDefinition,
+        workflow_run: WorkflowRun,
+        proposal: CapExProposal
+    ) -> Optional[str]:
+        """
+        Start the Temporal workflow for execution.
+
+        Returns:
+            Temporal workflow ID if started, None if Temporal not available
+        """
+        try:
+            # Import Temporal client
+            from flow.temporal.client import get_temporal_client
+            from flow.temporal.workflows.conductor_workflow import ConductorWorkflow
+
+            # Get Temporal client
+            client = await get_temporal_client()
+
+            # Prepare workflow context
+            context = {
+                "workflow_run_id": str(workflow_run.id),
+                "proposal_id": str(proposal.id),
+                "proposal_no": proposal.proposal_no,
+                "account_id": str(proposal.account_id),
+                "workspace_id": str(proposal.workspace_id) if proposal.workspace_id else None,
+                "amount": float(proposal.amount),
+                "currency": proposal.currency or "INR",
+                "created_by": str(proposal.created_by) if proposal.created_by else None
+            }
+
+            # Workflow ID format
+            temporal_workflow_id = f"capex-{proposal.proposal_no}-{workflow_run.id}"
+
+            # Start workflow in Temporal
+            handle = await client.start_workflow(
+                ConductorWorkflow.run,
+                args=[
+                    {
+                        "id": str(workflow_def.id),
+                        "name": workflow_def.name,
+                        "version": workflow_def.version,
+                        "description": workflow_def.description or "",
+                        "groups": []  # Will be loaded from step_runs
+                    },
+                    context
+                ],
+                id=temporal_workflow_id,
+                task_queue=TEMPORAL_TASK_QUEUE
+            )
+
+            logger.info(f"Started Temporal workflow: {handle.id}")
+            return handle.id
+
+        except ImportError as e:
+            logger.warning(f"Temporal not available (import error): {e}")
+            return None
+        except RuntimeError as e:
+            # Temporal server not running
+            logger.warning(f"Temporal server not available: {e}")
+            return None
+        except Exception as e:
+            logger.error(f"Failed to start Temporal workflow: {e}", exc_info=True)
+            return None

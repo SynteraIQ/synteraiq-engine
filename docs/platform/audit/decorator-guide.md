@@ -160,14 +160,17 @@ async def create_workspace(self, account_id: UUID, ...):
 @audit_event(
     event_type="user.created",
     entity_type="user",
-    extract_account_id=lambda args, kwargs: kwargs["user_data"]["account_id"]
+    extract_account_id=lambda args, kwargs, result: kwargs["user_data"]["account_id"]
 )
 
 # From self
 @audit_event(
     event_type="report.generated",
     entity_type="report",
-    extract_account_id=lambda args, kwargs: args[0].current_account_id  # self.current_account_id
+    extract_account_id=lambda args, kwargs, result: args[0].current_account_id  # self.current_account_id
+
+    # Or extract from result if account_id is in the returned data:
+    extract_account_id=lambda args, kwargs, result: result.data.get("account_id")
 )
 ```
 

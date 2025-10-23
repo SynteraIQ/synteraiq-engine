@@ -751,7 +751,7 @@ class WorkflowExecutionService:
         # If using Temporal, send approval decision signal
         if self._temporal_client:
             try:
-                handle = await self._temporal_client.get_workflow_handle(
+                handle = self._temporal_client.get_workflow_handle(
                     workflow_id=str(workflow_run_id)
                 )
                 await handle.signal("approval_decision", {

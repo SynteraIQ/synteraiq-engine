@@ -131,18 +131,23 @@ services:
 #   networks:
 #     - synteraiq
 
-# Temporal Worker
-# temporal-worker:
-#   build:
-#     context: ./flow/temporal/go
-#     dockerfile: Dockerfile
-#   container_name: synteraiq_temporal_worker
-#   environment:
-#     - TEMPORAL_HOST=temporal:7233
-#   depends_on:
-#     - temporal
-#   networks:
-#     - synteraiq
+# Temporal Worker (Python)
+  temporal-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: synteraiq_temporal_worker
+    environment:
+      - TEMPORAL_HOST=temporal:7233
+      - TEMPORAL_NAMESPACE=default
+      - TEMPORAL_TASK_QUEUE=workflow-queue
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/synteraiq_engine
+    depends_on:
+      - temporal
+      - postgres
+    networks:
+      - synteraiq
+    restart: unless-stopped
 #   restart: unless-stopped
 #   healthcheck:
 #     test: ["CMD", "ps", "aux", "|", "grep", "main"]

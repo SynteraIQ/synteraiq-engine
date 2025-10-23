@@ -249,7 +249,7 @@ class ApprovalService:
             "comment": kwargs.get("comment"),
             "action": "approved"
         } if result.data else {},
-        extract_account_id=lambda args, kwargs: None,  # Will extract from result.data.account_id
+        extract_account_id=lambda args, kwargs, result: result.data.get("account_id") if result.data else None,
         extract_actor_id=lambda args, kwargs: kwargs.get("user_id")
     )
     @transactional()
@@ -498,7 +498,7 @@ class ApprovalService:
             "reason": kwargs.get("reason"),
             "action": "rejected"
         } if result.data else {},
-        extract_account_id=lambda args, kwargs: None,  # Will extract from result.data.account_id
+        extract_account_id=lambda args, kwargs, result: result.data.get("account_id") if result.data else None,
         extract_actor_id=lambda args, kwargs: kwargs.get("user_id")
     )
     @transactional()
@@ -1807,7 +1807,7 @@ class ApprovalService:
             "held_by": result.data.get("held_by"),
             "reason": kwargs.get("reason")
         } if result.data else {},
-        extract_account_id=lambda args, kwargs: None,  # Will extract from result.data.account_id
+        extract_account_id=lambda args, kwargs, result: result.data.get("account_id") if result.data else None,
         extract_actor_id=lambda args, kwargs: kwargs.get("user_id")
     )
     @transactional()
@@ -1916,7 +1916,7 @@ class ApprovalService:
             "released_by": result.data.get("released_by"),
             "reason": kwargs.get("reason")
         } if result.data else {},
-        extract_account_id=lambda args, kwargs: None,  # Will extract from result.data.account_id
+        extract_account_id=lambda args, kwargs, result: result.data.get("account_id") if result.data else None,
         extract_actor_id=lambda args, kwargs: kwargs.get("user_id")
     )
     @transactional()
