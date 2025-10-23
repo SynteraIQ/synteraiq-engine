@@ -738,7 +738,7 @@ class WorkflowSubmissionService(BaseService):
         try:
             # Import Temporal client
             from flow.temporal.client import get_temporal_client
-            from flow.temporal.workflows.conductor_workflow import ConductorWorkflow
+            from flow.temporal.workflows.conductor_workflow import ConductorWorkflow, ConductorInput
 
             # Get Temporal client
             client = await get_temporal_client()
@@ -758,19 +758,25 @@ class WorkflowSubmissionService(BaseService):
             # Workflow ID format
             temporal_workflow_id = f"capex-{proposal.proposal_no}-{workflow_run.id}"
 
+            # Create ConductorInput object
+            conductor_input = ConductorInput(
+                workflow_definition={
+                    "id": str(workflow_def.id),
+                    "name": workflow_def.name,
+                    "version": workflow_def.version,
+                    "description": workflow_def.description or "",
+                    "groups": []  # Will be loaded from step_runs
+                },
+                context=context,
+                workflow_run_id=str(workflow_run.id),
+                account_id=str(proposal.account_id),
+                user_id=str(proposal.created_by) if proposal.created_by else None
+            )
+
             # Start workflow in Temporal
             handle = await client.start_workflow(
                 ConductorWorkflow.run,
-                args=[
-                    {
-                        "id": str(workflow_def.id),
-                        "name": workflow_def.name,
-                        "version": workflow_def.version,
-                        "description": workflow_def.description or "",
-                        "groups": []  # Will be loaded from step_runs
-                    },
-                    context
-                ],
+                args=[conductor_input],
                 id=temporal_workflow_id,
                 task_queue=TEMPORAL_TASK_QUEUE
             )
