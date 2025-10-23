@@ -42,7 +42,7 @@ from core_platform.exceptions.business import (
 )
 
 from core_platform.utils.logging import get_logger, log_timing, LogContext
-from core_platform.utils.database import DatabaseContext, with_retry
+from core_platform.utils.database import with_retry
 # Validation methods are now part of BaseService and local methods
 from core_platform.auth.password import hash_password, verify_password
 from core_platform.services.audit import audit_event
@@ -1003,193 +1003,180 @@ class UserService(BaseService):
                 )
                 raise RateLimitException("Too many authentication attempts. Please try again later.")
 
-            # Initialize session
-            if self.session:
-                session = self.session
-                own_session = False
-            else:
-                session = async_session()
-                own_session = True
+            # Use injected session (clean architecture)
+            user_repo = UserRepository(self.session)
+            audit_service = AuditService(
+                self.session,
+                request_id=request_id or self.request_id,
+                session_id=self.session_id
+            )
 
-            try:
-                async with DatabaseContext(session, "authenticate_user") as ctx:
-                    user_repo = UserRepository(ctx.session)
-                    audit_service = AuditService(
-                        ctx.session,
-                        request_id=request_id or self.request_id,
-                        session_id=self.session_id
-                    )
+            # Get user by email
+            user = await user_repo.get_by_email(email)
+            if not user:
+                logger.warning(
+                    f"Authentication failed: user not found",
+                    extra={'email': email, 'reason': 'user_not_found'}
+                )
 
-                    # Get user by email
-                    user = await user_repo.get_by_email(email)
-                    if not user:
-                        logger.warning(
-                            f"Authentication failed: user not found",
-                            extra={'email': email, 'reason': 'user_not_found'}
-                        )
+                # Log failed attempt (without revealing user doesn't exist)
+                # Create a dummy user object for audit
+                from core_platform.entities.core.user import User as UserEntity
+                dummy_user = UserEntity(id=UUID('00000000-0000-0000-0000-000000000000'))
+                await audit_service.log_change(
+                    entity=dummy_user,
+                    action="LOGIN_FAILED",
+                    new_values={'email': email, 'reason': 'invalid_credentials'},
+                    severity=AuditSeverity.WARNING
+                )
 
-                        # Log failed attempt (without revealing user doesn't exist)
-                        # Create a dummy user object for audit
-                        from core_platform.entities.core.user import User as UserEntity
-                        dummy_user = UserEntity(id=UUID('00000000-0000-0000-0000-000000000000'))
-                        await audit_service.log_change(
-                            entity=dummy_user,
-                            action="LOGIN_FAILED",
-                            new_values={'email': email, 'reason': 'invalid_credentials'},
-                            severity=AuditSeverity.WARNING
-                        )
+                raise AuthenticationException("Invalid email or password")
 
-                        raise AuthenticationException("Invalid email or password")
-
-                    # Check account lockout
-                    if hasattr(user, 'locked_until') and user.locked_until:
-                        if user.locked_until > datetime.now(timezone.utc):
-                            logger.warning(
-                                f"Authentication failed: account locked",
-                                extra={
-                                    'email': email,
-                                    'user_id': str(user.id),
-                                    'locked_until': user.locked_until.isoformat()
-                                }
-                            )
-
-                            await audit_service.log_change(
-                                entity=user,
-                                action="LOGIN_BLOCKED_LOCKED",
-                                new_values={'reason': 'account_locked'},
-                                severity=AuditSeverity.SECURITY
-                            )
-
-                            raise AuthenticationException("Account is temporarily locked due to multiple failed login attempts")
-
-                    # Check password
-                    if not user.password_hash or not verify_password(password, user.password_hash):
-                        logger.warning(
-                            f"Authentication failed: invalid password",
-                            extra={
-                                'email': email,
-                                'user_id': str(user.id),
-                                'reason': 'invalid_password'
-                            }
-                        )
-
-                        # Track failed attempts
-                        failed_attempts = getattr(user, 'failed_login_attempts', 0) + 1
-
-                        # Update failed attempts and potentially lock account
-                        update_data = {'failed_login_attempts': failed_attempts}
-                        if failed_attempts >= self.MAX_LOGIN_ATTEMPTS:
-                            lockout_until = datetime.now(timezone.utc) + timedelta(minutes=self.LOCKOUT_DURATION_MINUTES)
-                            update_data['locked_until'] = lockout_until
-
-                            logger.warning(
-                                f"Account locked due to {failed_attempts} failed attempts",
-                                extra={'email': email, 'user_id': str(user.id)}
-                            )
-
-                        await user_repo.update_by_id(user.id, **update_data)
-
-                        # Audit failed login
-                        await audit_service.log_change(
-                            entity=user,
-                            action="LOGIN_FAILED",
-                            new_values={
-                                'reason': 'invalid_password',
-                                'failed_attempts': failed_attempts,
-                                'locked': failed_attempts >= self.MAX_LOGIN_ATTEMPTS
-                            },
-                            severity=AuditSeverity.WARNING if failed_attempts < 3 else AuditSeverity.SECURITY
-                        )
-
-                        raise AuthenticationException("Invalid email or password")
-
-                    # Check user status
-                    if user.status != UserStatus.ACTIVE.value:
-                        logger.warning(
-                            f"Authentication failed: user not active",
-                            extra={
-                                'email': email,
-                                'user_id': str(user.id),
-                                'status': user.status
-                            }
-                        )
-
-                        await audit_service.log_change(
-                            entity=user,
-                            action="LOGIN_BLOCKED_INACTIVE",
-                            new_values={'status': user.status},
-                            severity=AuditSeverity.WARNING
-                        )
-
-                        if user.status == UserStatus.SUSPENDED.value:
-                            raise AuthenticationException("User account is suspended")
-                        elif user.status == UserStatus.INACTIVE.value:
-                            raise AuthenticationException("User account is inactive")
-                        else:
-                            raise AuthenticationException("User account is not active")
-
-                # Get account context if provided
-                account_id = None
-                if account_slug:
-                    from .account_service import AccountService
-                    account_service = AccountService()
-
-                    account = await account_service.get_by_slug(
-                        slug=account_slug,
-                        request_id=request_id
-                    )
-                    if account:
-                        # Check if user is member of this account
-                        account_membership_repo = AccountMembershipRepository(ctx.session)
-                        membership = await account_membership_repo.find_one(
-                            account_id=account.id,
-                            user_id=user.id
-                        )
-                        if membership:
-                            account_id = account.id
-                        else:
-                            logger.warning(f"User {email} not member of account {account_slug}")
-                            raise AuthenticationException("User is not a member of this account")
-
-                    # Reset failed attempts on successful auth
-                    update_data = {
-                        'last_login_at': datetime.now(timezone.utc),
-                        'failed_login_attempts': 0,
-                        'locked_until': None
-                    }
-
-                    await user_repo.update_by_id(user.id, **update_data)
-
-                    # Audit successful login
-                    await audit_service.log_change(
-                        entity=user,
-                        action="LOGIN_SUCCESS",
-                        new_values={
-                            'account_id': str(account_id) if account_id else None,
-                            'login_time': datetime.now(timezone.utc).isoformat()
-                        },
-                        metadata={
-                            'ip_address': self.log_context.get('ip_address'),
-                            'user_agent': self.log_context.get('user_agent')
-                        },
-                        severity=AuditSeverity.INFO
-                    )
-
-                    logger.info(
-                        f"User authenticated successfully",
+            # Check account lockout
+            if hasattr(user, 'locked_until') and user.locked_until:
+                if user.locked_until > datetime.now(timezone.utc):
+                    logger.warning(
+                        f"Authentication failed: account locked",
                         extra={
                             'email': email,
                             'user_id': str(user.id),
-                            'account_id': str(account_id) if account_id else None,
-                            'session_duration': None  # Will be set on logout
+                            'locked_until': user.locked_until.isoformat()
                         }
                     )
 
-                    return user, account_id
+                    await audit_service.log_change(
+                        entity=user,
+                        action="LOGIN_BLOCKED_LOCKED",
+                        new_values={'reason': 'account_locked'},
+                        severity=AuditSeverity.SECURITY
+                    )
 
-            finally:
-                if own_session:
-                    await session.close()
+                    raise AuthenticationException("Account is temporarily locked due to multiple failed login attempts")
+
+            # Check password
+            if not user.password_hash or not verify_password(password, user.password_hash):
+                logger.warning(
+                    f"Authentication failed: invalid password",
+                    extra={
+                        'email': email,
+                        'user_id': str(user.id),
+                        'reason': 'invalid_password'
+                    }
+                )
+
+                # Track failed attempts
+                failed_attempts = getattr(user, 'failed_login_attempts', 0) + 1
+
+                # Update failed attempts and potentially lock account
+                update_data = {'failed_login_attempts': failed_attempts}
+                if failed_attempts >= self.MAX_LOGIN_ATTEMPTS:
+                    lockout_until = datetime.now(timezone.utc) + timedelta(minutes=self.LOCKOUT_DURATION_MINUTES)
+                    update_data['locked_until'] = lockout_until
+
+                    logger.warning(
+                        f"Account locked due to {failed_attempts} failed attempts",
+                        extra={'email': email, 'user_id': str(user.id)}
+                    )
+
+                await user_repo.update_by_id(user.id, **update_data)
+
+                # Audit failed login
+                await audit_service.log_change(
+                    entity=user,
+                    action="LOGIN_FAILED",
+                    new_values={
+                        'reason': 'invalid_password',
+                        'failed_attempts': failed_attempts,
+                        'locked': failed_attempts >= self.MAX_LOGIN_ATTEMPTS
+                    },
+                    severity=AuditSeverity.WARNING if failed_attempts < 3 else AuditSeverity.SECURITY
+                )
+
+                raise AuthenticationException("Invalid email or password")
+
+            # Check user status
+            if user.status != UserStatus.ACTIVE.value:
+                logger.warning(
+                    f"Authentication failed: user not active",
+                    extra={
+                        'email': email,
+                        'user_id': str(user.id),
+                        'status': user.status
+                    }
+                )
+
+                await audit_service.log_change(
+                    entity=user,
+                    action="LOGIN_BLOCKED_INACTIVE",
+                    new_values={'status': user.status},
+                    severity=AuditSeverity.WARNING
+                )
+
+                if user.status == UserStatus.SUSPENDED.value:
+                    raise AuthenticationException("User account is suspended")
+                elif user.status == UserStatus.INACTIVE.value:
+                    raise AuthenticationException("User account is inactive")
+                else:
+                    raise AuthenticationException("User account is not active")
+
+            # Get account context if provided
+            account_id = None
+            if account_slug:
+                from .account_service import AccountService
+                account_service = AccountService()
+
+                account = await account_service.get_by_slug(
+                    slug=account_slug,
+                    request_id=request_id
+                )
+                if account:
+                    # Check if user is member of this account
+                    account_membership_repo = AccountMembershipRepository(self.session)
+                    membership = await account_membership_repo.find_one(
+                        account_id=account.id,
+                        user_id=user.id
+                    )
+                    if membership:
+                        account_id = account.id
+                    else:
+                        logger.warning(f"User {email} not member of account {account_slug}")
+                        raise AuthenticationException("User is not a member of this account")
+
+            # Reset failed attempts on successful auth
+            update_data = {
+                'last_login_at': datetime.now(timezone.utc),
+                'failed_login_attempts': 0,
+                'locked_until': None
+            }
+
+            await user_repo.update_by_id(user.id, **update_data)
+
+            # Audit successful login
+            await audit_service.log_change(
+                entity=user,
+                action="LOGIN_SUCCESS",
+                new_values={
+                    'account_id': str(account_id) if account_id else None,
+                    'login_time': datetime.now(timezone.utc).isoformat()
+                },
+                metadata={
+                    'ip_address': self.log_context.get('ip_address'),
+                    'user_agent': self.log_context.get('user_agent')
+                },
+                severity=AuditSeverity.INFO
+            )
+
+            logger.info(
+                f"User authenticated successfully",
+                extra={
+                    'email': email,
+                    'user_id': str(user.id),
+                    'account_id': str(account_id) if account_id else None,
+                    'session_duration': None  # Will be set on logout
+                }
+            )
+
+            return user, account_id
 
     # ---------- User Updates ----------
 
