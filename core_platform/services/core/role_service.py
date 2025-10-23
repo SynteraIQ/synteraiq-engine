@@ -611,12 +611,9 @@ class RoleService(BaseService):
 
             await session.commit()
 
-            # Reload role with relationships using repository
+            # Reload role with permissions eagerly loaded (prevents lazy loading errors)
             role_repo = self._role_repo or RoleRepository(session)
-            role = await role_repo.get_by_id(
-                role.id,
-                load_relationships=['role_permissions']
-            )
+            role = await role_repo.get_by_id_with_permissions(role.id)
 
             role_data = {
                 "id": str(role.id),
@@ -854,12 +851,9 @@ class RoleService(BaseService):
     async def get_role(self, role_id: UUID) -> Optional[Role]:
         """Get a specific role by ID"""
         try:
-            # Use repository to fetch role with relationships
-            role = await self._role_repo.get_by_id(
-                role_id,
-                load_relationships=['role_permissions']
-            )
-            return role
+            # Use repository to fetch role with permissions eagerly loaded
+            role_repo = self._role_repo or RoleRepository(self.session)
+            return await role_repo.get_by_id_with_permissions(role_id)
         except Exception as e:
             logger.error(f"Error getting role {role_id}: {e}")
             raise
@@ -944,11 +938,8 @@ class RoleService(BaseService):
             # Commit is handled by the caller (get_async_session auto-commits)
             await session.flush()
 
-            # Reload role with relationships using repository
-            role = await role_repo.get_by_id(
-                role.id,
-                load_relationships=['role_permissions']
-            )
+            # Reload role with permissions eagerly loaded (prevents lazy loading errors)
+            role = await role_repo.get_by_id_with_permissions(role.id)
 
             logger.info(f"Created role: {role.name} ({role.id})")
             return role

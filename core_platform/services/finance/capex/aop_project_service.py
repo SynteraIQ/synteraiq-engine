@@ -15,6 +15,7 @@ from decimal import Decimal
 from datetime import datetime
 from sqlalchemy.orm import selectinload, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, and_, func, delete
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.utils.transaction import transactional

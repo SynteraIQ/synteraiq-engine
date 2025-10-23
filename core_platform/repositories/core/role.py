@@ -74,6 +74,25 @@ class RoleRepository(BaseRepository[Role]):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def get_by_id_with_permissions(self, role_id: UUID) -> Optional[Role]:
+        """
+        Get role by ID with permissions eagerly loaded.
+
+        Args:
+            role_id: Role ID
+
+        Returns:
+            Role with permissions loaded, or None
+        """
+        stmt = select(self.model).where(
+            self.model.id == role_id
+        ).options(
+            selectinload(self.model.role_permissions).selectinload(RolePermission.permission)
+        )
+
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def find_by_account(
         self,
         account_id: UUID,
