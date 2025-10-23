@@ -1546,6 +1546,202 @@ class CapExProposalService(BaseService):
                 errors=[f"Error getting workflow status: {str(e)}"]
             )
 
+    async def get_proposal_timeline(
+        self,
+        proposal_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult:
+        """
+        Get visual timeline of proposal lifecycle events.
+
+        Returns a chronological list of all significant events in the proposal's history.
+
+        Args:
+            proposal_id: ID of the proposal
+            account_id: Account context for access control
+
+        Returns:
+            ServiceResult with timeline events
+        """
+        try:
+            # Get the proposal
+            proposal = await self.get_proposal(proposal_id)
+
+            if not proposal:
+                return ServiceResult.error_result(
+                    message=f"Proposal {proposal_id} not found",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+
+            timeline_events = []
+
+            # Event 1: Proposal Created
+            timeline_events.append({
+                "type": "created",
+                "timestamp": proposal.created_at.isoformat() if proposal.created_at else None,
+                "user_id": str(proposal.created_by) if proposal.created_by else None,
+                "user_name": await self._get_user_display_name(proposal.created_by) if proposal.created_by else "System",
+                "description": "Proposal created",
+                "icon": "plus-circle",
+                "color": "blue",
+                "metadata": {
+                    "proposal_no": proposal.proposal_no,
+                    "title": proposal.title,
+                    "amount": float(proposal.amount) if proposal.amount else 0,
+                    "currency": proposal.currency or "INR"
+                }
+            })
+
+            # Event 2: Proposal Submitted
+            if proposal.submitted_at:
+                timeline_events.append({
+                    "type": "submitted",
+                    "timestamp": proposal.submitted_at.isoformat(),
+                    "user_id": str(proposal.submitted_by) if proposal.submitted_by else None,
+                    "user_name": await self._get_user_display_name(proposal.submitted_by) if proposal.submitted_by else "Unknown",
+                    "description": "Submitted for approval",
+                    "icon": "send",
+                    "color": "purple",
+                    "metadata": {}
+                })
+
+            # Event 3: Approval History
+            if proposal.workflow_run_id:
+                try:
+                    from core_platform.services.finance.capex.approval_service import ApprovalService
+                    approval_service = ApprovalService(self.session)
+
+                    # Get approval history
+                    approval_history = await approval_service.get_proposal_approval_history(proposal_id)
+                    if approval_history.success and approval_history.data:
+                        for approval in approval_history.data.get("approvals", []):
+                            event_type = "approved" if approval.get("decision") == "APPROVED" else "rejected"
+                            timeline_events.append({
+                                "type": event_type,
+                                "timestamp": approval.get("completed_at") or approval.get("created_at"),
+                                "user_id": approval.get("approver_id"),
+                                "user_name": approval.get("approver_name", "Unknown"),
+                                "description": f"{approval.get('level', 'Level')} approval - {approval.get('decision', 'Unknown')}",
+                                "icon": "check-circle" if event_type == "approved" else "x-circle",
+                                "color": "green" if event_type == "approved" else "red",
+                                "metadata": {
+                                    "decision": approval.get("decision"),
+                                    "notes": approval.get("notes"),
+                                    "level": approval.get("level")
+                                }
+                            })
+                except Exception as e:
+                    logger.warning(f"Could not fetch approval history: {e}")
+
+            # Event 4: Status Changes
+            if proposal.status == "APPROVED" and proposal.approved_at:
+                timeline_events.append({
+                    "type": "status_change",
+                    "timestamp": proposal.approved_at.isoformat(),
+                    "user_id": str(proposal.approved_by) if proposal.approved_by else None,
+                    "user_name": await self._get_user_display_name(proposal.approved_by) if proposal.approved_by else "System",
+                    "description": "Proposal fully approved",
+                    "icon": "check-square",
+                    "color": "green",
+                    "metadata": {
+                        "status": "APPROVED"
+                    }
+                })
+            elif proposal.status == "REJECTED":
+                timeline_events.append({
+                    "type": "status_change",
+                    "timestamp": proposal.updated_at.isoformat() if proposal.updated_at else None,
+                    "user_id": str(proposal.updated_by) if proposal.updated_by else None,
+                    "user_name": await self._get_user_display_name(proposal.updated_by) if proposal.updated_by else "System",
+                    "description": "Proposal rejected",
+                    "icon": "x-square",
+                    "color": "red",
+                    "metadata": {
+                        "status": "REJECTED"
+                    }
+                })
+
+            # Event 5: Document Uploads (if we have attachment data)
+            try:
+                from core_platform.services.finance.capex.attachment_service import AttachmentService
+                attachment_service = AttachmentService(self.session)
+
+                attachments_result = await attachment_service.list_attachments(
+                    entity_type="proposal",
+                    entity_id=proposal_id,
+                    account_id=account_id
+                )
+
+                if attachments_result.success and attachments_result.data:
+                    for attachment in attachments_result.data.get("attachments", []):
+                        timeline_events.append({
+                            "type": "document_uploaded",
+                            "timestamp": attachment.get("created_at"),
+                            "user_id": attachment.get("uploaded_by_id"),
+                            "user_name": attachment.get("uploaded_by_name", "Unknown"),
+                            "description": f"Uploaded document: {attachment.get('filename', 'Unknown')}",
+                            "icon": "file-text",
+                            "color": "gray",
+                            "metadata": {
+                                "filename": attachment.get("filename"),
+                                "file_size": attachment.get("file_size"),
+                                "content_type": attachment.get("content_type")
+                            }
+                        })
+            except Exception as e:
+                logger.warning(f"Could not fetch attachments: {e}")
+
+            # Sort timeline events by timestamp (most recent first)
+            timeline_events.sort(key=lambda x: x["timestamp"] or "", reverse=False)
+
+            return ServiceResult.success_result(
+                message="Proposal timeline retrieved successfully",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "proposal_no": proposal.proposal_no,
+                    "current_status": proposal.status,
+                    "events": timeline_events,
+                    "summary": {
+                        "created_at": proposal.created_at.isoformat() if proposal.created_at else None,
+                        "submitted_at": proposal.submitted_at.isoformat() if proposal.submitted_at else None,
+                        "approved_at": proposal.approved_at.isoformat() if proposal.approved_at else None,
+                        "days_in_process": (
+                            (proposal.approved_at - proposal.created_at).days
+                            if proposal.approved_at and proposal.created_at
+                            else (datetime.now(timezone.utc) - proposal.created_at).days
+                            if proposal.created_at
+                            else 0
+                        ),
+                        "total_events": len(timeline_events)
+                    }
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Error getting proposal timeline for {proposal_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get proposal timeline",
+                errors=[f"Error getting timeline: {str(e)}"]
+            )
+
+    async def _get_user_display_name(self, user_id: UUID) -> str:
+        """Helper to get user display name."""
+        if not user_id:
+            return "Unknown"
+
+        try:
+            from core_platform.services.core.user_service import UserService
+            user_service = UserService(self.session)
+            user_result = await user_service.get_user_by_id(user_id)
+
+            if user_result.success and user_result.data:
+                user = user_result.data
+                return user.get("full_name") or user.get("email") or "Unknown"
+
+            return "Unknown"
+        except Exception:
+            return "Unknown"
+
     # ========================================
     # Batch Operations for Performance
     # ========================================

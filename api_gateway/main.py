@@ -45,6 +45,7 @@ from api_gateway.routers.core.user_role import router as user_role_router
 from api_gateway.routers.core.department import router as department_router
 from api_gateway.routers.core.department_membership import router as department_membership_router
 from api_gateway.routers.core.workspace_membership import router as workspace_membership_router
+from api_gateway.routers.core.account_membership import router as account_membership_router
 from api_gateway.routers.core.settings import router as settings_router
 from api_gateway.routers.core.audit import router as audit_router
 from api_gateway.routers.core.notifications import router as notifications_router
@@ -550,6 +551,7 @@ app.include_router(user_role_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(department_router, prefix=f"{API_V1_STR}/core")
 app.include_router(department_membership_router, prefix=f"{API_V1_STR}/core")
 app.include_router(workspace_membership_router, prefix=f"{API_V1_STR}/core")
+app.include_router(account_membership_router, prefix=f"{API_V1_STR}/core")
 app.include_router(settings_router,   prefix=f"{API_V1_STR}")
 app.include_router(notifications_router, prefix=f"{API_V1_STR}/core")
 app.include_router(audit_router,      prefix=f"{API_V1_STR}/core")

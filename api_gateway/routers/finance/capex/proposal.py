@@ -1128,3 +1128,48 @@ async def get_workflow_status(
         data=service_result.data,
         message="Workflow status retrieved"
     )
+
+
+# ============================================================================
+# Get Proposal Timeline
+# ============================================================================
+@router.get("/{proposal_id}/timeline")
+async def get_proposal_timeline(
+    proposal_id: UUID,
+    _: bool = Depends(PermissionChecker("capex.proposal.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get visual timeline of proposal lifecycle events.
+
+    Returns chronological list of all significant events in the proposal's history:
+    - Creation
+    - Submission for approval
+    - Approval/rejection decisions
+    - Status changes
+    - Document uploads
+    - Comments and notes
+
+    Perfect for displaying a visual timeline in the frontend.
+    """
+
+    handler = ServiceHandler(session, current_user)
+
+    service_result = await handler.execute_service(
+        service_class=CapExProposalService,
+        method_name="get_proposal_timeline",
+        proposal_id=proposal_id,
+        account_id=current_user.account_id
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "TIMELINE_ERROR"
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message="Proposal timeline retrieved"
+    )
