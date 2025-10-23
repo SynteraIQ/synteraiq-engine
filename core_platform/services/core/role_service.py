@@ -896,34 +896,49 @@ class RoleService(BaseService):
             List of Role entities (optionally with user_count attribute)
         """
         try:
-            async with DatabaseContext(async_session, "list_roles") as ctx:
+            # Use injected session (clean architecture)
+            session = self.session
+            role_repo = RoleRepository(session)
+
+            # Use repository to find roles by account
+            if account_id:
+                roles = await role_repo.find_by_account(account_id)
+
+                # Filter out system roles if needed
+                if not include_system:
+                    roles = [r for r in roles if not r.is_system]
+
+                # Eager load permissions
+                role_ids = [r.id for r in roles]
+                if role_ids:
+                    query = select(Role).options(
+                        selectinload(Role.role_permissions).selectinload(RolePermission.permission)
+                    ).where(Role.id.in_(role_ids))
+                    result = await session.execute(query)
+                    roles = list(result.scalars().unique().all())
+            else:
+                # No account filter - get all roles
                 query = select(Role).options(
                     selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-                )
-
-                if account_id:
-                    # Always filter by account_id for tenant isolation
-                    query = query.where(Role.account_id == account_id)
+                ).where(Role.deleted_at.is_(None))
 
                 if not include_system:
-                    # Exclude system roles if requested
                     query = query.where(Role.is_system == False)
 
-                query = query.where(Role.deleted_at.is_(None))
-                result = await ctx.session.execute(query)
+                result = await session.execute(query)
                 roles = result.scalars().all()
 
-                # Optionally add user counts
-                if include_user_counts and roles:
-                    role_ids = [role.id for role in roles]
-                    user_counts = await self.get_role_user_counts(role_ids, ctx.session)
+            # Optionally add user counts
+            if include_user_counts and roles:
+                role_ids = [role.id for role in roles]
+                user_counts = await self.get_role_user_counts(role_ids, session)
 
-                    # Attach user_count to each role entity
-                    for role in roles:
-                        # Add as a dynamic attribute (not persisted to DB)
-                        role.user_count = user_counts.get(role.id, 0)
+                # Attach user_count to each role entity
+                for role in roles:
+                    # Add as a dynamic attribute (not persisted to DB)
+                    role.user_count = user_counts.get(role.id, 0)
 
-                return roles
+            return roles
 
         except Exception as e:
             logger.error(f"Error listing roles: {e}")
@@ -932,12 +947,14 @@ class RoleService(BaseService):
     async def get_role(self, role_id: UUID) -> Optional[Role]:
         """Get a specific role by ID"""
         try:
-            async with DatabaseContext(async_session, "get_role") as ctx:
-                query = select(Role).options(
-                    selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-                ).where(Role.id == role_id)
-                result = await ctx.session.execute(query)
-                return result.scalar_one_or_none()
+            # Use injected session (clean architecture)
+            session = self.session
+
+            query = select(Role).options(
+                selectinload(Role.role_permissions).selectinload(RolePermission.permission)
+            ).where(Role.id == role_id)
+            result = await session.execute(query)
+            return result.scalar_one_or_none()
         except Exception as e:
             logger.error(f"Error getting role {role_id}: {e}")
             raise
@@ -976,7 +993,7 @@ class RoleService(BaseService):
                 created_by=created_by,
                 updated_by=created_by
             )
-            
+
             await session.flush()  # Flush to get role.id for permissions
 
             # Add permissions if provided
@@ -1025,7 +1042,7 @@ class RoleService(BaseService):
             # Refresh to get the complete role with permissions
             # Use repository get_by_id (inherits from BaseRepository)
             await session.refresh(role, ['role_permissions'])
-            
+
             # Eagerly load permissions
             query = select(Role).options(
                 selectinload(Role.role_permissions).selectinload(RolePermission.permission)
@@ -1056,73 +1073,65 @@ class RoleService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """Assign a role to a user (account-level only)"""
         try:
-            async with DatabaseContext(async_session, "assign_role") as ctx:
-                # Validate required parameters
-                if not account_id:
-                    return ServiceResult.error_result(
-                        message="account_id is required for role assignment",
-                        errors=["MISSING_ACCOUNT_ID"]
-                    )
+            # Use injected session (clean architecture)
+            session = self.session
+            role_repo = RoleRepository(session)
+            user_role_repo = UserRoleRepository(session)
 
-                # Get role_id from slug if provided
-                if not role_id and role_slug:
-                    role_repo = RoleRepository(ctx.session)
-                    role = await role_repo.get_by_slug(role_slug, account_id=account_id)
-                    if not role:
-                        return ServiceResult.error_result(
-                            message=f"Role with slug '{role_slug}' not found",
-                            errors=["ROLE_NOT_FOUND"]
-                        )
-                    role_id = role.id
-                elif not role_id:
-                    return ServiceResult.error_result(
-                        message="Either role_id or role_slug must be provided",
-                        errors=["MISSING_ROLE_IDENTIFIER"]
-                    )
-
-                # Check if assignment already exists (account-level only)
-                existing_query = select(UserRole).where(
-                    and_(
-                        UserRole.user_id == user_id,
-                        UserRole.role_id == role_id,
-                        UserRole.account_id == account_id
-                        # All assignments are account-level (no scope/workspace/resource fields)
-                    )
+            # Validate required parameters
+            if not account_id:
+                return ServiceResult.error_result(
+                    message="account_id is required for role assignment",
+                    errors=["MISSING_ACCOUNT_ID"]
                 )
 
-                existing = await ctx.session.execute(existing_query)
-                existing_role = existing.scalar_one_or_none()
-                if existing_role:
-                    return ServiceResult.success_result(
-                        message="Role already assigned to user",
-                        data={"already_assigned": True}
+            # Get role_id from slug if provided
+            if not role_id and role_slug:
+                role = await role_repo.get_by_slug(role_slug, account_id=account_id)
+                if not role:
+                    return ServiceResult.error_result(
+                        message=f"Role with slug '{role_slug}' not found",
+                        errors=["ROLE_NOT_FOUND"]
                     )
-
-                # Create the assignment (account-level)
-                user_role = UserRole(
-                    user_id=user_id,
-                    role_id=role_id,
-                    account_id=account_id,
-                    assigned_by=assigned_by
-                    # All UserRoles are account-level (no scope/workspace/resource fields)
+                role_id = role.id
+            elif not role_id:
+                return ServiceResult.error_result(
+                    message="Either role_id or role_slug must be provided",
+                    errors=["MISSING_ROLE_IDENTIFIER"]
                 )
 
-                ctx.session.add(user_role)
-                await ctx.commit()
-
-                logger.info(f"Assigned role {role_id} to user {user_id} at account level")
-
-                # Return ServiceResult with role assignment data
+            # Check if assignment already exists using repository
+            existing_role = await user_role_repo.get(user_id, role_id, account_id)
+            if existing_role:
                 return ServiceResult.success_result(
-                    message="Role assigned successfully",
-                    data={
-                        "user_id": str(user_id),
-                        "role_id": str(role_id),
-                        "account_id": str(account_id),
-                        "assigned_by": str(assigned_by) if assigned_by else None,
-                        "assigned_at": user_role.assigned_at.isoformat()
-                    }
+                    message="Role already assigned to user",
+                    data={"already_assigned": True}
                 )
+
+            # Create the assignment using repository (account-level)
+            user_role = await user_role_repo.create(
+                user_id=user_id,
+                role_id=role_id,
+                account_id=account_id,
+                scope="account",  # All UserRoles are account-level
+                assigned_by=assigned_by,
+                created_by=assigned_by,
+                updated_by=assigned_by
+            )
+
+            logger.info(f"Assigned role {role_id} to user {user_id} at account level")
+
+            # Return ServiceResult with role assignment data
+            return ServiceResult.success_result(
+                message="Role assigned successfully",
+                data={
+                    "user_id": str(user_id),
+                    "role_id": str(role_id),
+                    "account_id": str(account_id),
+                    "assigned_by": str(assigned_by) if assigned_by else None,
+                    "assigned_at": user_role.assigned_at.isoformat() if user_role.assigned_at else None
+                }
+            )
 
         except DuplicateResourceException as e:
             return ServiceResult.error_result(
@@ -1158,44 +1167,34 @@ class RoleService(BaseService):
     ) -> ServiceResult[bool]:
         """Remove a role from a user"""
         try:
-            async with DatabaseContext(async_session, "remove_role") as ctx:
-                # Get user_role with role info for audit
-                result = await ctx.session.execute(
-                    select(UserRole, Role).join(
-                        Role, UserRole.role_id == Role.id
-                    ).where(
-                        and_(
-                            UserRole.user_id == user_id,
-                            UserRole.role_id == role_id
-                        )
-                    )
+            # Use injected session (clean architecture)
+            session = self.session
+            user_role_repo = UserRoleRepository(session)
+
+            # Find the user_role assignment
+            user_roles = await user_role_repo.find_by_user(user_id)
+            user_role = next((ur for ur in user_roles if ur.role_id == role_id), None)
+
+            if not user_role:
+                return ServiceResult.error_result(
+                    message="Role assignment not found",
+                    errors=["ROLE_ASSIGNMENT_NOT_FOUND"]
                 )
-                row = result.one_or_none()
 
-                if not row:
-                    return ServiceResult.error_result(
-                        message="Role assignment not found",
-                        errors=["ROLE_ASSIGNMENT_NOT_FOUND"]
-                    )
+            # Delete using repository
+            await user_role_repo.delete(user_role.id)
 
-                user_role, role = row
+            logger.info(f"Removed role {role_id} from user {user_id}")
 
-                await ctx.session.delete(user_role)
-                await ctx.commit()
-
-                logger.info(f"Removed role {role_id} from user {user_id}")
-
-                return ServiceResult.success_result(
-                    message=f"Role {role.name} removed from user successfully",
-                    data=True,
-                    metadata={
-                        "user_role_id": str(user_role.id),
-                        "user_id": str(user_id),
-                        "role_id": str(role_id),
-                        "role_name": role.name,
-                        "account_id": str(user_role.account_id) if user_role.account_id else None
-                    }
-                )
+            return ServiceResult.success_result(
+                message="Role removed from user successfully",
+                data=True,
+                metadata={
+                    "user_role_id": str(user_role.id),
+                    "user_id": str(user_id),
+                    "role_id": str(role_id)
+                }
+            )
 
         except Exception as e:
             logger.error(f"Error removing role: {e}")
@@ -1207,17 +1206,19 @@ class RoleService(BaseService):
     async def get_user_roles(self, user_id: UUID) -> List[Role]:
         """Get all roles for a user"""
         try:
-            async with DatabaseContext(async_session, "get_user_roles") as ctx:
-                result = await ctx.session.execute(
-                    select(Role)
-                    .join(UserRole, UserRole.role_id == Role.id)
-                    .where(UserRole.user_id == user_id)
-                    .where(Role.deleted_at.is_(None))  # Check for soft-deleted roles
-                    .options(
-                        selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-                    )
+            # Use injected session (clean architecture)
+            session = self.session
+
+            result = await session.execute(
+                select(Role)
+                .join(UserRole, UserRole.role_id == Role.id)
+                .where(UserRole.user_id == user_id)
+                .where(Role.deleted_at.is_(None))  # Check for soft-deleted roles
+                .options(
+                    selectinload(Role.role_permissions).selectinload(RolePermission.permission)
                 )
-                return result.scalars().all()
+            )
+            return result.scalars().all()
 
         except Exception as e:
             logger.error(f"Error getting user roles: {e}")
