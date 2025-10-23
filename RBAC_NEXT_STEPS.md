@@ -241,7 +241,7 @@ Workspace Admin
 1. ✅ Complete workspace filtering integration
    - Update all CapEx endpoints
    - Test thoroughly
-   
+
 2. ✅ Department filtering (if needed)
    - Add service-level filtering
    - Test with real scenarios
@@ -256,7 +256,7 @@ Workspace Admin
 1. ✅ Playbook permissions
    - Service + API + UI
    - Test access control
-   
+
 2. ✅ Template permissions
    - Share/unshare templates
    - Test visibility
@@ -271,7 +271,7 @@ Workspace Admin
 1. ✅ Dynamic role assignment
    - Context-aware roles
    - Test role switching
-   
+
 2. ✅ Permission inheritance
    - Define rules
    - Implement logic
@@ -307,7 +307,7 @@ async def list_proposals(
     # Validate workspace access
     rbac = RBACAccessMiddleware(session, user_context_service)
     await rbac.validate_workspace_access(current_user.id, workspace_id)
-    
+
     # Filter by workspace
     proposals = await service.list_proposals(workspace_id=workspace_id)
 ```

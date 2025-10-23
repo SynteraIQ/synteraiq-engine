@@ -813,39 +813,104 @@ class BudgetService:
         budget_type: Optional[str] = None,
         include_details: bool = False
     ) -> Dict[str, Any]:
-        """Calculate budget for a specific department."""
+        """
+        Calculate budget for a specific department using REAL data from BudgetAllocation table.
 
-        # Mock calculation - would use actual budget allocation tables
-        total_budget = 15000000  # Would come from budget allocation
+        Args:
+            department: Department entity
+            fiscal_year: Fiscal year (integer)
+            budget_type: Optional filter by budget type (capex, opex)
+            include_details: Whether to include detailed breakdown
 
-        # Get actual usage from proposals
-        query = select(
-            func.sum(CapExProposal.amount)
-        ).where(
-            CapExProposal.department_name == department.name,
-            CapExProposal.status.in_(["approved", "pending_approval", "submitted"])
+        Returns:
+            Dictionary with budget calculations
+        """
+
+        # Get actual budget allocations for this department from BudgetAllocation table
+        stmt = select(BudgetAllocation).where(
+            BudgetAllocation.department_id == department.id,
+            BudgetAllocation.fiscal_year == fiscal_year,
+            BudgetAllocation.is_active == True
         )
 
-        result = await self.session.execute(query)
-        used_budget = float(result.scalar() or 0)
+        if budget_type and budget_type != "all":
+            stmt = stmt.where(BudgetAllocation.budget_type == budget_type)
+
+        result = await self.session.execute(stmt)
+        allocations = result.scalars().all()
+
+        # Aggregate all allocations for this department
+        total_budget = sum(Decimal(str(alloc.total_budget or 0)) for alloc in allocations)
+        allocated_budget = sum(Decimal(str(alloc.allocated_amount or 0)) for alloc in allocations)
+        committed_budget = sum(Decimal(str(alloc.committed_amount or 0)) for alloc in allocations)
+        spent_budget = sum(Decimal(str(alloc.spent_amount or 0)) for alloc in allocations)
+
+        # Calculate available budget
+        available_budget = total_budget - allocated_budget
+
+        # Calculate utilization percentage
+        budget_utilization = round(
+            (float(spent_budget) / float(total_budget) * 100) if total_budget > 0 else 0,
+            2
+        )
 
         budget_data = {
             "id": str(department.id),
             "name": department.name,
             "code": department.code,
-            "total_budget": total_budget,
-            "allocated_budget": used_budget * 1.2,  # Mock: 20% more than used
-            "committed_budget": used_budget * 0.3,  # Mock: 30% of used is committed
-            "spent_budget": used_budget * 0.7,  # Mock: 70% of used is spent
-            "available_budget": total_budget - used_budget,
-            "budget_utilization_percentage": round((used_budget / total_budget) * 100, 2) if total_budget > 0 else 0
+            "total_budget": float(total_budget),
+            "allocated_budget": float(allocated_budget),
+            "committed_budget": float(committed_budget),
+            "spent_budget": float(spent_budget),
+            "available_budget": float(available_budget),
+            "budget_utilization_percentage": budget_utilization,
+            "allocation_count": len(allocations)
         }
 
         if include_details:
+            # Add detailed breakdown by category and budget type
+            categories = {}
+            budget_types = {}
+
+            for alloc in allocations:
+                # Group by category
+                cat = alloc.category or "Uncategorized"
+                if cat not in categories:
+                    categories[cat] = {
+                        "total_budget": 0,
+                        "allocated": 0,
+                        "committed": 0,
+                        "spent": 0,
+                        "available": 0
+                    }
+
+                categories[cat]["total_budget"] += float(alloc.total_budget or 0)
+                categories[cat]["allocated"] += float(alloc.allocated_amount or 0)
+                categories[cat]["committed"] += float(alloc.committed_amount or 0)
+                categories[cat]["spent"] += float(alloc.spent_amount or 0)
+                categories[cat]["available"] += float((alloc.total_budget or 0) - (alloc.allocated_amount or 0))
+
+                # Group by budget type
+                btype = alloc.budget_type or "unspecified"
+                if btype not in budget_types:
+                    budget_types[btype] = {
+                        "total_budget": 0,
+                        "allocated": 0,
+                        "committed": 0,
+                        "spent": 0
+                    }
+
+                budget_types[btype]["total_budget"] += float(alloc.total_budget or 0)
+                budget_types[btype]["allocated"] += float(alloc.allocated_amount or 0)
+                budget_types[btype]["committed"] += float(alloc.committed_amount or 0)
+                budget_types[btype]["spent"] += float(alloc.spent_amount or 0)
+
             budget_data["details"] = {
                 "last_updated": datetime.utcnow().isoformat() + "Z",
                 "fiscal_year": fiscal_year,
-                "budget_type": budget_type or "all"
+                "budget_type": budget_type or "all",
+                "by_category": categories,
+                "by_budget_type": budget_types
             }
 
         return budget_data
@@ -855,32 +920,73 @@ class BudgetService:
         department_id: UUID,
         fiscal_year: int
     ) -> List[Dict[str, Any]]:
-        """Get cost center breakdown for a department."""
+        """
+        Get cost center breakdown for a department using REAL data from BudgetAllocation.
 
-        # Mock data - would come from cost center configuration
-        return [
-            {
-                "code": "CC-001",
-                "name": "Infrastructure",
-                "budget": 8000000,
-                "used": 5000000,
-                "available": 3000000
-            },
-            {
-                "code": "CC-002",
-                "name": "Software",
-                "budget": 5000000,
-                "used": 3000000,
-                "available": 2000000
-            },
-            {
-                "code": "CC-003",
-                "name": "Training",
-                "budget": 2000000,
-                "used": 500000,
-                "available": 1500000
-            }
-        ]
+        Groups budget allocations by cost_center field and aggregates totals.
+
+        Args:
+            department_id: Department ID
+            fiscal_year: Fiscal year
+
+        Returns:
+            List of cost center budget breakdowns
+        """
+
+        # Get all budget allocations for this department with cost center specified
+        stmt = select(BudgetAllocation).where(
+            BudgetAllocation.department_id == department_id,
+            BudgetAllocation.fiscal_year == fiscal_year,
+            BudgetAllocation.is_active == True,
+            BudgetAllocation.cost_center.isnot(None)  # Only allocations with cost center
+        )
+
+        result = await self.session.execute(stmt)
+        allocations = result.scalars().all()
+
+        # Group by cost center
+        cost_centers = {}
+
+        for alloc in allocations:
+            cc_code = alloc.cost_center
+            if not cc_code:
+                continue
+
+            if cc_code not in cost_centers:
+                cost_centers[cc_code] = {
+                    "code": cc_code,
+                    "name": cc_code,  # Using code as name until we have CostCenter entity
+                    "total_budget": 0,
+                    "allocated": 0,
+                    "committed": 0,
+                    "spent": 0,
+                    "available": 0,
+                    "utilization_percentage": 0
+                }
+
+            cost_centers[cc_code]["total_budget"] += float(alloc.total_budget or 0)
+            cost_centers[cc_code]["allocated"] += float(alloc.allocated_amount or 0)
+            cost_centers[cc_code]["committed"] += float(alloc.committed_amount or 0)
+            cost_centers[cc_code]["spent"] += float(alloc.spent_amount or 0)
+
+        # Calculate available and utilization for each cost center
+        for cc_code, cc_data in cost_centers.items():
+            cc_data["available"] = cc_data["total_budget"] - cc_data["allocated"]
+            if cc_data["total_budget"] > 0:
+                cc_data["utilization_percentage"] = round(
+                    (cc_data["spent"] / cc_data["total_budget"]) * 100,
+                    2
+                )
+
+        # Convert to list and sort by total budget descending
+        cost_center_list = sorted(
+            cost_centers.values(),
+            key=lambda x: x["total_budget"],
+            reverse=True
+        )
+
+        # If no cost centers found, return empty list (not mock data)
+        return cost_center_list
 
     async def _calculate_budget_trends(
         self,
@@ -892,40 +998,135 @@ class BudgetService:
         department: Optional[str] = None,
         budget_type: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Calculate budget trends over time."""
+        """
+        Calculate budget trends over time using REAL historical data from proposals.
 
-        # Mock trend data - would be calculated from historical data
-        trends = {
+        Analyzes actual spending from CapExProposal table grouped by time period.
+
+        Args:
+            account_id: Account ID
+            workspace_id: Workspace ID
+            period: Time period (monthly, quarterly, yearly)
+            start_date: Start date
+            end_date: End date
+            department: Optional department filter
+            budget_type: Optional budget type filter
+
+        Returns:
+            Dictionary with trend data and summary statistics
+        """
+        from dateutil.relativedelta import relativedelta
+        from sqlalchemy import extract
+
+        data_points = []
+        current = start_date
+
+        # Generate date ranges based on period
+        while current <= end_date:
+            if period == "monthly":
+                period_start = current
+                period_end = current + relativedelta(months=1) - relativedelta(days=1)
+                next_current = current + relativedelta(months=1)
+            elif period == "quarterly":
+                period_start = current
+                period_end = current + relativedelta(months=3) - relativedelta(days=1)
+                next_current = current + relativedelta(months=3)
+            else:  # yearly
+                period_start = current
+                period_end = current + relativedelta(years=1) - relativedelta(days=1)
+                next_current = current + relativedelta(years=1)
+
+            # Ensure we don't go beyond end_date
+            if period_end > end_date:
+                period_end = end_date
+
+            # Query actual budget allocations for this period
+            budget_stmt = select(
+                func.sum(BudgetAllocation.total_budget).label('total_budget'),
+                func.sum(BudgetAllocation.spent_amount).label('spent')
+            ).where(
+                BudgetAllocation.account_id == account_id,
+                BudgetAllocation.is_active == True
+            )
+
+            if department:
+                # Join with Department to filter by name
+                budget_stmt = budget_stmt.join(Department).where(Department.name == department)
+
+            if budget_type and budget_type != "all":
+                budget_stmt = budget_stmt.where(BudgetAllocation.budget_type == budget_type)
+
+            budget_result = await self.session.execute(budget_stmt)
+            budget_row = budget_result.first()
+
+            total_budget = float(budget_row.total_budget or 0) if budget_row else 0
+            spent_budget = float(budget_row.spent or 0) if budget_row else 0
+
+            # Query approved/spent proposals in this period
+            proposal_stmt = select(
+                func.sum(CapExProposal.amount).label('period_spend')
+            ).where(
+                CapExProposal.account_id == account_id,
+                CapExProposal.approved_at >= period_start,
+                CapExProposal.approved_at <= period_end,
+                CapExProposal.status == "APPROVED"
+            )
+
+            if department:
+                proposal_stmt = proposal_stmt.where(CapExProposal.department_name == department)
+
+            proposal_result = await self.session.execute(proposal_stmt)
+            period_spend = float(proposal_result.scalar() or 0)
+
+            utilization = round((spent_budget / total_budget * 100) if total_budget > 0 else 0, 2)
+
+            data_points.append({
+                "date": period_start.isoformat(),
+                "period_start": period_start.isoformat(),
+                "period_end": period_end.isoformat(),
+                "total_budget": total_budget,
+                "spent_budget": spent_budget,
+                "period_spend": period_spend,
+                "utilization_percentage": utilization
+            })
+
+            current = next_current
+
+        # Calculate summary statistics from real data
+        utilizations = [dp["utilization_percentage"] for dp in data_points if dp["utilization_percentage"] > 0]
+
+        if utilizations:
+            avg_util = round(sum(utilizations) / len(utilizations), 2)
+            peak_util = round(max(utilizations), 2)
+            lowest_util = round(min(utilizations), 2)
+
+            # Determine trend direction
+            if len(utilizations) >= 2:
+                first_half_avg = sum(utilizations[:len(utilizations)//2]) / (len(utilizations)//2)
+                second_half_avg = sum(utilizations[len(utilizations)//2:]) / (len(utilizations) - len(utilizations)//2)
+                trend = "increasing" if second_half_avg > first_half_avg else "decreasing"
+            else:
+                trend = "stable"
+        else:
+            avg_util = 0
+            peak_util = 0
+            lowest_util = 0
+            trend = "no_data"
+
+        return {
             "period": period,
             "start_date": start_date.isoformat(),
             "end_date": end_date.isoformat(),
-            "data_points": [],
+            "data_points": data_points,
             "summary": {
-                "average_utilization": 65.5,
-                "peak_utilization": 85.0,
-                "lowest_utilization": 45.0,
-                "trend_direction": "increasing"
+                "average_utilization": avg_util,
+                "peak_utilization": peak_util,
+                "lowest_utilization": lowest_util,
+                "trend_direction": trend,
+                "total_data_points": len(data_points),
+                "data_points_with_spending": len([dp for dp in data_points if dp["spent_budget"] > 0])
             }
         }
-
-        # Generate mock data points
-        current = start_date
-        while current <= end_date:
-            trends["data_points"].append({
-                "date": current.isoformat(),
-                "total_budget": 50000000,
-                "used_budget": 32500000,
-                "utilization_percentage": 65.0
-            })
-
-            if period == "monthly":
-                current = current.replace(month=current.month % 12 + 1)
-            elif period == "quarterly":
-                current = current.replace(month=(current.month + 2) % 12 + 1)
-            else:  # yearly
-                current = current.replace(year=current.year + 1)
-
-        return trends
 
     async def _get_historical_spending(
         self,
@@ -935,15 +1136,123 @@ class BudgetService:
         department: Optional[str] = None,
         budget_type: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Get historical spending data for forecasting."""
+        """
+        Get historical spending data for forecasting using REAL proposal data.
 
-        # Mock historical data
+        Analyzes actual spending patterns from approved proposals.
+
+        Args:
+            account_id: Account ID
+            workspace_id: Workspace ID
+            months_back: Number of months to look back
+            department: Optional department filter
+            budget_type: Optional budget type filter
+
+        Returns:
+            Dictionary with historical spending metrics
+        """
+        from datetime import datetime, timezone
+        from dateutil.relativedelta import relativedelta
+
+        # Calculate date range
+        end_date = datetime.now(timezone.utc)
+        start_date = end_date - relativedelta(months=months_back)
+
+        # Query approved proposals in the historical period
+        stmt = select(
+            func.count(CapExProposal.id).label('proposal_count'),
+            func.sum(CapExProposal.amount).label('total_spent'),
+            func.avg(CapExProposal.amount).label('avg_amount'),
+            func.extract('month', CapExProposal.approved_at).label('month'),
+            func.extract('year', CapExProposal.approved_at).label('year')
+        ).where(
+            CapExProposal.account_id == account_id,
+            CapExProposal.status == "APPROVED",
+            CapExProposal.approved_at >= start_date,
+            CapExProposal.approved_at <= end_date
+        )
+
+        if department:
+            stmt = stmt.where(CapExProposal.department_name == department)
+
+        # Group by month and year
+        stmt = stmt.group_by(
+            func.extract('year', CapExProposal.approved_at),
+            func.extract('month', CapExProposal.approved_at)
+        )
+
+        result = await self.session.execute(stmt)
+        monthly_data = result.fetchall()
+
+        # Calculate metrics
+        if monthly_data:
+            monthly_spends = [float(row.total_spent or 0) for row in monthly_data]
+            avg_monthly_spend = sum(monthly_spends) / len(monthly_spends) if monthly_spends else 0
+
+            # Calculate growth rate (comparing first half vs second half)
+            if len(monthly_spends) >= 2:
+                mid_point = len(monthly_spends) // 2
+                first_half_avg = sum(monthly_spends[:mid_point]) / mid_point
+                second_half_avg = sum(monthly_spends[mid_point:]) / (len(monthly_spends) - mid_point)
+
+                if first_half_avg > 0:
+                    growth_rate = (second_half_avg - first_half_avg) / first_half_avg
+                else:
+                    growth_rate = 0
+            else:
+                growth_rate = 0
+
+            # Determine spending pattern
+            if abs(growth_rate) < 0.1:  # Less than 10% change
+                spending_pattern = "stable"
+            elif growth_rate > 0:
+                spending_pattern = "increasing"
+            else:
+                spending_pattern = "decreasing"
+
+            total_spent = sum(monthly_spends)
+        else:
+            avg_monthly_spend = 0
+            growth_rate = 0
+            spending_pattern = "no_data"
+            total_spent = 0
+
+        # Get current budget allocation to calculate utilization
+        budget_stmt = select(
+            func.sum(BudgetAllocation.total_budget).label('total_budget'),
+            func.sum(BudgetAllocation.spent_amount).label('spent')
+        ).where(
+            BudgetAllocation.account_id == account_id,
+            BudgetAllocation.is_active == True
+        )
+
+        if department:
+            budget_stmt = budget_stmt.join(Department).where(Department.name == department)
+
+        if budget_type and budget_type != "all":
+            budget_stmt = budget_stmt.where(BudgetAllocation.budget_type == budget_type)
+
+        budget_result = await self.session.execute(budget_stmt)
+        budget_row = budget_result.first()
+
+        total_budget = float(budget_row.total_budget or 0) if budget_row else 0
+        spent_amount = float(budget_row.spent or 0) if budget_row else 0
+
+        current_utilization = round(
+            (spent_amount / total_budget * 100) if total_budget > 0 else 0,
+            2
+        )
+
         return {
             "months": months_back,
-            "average_monthly_spend": 4166667,  # 50M / 12
-            "growth_rate": 0.05,  # 5% monthly growth
-            "current_utilization": 65.0,
-            "spending_pattern": "linear"
+            "average_monthly_spend": round(avg_monthly_spend, 2),
+            "growth_rate": round(growth_rate, 4),
+            "current_utilization": current_utilization,
+            "spending_pattern": spending_pattern,
+            "total_historical_spend": round(total_spent, 2),
+            "months_with_data": len(monthly_data),
+            "total_budget": round(total_budget, 2),
+            "spent_to_date": round(spent_amount, 2)
         }
 
     def _generate_budget_recommendations(
