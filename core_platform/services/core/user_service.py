@@ -1534,9 +1534,9 @@ class UserService(BaseService):
         with LogContext(request_id=request_id):
             logger.debug(f"Getting user by ID: {user_id}")
 
-            async with DatabaseContext(async_session, "get_user_by_id") as ctx:
-                user_repo = UserRepository(ctx.session)
-                return await user_repo.get_by_id(user_id)
+            # Use injected session (clean architecture)
+            user_repo = UserRepository(self.session)
+            return await user_repo.get_by_id(user_id)
 
     # # Removed log_timing decorator
     async def search_users(
