@@ -3,14 +3,33 @@ Budget-related tools for LangChain
 """
 
 from typing import Dict, Any, Optional, Type
+from uuid import UUID
 from langchain.tools import BaseTool
 from pydantic import BaseModel, Field
 from core_platform.utils.logging import get_logger
 from ..utils import LocaleAwareFormatter
 
+
+def parse_workspace_id(workspace_id: Optional[str]) -> Optional[UUID]:
+    """
+    Convert workspace_id string to UUID, handling None.
+
+    Args:
+        workspace_id: Optional workspace ID string
+
+    Returns:
+        UUID object or None
+    """
+    if not workspace_id or workspace_id in ("None", "null", "undefined", ""):
+        return None
+    try:
+        return UUID(workspace_id)
+    except (ValueError, TypeError):
+        return None
+
 class GetProjectBudgetInput(BaseModel):
     project_name: str = Field(description="Name of the project to get budget for")
-    workspace_id: str = Field(description="Workspace ID for multi-tenant isolation")
+    workspace_id: Optional[str] = Field(default=None, description="Workspace ID for multi-tenant isolation (optional for account-level queries)")
     account_id: str = Field(description="Account ID for multi-tenant isolation")
 
 class GetProjectBudgetTool(BaseTool):
@@ -27,14 +46,14 @@ class GetProjectBudgetTool(BaseTool):
         self.aop_service = aop_service
         self.logger = get_logger(__name__)
     
-    def _run(self, project_name: str, workspace_id: str, account_id: str) -> str:
+    def _run(self, project_name: str, workspace_id: Optional[str] = None, account_id: str = None) -> str:
         """Get project budget synchronously (required by BaseTool)"""
         # For now, return a simple response
         # In production, you'd call the actual service
         formatter = LocaleAwareFormatter()
         return f"Project '{project_name}' budget: {formatter.format_amount(500000)} allocated, {formatter.format_amount(300000)} spent, {formatter.format_amount(200000)} remaining"
     
-    async def _arun(self, project_name: str, workspace_id: str, account_id: str) -> str:
+    async def _arun(self, project_name: str, workspace_id: Optional[str] = None, account_id: str = None) -> str:
         """Get project budget asynchronously"""
         try:
             if self.logger:
@@ -42,10 +61,13 @@ class GetProjectBudgetTool(BaseTool):
 
             # Use actual AOP service if available
             if self.aop_service:
+                # Convert workspace_id string to UUID
+                parsed_workspace_id = parse_workspace_id(workspace_id)
+
                 # Get all projects in the workspace
                 projects_result = await self.aop_service.list_projects(
                     account_id=account_id,
-                    workspace_id=workspace_id,
+                    workspace_id=parsed_workspace_id,
                     limit=100
                 )
                 
@@ -135,7 +157,7 @@ Please try searching with a different project name or check the list above."""
 
 class GetDepartmentBudgetInput(BaseModel):
     department_name: str = Field(description="Name of the department")
-    workspace_id: str = Field(description="Workspace ID for multi-tenant isolation")
+    workspace_id: Optional[str] = Field(default=None, description="Workspace ID for multi-tenant isolation (optional for account-level queries)")
     account_id: str = Field(description="Account ID for multi-tenant isolation")
 
 class GetDepartmentBudgetTool(BaseTool):
@@ -152,24 +174,27 @@ class GetDepartmentBudgetTool(BaseTool):
         self.aop_service = aop_service
         self.logger = get_logger(__name__)
     
-    def _run(self, department_name: str, workspace_id: str, account_id: str) -> str:
+    def _run(self, department_name: str, workspace_id: Optional[str] = None, account_id: str = None) -> str:
         """Get department budget synchronously (required by BaseTool)"""
         # For now, return a simple response
         formatter = LocaleAwareFormatter()
         return f"Department '{department_name}' total budget: {formatter.format_amount(2500000)}"
     
-    async def _arun(self, department_name: str, workspace_id: str, account_id: str) -> str:
+    async def _arun(self, department_name: str, workspace_id: Optional[str] = None, account_id: str = None) -> str:
         """Get department budget asynchronously"""
         try:
             if self.logger:
                 self.logger.info(f"Getting budget for department: {department_name} in workspace: {workspace_id} with account: {account_id}")
-            
+
             # Use actual AOP service if available
             if self.aop_service:
+                # Convert workspace_id string to UUID
+                parsed_workspace_id = parse_workspace_id(workspace_id)
+
                 # Get all projects in the workspace
                 projects_result = await self.aop_service.list_projects(
                     account_id=account_id,
-                    workspace_id=workspace_id,
+                    workspace_id=parsed_workspace_id,
                     limit=100
                 )
                 
@@ -254,36 +279,39 @@ Please try searching with a different department name or check the list above.""
             return error_msg
 
 class ListWorkspaceProjectsInput(BaseModel):
-    workspace_id: str = Field(description="Workspace ID to list projects for")
+    workspace_id: Optional[str] = Field(default=None, description="Workspace ID to list projects for (optional for account-level queries)")
     account_id: str = Field(description="Account ID for multi-tenant isolation")
 
 class ListWorkspaceProjectsTool(BaseTool):
     name: str = "list_workspace_projects"
     description: str = "List all projects in a specific workspace with their basic information and budget details"
     args_schema: Type[BaseModel] = ListWorkspaceProjectsInput
-    
+
     logger: Any = Field(default=None, exclude=True)
     aop_service: Any = Field(default=None, exclude=True)
-    
+
     def __init__(self, aop_service=None, **kwargs):
         super().__init__(**kwargs)
         self.aop_service = aop_service
         self.logger = get_logger(__name__)
-    
-    def _run(self, workspace_id: str, account_id: str) -> str:
+
+    def _run(self, workspace_id: Optional[str] = None, account_id: str = None) -> str:
         """List workspace projects synchronously"""
         return "Use async version for actual data"
-    
-    async def _arun(self, workspace_id: str, account_id: str) -> str:
+
+    async def _arun(self, workspace_id: Optional[str] = None, account_id: str = None) -> str:
         """List all projects in a workspace with comprehensive budget information"""
         try:
             if self.logger:
                 self.logger.info(f"Listing projects for workspace: {workspace_id}")
 
             if self.aop_service:
+                # Convert workspace_id string to UUID
+                parsed_workspace_id = parse_workspace_id(workspace_id)
+
                 projects_result = await self.aop_service.list_projects(
                     account_id=account_id,
-                    workspace_id=workspace_id,
+                    workspace_id=parsed_workspace_id,
                     limit=100
                 )
                 
@@ -374,37 +402,40 @@ class ListWorkspaceProjectsTool(BaseTool):
             return error_msg
 
 class GetWorkspaceBudgetSummaryInput(BaseModel):
-    workspace_id: str = Field(description="Workspace ID to get budget summary for")
+    workspace_id: Optional[str] = Field(default=None, description="Workspace ID to get budget summary for (optional for account-level queries)")
     account_id: str = Field(description="Account ID for multi-tenant isolation")
 
 class GetWorkspaceBudgetSummaryTool(BaseTool):
     name: str = "get_workspace_budget_summary"
     description: str = "Get comprehensive budget summary for entire workspace including totals and department breakdowns"
     args_schema: Type[BaseModel] = GetWorkspaceBudgetSummaryInput
-    
+
     logger: Any = Field(default=None, exclude=True)
     aop_service: Any = Field(default=None, exclude=True)
-    
+
     def __init__(self, aop_service=None, **kwargs):
         super().__init__(**kwargs)
         self.aop_service = aop_service
         self.logger = get_logger(__name__)
-    
-    def _run(self, workspace_id: str, account_id: str) -> str:
+
+    def _run(self, workspace_id: Optional[str] = None, account_id: str = None) -> str:
         """Get workspace budget summary synchronously"""
         formatter = LocaleAwareFormatter()
         return f"Mock workspace budget summary: {formatter.format_amount(5000000)} total budget across 5 departments"
-    
-    async def _arun(self, workspace_id: str, account_id: str) -> str:
+
+    async def _arun(self, workspace_id: Optional[str] = None, account_id: str = None) -> str:
         """Get comprehensive workspace budget summary"""
         try:
             if self.logger:
                 self.logger.info(f"Getting budget summary for workspace: {workspace_id}")
-            
+
             if self.aop_service:
+                # Convert workspace_id string to UUID
+                parsed_workspace_id = parse_workspace_id(workspace_id)
+
                 projects_result = await self.aop_service.list_projects(
                     account_id=account_id,
-                    workspace_id=workspace_id,
+                    workspace_id=parsed_workspace_id,
                     limit=100
                 )
                 
@@ -507,7 +538,7 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
             return error_msg
 
 class GetAOPUploadHistoryInput(BaseModel):
-    workspace_id: str = Field(description="Workspace ID to get upload history for")
+    workspace_id: Optional[str] = Field(default=None, description="Workspace ID to get upload history for (optional for account-level queries)")
     account_id: str = Field(description="Account ID for multi-tenant isolation")
     limit: Optional[int] = Field(default=10, description="Maximum number of upload records to return")
 
@@ -523,12 +554,12 @@ class GetAOPUploadHistoryTool(BaseTool):
         super().__init__(**kwargs)
         self.aop_service = aop_service
         self.logger = get_logger(__name__)
-    
-    def _run(self, workspace_id: str, account_id: str, limit: int = 10) -> str:
+
+    def _run(self, workspace_id: Optional[str] = None, account_id: str = None, limit: int = 10) -> str:
         """Get AOP upload history synchronously"""
         return "Use async version for actual data"
-    
-    async def _arun(self, workspace_id: str, account_id: str, limit: int = 10) -> str:
+
+    async def _arun(self, workspace_id: Optional[str] = None, account_id: str = None, limit: int = 10) -> str:
         """Get AOP upload history asynchronously"""
         try:
             if self.logger:
@@ -536,11 +567,14 @@ class GetAOPUploadHistoryTool(BaseTool):
             
             if self.aop_service:
                 self.logger.info(f"Using AOP upload service: {self.aop_service.__class__.__name__}")
-                
+
+                # Convert workspace_id string to UUID
+                parsed_workspace_id = parse_workspace_id(workspace_id)
+
                 # Get upload history from the service
                 history_result = await self.aop_service.get_upload_history(
                     account_id=account_id,
-                    workspace_id=workspace_id,
+                    workspace_id=parsed_workspace_id,
                     limit=limit
                 )
                 
