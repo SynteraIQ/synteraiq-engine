@@ -1971,104 +1971,6 @@ class UserService(BaseService):
     # # Removed log_timing decorator
     # Deprecated: create_user_simple removed - use create_user directly with session management
 
-    async def update_user_simple(
-        self,
-        user_id: UUID,
-        *,
-        first_name: Optional[str] = None,
-        last_name: Optional[str] = None,
-        is_active: Optional[bool] = None,
-        updated_by: UUID,
-        request_id: Optional[str] = None,
-    ) -> User:
-        """
-        Simple user update that manages its own session.
-
-        Args:
-            user_id: User ID to update
-            first_name: New first name
-            last_name: New last name
-            is_active: New active status
-            updated_by: User performing update
-            request_id: Request ID for tracing
-
-        Returns:
-            Updated user
-        """
-        with LogContext(request_id=request_id):
-            logger.debug(f"Updating user: {user_id}")
-
-            async with DatabaseContext(async_session, "update_user_simple") as ctx:
-                user_repo = UserRepository(ctx.session)
-
-                async with ctx.transaction("update_user"):
-                    user = await user_repo.get_by_id(user_id)
-                    if not user:
-                        raise ResourceNotFoundException(f"User {user_id} not found")
-
-                    # Update fields if provided
-                    if first_name is not None:
-                        user.first_name = first_name
-                    if last_name is not None:
-                        user.last_name = last_name
-                    if is_active is not None:
-                        user.is_active = is_active
-
-                    user.updated_by = updated_by
-                    user.updated_at = datetime.now(timezone.utc)
-
-                    await ctx.commit()
-
-                    logger.info(f"User updated: {user_id}")
-                    return user
-
-    # # Removed log_timing decorator
-    # Note: Simple methods below can be refactored to use main methods with session management
-
-    async def change_password_simple(
-        self,
-        user_id: UUID,
-        *,
-        current_password: str,
-        new_password: str,
-        request_id: Optional[str] = None,
-    ) -> bool:
-        """
-        Simple password change that manages its own session.
-
-        Args:
-            user_id: User ID
-            current_password: Current password
-            new_password: New password
-            request_id: Request ID for tracing
-
-        Returns:
-            True if successful
-        """
-        with LogContext(request_id=request_id):
-            logger.debug(f"Changing password for user: {user_id}")
-
-            async with DatabaseContext(async_session, "change_password_simple") as ctx:
-                user_repo = UserRepository(ctx.session)
-
-                async with ctx.transaction("change_password"):
-                    user = await user_repo.get_by_id(user_id)
-                    if not user:
-                        raise ResourceNotFoundException(f"User {user_id} not found")
-
-                    # Verify current password
-                    if not verify_password(current_password, user.password_hash):
-                        return False
-
-                    # Hash new password
-                    user.password_hash = hash_password(new_password)
-                    user.updated_at = datetime.now(timezone.utc)
-
-                    await ctx.commit()
-
-                    logger.info(f"Password changed for user: {user_id}")
-                    return True
-
     # ---------- Batch Operations ----------
 
     async def get_users_batch(self, user_ids: List[UUID]) -> ServiceResult[Dict[UUID, Dict[str, Any]]]:
@@ -2326,15 +2228,6 @@ class UserService(BaseService):
             raise DatabaseException("Failed to reset password. Please try again.")
 
     # ---------- Helper Methods ----------
-
-    def _generate_temporary_password(self) -> str:
-        """Generate a secure temporary password."""
-        import secrets
-        import string
-
-        alphabet = string.ascii_letters + string.digits + "!@#$%"
-        password = ''.join(secrets.choice(alphabet) for _ in range(12))
-        return password
 
     def _generate_reset_token(self) -> str:
         """Generate a secure password reset token."""
