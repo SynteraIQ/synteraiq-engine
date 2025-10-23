@@ -238,11 +238,68 @@ PROJECT_NAME = os.getenv("PROJECT_NAME", "SynteraIQ")
 API_VERSION = os.getenv("API_VERSION", "1.0.0")
 
 app = FastAPI(
-    title=PROJECT_NAME,
+    title=f"{PROJECT_NAME} API",
     version=API_VERSION,
     redirect_slashes=False,  # Disable automatic trailing slash redirects
-    description="SynteraIQ Enterprise Platform API",
-    lifespan=lifespan  # Add lifespan handler
+    description="""
+## SynteraIQ Enterprise Platform API
+
+A comprehensive enterprise platform for managing Capital Expenditure (CapEx) proposals,
+approvals, budgets, and workflows.
+
+### Key Features
+
+* **CapEx Management** - Complete proposal lifecycle from creation to approval
+* **Approval Workflows** - Multi-level approval chains with role-based routing
+* **AOP Integration** - Annual Operating Plan project linking and budget tracking
+* **Document Management** - Secure file uploads with integrity verification
+* **Multi-Currency Support** - Global operations with INR, USD, EUR, GBP, and more
+* **Audit Compliance** - Complete approval history and audit trails
+* **Multi-Tenant** - Workspace isolation for different business units
+* **RBAC** - Role-based access control for data security
+
+### Getting Started
+
+1. Authenticate via `/api/v1/auth/token` to get access token
+2. Use token in `Authorization: Bearer <token>` header
+3. Explore CapEx endpoints at `/api/v1/finance/capex/proposals`
+
+### API Documentation
+
+* **Interactive Docs:** [/docs](/docs) (Swagger UI)
+* **Alternative Docs:** [/redoc](/redoc) (ReDoc)
+* **OpenAPI Schema:** [/openapi.json](/openapi.json)
+
+### Support
+
+* Email: support@synteraiq.com
+* Documentation: https://docs.synteraiq.com
+    """,
+    lifespan=lifespan,  # Add lifespan handler
+    contact={
+        "name": "SynteraIQ Support",
+        "email": "support@synteraiq.com",
+        "url": "https://synteraiq.com/support"
+    },
+    license_info={
+        "name": "Proprietary",
+        "url": "https://synteraiq.com/license"
+    },
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/openapi.json",
+    openapi_tags=[
+        {"name": "Authentication", "description": "User authentication and authorization"},
+        {"name": "CapEx Proposals", "description": "Capital expenditure proposal management"},
+        {"name": "CapEx Approvals", "description": "Proposal approval workflows"},
+        {"name": "AOP Projects", "description": "Annual Operating Plan project management"},
+        {"name": "Documents", "description": "File upload and document management"},
+        {"name": "Budget", "description": "Budget allocation and tracking"},
+        {"name": "Workflows", "description": "Workflow definition and execution"},
+        {"name": "Departments", "description": "Department management"},
+        {"name": "Users", "description": "User management and roles"},
+        {"name": "Health", "description": "System health and monitoring"}
+    ]
 )
 
 # ----------------------------------------------------------------------------

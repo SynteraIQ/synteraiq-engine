@@ -527,7 +527,7 @@ async def upload_aop_projects(
     fiscal_year: Optional[int] = Form(None, description="Fiscal year for the projects"),
     validate_only: bool = Form(False, description="Only validate without uploading"),
     version_note: Optional[str] = Form(None, description="Version note for this upload"),
-    # _: bool = Depends(PermissionChecker("capex.project.create")),
+    _: bool = Depends(PermissionChecker("capex.project.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
