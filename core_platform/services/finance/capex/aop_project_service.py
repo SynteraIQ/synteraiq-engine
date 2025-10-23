@@ -350,20 +350,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         Returns:
             AOPProject if found and belongs to account
         """
-        stmt = select(AOPProject).where(
-            and_(
-                AOPProject.id == project_id,
-                AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None)
-            )
-        ).options(
-            selectinload(AOPProject.years),
-            joinedload(AOPProject.department_entity)
-        )
-
+        # Use repository to fetch project (clean architecture)
         try:
-            result = await self.session.execute(stmt)
-            project = result.scalar_one_or_none()
+            project = await self._project_repo.get_by_id(
+                project_id,
+                load_relationships=['years', 'department_entity']
+            )
+
+            # Apply account_id security filter
+            if project and project.account_id != account_id:
+                project = None
 
             if project:
                 return ServiceResult.success_result(
@@ -395,17 +391,14 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         project_no: str
     ) -> Optional[AOPProject]:
         """
-        Find project by number (internal helper).
+        Find project by number using repository (clean architecture).
         """
-        stmt = select(AOPProject).where(
-            and_(
-                AOPProject.account_id == account_id,
-                AOPProject.project_no == project_no,
-                AOPProject.deleted_at.is_(None)
-            )
+        # Use repository find_many
+        projects = await self._project_repo.find_many(
+            account_id=account_id,
+            project_no=project_no
         )
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        return projects[0] if projects else None
 
     @log_timing("list_aop_projects")
     async def list_projects(
