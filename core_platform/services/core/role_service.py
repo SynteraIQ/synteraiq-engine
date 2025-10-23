@@ -46,6 +46,16 @@ class RoleService(BaseService):
         """Initialize service with optional context."""
         super().__init__(session, current_user_id, request_id, session_id)
 
+        # Initialize repositories for clean architecture
+        if session:
+            self._role_repo = RoleRepository(session)
+            self._permission_repo = PermissionRepository(session)
+            self._user_role_repo = UserRoleRepository(session)
+        else:
+            self._role_repo = None
+            self._permission_repo = None
+            self._user_role_repo = None
+
     def get_service_name(self) -> str:
         """Return service name for logging and identification."""
         return "RoleService"
@@ -527,7 +537,8 @@ class RoleService(BaseService):
 
             # Use repository to fetch role
             logger.info(f"Looking up role {role_id}")
-            role = await self._role_repo.get_by_id(role_id)
+            role_repo = self._role_repo or RoleRepository(session)
+            role = await role_repo.get_by_id(role_id)
 
             if not role:
                 logger.error(f"Role {role_id} not found in database")
@@ -601,7 +612,8 @@ class RoleService(BaseService):
             await session.commit()
 
             # Reload role with relationships using repository
-            role = await self._role_repo.get_by_id(
+            role_repo = self._role_repo or RoleRepository(session)
+            role = await role_repo.get_by_id(
                 role.id,
                 load_relationships=['role_permissions']
             )
