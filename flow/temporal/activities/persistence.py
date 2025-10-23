@@ -38,8 +38,9 @@ async def create_workflow_run_activity(
             - created_at: Creation timestamp
             - context: Stored context
     """
-    from flow.core.db import get_async_session
-    from flow.core.entities import WorkflowRun, WorkflowStatus
+    from core_platform.db.async_session import get_async_session
+    from core_platform.entities.workflow.workflow_run import WorkflowRun
+    from core_platform.entities.workflow.constants import RUN_STATUS_RUNNING
     
     run_id = run_id or str(uuid4())
     workflow_id = workflow_definition.get("id", "unknown")
@@ -55,7 +56,7 @@ async def create_workflow_run_activity(
                 workflow_id=workflow_id,
                 workflow_name=workflow_name,
                 workflow_version=workflow_definition.get("version", "1.0"),
-                status=WorkflowStatus.RUNNING,
+                status=RUN_STATUS_RUNNING,
                 account_id=UUID(context.get("account_id")) if context.get("account_id") else None,
                 user_id=UUID(context.get("user_id")) if context.get("user_id") else None,
                 context=context,
@@ -203,8 +204,9 @@ async def complete_workflow_run_activity(
             - completed_at: Completion timestamp
             - duration_seconds: Total execution time
     """
-    from flow.core.db import get_async_session
-    from flow.core.entities import WorkflowRun, WorkflowStatus
+    from core_platform.db.async_session import get_async_session
+    from core_platform.entities.workflow.workflow_run import WorkflowRun
+    from core_platform.entities.workflow.constants import RUN_STATUS_RUNNING
     
     logger.info(f"[Persistence] Completing workflow run '{workflow_run_id}' with status '{status}'")
     
@@ -352,8 +354,9 @@ async def list_workflow_runs_activity(
     Returns:
         List of workflow run summaries
     """
-    from flow.core.db import get_async_session
-    from flow.core.entities import WorkflowRun, WorkflowStatus
+    from core_platform.db.async_session import get_async_session
+    from core_platform.entities.workflow.workflow_run import WorkflowRun
+    from core_platform.entities.workflow.constants import RUN_STATUS_RUNNING
     
     logger.info(
         f"[Persistence] Listing workflow runs "

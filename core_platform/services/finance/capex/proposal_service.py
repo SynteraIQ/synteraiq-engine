@@ -130,16 +130,20 @@ class CapExProposalService(BaseService):
             if workspace_id is not None:
                 filter_conditions.append(BudgetAllocation.workspace_id == workspace_id)
 
-            # Find matching budget allocation
-            query = select(BudgetAllocation).where(*filter_conditions)
-
+            # Find matching budget allocation using repository (clean architecture)
+            filter_kwargs = {
+                'account_id': account_id,
+                'fiscal_year': fiscal_year_int,
+                'is_active': True
+            }
+            if workspace_id is not None:
+                filter_kwargs['workspace_id'] = workspace_id
             if department_id:
-                query = query.where(BudgetAllocation.department_id == department_id)
+                filter_kwargs['department_id'] = department_id
             if aop_project_id:
-                query = query.where(BudgetAllocation.project_id == aop_project_id)
+                filter_kwargs['project_id'] = aop_project_id
 
-            result = await session.execute(query)
-            budget_allocation = result.scalar_one_or_none()
+            budget_allocation = await self._budget_repo.find_one(**filter_kwargs)
 
             if budget_allocation:
                 # Update allocated_amount (Budget Requested)
@@ -209,16 +213,20 @@ class CapExProposalService(BaseService):
             if workspace_id is not None:
                 filter_conditions.append(BudgetAllocation.workspace_id == workspace_id)
 
-            # Find matching budget allocation
-            query = select(BudgetAllocation).where(*filter_conditions)
-
+            # Find matching budget allocation using repository (clean architecture)
+            filter_kwargs = {
+                'account_id': account_id,
+                'fiscal_year': fiscal_year_int,
+                'is_active': True
+            }
+            if workspace_id is not None:
+                filter_kwargs['workspace_id'] = workspace_id
             if department_id:
-                query = query.where(BudgetAllocation.department_id == department_id)
+                filter_kwargs['department_id'] = department_id
             if aop_project_id:
-                query = query.where(BudgetAllocation.project_id == aop_project_id)
+                filter_kwargs['project_id'] = aop_project_id
 
-            result = await session.execute(query)
-            budget_allocation = result.scalar_one_or_none()
+            budget_allocation = await self._budget_repo.find_one(**filter_kwargs)
 
             if budget_allocation:
                 # Move from allocated to committed (Proposal approved)
@@ -590,30 +598,26 @@ class CapExProposalService(BaseService):
         # Strategy 3: Budgeted proposal - inherit from AOP project
         if category == "budgeted" and aop_project_id:
             try:
-                from core_platform.entities.finance.capex import AOPProject
-                aop_stmt = select(AOPProject.department_id).where(AOPProject.id == aop_project_id)
-                aop_result = await session.execute(aop_stmt)
-                aop_dept_id = aop_result.scalar_one_or_none()
-                if aop_dept_id:
-                    self.logger.info(f"Using department from AOP project {aop_project_id}: {aop_dept_id}")
-                    return aop_dept_id
+                # Use AOP repository to get department (clean architecture)
+                aop_project = await self._aop_repo.get_by_id(aop_project_id)
+                if aop_project and aop_project.department_id:
+                    self.logger.info(f"Using department from AOP project {aop_project_id}: {aop_project.department_id}")
+                    return aop_project.department_id
             except Exception as e:
                 self.logger.warning(f"Failed to get department from AOP project {aop_project_id}: {e}")
 
         # Strategy 4: Check if user manages any departments
         try:
-            from core_platform.entities.core.department import Department
-            dept_stmt = select(Department.id).where(
-                and_(
-                    Department.account_id == account_id,
-                    Department.manager_id == user_id,
-                    Department.is_active == True,
-                    Department.deleted_at.is_(None)
-                )
-            ).limit(1)
-            dept_result = await session.execute(dept_stmt)
-            managed_dept_id = dept_result.scalar_one_or_none()
-            if managed_dept_id:
+            from core_platform.repositories import DepartmentRepository
+            dept_repo = DepartmentRepository(session)
+            # Find departments managed by user
+            managed_depts = await dept_repo.find_many(
+                account_id=account_id,
+                manager_id=user_id,
+                is_active=True
+            )
+            if managed_depts:
+                managed_dept_id = managed_depts[0].id
                 self.logger.info(f"Using user's managed department: {managed_dept_id}")
                 return managed_dept_id
         except Exception as e:

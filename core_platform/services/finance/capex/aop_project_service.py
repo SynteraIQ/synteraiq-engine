@@ -212,20 +212,17 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 try:
                     # Use a savepoint to isolate budget allocation from project creation
                     async with self.session.begin_nested():
-                        # Check if allocation already exists for this combination
-                        from sqlalchemy import select, and_
-                        stmt = select(BudgetAllocation).where(
-                            and_(
-                                BudgetAllocation.account_id == account_id,
-                                BudgetAllocation.workspace_id == workspace_id,
-                                BudgetAllocation.fiscal_year == fiscal_year,
-                                BudgetAllocation.department_id == project.department_id,
-                                BudgetAllocation.category == (project.category or "General"),
-                                BudgetAllocation.budget_type == ("capex" if not project.type or project.type.upper() in ["CAPEX", "GROWTH"] else project.type.lower())
-                            )
+                        # Check if allocation already exists using repository (clean architecture)
+                        budget_type = "capex" if not project.type or project.type.upper() in ["CAPEX", "GROWTH"] else project.type.lower()
+                        allocations = await self._budget_repo.find_many(
+                            account_id=account_id,
+                            workspace_id=workspace_id,
+                            fiscal_year=fiscal_year,
+                            department_id=project.department_id,
+                            category=(project.category or "General"),
+                            budget_type=budget_type
                         )
-                        result = await self.session.execute(stmt)
-                        existing_allocation = result.scalar_one_or_none()
+                        existing_allocation = allocations[0] if allocations else None
 
                         if existing_allocation:
                             # Update existing allocation
@@ -598,18 +595,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         Returns:
             AOPProject with years loaded or None if not found
         """
-        stmt = select(AOPProject).where(
-            and_(
-                AOPProject.id == entity_id,
-                AOPProject.deleted_at.is_(None)
-            )
-        ).options(
-            selectinload(AOPProject.years),
-            joinedload(AOPProject.department_entity)
+        # Use repository to fetch project with relationships (clean architecture)
+        return await self._project_repo.get_by_id(
+            entity_id,
+            load_relationships=['years', 'department_entity']
         )
-
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
 
     async def _update_year_allocations(
         self,
@@ -633,10 +623,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         stmt = delete(AOPProjectYear).where(AOPProjectYear.project_id == project_id)
         await self.session.execute(stmt)
 
-        # Get account_id from project
-        project_stmt = select(AOPProject.account_id).where(AOPProject.id == project_id)
-        result = await self.session.execute(project_stmt)
-        account_id = result.scalar_one()
+        # Get account_id from project using repository (clean architecture)
+        project = await self._project_repo.get_by_id(project_id)
+        account_id = project.account_id if project else None
 
         # Create new year allocations
         for year_data in year_allocations:
