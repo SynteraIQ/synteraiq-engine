@@ -278,7 +278,7 @@ service-account-key.json
 
 # Cache directories
 .cache/
-cache/
+# cache/
 __pycache__/
 .pytest_cache/
 .coverage
@@ -382,8 +382,8 @@ env.example
 *.db-shm
 
 # Cache
-.cache/
-cache/
+# .cache/
+# cache/
 __pycache__/
 .pytest_cache/
 .coverage
@@ -406,6 +406,9 @@ Thumbs.db
 *.backup
 *.old
 *.orig
+
+*.pdf
+*.docx
 
 # Compressed
 *.zip
