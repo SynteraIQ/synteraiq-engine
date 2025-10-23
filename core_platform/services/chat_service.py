@@ -194,7 +194,7 @@ class ChatService(BaseService):
         
         context = {
             "user_id": str(user_id),
-            "workspace_id": str(workspace_id),
+            "workspace_id": str(workspace_id) if workspace_id is not None else None,
             "account_id": str(account_id),
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "agent_type": agent_type,

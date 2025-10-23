@@ -39,7 +39,7 @@ class GetProjectBudgetTool(BaseTool):
         try:
             if self.logger:
                 self.logger.info(f"Getting budget for project: {project_name} in workspace: {workspace_id} with account: {account_id}")
-            
+
             # Use actual AOP service if available
             if self.aop_service:
                 # Get all projects in the workspace
@@ -279,7 +279,7 @@ class ListWorkspaceProjectsTool(BaseTool):
         try:
             if self.logger:
                 self.logger.info(f"Listing projects for workspace: {workspace_id}")
-            
+
             if self.aop_service:
                 projects_result = await self.aop_service.list_projects(
                     account_id=account_id,

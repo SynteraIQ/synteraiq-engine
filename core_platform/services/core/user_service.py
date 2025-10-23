@@ -1438,55 +1438,54 @@ class UserService(BaseService):
                 extra={'user_id': str(user_id)}
             )
 
-            async with DatabaseContext(async_session, "change_password") as ctx:
-                user_repo = UserRepository(ctx.session)
+            # Use injected session (clean architecture)
+            user_repo = UserRepository(self.session)
 
-                # Get user
-                user = await user_repo.get_by_id(user_id)
-                if not user:
-                    raise ResourceNotFoundException(f"User {user_id} not found")
+            # Get user
+            user = await user_repo.get_by_id(user_id)
+            if not user:
+                raise ResourceNotFoundException(f"User {user_id} not found")
 
-                # Verify current password
-                if not user.password_hash or not verify_password(current_password, user.password_hash):
-                    logger.warning(f"Password change failed: invalid current password for user {user_id}")
-                    raise AuthenticationException("Current password is incorrect")
+            # Verify current password
+            if not user.password_hash or not verify_password(current_password, user.password_hash):
+                logger.warning(f"Password change failed: invalid current password for user {user_id}")
+                raise AuthenticationException("Current password is incorrect")
 
-                # Hash new password
-                new_password_hash = hash_password(new_password)
+            # Hash new password
+            new_password_hash = hash_password(new_password)
 
-                # Update password in transaction
-                async with ctx.transaction("change_password"):
-                    await user_repo.update_by_id(
-                        user_id,
-                        password_hash=new_password_hash,
-                        updated_by=user_id
-                    )
+            # Update password
+            await user_repo.update_by_id(
+                user_id,
+                password_hash=new_password_hash,
+                updated_by=user_id
+            )
 
-                    # Emit audit event
-                    try:
-                        event_service = EventStoreService(ctx.session)
-                        await event_service.store_event(
-                            event_type="user.password_changed",
-                            entity_type="user",
-                            entity_id=user_id,
-                            account_id=user.account_id,
-                            payload={
-                                "user_id": str(user_id),
-                                "email": user.email,
-                                "changed_by_self": True
-                            },
-                            actor_id=user_id,
-                            metadata={"request_id": request_id} if request_id else None
-                        )
-                    except Exception as e:
-                        logger.warning(f"Failed to emit audit event for password change: {e}")
+            # Emit audit event
+            try:
+                event_service = EventStoreService(self.session)
+                await event_service.store_event(
+                    event_type="user.password_changed",
+                    entity_type="user",
+                    entity_id=user_id,
+                    account_id=user.account_id,
+                    payload={
+                        "user_id": str(user_id),
+                        "email": user.email,
+                        "changed_by_self": True
+                    },
+                    actor_id=user_id,
+                    metadata={"request_id": request_id} if request_id else None
+                )
+            except Exception as e:
+                logger.warning(f"Failed to emit audit event for password change: {e}")
 
-                    logger.info(
-                        f"Password changed for user: {user_id}",
-                        extra={'user_id': str(user_id)}
-                    )
+            logger.info(
+                f"Password changed for user: {user_id}",
+                extra={'user_id': str(user_id)}
+            )
 
-                    return True
+            return True
 
     # ---------- User Queries ----------
 
