@@ -1123,8 +1123,9 @@ class ApprovalService:
                             return False
 
             # Verify the step is in a pending/running state that can be approved
+            # Include 'waiting' for approval steps that are waiting for signals
             if step_run:
-                if hasattr(step_run, 'status') and step_run.status not in ['pending', 'running', 'in_progress']:
+                if hasattr(step_run, 'status') and step_run.status not in ['pending', 'running', 'in_progress', 'waiting']:
                     logger.warning(
                         f"Step {step_id} is not in an approvable state. Current status: {step_run.status}"
                     )

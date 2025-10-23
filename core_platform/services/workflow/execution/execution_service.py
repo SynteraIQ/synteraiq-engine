@@ -783,10 +783,11 @@ class WorkflowExecutionService:
         """
         try:
             # Get the current pending step
+            # Include 'waiting' for approval steps that are waiting for signals
             from core_platform.entities.workflow import StepRun
             stmt = select(StepRun).where(
                 StepRun.workflow_run_id == workflow_run_id,
-                StepRun.status.in_(["pending", "running"])
+                StepRun.status.in_(["pending", "running", "waiting"])
             ).order_by(StepRun.created_at)
 
             result = await self.session.execute(stmt)

@@ -9,6 +9,7 @@ from uuid import UUID
 from flow.agents.base_agent import BaseAgent
 from flow.temporal.models import AgentExecutionInput, AgentExecutionResult
 from flow.tools.registry import tool_registry
+from core_platform.db.async_session import AsyncSessionLocal
 import logging
 
 logger = logging.getLogger(__name__)
@@ -63,19 +64,24 @@ class ApprovalAgent(BaseAgent):
         return {
             "type": "object",
             "properties": {
+                "approvers": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Approvers as role:uuid or user:uuid format"
+                },
                 "role_id": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "Role ID to resolve approvers"
+                    "description": "Role ID to resolve approvers (legacy)"
                 },
                 "user_ids": {
                     "type": "array",
                     "items": {"type": "string", "format": "uuid"},
-                    "description": "Or specific user IDs (overrides role_id)"
+                    "description": "Or specific user IDs (legacy)"
                 },
                 "approval_type": {
                     "type": "string",
-                    "enum": ["any", "all"],
+                    "enum": ["any", "all", "role"],
                     "default": "any",
                     "description": "Any approver or all approvers must approve"
                 },
@@ -92,6 +98,7 @@ class ApprovalAgent(BaseAgent):
                 }
             },
             "oneOf": [
+                {"required": ["approvers"]},
                 {"required": ["role_id"]},
                 {"required": ["user_ids"]}
             ]
@@ -118,25 +125,43 @@ class ApprovalAgent(BaseAgent):
         """
         
         try:
-            # 1. Resolve approvers (role_id → user_ids)
+            # 1. Resolve approvers (parse approvers array or use legacy role_id/user_ids)
+            approvers_input = input.inputs.get("approvers", [])
+            role_id = input.inputs.get("role_id")
+            user_ids = input.inputs.get("user_ids")
+            
+            # Debug logging
+            logger.info(f"ApprovalAgent.execute() - Input details:")
+            logger.info(f"  approvers_input: {approvers_input}")
+            logger.info(f"  role_id: {role_id}")
+            logger.info(f"  user_ids: {user_ids}")
+            logger.info(f"  account_id: {input.context.get('account_id')}")
+            logger.info(f"  workspace_id: {input.context.get('workspace_id')}")
+            
             approvers = await self._resolve_approvers(
-                role_id=input.inputs.get("role_id"),
-                user_ids=input.inputs.get("user_ids"),
+                approvers=approvers_input,
+                role_id=role_id,
+                user_ids=user_ids,
                 account_id=str(input.context.get("account_id", "")),
                 workspace_id=str(input.context.get("workspace_id", ""))
             )
             
+            logger.info(f"Resolved approvers: {approvers}")
+            
             if not approvers:
+                error_msg = f"No approvers found - approvers_input={approvers_input}, role_id={role_id}, user_ids={user_ids}"
+                logger.error(error_msg)
                 return AgentExecutionResult(
                     success=False,
                     outputs={},
-                    error="No approvers found for role/users"
+                    error=error_msg
                 )
             
             # 2. Prepare notification message
             entity_type = input.context.get("entity_type", "item")
             entity_id = input.context.get("entity_id")
             custom_message = input.inputs.get("message", "")
+            workflow_run_id = input.context.get("workflow_run_id", "unknown")
             
             message = f"""Approval Required: {entity_type} {entity_id}
 
@@ -144,22 +169,25 @@ class ApprovalAgent(BaseAgent):
 
 Please review and approve or reject this request."""
             
-            # 3. Send notification to approvers
+            # 3. Send notification to approvers using send_notification tool
             notification_tool = tool_registry.get_tool("send_notification")
             notification_result = await notification_tool.run({
                 "user_ids": approvers,
                 "subject": f"Approval Required: {entity_type}",
                 "message": message,
-                "notification_type": "email",
+                "notification_type": "in_app",  # This will save to DB
                 "priority": "high",
                 "metadata": {
                     "entity_type": entity_type,
-                    "entity_id": entity_id,
-                    "approval_required": True
+                    "entity_id": str(entity_id),
+                    "workflow_run_id": str(workflow_run_id),
+                    "step_id": input.step_id,
+                    "approval_required": True,
+                    "action_url": f"/approvals?workflow_run_id={workflow_run_id}"
                 }
             })
             
-            logger.info(f"Sent approval notification to {len(approvers)} approvers")
+            logger.info(f"Sent notifications to {len(approvers)} approvers: {notification_result}")
             
             # 4. Return immediately - workflow will wait for signal
             return AgentExecutionResult(
@@ -167,7 +195,8 @@ Please review and approve or reject this request."""
                 outputs={
                     "notification_sent": notification_result.get("sent", True),
                     "approvers": approvers,
-                    "awaiting_decision": True
+                    "awaiting_decision": True,
+                    "notification_ids": notification_result.get("notification_ids", [])
                 },
                 error=None,
                 metadata={
@@ -186,49 +215,145 @@ Please review and approve or reject this request."""
     
     async def _resolve_approvers(
         self,
-        role_id: Optional[str],
-        user_ids: Optional[List[str]],
-        account_id: str,
-        workspace_id: str
+        approvers: Optional[List[str]] = None,
+        role_id: Optional[str] = None,
+        user_ids: Optional[List[str]] = None,
+        account_id: str = "",
+        workspace_id: str = ""
     ) -> List[str]:
         """
-        Resolve approvers from role_id or use direct user_ids.
+        Resolve approvers from various input formats.
         
         Priority:
-        1. If user_ids provided, use those
-        2. If role_id provided, resolve role → users
-        """
+        1. Parse 'approvers' array (format: "role:uuid" or "user:uuid")
+        2. If user_ids provided directly, use those
+        3. If role_id provided, resolve role → users
         
-        # Direct user IDs provided
+        Args:
+            approvers: Array of "role:uuid" or "user:uuid" strings
+            role_id: Legacy direct role ID
+            user_ids: Legacy direct user IDs
+            account_id: Account context
+            workspace_id: Workspace context
+            
+        Returns:
+            List of user ID strings
+        """
+        resolved_users = []
+        
+        # Priority 1: Parse approvers array
+        if approvers:
+            logger.info(f"Parsing approvers array: {approvers} (type: {type(approvers)})")
+            
+            for approver_str in approvers:
+                logger.info(f"Processing approver: {approver_str} (type: {type(approver_str)})")
+                
+                if isinstance(approver_str, str):
+                    # Parse format: "role:uuid" or "user:uuid"
+                    if ":" in approver_str:
+                        approver_type, approver_id = approver_str.split(":", 1)
+                        logger.info(f"Split into type='{approver_type}', id='{approver_id}'")
+                        
+                        if approver_type == "role":
+                            # Resolve role to users
+                            logger.info(f"Resolving role {approver_id} with account_id={account_id}, workspace_id={workspace_id}")
+                            role_users = await self._resolve_role_to_users(
+                                role_id=approver_id,
+                                account_id=account_id,
+                                workspace_id=workspace_id
+                            )
+                            resolved_users.extend(role_users)
+                            logger.info(f"Resolved role {approver_id} to {len(role_users)} users: {role_users}")
+                            
+                        elif approver_type == "user":
+                            # Direct user ID
+                            resolved_users.append(approver_id)
+                            logger.info(f"Added direct user {approver_id}")
+                        else:
+                            logger.warning(f"Unknown approver type: {approver_type}")
+                    else:
+                        # Assume it's a direct user ID without prefix
+                        resolved_users.append(approver_str)
+                        logger.info(f"Added user without prefix: {approver_str}")
+            
+            if resolved_users:
+                # Remove duplicates
+                resolved_users = list(set(resolved_users))
+                logger.info(f"Total resolved approvers: {len(resolved_users)}")
+                return resolved_users
+        
+        # Priority 2: Direct user IDs provided (legacy)
         if user_ids:
             logger.info(f"Using direct user_ids: {len(user_ids)} users")
             return user_ids
         
-        # Resolve role to users
-        # if role_id:
-        #     logger.info(f"Resolving role_id {role_id} to users")
-            
-        #     from core_platform.db.session import get_async_session_context
-        #     from core_platform.services.auth.rbac.role_assignment_service import (
-        #         RoleAssignmentService
-        #     )
-            
-        #     async with get_async_session_context() as session:
-        #         role_service = RoleAssignmentService(session)
-                
-        #         # Get all users with this role in workspace
-        #         assignments = await role_service.get_assignments_by_role(
-        #             role_id=UUID(role_id),
-        #             account_id=UUID(account_id),
-        #             workspace_id=UUID(workspace_id)
-        #         )
-                
-        #         # Extract user IDs
-        #         resolved_user_ids = [str(assignment.user_id) for assignment in assignments]
-                # logger.info(f"Resolved role to {len(resolved_user_ids)} users")
-                # return resolved_user_ids
+        # Priority 3: Resolve role to users (legacy)
+        if role_id:
+            logger.info(f"Resolving legacy role_id {role_id} to users")
+            role_users = await self._resolve_role_to_users(
+                role_id=role_id,
+                account_id=account_id,
+                workspace_id=workspace_id
+            )
+            return role_users
         
+        logger.warning("No approvers resolved from any source")
         return []
+    
+    async def _resolve_role_to_users(
+        self,
+        role_id: str,
+        account_id: str,
+        workspace_id: str
+    ) -> List[str]:
+        """
+        Resolve a role ID to list of user IDs.
+        
+        Args:
+            role_id: Role UUID
+            account_id: Account context
+            workspace_id: Workspace context (optional)
+            
+        Returns:
+            List of user ID strings
+        """
+        logger.info(f"_resolve_role_to_users called with role_id={role_id}, account_id={account_id}, workspace_id={workspace_id}")
+        
+        try:
+            from core_platform.services.core.user_role_service import UserRoleService
+            
+            async with AsyncSessionLocal() as session:  # type: ignore
+                logger.info("Created database session")
+                user_role_service = UserRoleService(session)
+                
+                # Get all users with this role
+                logger.info(f"Calling get_role_users with role_id={role_id}, account_id={account_id}, workspace_id={workspace_id}")
+                result = await user_role_service.get_role_users(
+                    role_id=UUID(role_id),
+                    account_id=UUID(account_id),
+                    workspace_id=UUID(workspace_id) if workspace_id else None,
+                    page=1,
+                    page_size=1000  # Get all users with this role
+                )
+                
+                logger.info(f"get_role_users result: success={result.success}, message={result.message}")
+                
+                if not result.success or not result.data:
+                    logger.error(f"Failed to get role users: {result.message}")
+                    logger.error(f"Result data: {result.data}")
+                    return []
+                
+                # Extract user IDs from the result
+                users = result.data.get("users", []) if result.data else []
+                logger.info(f"Users data: {users}")
+                resolved_user_ids = [user["user_id"] for user in users]
+                logger.info(f"Resolved role {role_id} to {len(resolved_user_ids)} users: {resolved_user_ids}")
+                return resolved_user_ids
+                
+        except Exception as e:
+            logger.error(f"Failed to resolve role {role_id} to users: {e}", exc_info=True)
+            logger.error(f"Exception details - role_id: {role_id}, account_id: {account_id}, workspace_id: {workspace_id}")
+            return []
     
     async def send_decision_notification(
         self,
@@ -244,11 +369,16 @@ Please review and approve or reject this request."""
         
         entity_type = context.get("entity_type", "item")
         entity_id = context.get("entity_id")
-        submitter_id = context.get("entity", {}).get("created_by")
+        entity = context.get("entity", {})
+        
+        # Try both created_by and submitter_id
+        submitter_id = entity.get("created_by") or entity.get("submitter_id")
         
         if not submitter_id:
-            logger.warning("No submitter ID found in context")
+            logger.warning(f"No submitter ID found in context. Entity: {entity}")
             return False
+        
+        logger.info(f"Sending decision notification to submitter {submitter_id}")
         
         # Determine message based on decision
         if decision == "approved":
@@ -273,17 +403,17 @@ Please review and make necessary changes before resubmitting."""
                 "user_ids": [str(submitter_id)],
                 "subject": subject,
                 "message": message,
-                "notification_type": "email",
+                "notification_type": "in_app",  # Save to database
                 "priority": "high",
                 "metadata": {
                     "entity_type": entity_type,
-                    "entity_id": entity_id,
+                    "entity_id": str(entity_id),
                     "decision": decision,
                     "decided_by": decided_by
                 }
             })
             
-            logger.info(f"Sent decision notification to submitter {submitter_id}")
+            logger.info(f"Sent decision notification to submitter {submitter_id}: {result}")
             return result.get("sent", True)
             
         except Exception as e:
@@ -298,11 +428,16 @@ Please review and make necessary changes before resubmitting."""
         
         entity_type = context.get("entity_type", "item")
         entity_id = context.get("entity_id")
-        submitter_id = context.get("entity", {}).get("created_by")
+        entity = context.get("entity", {})
+        
+        # Try both created_by and submitter_id
+        submitter_id = entity.get("created_by") or entity.get("submitter_id")
         
         if not submitter_id:
-            logger.warning("No submitter ID found in context")
+            logger.warning(f"No submitter ID found in context. Entity: {entity}")
             return False
+        
+        logger.info(f"Sending timeout notification to submitter {submitter_id}")
         
         message = f"""Your {entity_type} approval request has TIMED OUT.
 
@@ -316,11 +451,16 @@ Please contact the approvers or resubmit your request."""
                 "user_ids": [str(submitter_id)],
                 "subject": f"⏱ Timeout: {entity_type} {entity_id}",
                 "message": message,
-                "notification_type": "email",
-                "priority": "high"
+                "notification_type": "in_app",  # Save to database
+                "priority": "high",
+                "metadata": {
+                    "entity_type": entity_type,
+                    "entity_id": str(entity_id),
+                    "timeout": True
+                }
             })
             
-            logger.info(f"Sent timeout notification to submitter {submitter_id}")
+            logger.info(f"Sent timeout notification to submitter {submitter_id}: {result}")
             return result.get("sent", True)
             
         except Exception as e:

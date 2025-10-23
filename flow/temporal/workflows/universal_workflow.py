@@ -117,6 +117,7 @@ class UniversalWorkflow:
             "entity_id": str(input.entity_id),
             "workspace_id": str(input.workspace_id),
             "account_id": str(input.account_id),
+            "workflow_run_id": str(self.workflow_run_id),  # Added for agent access
             "variables": {},
             "outputs": {}
         }
@@ -531,6 +532,18 @@ class UniversalWorkflow:
         Returns:
             Step execution result
         """
+        # Log step details for debugging
+        workflow.logger.info(
+            f"_execute_regular_step - Step details",
+            extra={
+                "step_id": step.id,
+                "step_name": step.name,
+                "step_type": step.type.value,
+                "agent_type": step.agent_type,
+                "step_inputs": step.inputs
+            }
+        )
+        
         # Prepare activity input
         activity_input = StepExecutionInput(
             workflow_run_id=self.workflow_run_id or UUID(),
@@ -540,6 +553,19 @@ class UniversalWorkflow:
             entity_id=workflow_input.entity_id,
             workspace_id=workflow_input.workspace_id,
             account_id=workflow_input.account_id
+        )
+        
+        # Log the full activity input being sent
+        workflow.logger.info(
+            f"_execute_regular_step - Activity input prepared",
+            extra={
+                "step_id": step.id,
+                "entity_type": workflow_input.entity_type,
+                "entity_id": str(workflow_input.entity_id),
+                "workspace_id": str(workflow_input.workspace_id),
+                "account_id": str(workflow_input.account_id),
+                "context_keys": list(self.state.context.keys())
+            }
         )
         
         # Configure retry policy
@@ -566,6 +592,8 @@ class UniversalWorkflow:
         )
         
         # Execute activity
+        workflow.logger.info(f"_execute_regular_step - Calling execute_step_activity for step {step.id}")
+        
         result: Dict[str, Any] = await workflow.execute_activity(
             "execute_step_activity",
             args=[activity_input],
@@ -573,6 +601,18 @@ class UniversalWorkflow:
             start_to_close_timeout=timedelta(seconds=step.timeout_seconds or 300),
             retry_policy=retry_policy,
             heartbeat_timeout=timedelta(seconds=30)
+        )
+        
+        # Log the result received from activity
+        workflow.logger.info(
+            f"_execute_regular_step - Activity result received",
+            extra={
+                "step_id": step.id,
+                "status": result.get("status"),
+                "has_outputs": bool(result.get("outputs")),
+                "has_error": bool(result.get("error")),
+                "error": result.get("error")
+            }
         )
         
         # Record step completion in database
@@ -1074,25 +1114,10 @@ class UniversalWorkflow:
     
     async def _update_state(self) -> None:
         """Update workflow state in database"""
-        try:
-            await workflow.execute_activity(
-                "update_workflow_state",
-                args=[{
-                    "workflow_run_id": str(self.workflow_run_id),
-                    "state": self.state.to_dict()
-                }],
-                task_queue=ACTIVITY_TASK_QUEUE,
-                start_to_close_timeout=timedelta(seconds=10),
-                retry_policy=RetryPolicy(
-                    maximum_attempts=3,
-                    initial_interval=timedelta(seconds=1)
-                )
-            )
-        except Exception as e:
-            workflow.logger.error(
-                f"Failed to update workflow state",
-                extra={"error": str(e)}
-            )
+        # State is tracked in workflow instance variables and persisted by Temporal
+        # Database updates are handled by specific step tracking activities
+        # This method is a no-op for now
+        workflow.logger.debug("Workflow state updated in-memory (no DB activity needed)")
     
     # ==========================================================================
     # Signals (External Control)

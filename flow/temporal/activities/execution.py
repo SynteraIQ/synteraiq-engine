@@ -85,9 +85,25 @@ async def execute_step_activity(input: StepExecutionInput) -> Dict[str, Any]:
             account_id=input.account_id
         )
         
+        # Log detailed input for debugging
+        logger.info(f"Agent execution input for step '{step_id}':")
+        logger.info(f"  agent_type: {agent_type}")
+        logger.info(f"  step.inputs: {step.inputs}")
+        logger.info(f"  context: {input.context}")
+        logger.info(f"  entity_type: {input.entity_type}")
+        logger.info(f"  entity_id: {input.entity_id}")
+        logger.info(f"  workspace_id: {input.workspace_id}")
+        logger.info(f"  account_id: {input.account_id}")
+        
         # Execute agent
-        logger.debug(f"Calling agent.execute() for step '{step_id}'")
+        logger.info(f"Calling agent.execute() for step '{step_id}'")
         agent_result: AgentExecutionResult = await agent.execute(agent_input)
+        
+        # Log the result
+        logger.info(f"Agent execution result for step '{step_id}':")
+        logger.info(f"  success: {agent_result.success}")
+        logger.info(f"  outputs: {agent_result.outputs}")
+        logger.info(f"  error: {agent_result.error}")
         
         # Calculate duration
         duration_ms = int((datetime.utcnow() - start_time).total_seconds() * 1000)

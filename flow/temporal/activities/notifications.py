@@ -576,18 +576,35 @@ async def send_approval_decision_notification_activity(data: Dict[str, Any]) -> 
     from flow.agents.registry import agent_registry
     
     agent_type = data["agent_type"]
-    agent = agent_registry.get_agent(agent_type)
+    decision = data["decision"]
+    decided_by = data["decided_by"]
+    comment = data.get("comment", "")
+    context = data["context"]
     
-    if hasattr(agent, "send_decision_notification"):
-        await agent.send_decision_notification(  # type: ignore[attr-defined]
-            decision=data["decision"],
-            decided_by=data["decided_by"],
-            comment=data.get("comment", ""),
-            context=data["context"]
-        )
-        logger.info(f"Agent {agent_type} sent decision notification")
-    else:
-        logger.warning(f"Agent {agent_type} does not have send_decision_notification method")
+    logger.info(f"send_approval_decision_notification_activity called")
+    logger.info(f"  agent_type: {agent_type}")
+    logger.info(f"  decision: {decision}")
+    logger.info(f"  decided_by: {decided_by}")
+    logger.info(f"  context keys: {list(context.keys())}")
+    logger.info(f"  entity: {context.get('entity')}")
+    
+    try:
+        agent = agent_registry.get_agent(agent_type)
+        logger.info(f"Agent {agent_type} resolved: {agent.__class__.__name__}")
+        
+        if hasattr(agent, "send_decision_notification"):
+            logger.info(f"Calling agent.send_decision_notification()")
+            result = await agent.send_decision_notification(  # type: ignore[attr-defined]
+                decision=decision,
+                decided_by=decided_by,
+                comment=comment,
+                context=context
+            )
+            logger.info(f"Agent {agent_type} sent decision notification: {result}")
+        else:
+            logger.warning(f"Agent {agent_type} does not have send_decision_notification method")
+    except Exception as e:
+        logger.error(f"Failed to send decision notification: {e}", exc_info=True)
 
 
 @activity.defn
@@ -600,12 +617,24 @@ async def send_approval_timeout_notification_activity(data: Dict[str, Any]) -> N
     from flow.agents.registry import agent_registry
     
     agent_type = data["agent_type"]
-    agent = agent_registry.get_agent(agent_type)
+    context = data["context"]
     
-    if hasattr(agent, "send_timeout_notification"):
-        await agent.send_timeout_notification(  # type: ignore[attr-defined]
-            context=data["context"]
-        )
-        logger.info(f"Agent {agent_type} sent timeout notification")
-    else:
-        logger.warning(f"Agent {agent_type} does not have send_timeout_notification method")
+    logger.info(f"send_approval_timeout_notification_activity called")
+    logger.info(f"  agent_type: {agent_type}")
+    logger.info(f"  context keys: {list(context.keys())}")
+    logger.info(f"  entity: {context.get('entity')}")
+    
+    try:
+        agent = agent_registry.get_agent(agent_type)
+        logger.info(f"Agent {agent_type} resolved: {agent.__class__.__name__}")
+        
+        if hasattr(agent, "send_timeout_notification"):
+            logger.info(f"Calling agent.send_timeout_notification()")
+            result = await agent.send_timeout_notification(  # type: ignore[attr-defined]
+                context=context
+            )
+            logger.info(f"Agent {agent_type} sent timeout notification: {result}")
+        else:
+            logger.warning(f"Agent {agent_type} does not have send_timeout_notification method")
+    except Exception as e:
+        logger.error(f"Failed to send timeout notification: {e}", exc_info=True)

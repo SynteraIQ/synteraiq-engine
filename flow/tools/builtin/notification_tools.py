@@ -46,58 +46,61 @@ class SendNotificationTool(BaseTool[SendNotificationInput, SendNotificationOutpu
             f"{len(inputs.user_ids)} users: {inputs.subject}"
         )
         
-        # Create notification records in database
-        # from core_platform.db.session import get_async_session_context
-        # from core_platform.entities.notification.notification import Notification
+        # Create notification records in database using NotificationService
+        from core_platform.db.async_session import AsyncSessionLocal
+        from core_platform.services.notification_service import NotificationService
         
-        # notification_ids = []
-        # failed_users = []
+        notification_ids = []
+        failed_users = []
         
-        # try:
-        #     async with get_async_session_context() as session:
-        #         for user_id in inputs.user_ids:
-        #             try:
-        #                 notification = Notification(
-        #                     id=uuid4(),
-        #                     user_id=UUID(user_id),
-        #                     subject=inputs.subject,
-        #                     message=inputs.message,
-        #                     notification_type=inputs.notification_type,
-        #                     priority=inputs.priority,
-        #                     metadata=inputs.metadata or {},
-        #                     is_read=False,
-        #                     created_at=datetime.utcnow()
-        #                 )
-        #                 session.add(notification)
-        #                 notification_ids.append(str(notification.id))
+        try:
+            async with AsyncSessionLocal() as session:
+                notification_service = NotificationService(session)
+                
+                for user_id_str in inputs.user_ids:
+                    try:
+                        user_id = UUID(user_id_str)
                         
-        #             except Exception as e:
-        #                 self.logger.error(f"Failed to create notification for {user_id}: {e}")
-        #                 failed_users.append(user_id)
+                        notification_type_map = {
+                            "email": "info",
+                            "in_app": "info"
+                        }
+                        notification_type = notification_type_map.get(inputs.notification_type, "info")
+                        
+                        notification = await notification_service.create_notification(
+                            user_id=user_id,
+                            notification_type=notification_type,
+                            title=inputs.subject,
+                            message=inputs.message,
+                            category="workflow",
+                            priority=inputs.priority,
+                            metadata=inputs.metadata or {},
+                            send_realtime=True
+                        )
+                        
+                        notification_ids.append(str(notification.id))
+                        self.logger.info(f"Created notification {notification.id} for user {user_id}")
+                        
+                    except Exception as e:
+                        self.logger.error(f"Failed to create notification for {user_id_str}: {e}", exc_info=True)
+                        failed_users.append(user_id_str)
                 
-        #         await session.commit()
-                
-        #         self.logger.info(
-        #             f"Successfully sent {len(notification_ids)} notifications, "
-        #             f"{len(failed_users)} failed"
-        #         )
+                self.logger.info(
+                    f"Successfully sent {len(notification_ids)} notifications, "
+                    f"{len(failed_users)} failed"
+                )
             
-        # except Exception as e:
-        #     self.logger.error(f"Failed to send notifications: {e}")
-        #     return self.Output(
-        #         sent=False,
-        #         notification_ids=[],
-        #         failed_users=inputs.user_ids
-        #     )
+        except Exception as e:
+            self.logger.error(f"Failed to send notifications: {e}", exc_info=True)
+            return SendNotificationOutput(
+                sent=False,
+                notification_ids=[],
+                failed_users=inputs.user_ids
+            )
         
-        # return self.Output(
-        #     sent=len(failed_users) == 0,
-        #     notification_ids=notification_ids,
-        #     failed_users=failed_users
-        # )
         return SendNotificationOutput(
-            sent=True,
-            notification_ids=[],
-            failed_users=[]
+            sent=len(failed_users) == 0,
+            notification_ids=notification_ids,
+            failed_users=failed_users
         )
 

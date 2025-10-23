@@ -316,6 +316,18 @@ if __name__ == "__main__":
     
     # Enable workflow debug logging
     logging.getLogger("flow.temporal.workflows").setLevel(logging.DEBUG)
+    logging.getLogger("flow.temporal.activities").setLevel(logging.DEBUG)
+    
+    # Enable agent debug logging
+    logging.getLogger("flow.agents").setLevel(logging.DEBUG)
+    logging.getLogger("flow.agents.core.approval_agent").setLevel(logging.DEBUG)
+    
+    # Enable tools debug logging
+    logging.getLogger("flow.tools").setLevel(logging.DEBUG)
+    logging.getLogger("flow.tools.builtin").setLevel(logging.DEBUG)
+    
+    # Enable core platform service logging
+    logging.getLogger("core_platform.services").setLevel(logging.INFO)
     
     logger.info("=" * 80)
     logger.info("TEMPORAL WORKER STARTING WITH DEBUG LOGGING ENABLED")

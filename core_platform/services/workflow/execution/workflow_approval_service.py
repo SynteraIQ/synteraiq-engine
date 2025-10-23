@@ -127,7 +127,8 @@ class WorkflowApprovalService:
                 )
             
             # Step 3: Check if step is in correct state for approval
-            if step_run.status not in ['pending', 'running']:
+            # Include 'waiting' for approval steps that are waiting for signals
+            if step_run.status not in ['pending', 'running', 'waiting']:
                 return ServiceResult.error_result(
                     message=f"Step {step_id} is not in a state that can be approved. Current status: {step_run.status}",
                     errors=["Step not in approvable state"]
