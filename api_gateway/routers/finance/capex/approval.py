@@ -98,7 +98,7 @@ async def list_all_approvals(
 
     # RBAC: Determine workspace scope
     rbac = RBACAccessMiddleware(session)
-    
+
     # Parse workspace_id
     parsed_workspace_id: Optional[UUID] = None
     if workspace_id and workspace_id.lower() != "none":
@@ -109,7 +109,7 @@ async def list_all_approvals(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"message": "Invalid workspace_id format", "code": "INVALID_WORKSPACE_ID"}
             )
-    
+
     # For non-admin users: Auto-determine workspace
     is_admin = await rbac.is_user_admin(current_user.id)
     if not is_admin and parsed_workspace_id is None:
@@ -130,7 +130,7 @@ async def list_all_approvals(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: You are not a member of any workspace"
             )
-    
+
     # Validate workspace access
     await rbac.validate_workspace_access(current_user.id, parsed_workspace_id)
 
@@ -450,7 +450,7 @@ async def approve_workflow_step(
     try:
         from flow.events.emitter import broadcast_event
         from api_gateway.routers.core.events import ApprovalApprovedEvent
-        
+
         await broadcast_event(
             ApprovalApprovedEvent.event_name,
             {
@@ -533,7 +533,7 @@ async def reject_workflow_step(
     try:
         from flow.events.emitter import broadcast_event
         from api_gateway.routers.core.events import ApprovalRejectedEvent
-        
+
         await broadcast_event(
             ApprovalRejectedEvent.event_name,
             {

@@ -806,29 +806,74 @@ class BudgetService:
         except Exception as e:
             return ServiceResult.error_result(f"Failed to allocate budget: {str(e)}")
 
+    async def _get_all_child_department_ids(
+        self,
+        department_id: UUID,
+        account_id: UUID
+    ) -> List[UUID]:
+        """
+        Get all child department IDs recursively for hierarchy rollup.
+
+        Args:
+            department_id: Parent department ID
+            account_id: Account ID for filtering
+
+        Returns:
+            List of all child department IDs (including the parent department itself)
+        """
+        department_ids = [department_id]
+
+        # Get direct children
+        stmt = select(Department).where(
+            Department.parent_id == department_id,
+            Department.account_id == account_id,
+            Department.is_active == True
+        )
+        result = await self.session.execute(stmt)
+        children = result.scalars().all()
+
+        # Recursively get all descendants
+        for child in children:
+            child_ids = await self._get_all_child_department_ids(child.id, account_id)
+            department_ids.extend(child_ids)
+
+        return department_ids
+
     async def _calculate_department_budget(
         self,
         department: Department,
         fiscal_year: int,
         budget_type: Optional[str] = None,
-        include_details: bool = False
+        include_details: bool = False,
+        include_children: bool = True
     ) -> Dict[str, Any]:
         """
         Calculate budget for a specific department using REAL data from BudgetAllocation table.
+        Supports department hierarchy rollup - parent departments include child department budgets.
 
         Args:
             department: Department entity
             fiscal_year: Fiscal year (integer)
             budget_type: Optional filter by budget type (capex, opex)
             include_details: Whether to include detailed breakdown
+            include_children: Whether to include child department budgets in rollup (default: True)
 
         Returns:
-            Dictionary with budget calculations
+            Dictionary with budget calculations including child departments if applicable
         """
 
-        # Get actual budget allocations for this department from BudgetAllocation table
+        # Get all department IDs (including children for hierarchy rollup)
+        if include_children:
+            department_ids = await self._get_all_child_department_ids(
+                department.id,
+                department.account_id
+            )
+        else:
+            department_ids = [department.id]
+
+        # Get actual budget allocations for this department (and children) from BudgetAllocation table
         stmt = select(BudgetAllocation).where(
-            BudgetAllocation.department_id == department.id,
+            BudgetAllocation.department_id.in_(department_ids),
             BudgetAllocation.fiscal_year == fiscal_year,
             BudgetAllocation.is_active == True
         )
@@ -864,7 +909,9 @@ class BudgetService:
             "spent_budget": float(spent_budget),
             "available_budget": float(available_budget),
             "budget_utilization_percentage": budget_utilization,
-            "allocation_count": len(allocations)
+            "allocation_count": len(allocations),
+            "includes_children": include_children and len(department_ids) > 1,
+            "child_department_count": len(department_ids) - 1 if include_children else 0
         }
 
         if include_details:
