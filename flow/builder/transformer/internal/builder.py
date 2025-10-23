@@ -181,15 +181,15 @@ class WorkflowBuilder:
         
         # Default agents based on node type
         defaults = {
-            NodeType.APPROVAL: 'approval_agent',
-            NodeType.VALIDATION: 'validation_agent',
-            NodeType.NOTIFICATION: 'notification_agent',
-            NodeType.COMPUTATION: 'computation_agent',
-            NodeType.INTEGRATION: 'integration_agent',
-            NodeType.DECISION: 'decision_agent',
+            NodeType.APPROVAL: 'approval',
+            NodeType.VALIDATION: 'validation',
+            NodeType.NOTIFICATION: 'notification',
+            NodeType.COMPUTATION: 'computation',
+            NodeType.INTEGRATION: 'integration',
+            NodeType.DECISION: 'decision',
         }
         
-        return defaults.get(node.type, 'generic_agent')
+        return defaults.get(node.type, 'generic')
     
     def _extract_step_config(self, node: ReactFlowNode) -> Dict[str, Any]:
         """

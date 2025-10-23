@@ -49,6 +49,13 @@ from flow.temporal.activities.notifications import (
     send_approval_decision_notification_activity,
     send_approval_timeout_notification_activity
 )
+from flow.temporal.activities.workflow_persistence import (
+    record_workflow_started,
+    record_step_started,
+    record_step_completed,
+    record_workflow_completed,
+    update_workflow_current_step_activity,
+)
 from flow.temporal.models import WorkerConfig
 
 logger = logging.getLogger(__name__)
@@ -141,6 +148,12 @@ class WorkflowWorker:
                 initialize_step_runs_activity,
                 update_step_status_activity,
                 track_event_v2,
+                # Workflow persistence activities (record_* functions)
+                record_workflow_started,
+                record_step_started,
+                record_step_completed,
+                record_workflow_completed,
+                update_workflow_current_step_activity,
                 # Notification activities
                 send_notification_activity,
                 send_approval_notification_activity,

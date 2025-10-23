@@ -10,6 +10,7 @@ from typing import Dict, Any
 from datetime import datetime
 from uuid import UUID
 import logging
+import asyncio
 
 logger = logging.getLogger(__name__)
 
@@ -49,8 +50,20 @@ async def track_workflow_event_activity(data: Dict[str, Any]) -> None:
         workflow_run = result.scalar_one_or_none()
         
         if not workflow_run:
-            logger.error(f"WorkflowRun {workflow_run_id} not found")
-            return
+            # Wait a bit and retry once (for transaction commit propagation)
+            logger.warning(
+                f"WorkflowRun {workflow_run_id} not found for tracking event, waiting for transaction commit..."
+            )
+            await asyncio.sleep(0.5)  # Wait 500ms for transaction to commit
+            
+            # Refresh session and retry
+            await session.rollback()  # Clear any cached state
+            result = await session.execute(stmt)
+            workflow_run = result.scalar_one_or_none()
+            
+            if not workflow_run:
+                logger.error(f"WorkflowRun {workflow_run_id} not found after retry, skipping event tracking")
+                return
         
         event = WorkflowTrackingEvent(
             workflow_run_id=workflow_run_id,
@@ -174,6 +187,7 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
     """
     from core_platform.db.async_session import get_async_session
     from core_platform.entities.workflow.step_run import StepRun
+    from core_platform.entities.workflow.workflow_run import WorkflowRun
     from sqlalchemy import select
     
     async for session in get_async_session():
@@ -181,6 +195,35 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
         workflow_run_id = UUID(data["workflow_run_id"])
         account_id = UUID(data.get("account_id")) if data.get("account_id") else None
         workspace_id = UUID(data.get("workspace_id")) if data.get("workspace_id") else None
+        
+        # CRITICAL: Verify workflow_run exists before creating step_runs
+        # This handles transaction isolation issues where the workflow_run
+        # was just committed in a different session
+        workflow_run_query = select(WorkflowRun.id).where(WorkflowRun.id == workflow_run_id)
+        workflow_run_result = await session.execute(workflow_run_query)
+        workflow_run_exists = workflow_run_result.scalar_one_or_none()
+        
+        if not workflow_run_exists:
+            # Wait a bit and retry once (for transaction commit propagation)
+            logger.warning(
+                f"Workflow run {workflow_run_id} not found, waiting for transaction commit..."
+            )
+            await asyncio.sleep(0.5)  # Wait 500ms for transaction to commit
+            
+            # Refresh session and retry
+            await session.rollback()  # Clear any cached state
+            workflow_run_result = await session.execute(workflow_run_query)
+            workflow_run_exists = workflow_run_result.scalar_one_or_none()
+            
+            if not workflow_run_exists:
+                error_msg = (
+                    f"WorkflowRun {workflow_run_id} not found in database. "
+                    f"The workflow_run must be created and committed before starting the Temporal workflow."
+                )
+                logger.error(error_msg)
+                raise ValueError(error_msg)
+        
+        logger.info(f"Verified workflow_run {workflow_run_id} exists")
         
         # Check if step runs already exist for this workflow
         existing_query = select(StepRun.step_id).where(

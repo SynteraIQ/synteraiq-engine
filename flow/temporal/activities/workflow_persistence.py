@@ -115,11 +115,22 @@ async def record_workflow_started(params: Dict[str, Any]) -> Dict[str, Any]:
             updated_id = result.scalar_one_or_none()
             
             if not updated_id:
-                logger.error(f"Workflow run {workflow_run_id} not found")
-                return {
-                    "success": False,
-                    "error": f"Workflow run {workflow_run_id} not found"
-                }
+                # Wait a bit and retry once (for transaction commit propagation)
+                logger.warning(f"Workflow run {workflow_run_id} not found, waiting for transaction commit...")
+                import asyncio
+                await asyncio.sleep(0.5)  # Wait 500ms for transaction to commit
+                
+                # Refresh session and retry
+                await session.rollback()  # Clear any cached state
+                result = await session.execute(stmt)
+                updated_id = result.scalar_one_or_none()
+                
+                if not updated_id:
+                    logger.error(f"Workflow run {workflow_run_id} not found after retry")
+                    return {
+                        "success": False,
+                        "error": f"Workflow run {workflow_run_id} not found"
+                    }
             
             await session.commit()
             

@@ -157,6 +157,7 @@ class UniversalWorkflow:
             )
             
             # Initialize step runs in database
+            # Use retry policy with backoff to handle transaction isolation issues
             await workflow.execute_activity(
                 "initialize_step_runs_activity",
                 args=[{
@@ -182,7 +183,13 @@ class UniversalWorkflow:
                     "workspace_id": str(input.workspace_id) if input.workspace_id else None
                 }],
                 task_queue=ACTIVITY_TASK_QUEUE,
-                start_to_close_timeout=timedelta(seconds=30)
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(
+                    initial_interval=timedelta(seconds=2),
+                    maximum_interval=timedelta(seconds=10),
+                    backoff_coefficient=2.0,
+                    maximum_attempts=5
+                )
             )
             
             # Execute step groups sequentially
