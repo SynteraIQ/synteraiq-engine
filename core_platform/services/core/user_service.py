@@ -1346,16 +1346,43 @@ class UserService(BaseService):
                     }
                 )
 
-            # TODO: Membership sync deferred - handle via separate endpoints:
-            # - POST /users/{id}/roles
-            # - POST /users/{id}/departments
-            # - POST /users/{id}/workspaces
-            if role_ids is not None or department_ids is not None or workspace_ids is not None:
-                logger.warning(
-                    "Membership sync in update_user is deferred - use dedicated endpoints",
+            # Handle role assignments
+            if role_ids is not None:
+                from core_platform.repositories.core.user_role import UserRoleRepository
+                user_role_repo = UserRoleRepository(self.session)
+                
+                # Get existing role assignments
+                existing_roles = await user_role_repo.find_many(filters={'user_id': user_id})
+                existing_role_ids = {ur.role_id for ur in existing_roles}
+                
+                # Determine roles to add and remove
+                new_role_ids = set(role_ids)
+                roles_to_add = new_role_ids - existing_role_ids
+                roles_to_remove = existing_role_ids - new_role_ids
+                
+                # Remove old roles
+                for role_id in roles_to_remove:
+                    await user_role_repo.delete_by_user_and_role(user_id, role_id)
+                
+                # Add new roles
+                for role_id in roles_to_add:
+                    await user_role_repo.create(
+                        user_id=user_id,
+                        role_id=role_id,
+                        created_by=current_user_id
+                    )
+                
+                logger.info(
+                    f"Updated user roles: added {len(roles_to_add)}, removed {len(roles_to_remove)}",
+                    extra={'user_id': str(user_id)}
+                )
+
+            # TODO: Department and workspace sync still deferred
+            if department_ids is not None or workspace_ids is not None:
+                logger.info(
+                    "Department/workspace sync - use dedicated membership endpoints",
                     extra={
                         'user_id': str(user_id),
-                        'role_ids_count': len(role_ids) if role_ids else 0,
                         'department_ids_count': len(department_ids) if department_ids else 0,
                         'workspace_ids_count': len(workspace_ids) if workspace_ids else 0
                     }
