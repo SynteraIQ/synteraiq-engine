@@ -53,7 +53,7 @@ class ApprovalThresholdAudit(BaseAuditLog):
 
         {"comment": "Audit trail for approval threshold configuration changes"}
     )
-    
+
     # ========== Entity Reference (entity_id is in BaseAuditLog) ==========
     threshold_id: Mapped[UUID_TYPE] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -78,6 +78,15 @@ class ApprovalThresholdAudit(BaseAuditLog):
         nullable=False,
         index=True,
         comment="Account context"
+    )
+
+    # Playbook reference (denormalized from threshold for queries)
+    playbook_id: Mapped[Optional[UUID_TYPE]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey('playbooks.id', ondelete='SET NULL'),
+        nullable=True,
+        index=True,
+        comment="Playbook reference (denormalized from threshold)"
     )
 
     # action is in BaseAuditLog
@@ -112,7 +121,7 @@ class ApprovalThresholdAudit(BaseAuditLog):
         nullable=True,
         comment="Who approved this configuration change"
     )
-    
+
     # ========== Amount Range Changes ==========
     old_min_amount: Mapped[Optional[Decimal]] = mapped_column(
         DECIMAL(15, 2),
@@ -144,45 +153,45 @@ class ApprovalThresholdAudit(BaseAuditLog):
         default="USD",
         comment="Currency for amounts"
     )
-    
+
     # ========== Role Changes ==========
     old_approval_role = Column(
         String(50),
         nullable=True,
         comment="Previous approval role"
     )
-    
+
     new_approval_role = Column(
         String(50),
         nullable=True,
         comment="New approval role"
     )
-    
+
     old_approval_level = Column(
         Integer,
         nullable=True,
         comment="Previous approval level"
     )
-    
+
     new_approval_level = Column(
         Integer,
         nullable=True,
         comment="New approval level"
     )
-    
+
     # ========== SLA Changes ==========
     old_sla_hours = Column(
         Integer,
         nullable=True,
         comment="Previous SLA in hours"
     )
-    
+
     new_sla_hours = Column(
         Integer,
         nullable=True,
         comment="New SLA in hours"
     )
-    
+
     # ========== Complete Change Tracking ==========
     field_changes = Column(
         JSON,
@@ -190,107 +199,107 @@ class ApprovalThresholdAudit(BaseAuditLog):
         default=dict,
         comment="All field changes: {field: {old: x, new: y}}"
     )
-    
+
     previous_config = Column(
         JSON,
         nullable=True,
         comment="Complete previous configuration"
     )
-    
+
     new_config = Column(
         JSON,
         nullable=True,
         comment="Complete new configuration"
     )
-    
+
     # ========== Impact Analysis ==========
     affected_proposals_count = Column(
         Integer,
         nullable=True,
         comment="Number of proposals affected by this change"
     )
-    
+
     affected_proposals = Column(
         JSON,
         nullable=False,
         default=list,
         comment="List of proposal IDs affected"
     )
-    
+
     # ========== Compliance ==========
     change_reason = Column(
         Text,
         nullable=True,
         comment="Business reason for the change"
     )
-    
+
     change_ticket = Column(
         String(50),
         nullable=True,
         comment="Change management ticket reference"
     )
-    
+
     compliance_review = Column(
         JSON,
         nullable=False,
         default=dict,
         comment="Compliance review details"
     )
-    
+
     risk_assessment = Column(
         String(20),
         nullable=True,
         comment="Risk level: low, medium, high, critical"
     )
-    
+
     # ========== Session Context ==========
     session_id = Column(
         String(128),
         nullable=True,
         comment="User session ID"
     )
-    
+
     request_id = Column(
         String(128),
         nullable=True,
         comment="Request ID for tracing"
     )
-    
+
     ip_address = Column(
         String(45),
         nullable=True,
         comment="Client IP address"
     )
-    
+
     # ========== Validation ==========
     validation_errors = Column(
         JSON,
         nullable=True,
         comment="Any validation errors encountered"
     )
-    
+
     warnings = Column(
         JSON,
         nullable=True,
         comment="Warning messages generated"
     )
-    
+
     # ========== Relationships ==========
     threshold = relationship(
         "ApprovalThreshold",
         backref="audit_logs"
     )
-    
+
     performer = relationship(
         "User",
         foreign_keys=[performed_by]
     )
-    
+
     approver = relationship(
         "User",
         foreign_keys=[approved_by]
     )
-    
+
     # ========== Properties ==========
     @property
     def is_critical_change(self) -> bool:
@@ -300,27 +309,27 @@ class ApprovalThresholdAudit(BaseAuditLog):
             change_pct = abs((self.new_min_amount - self.old_min_amount) / self.old_min_amount)
             if change_pct > 0.5:
                 return True
-        
+
         # Role changes to/from senior roles are critical
         critical_roles = ['cfo', 'ceo', 'board']
         if self.old_approval_role in critical_roles or self.new_approval_role in critical_roles:
             return True
-        
+
         # Deactivation is critical
         if self.action == ThresholdAuditAction.DEACTIVATE:
             return True
-        
+
         return self.risk_assessment == 'critical'
-    
+
     @property
     def requires_notification(self) -> bool:
         """Check if this change requires notification"""
         return (
-            self.is_critical_change or 
+            self.is_critical_change or
             self.affected_proposals_count > 0 or
             self.action in [ThresholdAuditAction.DELETE, ThresholdAuditAction.DEACTIVATE]
         )
-    
+
     def to_compliance_report(self) -> Dict[str, Any]:
         """
         Format for compliance reporting.
@@ -347,6 +356,6 @@ class ApprovalThresholdAudit(BaseAuditLog):
             'affected_proposals': self.affected_proposals_count,
             'compliance_review': self.compliance_review
         }
-    
+
     def __repr__(self):
         return f"<ApprovalThresholdAudit({self.action} by {self.performed_by_email} at {self.performed_at})>"

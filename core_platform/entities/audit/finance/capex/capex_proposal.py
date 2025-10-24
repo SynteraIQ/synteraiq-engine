@@ -63,7 +63,7 @@ class CapExProposalAudit(BaseAuditLog):
 
         {"comment": "Audit trail for CapEx proposal changes"}
     )
-    
+
     # ========== Entity Reference (entity_id is in BaseAuditLog) ==========
     proposal_id: Mapped[UUID_TYPE] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -77,6 +77,15 @@ class CapExProposalAudit(BaseAuditLog):
         String(50),
         nullable=False,
         comment="Proposal number for reference (denormalized for performance)"
+    )
+
+    # Playbook reference (denormalized from proposal for queries)
+    playbook_id: Mapped[Optional[UUID_TYPE]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey('playbooks.id', ondelete='SET NULL'),
+        nullable=True,
+        index=True,
+        comment="Playbook reference (denormalized from proposal)"
     )
 
     # action is in BaseAuditLog
@@ -151,7 +160,7 @@ class CapExProposalAudit(BaseAuditLog):
         nullable=True,
         comment="New amount details: {currency, amount, exchange_rate, base}"
     )
-    
+
     # ========== Workflow Context ==========
     workflow_instance_id: Mapped[Optional[str]] = mapped_column(
         String(100),
@@ -227,23 +236,23 @@ class CapExProposalAudit(BaseAuditLog):
         default=dict,
         comment="Additional metadata specific to the action"
     )
-    
+
     # ========== Relationships ==========
     proposal = relationship(
         "CapExProposal",
         backref="audit_logs"
     )
-    
+
     performer = relationship(
         "User",
         foreign_keys=[performed_by]
     )
-    
+
     delegator = relationship(
         "User",
         foreign_keys=[on_behalf_of]
     )
-    
+
     # ========== Properties ==========
     @property
     def is_significant_change(self) -> bool:
@@ -254,7 +263,7 @@ class CapExProposalAudit(BaseAuditLog):
             AuditAction.STATUS_CHANGE
         ]
         return self.action in significant_actions
-    
+
     @property
     def is_automated(self) -> bool:
         """Check if this was an automated action"""
@@ -283,7 +292,7 @@ class CapExProposalAudit(BaseAuditLog):
 
         data_str = json.dumps(data, sort_keys=True)
         return hashlib.sha256(data_str.encode()).hexdigest()
-    
+
     def to_audit_report(self) -> Dict[str, Any]:
         """
         Convert to audit report format.
@@ -306,6 +315,6 @@ class CapExProposalAudit(BaseAuditLog):
             'compliance': self.compliance_flags,
             'checksum': self.checksum
         }
-    
+
     def __repr__(self):
         return f"<CapExProposalAudit({self.action} on {self.proposal_no} by {self.performed_by_email} at {self.performed_at})>"

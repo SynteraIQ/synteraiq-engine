@@ -31,6 +31,9 @@ from .core.permission import PermissionRepository
 from .core.role import RoleRepository
 from .core.user_role import UserRoleRepository
 
+# Playbook repositories
+from .playbook_repository import PlaybookRepository
+
 # Finance repositories
 from .finance.capex.capex_proposal import CapExProposalRepository
 
@@ -74,6 +77,9 @@ __all__ = [
     "RoleRepository",
     "UserRoleRepository",
 
+    # Playbook repositories
+    "PlaybookRepository",
+
     # Finance repositories
     "CapExProposalRepository",
 
@@ -84,7 +90,7 @@ __all__ = [
     "WorkflowTemplateRepository",
 
     "WorkflowTrackingRepository",
-    
+
     # KnowledgeIQ repositories
     "KnowledgeItemRepository",
     "ContentBlobRepository",

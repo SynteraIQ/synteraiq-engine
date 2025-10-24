@@ -91,6 +91,15 @@ class KnowledgeItem(BaseEntity):
         comment="Department this document belongs to"
     )
 
+    # Playbook association (optional - knowledge can be playbook-specific or global)
+    playbook_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("playbooks.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Optional playbook - None means available to all playbooks"
+    )
+
     # RBACIQ fields
     owner_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

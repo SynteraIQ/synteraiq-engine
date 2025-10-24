@@ -1,0 +1,198 @@
+"""
+RoleMap Repository
+
+Data access layer for RoleMap entities.
+Supports context-aware role resolution.
+"""
+
+from typing import Optional, List
+from uuid import UUID
+from datetime import datetime
+from sqlalchemy import select, and_, or_
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core_platform.entities.playbook import RoleMap, BusinessRole
+from core_platform.repositories.base_repository import BaseRepository
+
+
+class RoleMapRepository(BaseRepository[RoleMap]):
+    """Repository for RoleMap entities."""
+
+    def __init__(self, session: AsyncSession):
+        super().__init__(RoleMap, session)
+
+    async def resolve_role(
+        self,
+        account_id: UUID,
+        business_role_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None,
+        playbook_id: Optional[UUID] = None,
+        check_time: Optional[datetime] = None
+    ) -> Optional[RoleMap]:
+        """
+        Resolve a role to a user based on context.
+
+        Resolution hierarchy (most specific to least specific):
+        1. account + workspace + department + playbook + role
+        2. account + workspace + department + role
+        3. account + workspace + playbook + role
+        4. account + workspace + role
+        5. account + department + playbook + role
+        6. account + department + role
+        7. account + playbook + role
+        8. account + role (global)
+
+        Args:
+            account_id: Account ID (required)
+            business_role_id: BusinessRole ID (required)
+            workspace_id: Optional workspace context
+            department_id: Optional department context
+            playbook_id: Optional playbook context
+            check_time: Time to check validity (defaults to now)
+
+        Returns:
+            RoleMap if found, None otherwise
+        """
+        if check_time is None:
+            check_time = datetime.utcnow()
+
+        # Base conditions
+        conditions = [
+            RoleMap.account_id == account_id,
+            RoleMap.business_role_id == business_role_id,
+        ]
+
+        # Time validity check
+        conditions.append(
+            or_(
+                RoleMap.valid_from.is_(None),
+                RoleMap.valid_from <= check_time
+            )
+        )
+        conditions.append(
+            or_(
+                RoleMap.valid_to.is_(None),
+                RoleMap.valid_to >= check_time
+            )
+        )
+
+        # Context matching (prefer specific, allow null as wildcard)
+        context_conditions = []
+
+        if workspace_id is not None:
+            context_conditions.append(
+                or_(
+                    RoleMap.workspace_id == workspace_id,
+                    RoleMap.workspace_id.is_(None)
+                )
+            )
+
+        if department_id is not None:
+            context_conditions.append(
+                or_(
+                    RoleMap.department_id == department_id,
+                    RoleMap.department_id.is_(None)
+                )
+            )
+
+        if playbook_id is not None:
+            context_conditions.append(
+                or_(
+                    RoleMap.playbook_id == playbook_id,
+                    RoleMap.playbook_id.is_(None)
+                )
+            )
+
+        if context_conditions:
+            conditions.extend(context_conditions)
+
+        stmt = select(RoleMap).where(and_(*conditions))
+        stmt = self._apply_soft_delete_filter(stmt)
+
+        # Order by specificity (most specific first)
+        # Primary mappings first, then by number of non-null context fields
+        stmt = stmt.order_by(
+            RoleMap.is_primary.desc(),
+            RoleMap.workspace_id.isnot(None).desc(),
+            RoleMap.department_id.isnot(None).desc(),
+            RoleMap.playbook_id.isnot(None).desc()
+        )
+
+        result = await self.session.execute(stmt)
+        return result.scalar_first()
+
+    async def find_by_user(
+        self,
+        user_id: UUID,
+        account_id: Optional[UUID] = None,
+        playbook_id: Optional[UUID] = None
+    ) -> List[RoleMap]:
+        """
+        Find all role mappings for a user.
+
+        Args:
+            user_id: User ID
+            account_id: Optional account filter
+            playbook_id: Optional playbook filter
+
+        Returns:
+            List of RoleMaps
+        """
+        conditions = [RoleMap.user_id == user_id]
+
+        if account_id is not None:
+            conditions.append(RoleMap.account_id == account_id)
+
+        if playbook_id is not None:
+            conditions.append(
+                or_(
+                    RoleMap.playbook_id == playbook_id,
+                    RoleMap.playbook_id.is_(None)
+                )
+            )
+
+        stmt = select(RoleMap).where(and_(*conditions))
+        stmt = self._apply_soft_delete_filter(stmt)
+        stmt = stmt.order_by(RoleMap.is_primary.desc())
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def find_by_role(
+        self,
+        business_role_id: UUID,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None
+    ) -> List[RoleMap]:
+        """
+        Find all users assigned to a specific role.
+
+        Args:
+            business_role_id: BusinessRole ID
+            account_id: Account ID
+            workspace_id: Optional workspace filter
+            department_id: Optional department filter
+
+        Returns:
+            List of RoleMaps
+        """
+        conditions = [
+            RoleMap.business_role_id == business_role_id,
+            RoleMap.account_id == account_id
+        ]
+
+        if workspace_id is not None:
+            conditions.append(RoleMap.workspace_id == workspace_id)
+
+        if department_id is not None:
+            conditions.append(RoleMap.department_id == department_id)
+
+        stmt = select(RoleMap).where(and_(*conditions))
+        stmt = self._apply_soft_delete_filter(stmt)
+        stmt = stmt.order_by(RoleMap.is_primary.desc())
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+

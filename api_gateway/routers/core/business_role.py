@@ -1,0 +1,341 @@
+"""
+BusinessRole & RoleMap Router - Clean Architecture
+
+Dynamic role management with playbook support.
+"""
+
+import logging
+from typing import Dict, Any, List
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.middleware.authorization import PermissionChecker
+from core_platform.db.async_session import get_async_session
+from api_gateway.mappers.playbook import BusinessRoleMapper, RoleMapMapper
+from core_platform.repositories.playbook import BusinessRoleRepository, RoleMapRepository
+from core_platform.services.playbook import RoleResolverService
+from api_gateway.contracts.v1.finance.cross_utilization import (
+    BusinessRoleCreateRequest,
+    BusinessRoleUpdateRequest,
+    BusinessRoleResponse,
+    RoleMapCreateRequest,
+    RoleMapUpdateRequest,
+    RoleMapResponse,
+    RoleResolveRequest,
+    RoleResolveResponse
+)
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/business-roles", tags=["Business Roles"])
+role_map_router = APIRouter(prefix="/role-maps", tags=["Role Maps"])
+
+
+# ============================================================================
+# Business Role Endpoints
+# ============================================================================
+
+@router.post("", summary="Create business role")
+async def create_business_role(
+    request_body: BusinessRoleCreateRequest,
+    _: bool = Depends(PermissionChecker("system.admin")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Create a new business role.
+
+    Requires permission: system.admin
+    """
+    handler = ServiceHandler(session, current_user)
+
+    repo = BusinessRoleRepository(session)
+
+    # Check if role code already exists
+    existing = await repo.find_by_code(
+        account_id=current_user.account_id,
+        code=request_body.code,
+        playbook_id=request_body.playbook_id
+    )
+
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Role code '{request_body.code}' already exists for this playbook"
+        )
+
+    role = await repo.create(
+        account_id=current_user.account_id,
+        created_by=current_user.id,
+        **request_body.model_dump()
+    )
+
+    await session.commit()
+
+    response = BusinessRoleMapper.to_response(role)
+    return handler.success_response(
+        data=response.model_dump(mode='json'),
+        message="Business role created successfully"
+    )
+
+
+@router.get("", summary="List business roles")
+async def list_business_roles(
+    playbook_id: UUID | None = None,
+    scope: str | None = None,
+    _: bool = Depends(PermissionChecker("system.admin")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    List all business roles for the account.
+
+    Requires permission: system.admin
+    """
+    handler = ServiceHandler(session, current_user)
+
+    repo = BusinessRoleRepository(session)
+    roles = await repo.list_by_account(
+        account_id=current_user.account_id,
+        playbook_id=playbook_id,
+        scope=scope
+    )
+
+    response_list = BusinessRoleMapper.to_list(roles)
+
+    return handler.success_response(
+        data=[r.model_dump(mode='json') for r in response_list],
+        message=f"Retrieved {len(roles)} roles"
+    )
+
+
+@router.get("/{role_id}", summary="Get business role")
+async def get_business_role(
+    role_id: UUID,
+    _: bool = Depends(PermissionChecker("system.admin")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get business role by ID.
+
+    Requires permission: system.admin
+    """
+    handler = ServiceHandler(session, current_user)
+
+    repo = BusinessRoleRepository(session)
+    role = await repo.get_by_id(role_id)
+
+    if not role:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Business role not found"
+        )
+
+    response = BusinessRoleMapper.to_response(role)
+    return handler.success_response(
+        data=response.model_dump(mode='json'),
+        message="Role retrieved successfully"
+    )
+
+
+@router.put("/{role_id}", summary="Update business role")
+async def update_business_role(
+    role_id: UUID,
+    request_body: BusinessRoleUpdateRequest,
+    _: bool = Depends(PermissionChecker("system.admin")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Update a business role.
+
+    Requires permission: system.admin
+    """
+    handler = ServiceHandler(session, current_user)
+
+    repo = BusinessRoleRepository(session)
+    role = await repo.get_by_id(role_id)
+
+    if not role:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Business role not found"
+        )
+
+    update_data = request_body.model_dump(exclude_unset=True)
+    if not update_data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No fields to update"
+        )
+
+    role = await repo.update(role_id, **update_data)
+    await session.commit()
+
+    response = BusinessRoleMapper.to_response(role)
+    return handler.success_response(
+        data=response.model_dump(mode='json'),
+        message="Role updated successfully"
+    )
+
+
+@router.delete("/{role_id}", summary="Delete business role")
+async def delete_business_role(
+    role_id: UUID,
+    _: bool = Depends(PermissionChecker("system.admin")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Delete a business role.
+
+    Requires permission: system.admin
+    """
+    handler = ServiceHandler(session, current_user)
+
+    repo = BusinessRoleRepository(session)
+    await repo.soft_delete(role_id)
+    await session.commit()
+
+    return handler.success_response(
+        data={"id": str(role_id)},
+        message="Role deleted successfully"
+    )
+
+
+# ============================================================================
+# Role Map Endpoints
+# ============================================================================
+
+@role_map_router.post("", summary="Create role mapping")
+async def create_role_mapping(
+    request_body: RoleMapCreateRequest,
+    _: bool = Depends(PermissionChecker("system.admin")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Assign a business role to a user.
+
+    Requires permission: system.admin
+    """
+    handler = ServiceHandler(session, current_user)
+
+    repo = RoleMapRepository(session)
+    role_map = await repo.create(
+        account_id=current_user.account_id,
+        created_by=current_user.id,
+        **request_body.model_dump()
+    )
+
+    await session.commit()
+
+    response = RoleMapMapper.to_response(role_map)
+    return handler.success_response(
+        data=response.model_dump(mode='json'),
+        message="Role assigned successfully"
+    )
+
+
+@role_map_router.get("/user/{user_id}", summary="Get user's roles")
+async def get_user_roles(
+    user_id: UUID,
+    playbook_id: UUID | None = None,
+    _: bool = Depends(PermissionChecker("system.admin")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get all roles assigned to a user.
+
+    Requires permission: system.admin
+    """
+    handler = ServiceHandler(session, current_user)
+
+    resolver = RoleResolverService(session)
+    roles = await resolver.get_user_roles(
+        user_id=user_id,
+        account_id=current_user.account_id,
+        playbook_id=playbook_id
+    )
+
+    return handler.success_response(
+        data=roles,
+        message=f"Retrieved {len(roles)} roles"
+    )
+
+
+@role_map_router.post("/resolve", summary="Resolve role to user")
+async def resolve_role(
+    request_body: RoleResolveRequest,
+    _: bool = Depends(PermissionChecker("system.admin")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Resolve a role code to a user based on context.
+
+    Requires permission: system.admin
+    """
+    handler = ServiceHandler(session, current_user)
+
+    resolver = RoleResolverService(session)
+    user = await resolver.resolve_role(
+        account_id=current_user.account_id,
+        role_code=request_body.role_code,
+        workspace_id=request_body.workspace_id,
+        department_id=request_body.department_id,
+        playbook_id=request_body.playbook_id
+    )
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Could not resolve role '{request_body.role_code}' with provided context"
+        )
+
+    response = RoleResolveResponse(
+        role_code=request_body.role_code,
+        user_id=user.id,
+        user_name=user.name,
+        user_email=user.email,
+        context={
+            "workspace_id": request_body.workspace_id,
+            "department_id": request_body.department_id,
+            "playbook_id": request_body.playbook_id
+        }
+    )
+
+    return handler.success_response(
+        data=response.model_dump(mode='json'),
+        message="Role resolved successfully"
+    )
+
+
+@role_map_router.delete("/{role_map_id}", summary="Delete role mapping")
+async def delete_role_mapping(
+    role_map_id: UUID,
+    _: bool = Depends(PermissionChecker("system.admin")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Remove a role assignment.
+
+    Requires permission: system.admin
+    """
+    handler = ServiceHandler(session, current_user)
+
+    repo = RoleMapRepository(session)
+    await repo.soft_delete(role_map_id)
+    await session.commit()
+
+    return handler.success_response(
+        data={"id": str(role_map_id)},
+        message="Role assignment removed successfully"
+    )
+

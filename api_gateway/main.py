@@ -50,11 +50,13 @@ from api_gateway.routers.core.settings import router as settings_router
 from api_gateway.routers.core.audit import router as audit_router
 from api_gateway.routers.core.notifications import router as notifications_router
 from api_gateway.routers.core.playbook import router as playbook_router
+from api_gateway.routers.core.business_role import router as business_role_router, role_map_router
 # from api_gateway.routers.core.notification_test import router as notification_test_router
 
 # Finance routers
 from api_gateway.routers.finance.capex import capex_router
 from api_gateway.routers.finance.budget import router as budget_router  # Budget management
+from api_gateway.routers.finance.cross_utilization import router as cross_utilization_router
 
 # KnowledgeIQ routers
 from api_gateway.routers.knowledge import knowledge_router
@@ -560,10 +562,13 @@ app.include_router(settings_router,   prefix=f"{API_V1_STR}")
 app.include_router(notifications_router, prefix=f"{API_V1_STR}/core")
 app.include_router(audit_router,      prefix=f"{API_V1_STR}/core")
 app.include_router(playbook_router,   prefix=f"{API_V1_STR}")
+app.include_router(business_role_router, prefix=f"{API_V1_STR}/core")
+app.include_router(role_map_router,   prefix=f"{API_V1_STR}/core")
 # app.include_router(notification_test_router, prefix=f"{API_V1_STR}/core")  # Test endpoints
 # Finance routers
 app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
 app.include_router(budget_router,     prefix=f"{API_V1_STR}/finance")
+app.include_router(cross_utilization_router, prefix=f"{API_V1_STR}/finance")
 
 # KnowledgeIQ routers
 app.include_router(knowledge_router,  prefix=API_V1_STR, tags=["KnowledgeIQ"])

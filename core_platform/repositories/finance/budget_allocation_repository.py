@@ -23,11 +23,11 @@ logger = logging.getLogger(__name__)
 
 class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
     """Repository for budget allocation operations."""
-    
+
     def __init__(self, session: AsyncSession):
         """Initialize repository."""
         super().__init__(BudgetAllocation, session)
-    
+
     async def get_by_fiscal_year(
         self,
         account_id: UUID,
@@ -39,24 +39,24 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         """Get budget allocations for a fiscal year."""
         try:
             logger.debug(f"Getting budget allocations for FY {fiscal_year}, account {account_id}")
-            
+
             stmt = select(BudgetAllocation).where(
                 BudgetAllocation.account_id == account_id,
                 BudgetAllocation.workspace_id == workspace_id,
                 BudgetAllocation.fiscal_year == fiscal_year,
                 BudgetAllocation.is_active == True
             )
-            
+
             if department_id:
                 stmt = stmt.where(BudgetAllocation.department_id == department_id)
                 logger.debug(f"Filtering by department: {department_id}")
-            
+
             if budget_type:
                 stmt = stmt.where(BudgetAllocation.budget_type == budget_type)
                 logger.debug(f"Filtering by budget type: {budget_type}")
-            
+
             stmt = stmt.options(selectinload(BudgetAllocation.department))
-        
+
             result = await self.session.execute(stmt)
             allocations = list(result.scalars().all())
             logger.info(f"Found {len(allocations)} budget allocations for FY {fiscal_year}")
@@ -67,7 +67,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         except Exception as e:
             logger.error(f"Unexpected error in get_by_fiscal_year: {str(e)}", exc_info=True)
             raise
-    
+
     async def get_department_allocations(
         self,
         account_id: UUID,
@@ -77,7 +77,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         """Get budget allocations grouped by department."""
         try:
             logger.debug(f"Getting department allocations for FY {fiscal_year}")
-            
+
             stmt = select(
             Department.id,
             Department.name,
@@ -93,9 +93,9 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             BudgetAllocation.fiscal_year == fiscal_year,
             BudgetAllocation.is_active == True
         ).group_by(Department.id, Department.name)
-        
+
             result = await self.session.execute(stmt)
-            
+
             departments = []
             for row in result.all():
                 departments.append({
@@ -107,11 +107,11 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
                     "spent_amount": float(row.spent or 0),
                     "available": float((row.total_budget or 0) - (row.allocated or 0)),
                     "utilization": float(
-                        ((row.spent or 0) / row.total_budget * 100) 
+                        ((row.spent or 0) / row.total_budget * 100)
                         if row.total_budget and row.total_budget > 0 else 0
                     )
                 })
-            
+
             logger.info(f"Retrieved budget data for {len(departments)} departments")
             return departments
         except SQLAlchemyError as e:
@@ -120,7 +120,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         except Exception as e:
             logger.error(f"Unexpected error in get_department_allocations: {str(e)}", exc_info=True)
             raise
-    
+
     async def get_category_allocations(
         self,
         account_id: UUID,
@@ -128,7 +128,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         fiscal_year: int
     ) -> List[Dict[str, Any]]:
         """Get budget allocations grouped by category."""
-        
+
         stmt = select(
             BudgetAllocation.category,
             func.sum(BudgetAllocation.total_budget).label("total_budget"),
@@ -142,9 +142,9 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             BudgetAllocation.is_active == True,
             BudgetAllocation.category.isnot(None)
         ).group_by(BudgetAllocation.category)
-        
+
         result = await self.session.execute(stmt)
-        
+
         categories = []
         for row in result.all():
             categories.append({
@@ -155,9 +155,9 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
                 "spent_amount": float(row.spent or 0),
                 "available": float((row.total_budget or 0) - (row.allocated or 0))
             })
-        
+
         return categories
-    
+
     async def get_total_budget(
         self,
         account_id: UUID,
@@ -166,7 +166,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         budget_type: Optional[str] = None
     ) -> Dict[str, float]:
         """Get total budget summary."""
-        
+
         stmt = select(
             func.sum(BudgetAllocation.total_budget).label("total"),
             func.sum(BudgetAllocation.allocated_amount).label("allocated"),
@@ -178,13 +178,13 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             BudgetAllocation.fiscal_year == fiscal_year,
             BudgetAllocation.is_active == True
         )
-        
+
         if budget_type:
             stmt = stmt.where(BudgetAllocation.budget_type == budget_type)
-        
+
         result = await self.session.execute(stmt)
         row = result.one()
-        
+
         return {
             "total_budget": float(row.total or 0),
             "allocated_amount": float(row.allocated or 0),
@@ -192,7 +192,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             "spent_amount": float(row.spent or 0),
             "available_budget": float((row.total or 0) - (row.allocated or 0))
         }
-    
+
     async def update_spent_amount(
         self,
         account_id: UUID,
@@ -204,7 +204,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         operation: str = "add"  # add or subtract
     ) -> bool:
         """Update spent amount for a budget allocation."""
-        
+
         stmt = select(BudgetAllocation).where(
             BudgetAllocation.account_id == account_id,
             BudgetAllocation.workspace_id == workspace_id,
@@ -214,13 +214,13 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             BudgetAllocation.is_active == True,
             BudgetAllocation.is_locked == False
         )
-        
+
         result = await self.session.execute(stmt)
         allocation = result.scalar_one_or_none()
-        
+
         if not allocation:
             return False
-        
+
         if operation == "add":
             allocation.spent_amount += amount
             # Also update committed if spending
@@ -228,10 +228,10 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
                 allocation.committed_amount = allocation.spent_amount
         else:
             allocation.spent_amount = max(Decimal("0"), allocation.spent_amount - amount)
-        
+
         await self.session.commit()
         return True
-    
+
     async def update_committed_amount(
         self,
         account_id: UUID,
@@ -243,7 +243,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         operation: str = "add"
     ) -> bool:
         """Update committed amount for a budget allocation."""
-        
+
         stmt = select(BudgetAllocation).where(
             BudgetAllocation.account_id == account_id,
             BudgetAllocation.workspace_id == workspace_id,
@@ -253,13 +253,13 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             BudgetAllocation.is_active == True,
             BudgetAllocation.is_locked == False
         )
-        
+
         result = await self.session.execute(stmt)
         allocation = result.scalar_one_or_none()
-        
+
         if not allocation:
             return False
-        
+
         if operation == "add":
             allocation.committed_amount += amount
             # Also update allocated if committing
@@ -270,10 +270,10 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
                 allocation.spent_amount,  # Can't uncommit below spent
                 allocation.committed_amount - amount
             )
-        
+
         await self.session.commit()
         return True
-    
+
     async def create_default_allocations(
         self,
         account_id: UUID,
@@ -283,15 +283,15 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         created_by: UUID = None
     ) -> List[BudgetAllocation]:
         """Create default budget allocations for a fiscal year."""
-        
+
         # Check if allocations already exist
         existing = await self.get_by_fiscal_year(
             account_id, workspace_id, fiscal_year
         )
-        
+
         if existing:
             return existing
-        
+
         # Get departments
         dept_stmt = select(Department).where(
             Department.account_id == account_id,
@@ -299,7 +299,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         )
         dept_result = await self.session.execute(dept_stmt)
         departments = list(dept_result.scalars().all())
-        
+
         if not departments:
             # Create single allocation without department
             allocation = BudgetAllocation(
@@ -317,14 +317,14 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             self.session.add(allocation)
             await self.session.commit()
             return [allocation]
-        
+
         # Create allocations for each department
         allocations = []
         dept_budget = total_budget / len(departments)
-        
+
         categories = ["IT", "Infrastructure", "Equipment", "Software", "Other"]
         category_budget = dept_budget / len(categories)
-        
+
         for dept in departments:
             for category in categories:
                 allocation = BudgetAllocation(
@@ -342,10 +342,10 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
                 )
                 allocations.append(allocation)
                 self.session.add(allocation)
-        
+
         await self.session.commit()
         return allocations
-    
+
     async def check_budget_availability(
         self,
         account_id: UUID,
@@ -356,7 +356,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         amount: Decimal
     ) -> Tuple[bool, Optional[str]]:
         """Check if budget is available for allocation."""
-        
+
         stmt = select(BudgetAllocation).where(
             BudgetAllocation.account_id == account_id,
             BudgetAllocation.workspace_id == workspace_id,
@@ -365,22 +365,167 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             BudgetAllocation.category == category,
             BudgetAllocation.is_active == True
         )
-        
+
         result = await self.session.execute(stmt)
         allocation = result.scalar_one_or_none()
-        
+
         if not allocation:
             return False, "No budget allocation found"
-        
+
         if allocation.is_locked:
             return False, "Budget is locked"
-        
+
         available = allocation.total_budget - allocation.committed_amount
-        
+
         if amount > available:
             return False, f"Insufficient budget. Available: {available}"
-        
+
         if allocation.approval_required_above and amount > allocation.approval_required_above:
             return True, "Approval required for this amount"
-        
+
         return True, None
+
+    # ============================================================================
+    # Polymorphic Entity Support (for Cross-Utilization)
+    # ============================================================================
+
+    async def find_by_entity(
+        self,
+        entity_type: str,
+        entity_id: UUID
+    ) -> Optional[BudgetAllocation]:
+        """
+        Find budget allocation for a specific entity.
+
+        Args:
+            entity_type: Type of entity (e.g., 'Department', 'AOPProject')
+            entity_id: ID of entity
+
+        Returns:
+            BudgetAllocation if found, None otherwise
+        """
+        stmt = select(BudgetAllocation).where(
+            and_(
+                BudgetAllocation.entity_type == entity_type,
+                BudgetAllocation.entity_id == entity_id,
+                BudgetAllocation.is_active == True
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def list_available_budgets(
+        self,
+        account_id: UUID,
+        workspace_id: UUID,
+        fiscal_year: int,
+        entity_type: Optional[str] = None,
+        department_id: Optional[UUID] = None,
+        min_available: Optional[Decimal] = None
+    ) -> List[BudgetAllocation]:
+        """
+        List all available budgets for cross-utilization.
+
+        Args:
+            account_id: Account ID
+            workspace_id: Workspace ID
+            fiscal_year: Fiscal year
+            entity_type: Optional filter by entity type
+            department_id: Optional filter by department
+            min_available: Minimum available budget threshold
+
+        Returns:
+            List of BudgetAllocations with available budget
+        """
+        conditions = [
+            BudgetAllocation.account_id == account_id,
+            BudgetAllocation.workspace_id == workspace_id,
+            BudgetAllocation.fiscal_year == fiscal_year,
+            BudgetAllocation.is_active == True,
+            BudgetAllocation.is_locked == False
+        ]
+
+        if entity_type:
+            conditions.append(BudgetAllocation.entity_type == entity_type)
+
+        if department_id:
+            conditions.append(BudgetAllocation.department_id == department_id)
+
+        stmt = select(BudgetAllocation).where(and_(*conditions))
+        stmt = stmt.options(selectinload(BudgetAllocation.department))
+
+        result = await self.session.execute(stmt)
+        budgets = list(result.scalars().all())
+
+        # Filter by available budget (computed property)
+        if min_available is not None:
+            budgets = [b for b in budgets if b.available_budget >= min_available]
+        else:
+            # Only return budgets with some available amount
+            budgets = [b for b in budgets if b.available_budget > 0]
+
+        # Sort by available budget descending
+        budgets.sort(key=lambda b: b.available_budget, reverse=True)
+
+        return budgets
+
+    async def create_entity_budget(
+        self,
+        account_id: UUID,
+        workspace_id: UUID,
+        fiscal_year: int,
+        entity_type: str,
+        entity_id: UUID,
+        total_budget: Decimal,
+        budget_type: str = "capex",
+        category: Optional[str] = None,
+        department_id: Optional[UUID] = None,
+        created_by: Optional[UUID] = None
+    ) -> BudgetAllocation:
+        """
+        Create a budget allocation for any entity (polymorphic).
+
+        Args:
+            account_id: Account ID
+            workspace_id: Workspace ID
+            fiscal_year: Fiscal year
+            entity_type: Entity type (e.g., 'Department', 'AOPProject', 'CapExProposal')
+            entity_id: Entity ID
+            total_budget: Total budget amount
+            budget_type: Budget type (capex, opex)
+            category: Optional category
+            department_id: Optional department (for filtering)
+            created_by: User creating the budget
+
+        Returns:
+            Created BudgetAllocation
+        """
+        allocation = await self.create(
+            account_id=account_id,
+            workspace_id=workspace_id,
+            department_id=department_id,
+            fiscal_year=fiscal_year,
+            budget_type=budget_type,
+            category=category,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            total_budget=total_budget,
+            allocated_amount=Decimal("0"),
+            committed_amount=Decimal("0"),
+            spent_amount=Decimal("0"),
+            currency="INR",
+            is_active=True,
+            is_locked=False,
+            created_by=created_by,
+            updated_by=created_by
+        )
+
+        await self.session.commit()
+
+        logger.info(
+            f"✅ Created {entity_type} budget: ₹{total_budget:,.0f} "
+            f"for entity {entity_id}"
+        )
+
+        return allocation

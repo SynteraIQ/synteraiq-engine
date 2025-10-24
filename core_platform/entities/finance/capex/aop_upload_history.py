@@ -22,6 +22,14 @@ class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin, DisplayFormattingMixin)
     """
     __tablename__ = "aop_upload_history"
 
+    # Playbook reference (which playbook's projects are being uploaded)
+    playbook_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey('playbooks.id', ondelete='CASCADE'),
+        nullable=False,
+        comment="Playbook for which projects are being uploaded"
+    )
+
     # Upload metadata
     filename = Column(String(255), nullable=False)
     original_filename = Column(String(255), nullable=False)
@@ -33,7 +41,7 @@ class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin, DisplayFormattingMixin)
     projects_created = Column(Integer, default=0, nullable=False)
     projects_updated = Column(Integer, default=0, nullable=False)
     projects_skipped = Column(Integer, default=0, nullable=False)
-    
+
     # Additional statistics
     total_rows = Column(Integer, default=0, nullable=False)
     total_successful = Column(Integer, default=0, nullable=False)
@@ -44,10 +52,10 @@ class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin, DisplayFormattingMixin)
     error_details = Column(JSONB, nullable=False, default=[])  # List of error messages
     error_count = Column(Integer, default=0, nullable=False)  # Total number of errors
     processing_notes = Column(Text, nullable=True)  # Processing notes
-    
+
     # User-friendly message
     message = Column(Text, nullable=True)  # Pre-formatted status message
-    
+
     # Processing metadata
     processing_time = Column(Integer, nullable=True)  # Processing time in milliseconds
 
@@ -78,7 +86,7 @@ class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin, DisplayFormattingMixin)
     def is_successful(self) -> bool:
         """Check if upload was fully successful."""
         return self.status in ['SUCCESS', 'success']
-    
+
     @property
     def is_partial_success(self) -> bool:
         """Check if upload was partially successful."""

@@ -47,7 +47,22 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
     budget_type: Mapped[str] = mapped_column(String(20), default="capex")  # capex, opex
     category: Mapped[Optional[str]] = mapped_column(String(100))  # IT, Infrastructure, etc.
     cost_center: Mapped[Optional[str]] = mapped_column(String(50))
-    project_id: Mapped[Optional[UUID]] = mapped_column(PGUUID(as_uuid=True))
+
+    # Polymorphic Entity Reference (NEW - for cross-utilization)
+    entity_type: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        doc="Type of entity this budget is for: 'Department', 'AOPProject', 'Workspace', 'CapExProposal'"
+    )
+    entity_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        doc="ID of the entity this budget is for"
+    )
+
+    # Legacy fields (keep for backward compatibility)
+    project_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        doc="DEPRECATED: Use entity_type='AOPProject' and entity_id instead"
+    )
 
     # Budget Amounts (in smallest currency unit to avoid float precision issues)
     total_budget: Mapped[Decimal] = mapped_column(
