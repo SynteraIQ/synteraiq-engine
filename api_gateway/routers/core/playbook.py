@@ -24,11 +24,9 @@ from api_gateway.contracts.v1.core.playbook import (
     PlaybookSeedResponse
 )
 from api_gateway.mappers.core.playbook import PlaybookMapper
-from api_gateway.utils.response_handler import ResponseHandler
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/core/playbooks", tags=["Playbooks"])
-handler = ResponseHandler()
 
 
 # ==========================================
@@ -206,7 +204,7 @@ async def update_playbook(
             status_code = 404 if result.status.value == "not_found" else 400
             raise HTTPException(status_code=status_code, detail=result.message)
 
-        return handler.success_response(message="Playbook updated successfully")
+        return {"success": True, "message": "Playbook updated successfully"}
 
     except HTTPException:
         raise
@@ -242,7 +240,7 @@ async def delete_playbook(
             status_code = 404 if result.status.value == "not_found" else 500
             raise HTTPException(status_code=status_code, detail=result.message)
 
-        return handler.success_response(message="Playbook deleted successfully")
+        return {"success": True, "message": "Playbook deleted successfully"}
 
     except HTTPException:
         raise
