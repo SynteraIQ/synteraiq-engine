@@ -72,34 +72,15 @@ async def assign_role_to_user(
 
         user_id = UUID(request_body["user_id"])
         role_id = UUID(request_body["role_id"])
-        scope = request_body.get("scope", "account")
-
-        # Validate scope
-        if scope not in ["account", "workspace", "resource"]:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Invalid scope. Must be one of: account, workspace, resource"
-            )
-
-        workspace_id = None
-        if request_body.get("workspace_id"):
-            workspace_id = UUID(request_body["workspace_id"])
-
-        resource_id = None
-        if request_body.get("resource_id"):
-            resource_id = UUID(request_body["resource_id"])
+        # KISS model: Account-level role assignment only for now
+        # Workspace/resource scoped roles can be added later if needed
 
         service = UserRoleService(session)
         result = await service.assign_role(
             user_id=user_id,
             role_id=role_id,
-            scope=scope,
             account_id=current_user.account_id,
-            workspace_id=workspace_id,
-            resource_type=request_body.get("resource_type"),
-            resource_id=resource_id,
-            assigned_by=current_user.id,
-            expires_at=request_body.get("expires_at")
+            assigned_by=current_user.id
         )
 
         if not result.success:
