@@ -104,9 +104,8 @@ async def assign_role_to_user(
             "assignment_id": str(assignment.id),
             "user_id": str(assignment.user_id),
             "role_id": str(assignment.role_id),
-            "scope": assignment.scope,
-            "workspace_id": str(assignment.workspace_id) if assignment.workspace_id else None,
-            "assigned_at": assignment.assigned_at.isoformat() if assignment.assigned_at else None,
+            "account_id": str(assignment.account_id) if hasattr(assignment, 'account_id') and assignment.account_id else None,
+            "created_at": assignment.created_at.isoformat() if hasattr(assignment, 'created_at') and assignment.created_at else None,
             "message": "Role assigned successfully"
         }
 
