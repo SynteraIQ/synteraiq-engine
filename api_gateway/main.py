@@ -46,6 +46,7 @@ from api_gateway.routers.core.department import router as department_router
 from api_gateway.routers.core.settings import router as settings_router
 from api_gateway.routers.core.audit import router as audit_router
 from api_gateway.routers.core.notifications import router as notifications_router
+from api_gateway.routers.core.playbook import router as playbook_router
 # from api_gateway.routers.core.notification_test import router as notification_test_router
 
 # Finance routers
@@ -495,6 +496,7 @@ app.include_router(department_router, prefix=f"{API_V1_STR}/core")
 app.include_router(settings_router,   prefix=f"{API_V1_STR}")
 app.include_router(notifications_router, prefix=f"{API_V1_STR}/core")
 app.include_router(audit_router,      prefix=f"{API_V1_STR}/core")
+app.include_router(playbook_router,   prefix=f"{API_V1_STR}")
 # app.include_router(notification_test_router, prefix=f"{API_V1_STR}/core")  # Test endpoints
 # Finance routers
 app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
