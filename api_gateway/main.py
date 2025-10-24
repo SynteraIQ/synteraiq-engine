@@ -43,6 +43,9 @@ from api_gateway.routers.core.role import router as role_router
 from api_gateway.routers.core.permission import router as permission_router
 from api_gateway.routers.core.user_role import router as user_role_router
 from api_gateway.routers.core.department import router as department_router
+from api_gateway.routers.core.department_membership import router as department_membership_router
+from api_gateway.routers.core.workspace_membership import router as workspace_membership_router
+from api_gateway.routers.core.account_membership import router as account_membership_router
 from api_gateway.routers.core.settings import router as settings_router
 from api_gateway.routers.core.audit import router as audit_router
 from api_gateway.routers.core.notifications import router as notifications_router
@@ -240,11 +243,68 @@ PROJECT_NAME = os.getenv("PROJECT_NAME", "SynteraIQ")
 API_VERSION = os.getenv("API_VERSION", "1.0.0")
 
 app = FastAPI(
-    title=PROJECT_NAME,
+    title=f"{PROJECT_NAME} API",
     version=API_VERSION,
     redirect_slashes=False,  # Disable automatic trailing slash redirects
-    description="SynteraIQ Enterprise Platform API",
-    lifespan=lifespan  # Add lifespan handler
+    description="""
+## SynteraIQ Enterprise Platform API
+
+A comprehensive enterprise platform for managing Capital Expenditure (CapEx) proposals,
+approvals, budgets, and workflows.
+
+### Key Features
+
+* **CapEx Management** - Complete proposal lifecycle from creation to approval
+* **Approval Workflows** - Multi-level approval chains with role-based routing
+* **AOP Integration** - Annual Operating Plan project linking and budget tracking
+* **Document Management** - Secure file uploads with integrity verification
+* **Multi-Currency Support** - Global operations with INR, USD, EUR, GBP, and more
+* **Audit Compliance** - Complete approval history and audit trails
+* **Multi-Tenant** - Workspace isolation for different business units
+* **RBAC** - Role-based access control for data security
+
+### Getting Started
+
+1. Authenticate via `/api/v1/auth/token` to get access token
+2. Use token in `Authorization: Bearer <token>` header
+3. Explore CapEx endpoints at `/api/v1/finance/capex/proposals`
+
+### API Documentation
+
+* **Interactive Docs:** [/docs](/docs) (Swagger UI)
+* **Alternative Docs:** [/redoc](/redoc) (ReDoc)
+* **OpenAPI Schema:** [/openapi.json](/openapi.json)
+
+### Support
+
+* Email: support@synteraiq.com
+* Documentation: https://docs.synteraiq.com
+    """,
+    lifespan=lifespan,  # Add lifespan handler
+    contact={
+        "name": "SynteraIQ Support",
+        "email": "support@synteraiq.com",
+        "url": "https://synteraiq.com/support"
+    },
+    license_info={
+        "name": "Proprietary",
+        "url": "https://synteraiq.com/license"
+    },
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/openapi.json",
+    openapi_tags=[
+        {"name": "Authentication", "description": "User authentication and authorization"},
+        {"name": "CapEx Proposals", "description": "Capital expenditure proposal management"},
+        {"name": "CapEx Approvals", "description": "Proposal approval workflows"},
+        {"name": "AOP Projects", "description": "Annual Operating Plan project management"},
+        {"name": "Documents", "description": "File upload and document management"},
+        {"name": "Budget", "description": "Budget allocation and tracking"},
+        {"name": "Workflows", "description": "Workflow definition and execution"},
+        {"name": "Departments", "description": "Department management"},
+        {"name": "Users", "description": "User management and roles"},
+        {"name": "Health", "description": "System health and monitoring"}
+    ]
 )
 
 # ----------------------------------------------------------------------------
@@ -345,11 +405,11 @@ app.add_middleware(
 async def conditional_gzip(request: Request, call_next):
     """Apply GZip compression except for streaming endpoints."""
     response = await call_next(request)
-    
+
     # Skip compression for streaming endpoints
     if request.url.path.endswith('-stream') or response.headers.get('content-type', '').startswith('text/event-stream'):
         return response
-    
+
     # For other responses, apply compression if response is large enough
     # Note: This is a simplified version - full GZip logic would be more complex
     return response
@@ -493,6 +553,9 @@ app.include_router(role_router,       prefix=f"{API_V1_STR}/core")
 app.include_router(permission_router, prefix=f"{API_V1_STR}/core")
 app.include_router(user_role_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(department_router, prefix=f"{API_V1_STR}/core")
+app.include_router(department_membership_router, prefix=f"{API_V1_STR}/core")
+app.include_router(workspace_membership_router, prefix=f"{API_V1_STR}/core")
+app.include_router(account_membership_router, prefix=f"{API_V1_STR}/core")
 app.include_router(settings_router,   prefix=f"{API_V1_STR}")
 app.include_router(notifications_router, prefix=f"{API_V1_STR}/core")
 app.include_router(audit_router,      prefix=f"{API_V1_STR}/core")

@@ -62,8 +62,8 @@ class UserRoleService(BaseService):
             "assigned_by": str(kwargs.get("assigned_by")) if kwargs.get("assigned_by") else "system",
             "expires_at": result.data.expires_at.isoformat() if result.data and result.data.expires_at else None
         },
-        extract_account_id=lambda args, kwargs: kwargs.get("account_id"),
-        extract_actor_id=lambda args, kwargs: kwargs.get("assigned_by")
+        extract_account_id=lambda args, kwargs, result: kwargs.get("account_id"),
+        extract_actor_id=lambda args, kwargs, result: kwargs.get("assigned_by")
     )
     async def assign_role(
         self,
@@ -451,20 +451,8 @@ class UserRoleService(BaseService):
             account_id=account_id
         )
 
-        # Additional filtering for resource scope (if repository doesn't support it)
-        if assignment:
-            # Check resource type match
-            if resource_type and assignment.resource_type != resource_type:
-                return None
-            if not resource_type and assignment.resource_type is not None:
-                return None
-
-            # Check resource ID match
-            if resource_id and assignment.resource_id != resource_id:
-                return None
-            if not resource_id and assignment.resource_id is not None:
-                return None
-
+        # KISS Model: Account-level roles only
+        # No resource_type or resource_id filtering needed
         return assignment
 
     async def bulk_assign_role(

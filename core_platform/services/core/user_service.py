@@ -48,6 +48,8 @@ from core_platform.services.audit_service import AuditService, AuditSeverity
 from core_platform.services.audit.event_store_service import EventStoreService
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.services.core.user_role_service import UserRoleService
+from core_platform.services.core.department_service import DepartmentService
 import asyncio
 
 logger = get_logger(__name__)
@@ -864,56 +866,17 @@ class UserService(BaseService):
                         raise DatabaseException(f"Failed to add user to account: {str(e)}")
 
                 # Assign roles if specified (multiple roles support)
+                # NOTE: Role and department assignments via dedicated endpoints for consistency
+                # - Roles: POST /user-roles/assign
+                # - Departments: POST /department-memberships/departments/{id}/members
                 if role_ids:
-                    for role_id in role_ids:
-                        try:
-                            # Create UserRole entry for each role
-                            await user_role_repo.create(
-                                user_id=user.id,
-                                role_id=role_id,
-                                account_id=account_id,
-                                scope="account",  # Default to account scope
-                                assigned_by=current_user_id,
-                                created_by=current_user_id,
-                                updated_by=current_user_id
-                            )
-                            logger.debug(f"Assigned role {role_id} to user {user.id}")
-                        except Exception as e:
-                            logger.warning(f"Failed to assign role {role_id}: {e}")
+                    logger.info(f"Role assignment deferred - use POST /user-roles/assign (count: {len(role_ids)})")
 
-                # Handle backward compatibility - if role_slug provided but not role_ids
-                elif role_slug:
-                    from core_platform.services.core.role_service import RoleService
-                    role_service = RoleService(session)
-                    try:
-                        result = await role_service.assign_role_to_user(
-                            user_id=user.id,
-                            role_slug=role_slug,
-                            account_id=account_id,
-                            workspace_id=None,  # Account-level role
-                            assigned_by=current_user_id
-                        )
-                        if result.success:
-                            logger.debug(f"Assigned role {role_slug} to user")
-                        else:
-                            logger.warning(f"Failed to assign role: {result.message}")
-                    except Exception as e:
-                        logger.warning(f"Failed to assign role: {e}")
+                if role_slug:
+                    logger.info(f"Role slug assignment deferred - use POST /user-roles/assign")
 
-                # Assign departments if specified (many-to-many relationship)
                 if department_ids:
-                    for department_id in department_ids:
-                        try:
-                            # Create DepartmentMembership entry for each department
-                            await department_membership_repo.add_user_to_department(
-                                department_id=department_id,
-                                user_id=user.id,
-                                role='member',  # Default role
-                                created_by=current_user_id
-                            )
-                            logger.debug(f"Added user {user.id} to department {department_id}")
-                        except Exception as e:
-                            logger.warning(f"Failed to add user to department {department_id}: {e}")
+                    logger.info(f"Department assignment deferred - use membership endpoints (count: {len(department_ids)})")
 
                 # Add workspace memberships
                 if workspace_ids:
@@ -1346,13 +1309,15 @@ class UserService(BaseService):
                     }
                 )
 
-            # TODO: Membership sync deferred - handle via separate endpoints:
-            # - POST /users/{id}/roles
-            # - POST /users/{id}/departments
-            # - POST /users/{id}/workspaces
+            # NOTE: Role, department, and workspace assignments handled via dedicated endpoints
+            # This keeps the pattern consistent across all membership types:
+            # - Roles: POST /user-roles/assign, DELETE /user-roles/remove
+            # - Departments: POST /department-memberships/departments/{id}/members
+            # - Workspaces: POST /workspace-memberships/workspaces/{id}/members
+            # - Account: POST /account-memberships/accounts/{id}/members
             if role_ids is not None or department_ids is not None or workspace_ids is not None:
-                logger.warning(
-                    "Membership sync in update_user is deferred - use dedicated endpoints",
+                logger.info(
+                    "Membership assignments deferred - use dedicated endpoints for consistency",
                     extra={
                         'user_id': str(user_id),
                         'role_ids_count': len(role_ids) if role_ids else 0,
@@ -1607,9 +1572,7 @@ class UserService(BaseService):
                 # Use workspace_id from filter if provided, otherwise use current user's workspace
                 display_workspace_id = workspace_id or current_workspace_id
 
-                # Get role service to fetch user roles
-                from .user_role_service import UserRoleService
-                from .department_service import DepartmentService
+                # Get services to fetch user roles and departments
                 user_role_service = UserRoleService(self.session)
                 department_service = DepartmentService(self.session)
 
@@ -1678,8 +1641,9 @@ class UserService(BaseService):
                     }
                     user_list.append(user_data)
 
-                    return ServiceResult.success_result(
-                        message=f"Found {len(user_list)} users",
+                # Return after processing ALL users (not inside the loop)
+                return ServiceResult.success_result(
+                    message=f"Found {len(user_list)} users",
                         data={
                             "items": user_list,
                             "total": total

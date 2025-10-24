@@ -14,7 +14,7 @@ import json
 import logging
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query, Body, File, UploadFile, Form, Response
+from fastapi import APIRouter, Depends, Query, Body, File, UploadFile, Form, Response, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.service_handler import ServiceHandler
@@ -146,6 +146,9 @@ async def list_proposals(
 
     handler = ServiceHandler(session, current_user)
 
+    # RBAC: Determine workspace scope
+    rbac = RBACAccessMiddleware(session)
+
     # Parse workspace_id - handle string "None" from frontend
     parsed_workspace_id: Optional[UUID] = None
     if workspace_id and workspace_id.lower() != "none":
@@ -157,8 +160,32 @@ async def list_proposals(
                 detail={"message": "Invalid workspace_id format", "code": "INVALID_WORKSPACE_ID"}
             )
 
-    # RBAC: Validate workspace access
-    rbac = RBACAccessMiddleware(session)
+    # For non-admin users: Auto-determine workspace from their memberships
+    is_admin = await rbac.is_user_admin(current_user.id)
+    if not is_admin and parsed_workspace_id is None:
+        # Get user's accessible workspaces
+        user_workspaces = await rbac.get_user_accessible_workspaces(current_user.id)
+        if len(user_workspaces) == 1:
+            # User has exactly one workspace - use it automatically
+            parsed_workspace_id = user_workspaces[0]
+        elif len(user_workspaces) > 1:
+            # User has multiple workspaces - require explicit selection
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": "Please select a workspace",
+                    "code": "WORKSPACE_REQUIRED",
+                    "workspaces": [str(w) for w in user_workspaces]
+                }
+            )
+        else:
+            # User has no workspaces - deny access
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: You are not a member of any workspace"
+            )
+
+    # Validate workspace access
     await rbac.validate_workspace_access(
         user_id=current_user.id,
         workspace_id=parsed_workspace_id
@@ -1158,4 +1185,49 @@ async def get_workflow_status(
     return handler.success_response(
         data=service_result.data,
         message="Workflow status retrieved"
+    )
+
+
+# ============================================================================
+# Get Proposal Timeline
+# ============================================================================
+@router.get("/{proposal_id}/timeline")
+async def get_proposal_timeline(
+    proposal_id: UUID,
+    _: bool = Depends(PermissionChecker("capex.proposal.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get visual timeline of proposal lifecycle events.
+
+    Returns chronological list of all significant events in the proposal's history:
+    - Creation
+    - Submission for approval
+    - Approval/rejection decisions
+    - Status changes
+    - Document uploads
+    - Comments and notes
+
+    Perfect for displaying a visual timeline in the frontend.
+    """
+
+    handler = ServiceHandler(session, current_user)
+
+    service_result = await handler.execute_service(
+        service_class=CapExProposalService,
+        method_name="get_proposal_timeline",
+        proposal_id=proposal_id,
+        account_id=current_user.account_id
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "TIMELINE_ERROR"
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message="Proposal timeline retrieved"
     )

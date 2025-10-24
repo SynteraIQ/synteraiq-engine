@@ -87,10 +87,22 @@ class WorkspaceService(BaseService):
 
             total = await workspace_repo.count_by_account(account_id)
 
+            # Add member counts to each workspace
+            from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+            membership_repo = WorkspaceMembershipRepository(self.session)
+
+            workspace_items = []
+            for ws in workspaces:
+                ws_dict = self._workspace_to_dict(ws)
+                # Get member count for this workspace (all members, not just active)
+                member_count = await membership_repo.count_users(ws.id, active_only=False)
+                ws_dict['member_count'] = member_count
+                workspace_items.append(ws_dict)
+
             return ServiceResult.success_result(
                 message=f"Found {len(workspaces)} workspaces",
                 data={
-                    "items": [self._workspace_to_dict(ws) for ws in workspaces],
+                    "items": workspace_items,
                     "total": total,
                     "limit": limit,
                     "offset": offset
@@ -401,23 +413,23 @@ class WorkspaceService(BaseService):
 
         try:
             membership_repo = await self._get_workspace_membership_repo()
-            
+
             # Find and delete the membership
             from sqlalchemy import delete
             stmt = delete(WorkspaceMembership).where(
                 WorkspaceMembership.workspace_id == workspace_id,
                 WorkspaceMembership.user_id == user_id
             )
-            
+
             result = await self.session.execute(stmt)
             await self.session.flush()
-            
+
             if result.rowcount == 0:
                 return ServiceResult.error_result(
                     message=f"User {user_id} is not a member of workspace {workspace_id}",
                     errors=["MEMBER_NOT_FOUND"]
                 )
-            
+
             logger.info(f"User {user_id} removed from workspace {workspace_id}")
             return ServiceResult.success_result(
                 message="Member removed successfully"

@@ -17,7 +17,7 @@ from api_gateway.contracts.v1.health import (
     LivenessResponse
 )
 
-router = APIRouter(prefix="/health", tags=["health"])
+router = APIRouter(prefix="/health", tags=["Health"])
 
 # Track service start time
 SERVICE_START_TIME = datetime.now()

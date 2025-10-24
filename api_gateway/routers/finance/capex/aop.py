@@ -7,7 +7,7 @@ Annual Operating Plan router with ServiceHandler integration.
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 from datetime import datetime
-from fastapi import APIRouter, Query, Body, File, UploadFile, Form, Depends
+from fastapi import APIRouter, Query, Body, File, UploadFile, Form, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 import io
@@ -24,6 +24,7 @@ from api_gateway.contracts.v1.common.pagination import (
 from api_gateway.validators.finance.capex.aop import AOPValidator
 from api_gateway.mappers.finance.capex.aop import AOPMapper
 from api_gateway.middleware.authorization import PermissionChecker
+from core_platform.middleware.rbac_access_middleware import RBACAccessMiddleware
 from core_platform.utils.logging import get_logger
 
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
@@ -86,6 +87,7 @@ def transform_project_entities_to_response(entities: List[Any]) -> List[Dict[str
 # ============================================================================
 @router.get("/projects")
 async def list_aop_projects(
+    workspace_id: Optional[str] = Query(None, description="Filter by workspace (None = account-level, requires admin)"),
     pagination: PaginationParams = Depends(),
     search: SearchParams = Depends(),
     status: Optional[str] = Query(None, description="Filter by status"),
@@ -98,12 +100,49 @@ async def list_aop_projects(
 
     handler = ServiceHandler(session, current_user)
 
+    # RBAC: Determine workspace scope
+    rbac = RBACAccessMiddleware(session)
+
+    # Parse workspace_id
+    parsed_workspace_id: Optional[UUID] = None
+    if workspace_id and workspace_id.lower() != "none":
+        try:
+            parsed_workspace_id = UUID(workspace_id)
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"message": "Invalid workspace_id format", "code": "INVALID_WORKSPACE_ID"}
+            )
+
+    # For non-admin users: Auto-determine workspace
+    is_admin = await rbac.is_user_admin(current_user.id)
+    if not is_admin and parsed_workspace_id is None:
+        user_workspaces = await rbac.get_user_accessible_workspaces(current_user.id)
+        if len(user_workspaces) == 1:
+            parsed_workspace_id = user_workspaces[0]
+        elif len(user_workspaces) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": "Please select a workspace",
+                    "code": "WORKSPACE_REQUIRED",
+                    "workspaces": [str(w) for w in user_workspaces]
+                }
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: You are not a member of any workspace"
+            )
+
+    # Validate workspace access
+    await rbac.validate_workspace_access(current_user.id, parsed_workspace_id)
 
     service_result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="list_projects",
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=parsed_workspace_id,
         search=search.search,
         status=status,
         fiscal_year=year,
@@ -527,7 +566,7 @@ async def upload_aop_projects(
     fiscal_year: Optional[int] = Form(None, description="Fiscal year for the projects"),
     validate_only: bool = Form(False, description="Only validate without uploading"),
     version_note: Optional[str] = Form(None, description="Version note for this upload"),
-    # _: bool = Depends(PermissionChecker("capex.project.create")),
+    _: bool = Depends(PermissionChecker("capex.project.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
