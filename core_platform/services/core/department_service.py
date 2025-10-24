@@ -468,8 +468,20 @@ class DepartmentService(BaseService):
                 parent_id=parent_id
             )
 
+            # Add member counts to each department
+            from core_platform.repositories.core.department_membership import DepartmentMembershipRepository
+            membership_repo = DepartmentMembershipRepository(self.session)
+
+            department_list = []
+            for dept in departments:
+                dept_dict = dept.__dict__.copy() if hasattr(dept, '__dict__') else {}
+                # Get member count for this department (all members, not just active)
+                member_count = await membership_repo.count_users(dept.id, active_only=False)
+                dept_dict['member_count'] = member_count
+                department_list.append(dept_dict)
+
             return ServiceResult.success_result("Departments retrieved successfully", {
-                "items": departments,
+                "items": department_list,
                 "pagination": {
                     "page": page,
                     "page_size": page_size,
