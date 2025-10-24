@@ -138,12 +138,17 @@ class ApprovalAgent(BaseAgent):
             logger.info(f"  account_id: {input.context.get('account_id')}")
             logger.info(f"  workspace_id: {input.context.get('workspace_id')}")
             
+            # Get workspace_id and account_id from context
+            # workspace_id is optional and not used for approver filtering (account-level only)
+            workspace_id = input.context.get("workspace_id")
+            workspace_id_str = str(workspace_id) if workspace_id else None
+            
             approvers = await self._resolve_approvers(
                 approvers=approvers_input,
                 role_id=role_id,
                 user_ids=user_ids,
                 account_id=str(input.context.get("account_id", "")),
-                workspace_id=str(input.context.get("workspace_id", ""))
+                workspace_id=workspace_id_str
             )
             
             logger.info(f"Resolved approvers: {approvers}")
@@ -219,10 +224,10 @@ Please review and approve or reject this request."""
         role_id: Optional[str] = None,
         user_ids: Optional[List[str]] = None,
         account_id: str = "",
-        workspace_id: str = ""
+        workspace_id: Optional[str] = None
     ) -> List[str]:
         """
-        Resolve approvers from various input formats.
+        Resolve approvers from various input formats based on account context.
         
         Priority:
         1. Parse 'approvers' array (format: "role:uuid" or "user:uuid")
@@ -233,8 +238,8 @@ Please review and approve or reject this request."""
             approvers: Array of "role:uuid" or "user:uuid" strings
             role_id: Legacy direct role ID
             user_ids: Legacy direct user IDs
-            account_id: Account context
-            workspace_id: Workspace context
+            account_id: Account context (required for role resolution)
+            workspace_id: Workspace context (optional, not used for filtering)
             
         Returns:
             List of user ID strings
@@ -304,15 +309,15 @@ Please review and approve or reject this request."""
         self,
         role_id: str,
         account_id: str,
-        workspace_id: str
+        workspace_id: Optional[str] = None
     ) -> List[str]:
         """
-        Resolve a role ID to list of user IDs.
+        Resolve a role ID to list of user IDs based on account context.
         
         Args:
             role_id: Role UUID
-            account_id: Account context
-            workspace_id: Workspace context (optional)
+            account_id: Account context (required for filtering)
+            workspace_id: Workspace context (optional, not used for filtering)
             
         Returns:
             List of user ID strings
@@ -326,12 +331,13 @@ Please review and approve or reject this request."""
                 logger.info("Created database session")
                 user_role_service = UserRoleService(session)
                 
-                # Get all users with this role
-                logger.info(f"Calling get_role_users with role_id={role_id}, account_id={account_id}, workspace_id={workspace_id}")
+                # Get all users with this role - filtering by account_id only
+                # workspace_id is optional and not used for filtering approvers
+                logger.info(f"Calling get_role_users with role_id={role_id}, account_id={account_id}")
                 result = await user_role_service.get_role_users(
                     role_id=UUID(role_id),
                     account_id=UUID(account_id),
-                    workspace_id=UUID(workspace_id) if workspace_id else None,
+                    workspace_id=None,  # Not used for approver filtering - account level only
                     page=1,
                     page_size=1000  # Get all users with this role
                 )

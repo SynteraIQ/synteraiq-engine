@@ -34,6 +34,10 @@ class UserContextService(BaseService):
         self._workspace_membership_repo = WorkspaceMembershipRepository(session)
         self._department_membership_repo = DepartmentMembershipRepository(session)
 
+    def get_service_name(self) -> str:
+        """Return service name for logging and identification."""
+        return "UserContextService"
+
     async def get_user_accessible_workspaces(self, user_id: UUID) -> List[UUID]:
         """
         Get workspaces user can access.

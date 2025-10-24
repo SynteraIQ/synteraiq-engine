@@ -669,12 +669,14 @@ async def track_workflow_event_activity(event: Dict[str, Any]) -> None:
             else:
                 timestamp = datetime.now(timezone.utc).replace(tzinfo=None)
             
-            # Get workspace_id and account_id - they are required
+            # Get workspace_id and account_id
+            # workspace_id is optional (can be None for account-level workflows)
+            # account_id is required
             workspace_id = event.get("workspace_id")
             account_id = event.get("account_id")
             
-            if not workspace_id or not account_id:
-                logger.warning(f"Missing workspace_id or account_id in event, skipping tracking")
+            if not account_id:
+                logger.warning(f"Missing account_id in event, skipping tracking")
                 return
             
             tracking_event = WorkflowTrackingEvent(
@@ -685,7 +687,7 @@ async def track_workflow_event_activity(event: Dict[str, Any]) -> None:
                 actor_id=UUID(event["actor_id"]) if event.get("actor_id") else None,
                 metadata=event.get("metadata", {}),
                 timestamp=timestamp,
-                workspace_id=UUID(workspace_id),
+                workspace_id=UUID(workspace_id) if workspace_id else None,
                 account_id=UUID(account_id)
             )
             session.add(tracking_event)
