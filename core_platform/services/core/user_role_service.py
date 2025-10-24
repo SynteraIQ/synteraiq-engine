@@ -451,20 +451,8 @@ class UserRoleService(BaseService):
             account_id=account_id
         )
 
-        # Additional filtering for resource scope (if repository doesn't support it)
-        if assignment:
-            # Check resource type match
-            if resource_type and assignment.resource_type != resource_type:
-                return None
-            if not resource_type and assignment.resource_type is not None:
-                return None
-
-            # Check resource ID match
-            if resource_id and assignment.resource_id != resource_id:
-                return None
-            if not resource_id and assignment.resource_id is not None:
-                return None
-
+        # KISS Model: Account-level roles only
+        # No resource_type or resource_id filtering needed
         return assignment
 
     async def bulk_assign_role(
