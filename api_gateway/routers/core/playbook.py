@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.db.async_session import get_async_session
 from core_platform.services.playbook_service import PlaybookService
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.rbac import require_permissions
+from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.contracts.v1.core.playbook import (
     PlaybookCreateRequest,
     PlaybookUpdateRequest,
@@ -35,7 +35,7 @@ handler = ResponseHandler()
 # USER ENDPOINTS (Read Access)
 # ==========================================
 
-@router.get("/", response_model=PlaybookListResponse, dependencies=[Depends(require_permissions("playbook.read"))])
+@router.get("/", response_model=PlaybookListResponse, dependencies=[Depends(PermissionChecker("playbook.read"))])
 async def list_playbooks(
     workspace_id: Optional[UUID] = Query(None),
     department_id: Optional[UUID] = Query(None),
@@ -80,7 +80,7 @@ async def list_playbooks(
         raise HTTPException(status_code=500, detail="Failed to list playbooks")
 
 
-@router.get("/{playbook_id}", response_model=PlaybookDetailResponse, dependencies=[Depends(require_permissions("playbook.read"))])
+@router.get("/{playbook_id}", response_model=PlaybookDetailResponse, dependencies=[Depends(PermissionChecker("playbook.read"))])
 async def get_playbook(
     playbook_id: UUID,
     session: AsyncSession = Depends(get_async_session),
@@ -120,7 +120,7 @@ async def get_playbook(
 # ACCOUNT ADMIN ENDPOINTS
 # ==========================================
 
-@router.post("/", response_model=PlaybookCreateResponse, dependencies=[Depends(require_permissions("playbook.create"))])
+@router.post("/", response_model=PlaybookCreateResponse, dependencies=[Depends(PermissionChecker("playbook.create"))])
 async def create_playbook(
     request: PlaybookCreateRequest = Body(...),
     session: AsyncSession = Depends(get_async_session),
@@ -174,7 +174,7 @@ async def create_playbook(
         raise HTTPException(status_code=500, detail="Failed to create playbook")
 
 
-@router.put("/{playbook_id}", dependencies=[Depends(require_permissions("playbook.update"))])
+@router.put("/{playbook_id}", dependencies=[Depends(PermissionChecker("playbook.update"))])
 async def update_playbook(
     playbook_id: UUID,
     request: PlaybookUpdateRequest = Body(...),
@@ -215,7 +215,7 @@ async def update_playbook(
         raise HTTPException(status_code=500, detail="Failed to update playbook")
 
 
-@router.delete("/{playbook_id}", dependencies=[Depends(require_permissions("playbook.delete"))])
+@router.delete("/{playbook_id}", dependencies=[Depends(PermissionChecker("playbook.delete"))])
 async def delete_playbook(
     playbook_id: UUID,
     reason: Optional[str] = Query(None),
@@ -255,7 +255,7 @@ async def delete_playbook(
 # SYSTEM ADMIN ENDPOINTS
 # ==========================================
 
-@router.post("/seed", response_model=PlaybookSeedResponse, dependencies=[Depends(require_permissions("admin.playbook.seed"))])
+@router.post("/seed", response_model=PlaybookSeedResponse, dependencies=[Depends(PermissionChecker("admin.playbook.seed"))])
 async def seed_native_playbooks(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
