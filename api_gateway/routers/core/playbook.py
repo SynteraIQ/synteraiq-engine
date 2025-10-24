@@ -11,7 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.database import get_async_session
+from core_platform.db.async_session import get_async_session
 from core_platform.services.playbook_service import PlaybookService
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.rbac import require_permissions
