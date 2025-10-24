@@ -1348,30 +1348,37 @@ class UserService(BaseService):
 
             # Handle role assignments
             if role_ids is not None:
-                from core_platform.repositories.core.user_role import UserRoleRepository
-                user_role_repo = UserRoleRepository(self.session)
-
+                from core_platform.services.core.user_role_service import UserRoleService
+                user_role_service = UserRoleService(self.session)
+                
                 # Get existing role assignments
-                existing_roles = await user_role_repo.find_many(filters={'user_id': user_id})
-                existing_role_ids = {ur.role_id for ur in existing_roles}
-
+                existing_assignments = await user_role_service.get_user_roles(user_id)
+                existing_role_ids = {assignment.role_id for assignment in existing_assignments.get('items', [])}
+                
                 # Determine roles to add and remove
                 new_role_ids = set(role_ids)
                 roles_to_add = new_role_ids - existing_role_ids
                 roles_to_remove = existing_role_ids - new_role_ids
-
+                
                 # Remove old roles
                 for role_id in roles_to_remove:
-                    await user_role_repo.delete_by_user_and_role(user_id, role_id)
-
+                    try:
+                        await user_role_service.remove_assignment(user_id, role_id)
+                    except Exception as e:
+                        logger.warning(f"Failed to remove role {role_id}: {e}")
+                
                 # Add new roles
                 for role_id in roles_to_add:
-                    await user_role_repo.create(
-                        user_id=user_id,
-                        role_id=role_id,
-                        created_by=current_user_id
-                    )
-
+                    try:
+                        await user_role_service.assign_role(
+                            user_id=user_id,
+                            role_id=role_id,
+                            account_id=account_id,  # Account-level role assignment
+                            assigned_by=current_user_id
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to assign role {role_id}: {e}")
+                
                 logger.info(
                     f"Updated user roles: added {len(roles_to_add)}, removed {len(roles_to_remove)}",
                     extra={'user_id': str(user_id)}
