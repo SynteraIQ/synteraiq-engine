@@ -90,7 +90,7 @@ class WorkspaceService(BaseService):
             # Add member counts to each workspace
             from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
             membership_repo = WorkspaceMembershipRepository(self.session)
-            
+
             workspace_items = []
             for ws in workspaces:
                 ws_dict = self._workspace_to_dict(ws)
@@ -413,23 +413,23 @@ class WorkspaceService(BaseService):
 
         try:
             membership_repo = await self._get_workspace_membership_repo()
-            
+
             # Find and delete the membership
             from sqlalchemy import delete
             stmt = delete(WorkspaceMembership).where(
                 WorkspaceMembership.workspace_id == workspace_id,
                 WorkspaceMembership.user_id == user_id
             )
-            
+
             result = await self.session.execute(stmt)
             await self.session.flush()
-            
+
             if result.rowcount == 0:
                 return ServiceResult.error_result(
                     message=f"User {user_id} is not a member of workspace {workspace_id}",
                     errors=["MEMBER_NOT_FOUND"]
                 )
-            
+
             logger.info(f"User {user_id} removed from workspace {workspace_id}")
             return ServiceResult.success_result(
                 message="Member removed successfully"
