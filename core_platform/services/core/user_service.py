@@ -1705,8 +1705,9 @@ class UserService(BaseService):
                     }
                     user_list.append(user_data)
 
-                    return ServiceResult.success_result(
-                        message=f"Found {len(user_list)} users",
+                # Return after processing ALL users (not inside the loop)
+                return ServiceResult.success_result(
+                    message=f"Found {len(user_list)} users",
                         data={
                             "items": user_list,
                             "total": total
