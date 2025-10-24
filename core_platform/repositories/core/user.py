@@ -698,15 +698,16 @@ class UserRepository(BaseRepository[User]):
                 )
             )
 
-        # Count query
+        # Count query - should match main query join (AccountMembership, not UserRole)
         count_stmt = select(func.count(func.distinct(User.id))).select_from(
-            User.__table__.join(UserRole.__table__, User.id == UserRole.user_id)
-        ).where(UserRole.account_id == account_id)
+            User.__table__.join(AccountMembership.__table__, User.id == AccountMembership.user_id)
+        ).where(AccountMembership.account_id == account_id)
 
         if status:
             count_stmt = count_stmt.where(User.status == status)
-        if workspace_id:
-            count_stmt = count_stmt.where(UserRole.workspace_id == workspace_id)
+        # Workspace filter removed - account-level access only
+        # if workspace_id:
+        #     count_stmt = count_stmt.where(...workspace filter...)
         if search:
             search_term = f"%{search.lower()}%"
             count_stmt = count_stmt.where(
