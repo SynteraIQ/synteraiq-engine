@@ -256,6 +256,33 @@ async def create_role_mapping(
     )
 
 
+@role_map_router.get("/role/{business_role_id}", summary="Get role's users")
+async def get_role_users(
+    business_role_id: UUID,
+    _: bool = Depends(PermissionChecker("system.admin")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get all users assigned to a business role.
+
+    Requires permission: system.admin
+    """
+    handler = ServiceHandler(session, current_user)
+
+    repo = RoleMapRepository(session)
+    role_maps = await repo.find_by_business_role(business_role_id)
+
+    response_list = RoleMapMapper.to_list(role_maps)
+
+    return handler.success_response(
+        data={
+            'items': [r.model_dump(mode='json') for r in response_list]
+        },
+        message=f"Retrieved {len(role_maps)} assignments"
+    )
+
+
 @role_map_router.get("/user/{user_id}", summary="Get user's roles")
 async def get_user_roles(
     user_id: UUID,

@@ -159,6 +159,32 @@ class RoleMapRepository(BaseRepository[RoleMap]):
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
+    async def find_by_business_role(
+        self,
+        business_role_id: UUID
+    ) -> List[RoleMap]:
+        """
+        Find all users assigned to a business role (all contexts).
+
+        Args:
+            business_role_id: BusinessRole ID
+
+        Returns:
+            List of RoleMaps with user relationships
+        """
+        from core_platform.entities.core import User
+        from sqlalchemy.orm import selectinload
+        
+        stmt = select(RoleMap).where(
+            RoleMap.business_role_id == business_role_id
+        )
+        stmt = stmt.options(selectinload(RoleMap.user))
+        stmt = self._apply_soft_delete_filter(stmt)
+        stmt = stmt.order_by(RoleMap.is_primary.desc(), RoleMap.created_at.desc())
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
     async def find_by_role(
         self,
         business_role_id: UUID,
@@ -167,7 +193,7 @@ class RoleMapRepository(BaseRepository[RoleMap]):
         department_id: Optional[UUID] = None
     ) -> List[RoleMap]:
         """
-        Find all users assigned to a specific role.
+        Find all users assigned to a specific role with context filtering.
 
         Args:
             business_role_id: BusinessRole ID
