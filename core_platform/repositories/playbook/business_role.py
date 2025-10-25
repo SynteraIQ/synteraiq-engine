@@ -121,3 +121,31 @@ class BusinessRoleRepository(BaseRepository[BusinessRole]):
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
+    async def update(
+        self,
+        role_id: UUID,
+        **update_data
+    ) -> Optional[BusinessRole]:
+        """
+        Update a business role.
+
+        Args:
+            role_id: Role ID to update
+            **update_data: Fields to update (name, category, description)
+
+        Returns:
+            Updated BusinessRole if found, None otherwise
+        """
+        role = await self.get_by_id(role_id)
+        if not role:
+            return None
+
+        # Update allowed fields
+        for key, value in update_data.items():
+            if hasattr(role, key) and key not in ['id', 'account_id', 'code', 'scope', 'playbook_id']:
+                setattr(role, key, value)
+
+        await self.session.flush()
+        await self.session.refresh(role)
+        return role
+
