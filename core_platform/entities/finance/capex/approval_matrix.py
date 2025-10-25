@@ -1,15 +1,20 @@
 """
-ApprovalMatrix Entity
+Approval Matrix and Approval Chain Entities
 
-Defines approval requirements based on amount ranges.
-Each matrix can have multiple sequential approval levels.
+Generic, flexible approval system that works for any customer.
+
+Design:
+- ApprovalMatrix: WHEN to apply (conditions + routing)
+- ApprovalChain: WHO approves (reusable approval sequences)
+- ApprovalLevel: Individual approver in a chain
 """
 
-from typing import List, Optional
+from typing import Optional, List, Dict, Any
 from uuid import UUID
 from decimal import Decimal
-from sqlalchemy import String, Numeric, Boolean, ForeignKey, Text, Index, CheckConstraint, UniqueConstraint
+from sqlalchemy import String, Integer, Boolean, DECIMAL, Text, ForeignKey, Index, UniqueConstraint, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import StandardEntityMixin
@@ -17,175 +22,262 @@ from core_platform.entities.mixins import StandardEntityMixin
 
 class ApprovalMatrix(BaseEntity, StandardEntityMixin):
     """
-    Approval matrix defining amount-based approval requirements.
+    Defines WHEN an approval chain applies based on conditions.
 
-    Each matrix represents an amount range and contains multiple approval levels
-    that define the sequential approval chain (e.g., GM → VP → EVP → CEO).
+    Matches proposal attributes to determine which approval chain to use.
+    Uses JSON conditions for maximum flexibility.
 
     Example:
-        Matrix for ₹5-10L range:
-        - Level 1: GM (General Manager)
-        - Level 2: VP (Vice President)
-
-    Rules at matrix level apply to the entire amount range.
+        Matrix 1: ₹5-10L, budgeted → "GM Only" chain
+        Matrix 2: ₹5-10L, unbudgeted → "GM + VP" chain
     """
 
     __tablename__ = "approval_matrices"
 
-    # Scoping
+    # ========== Scoping ==========
     account_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey("accounts.id", ondelete="CASCADE"),
         nullable=False,
         index=True
     )
 
-    workspace_id: Mapped[UUID] = mapped_column(
+    workspace_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True
+        nullable=True,
+        index=True,
+        comment="NULL = account-level (applies to all workspaces)"
     )
 
     playbook_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey("playbooks.id", ondelete="CASCADE"),
         nullable=True,
         index=True,
-        comment="Optional playbook - None means applies to all playbooks in workspace"
+        comment="NULL = applies to all playbooks"
     )
 
-    # Amount Range
-    min_amount: Mapped[Decimal] = mapped_column(
-        Numeric(15, 2),
-        nullable=False,
-        comment="Minimum amount for this range (inclusive)"
-    )
-
-    max_amount: Mapped[Optional[Decimal]] = mapped_column(
-        Numeric(15, 2),
-        nullable=True,
-        comment="Maximum amount for this range (inclusive), NULL = unlimited"
-    )
-
-    # Metadata
+    # ========== Identification ==========
     name: Mapped[str] = mapped_column(
         String(100),
         nullable=False,
-        comment="Display name for this range (e.g., '₹5-10 Lacs')"
+        comment="Human-readable name (e.g., 'Budgeted ₹5-10L')"
     )
 
     description: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
-        comment="Optional description"
+        comment="Description of when this matrix applies"
     )
 
-    # Approval Rules (applied at matrix/range level)
-    auto_approve_below: Mapped[Optional[Decimal]] = mapped_column(
-        Numeric(15, 2),
-        nullable=True,
-        comment="Auto-approve if amount is below this value (within this range)"
-    )
-
-    skip_if_budgeted: Mapped[bool] = mapped_column(
-        Boolean,
+    # ========== Matching Conditions (Flexible JSON) ==========
+    conditions: Mapped[Dict[str, Any]] = mapped_column(
+        JSONB,
         nullable=False,
-        default=False,
-        comment="Skip all approvals if proposal is budgeted in AOP"
+        comment="""
+        Flexible condition matching. Common fields:
+        - amount_min: Decimal
+        - amount_max: Decimal (null = unlimited)
+        - is_budgeted: bool
+        - category: str (optional)
+        - department_id: UUID (optional)
+        - urgency: str (optional)
+        - proposal_type: str (optional)
+
+        Only fields present in JSON are checked.
+        """
     )
 
-    skip_if_recurring: Mapped[bool] = mapped_column(
-        Boolean,
+    # ========== Priority ==========
+    priority: Mapped[int] = mapped_column(
+        Integer,
         nullable=False,
-        default=False,
-        comment="Skip all approvals if similar proposal was approved recently"
+        default=50,
+        comment="Higher priority = check first (1-100)"
     )
 
-    # Status
+    # ========== Target Approval Chain ==========
+    approval_chain_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("approval_chains.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+
+    # ========== Status ==========
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
-        default=True,
-        comment="Whether this matrix is currently active"
+        default=True
     )
 
-    # Relationships
-    levels: Mapped[List["ApprovalLevel"]] = relationship(
-        "ApprovalLevel",
-        back_populates="matrix",
-        cascade="all, delete-orphan",
-        order_by="ApprovalLevel.level_order",
-        lazy="selectinload"
+    # ========== Relationships ==========
+    chain: Mapped["ApprovalChain"] = relationship(
+        "ApprovalChain",
+        back_populates="matrices",
+        lazy="selectin"
     )
 
-    # Table constraints
+    # ========== Table Constraints ==========
     __table_args__ = (
-        # No overlapping ranges within same workspace
-        UniqueConstraint(
-            "workspace_id", "min_amount", "max_amount",
-            name="uq_approval_matrix_workspace_range"
-        ),
-        # Amount validations
-        CheckConstraint(
-            "min_amount >= 0",
-            name="ck_approval_matrix_positive_min"
-        ),
-        CheckConstraint(
-            "max_amount IS NULL OR max_amount >= min_amount",
-            name="ck_approval_matrix_valid_range"
-        ),
-        # Auto-approve validation
-        CheckConstraint(
-            "auto_approve_below IS NULL OR auto_approve_below >= min_amount",
-            name="ck_approval_matrix_valid_auto_approve"
-        ),
-        # Indexes
-        Index("ix_approval_matrix_workspace_amount", "workspace_id", "min_amount", "max_amount"),
-        Index("ix_approval_matrix_active", "workspace_id", "is_active"),
-        Index("ix_approval_matrix_playbook", "playbook_id", "is_active"),
+        Index("ix_approval_matrix_priority", "priority"),
+        Index("ix_approval_matrix_active", "is_active"),
+        Index("ix_approval_matrix_workspace_active", "workspace_id", "is_active"),
+        Index("ix_approval_matrix_conditions", "conditions", postgresql_using="gin"),  # GIN index for JSON queries
     )
-
-    # Helper methods
-    def applies_to_amount(self, amount: Decimal) -> bool:
-        """Check if this matrix applies to the given amount."""
-        if not self.is_active:
-            return False
-
-        if amount < self.min_amount:
-            return False
-
-        if self.max_amount is not None and amount > self.max_amount:
-            return False
-
-        return True
-
-    def should_auto_approve(self, amount: Decimal, is_budgeted: bool = False, is_recurring: bool = False) -> bool:
-        """Check if proposal should be auto-approved based on matrix rules."""
-        # Check auto-approve amount
-        if self.auto_approve_below and amount < self.auto_approve_below:
-            return True
-
-        # Check skip conditions
-        if self.skip_if_budgeted and is_budgeted:
-            return True
-
-        if self.skip_if_recurring and is_recurring:
-            return True
-
-        return False
-
-    @property
-    def amount_range_display(self) -> str:
-        """Human-readable amount range."""
-        if self.max_amount:
-            return f"₹{self.min_amount:,.0f} - ₹{self.max_amount:,.0f}"
-        return f"₹{self.min_amount:,.0f}+"
-
-    @property
-    def approval_chain_display(self) -> str:
-        """Display approval chain as 'GM → VP → EVP'."""
-        if not self.levels:
-            return "No approvers"
-        return " → ".join([level.role_code.upper() for level in sorted(self.levels, key=lambda l: l.level_order)])
 
     def __repr__(self) -> str:
-        return f"<ApprovalMatrix {self.amount_range_display}: {self.approval_chain_display}>"
+        return f"<ApprovalMatrix {self.name}: priority={self.priority}>"
 
+
+class ApprovalChain(BaseEntity, StandardEntityMixin):
+    """
+    Defines WHO approves (reusable approval sequence).
+
+    A chain is a sequence of approval levels.
+    Can be reused across multiple matrices.
+
+    Example:
+        Chain "GM + VP":
+          - Level 1: GM
+          - Level 2: VP
+    """
+
+    __tablename__ = "approval_chains"
+
+    # ========== Scoping ==========
+    account_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+
+    # ========== Identification ==========
+    name: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False,
+        comment="Human-readable name (e.g., 'GM + VP Chain')"
+    )
+
+    description: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True
+    )
+
+    # ========== Status ==========
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True
+    )
+
+    # ========== Relationships ==========
+    levels: Mapped[List["ApprovalLevel"]] = relationship(
+        "ApprovalLevel",
+        back_populates="chain",
+        cascade="all, delete-orphan",
+        order_by="ApprovalLevel.level_order",
+        lazy="selectin"
+    )
+
+    matrices: Mapped[List["ApprovalMatrix"]] = relationship(
+        "ApprovalMatrix",
+        back_populates="chain"
+    )
+
+    # ========== Table Constraints ==========
+    __table_args__ = (
+        UniqueConstraint("account_id", "name", name="uq_approval_chain_name"),
+        Index("ix_approval_chain_active", "is_active"),
+    )
+
+    def __repr__(self) -> str:
+        level_count = len(self.levels) if self.levels else 0
+        return f"<ApprovalChain {self.name}: {level_count} levels>"
+
+
+class ApprovalLevel(BaseEntity, StandardEntityMixin):
+    """
+    Individual approver within an approval chain.
+
+    Represents one step in a sequential approval process.
+    Links to BusinessRole for dynamic user resolution.
+
+    Example:
+        Level 1: GM (General Manager)
+        Level 2: VP (Vice President)
+    """
+
+    __tablename__ = "approval_levels"
+
+    # ========== Parent Chain ==========
+    chain_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("approval_chains.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+
+    # ========== Level Configuration ==========
+    level_order: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        comment="Sequential order (1=first, 2=second, etc.)"
+    )
+
+    role_code: Mapped[str] = mapped_column(
+        String(50),
+        nullable=False,
+        comment="Business role code (links to BusinessRole.code)"
+    )
+
+    role_title: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False,
+        comment="Display title (e.g., 'General Manager')"
+    )
+
+    # ========== Optional: Level Behavior ==========
+    sla_hours: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        nullable=True,
+        comment="SLA for this approval level in hours"
+    )
+
+    can_delegate: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        comment="Whether approver can delegate to others"
+    )
+
+    is_parallel: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        comment="Future: Allow parallel approval at this level"
+    )
+
+    # ========== Relationships ==========
+    chain: Mapped["ApprovalChain"] = relationship(
+        "ApprovalChain",
+        back_populates="levels"
+    )
+
+    # ========== Table Constraints ==========
+    __table_args__ = (
+        # Unique level_order per chain
+        UniqueConstraint("chain_id", "level_order", name="uq_approval_level_order"),
+        # Unique role per chain (can't have GM twice)
+        UniqueConstraint("chain_id", "role_code", name="uq_approval_level_role"),
+        # Valid level order
+        CheckConstraint("level_order >= 1 AND level_order <= 20", name="ck_valid_level_order"),
+        # Indexes
+        Index("ix_approval_level_chain", "chain_id"),
+        Index("ix_approval_level_order", "chain_id", "level_order"),
+    )
+
+    def __repr__(self) -> str:
+        return f"<ApprovalLevel L{self.level_order}: {self.role_code} ({self.role_title})>"
