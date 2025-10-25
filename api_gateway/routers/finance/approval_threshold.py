@@ -4,7 +4,7 @@ Approval Threshold API Router
 Endpoints for managing approval threshold configurations.
 """
 
-from typing import List
+from typing import List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
