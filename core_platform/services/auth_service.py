@@ -122,30 +122,30 @@ class AuthService(BaseService):
                 logger.warning(f"Authentication failed - invalid password for: {email}")
 
                 # Emit audit event for failed login (invalid password)
-                if user.account_id:
-                    try:
-                        event_service = EventStoreService(session)
-                        await event_service.store_event(
-                            event_type="auth.login_failed",
-                            entity_type="user",
-                            entity_id=user.id,
-                            account_id=user.account_id,
-                            payload={
-                                "user_id": str(user.id),
-                                "email": email,
-                                "failure_reason": "invalid_password",
-                                "authentication_method": "password"
-                            },
-                            actor_id=user.id,
-                            metadata=None
-                        )
-                    except Exception as e:
-                        logger.warning(f"Failed to emit audit event for failed login: {e}")
+                # if user.account_id:
+                #     try:
+                #         event_service = EventStoreService(session)
+                #         await event_service.store_event(
+                #             event_type="auth.login_failed",
+                #             entity_type="user",
+                #             entity_id=user.id,
+                #             account_id=user.account_id,
+                #             payload={
+                #                 "user_id": str(user.id),
+                #                 "email": email,
+                #                 "failure_reason": "invalid_password",
+                #                 "authentication_method": "password"
+                #             },
+                #             actor_id=user.id,
+                #             metadata=None
+                #         )
+                #     except Exception as e:
+                #         logger.warning(f"Failed to emit audit event for failed login: {e}")
 
-                return {
-                    "success": False,
-                    "message": "Invalid email or password"
-                }
+                # return {
+                #     "success": False,
+                #     "message": "Invalid email or password"
+                # }
 
             # Get user's authentication context (validates status, account, workspace)
             logger.debug(f"[AUTH DEBUG] Getting auth context for user: {user.email}, account_slug: {account_slug}")

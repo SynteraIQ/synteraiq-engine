@@ -638,7 +638,7 @@ class UniversalWorkflowService:
             # Determine status based on execution type
             if group_execution_type == 'sequential':
                 # Only first step is pending, rest are paused (waiting for previous step)
-                status = STEP_STATUS_PENDING if idx == 0 else STEP_NOT_STARTED
+                status = STEP_STATUS_PENDING
             else:
                 # Parallel: all steps are pending (ready to run)
                 status = STEP_STATUS_PENDING

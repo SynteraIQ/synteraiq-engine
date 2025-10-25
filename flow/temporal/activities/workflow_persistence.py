@@ -474,21 +474,32 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 )
             
             # Build final metadata
-            metadata = {
+            completion_metadata = {
                 "extended_status": status,
                 "outputs": outputs,
                 "sla_violated": sla_violated
             }
             
             if final_comments:
-                metadata["final_comments"] = final_comments
+                completion_metadata["final_comments"] = final_comments
             
             # Calculate duration
             duration_hours = None
             if workflow_run.started_at:
-                duration = completed_at - workflow_run.started_at
+                # Ensure both datetimes are timezone-naive for subtraction
+                started_at_naive = workflow_run.started_at.replace(tzinfo=None) if workflow_run.started_at.tzinfo else workflow_run.started_at
+                completed_at_naive = completed_at.replace(tzinfo=None) if completed_at.tzinfo else completed_at
+                
+                duration = completed_at_naive - started_at_naive
                 duration_hours = duration.total_seconds() / 3600
-                metadata["duration_hours"] = round(duration_hours, 2)
+                completion_metadata["duration_hours"] = round(duration_hours, 2)
+            
+            # Merge completion metadata into existing context
+            updated_context = workflow_run.context or {}
+            if isinstance(updated_context, dict):
+                updated_context["completion"] = completion_metadata
+            else:
+                updated_context = {"completion": completion_metadata}
             
             # Update workflow run
             stmt = (
@@ -497,7 +508,7 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 .values(
                     status=core_status,
                     completed_at=completed_at,
-                    meta_data=metadata,
+                    context=updated_context,
                     updated_at=datetime.now(timezone.utc).replace(tzinfo=None)
                 )
             )
