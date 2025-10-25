@@ -28,7 +28,7 @@ def upgrade() -> None:
     op.add_column('cross_utilization_requests', sa.Column('updated_by', postgresql.UUID(as_uuid=True), nullable=True))
     op.add_column('cross_utilization_requests', sa.Column('deleted_by', postgresql.UUID(as_uuid=True), nullable=True))
     op.add_column('cross_utilization_requests', sa.Column('delete_reason', sa.String(length=500), nullable=True))
-    
+
     # Add foreign key constraints
     op.create_foreign_key(
         'fk_cross_util_requests_created_by',
@@ -61,7 +61,7 @@ def upgrade() -> None:
     op.add_column('cross_utilization_allocations', sa.Column('updated_by', postgresql.UUID(as_uuid=True), nullable=True))
     op.add_column('cross_utilization_allocations', sa.Column('deleted_by', postgresql.UUID(as_uuid=True), nullable=True))
     op.add_column('cross_utilization_allocations', sa.Column('delete_reason', sa.String(length=500), nullable=True))
-    
+
     # Add foreign key constraints
     op.create_foreign_key(
         'fk_cross_util_allocations_created_by',
@@ -94,7 +94,7 @@ def downgrade() -> None:
     op.drop_constraint('fk_cross_util_allocations_deleted_by', 'cross_utilization_allocations', type_='foreignkey')
     op.drop_constraint('fk_cross_util_allocations_updated_by', 'cross_utilization_allocations', type_='foreignkey')
     op.drop_constraint('fk_cross_util_allocations_created_by', 'cross_utilization_allocations', type_='foreignkey')
-    
+
     # Drop StandardEntityMixin columns from cross_utilization_allocations
     op.drop_column('cross_utilization_allocations', 'delete_reason')
     op.drop_column('cross_utilization_allocations', 'deleted_by')
@@ -106,7 +106,7 @@ def downgrade() -> None:
     op.drop_constraint('fk_cross_util_requests_deleted_by', 'cross_utilization_requests', type_='foreignkey')
     op.drop_constraint('fk_cross_util_requests_updated_by', 'cross_utilization_requests', type_='foreignkey')
     op.drop_constraint('fk_cross_util_requests_created_by', 'cross_utilization_requests', type_='foreignkey')
-    
+
     # Drop StandardEntityMixin columns from cross_utilization_requests
     op.drop_column('cross_utilization_requests', 'delete_reason')
     op.drop_column('cross_utilization_requests', 'deleted_by')
