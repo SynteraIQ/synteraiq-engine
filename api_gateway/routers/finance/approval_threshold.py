@@ -19,7 +19,7 @@ from api_gateway.contracts.v1.finance.approval_threshold import (
 from api_gateway.mappers.finance.approval_threshold import ApprovalThresholdMapper
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.middleware.authorization import PermissionChecker
-from core_platform.configuration.database import get_async_session
+from core_platform.db.async_session import get_async_session
 from core_platform.entities.finance.capex.approval_threshold import ApprovalThreshold
 from core_platform.repositories.finance.approval_threshold_repository import ApprovalThresholdRepository
 from core_platform.exceptions import ResourceNotFoundException
