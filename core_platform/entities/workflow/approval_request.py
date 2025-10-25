@@ -5,7 +5,7 @@ Tracks approval requests created during workflow execution.
 """
 
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, List, TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import String, Text, DateTime, ForeignKey, ARRAY, Integer, text
@@ -13,6 +13,10 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from core_platform.entities.base import Base
+
+if TYPE_CHECKING:
+    from core_platform.entities.workflow.workflow_run import WorkflowRun
+    from core_platform.entities.core.user import User
 
 
 class ApprovalRequest(Base):
@@ -149,6 +153,15 @@ class ApprovalRequest(Base):
         doc="ID of the entity being approved"
     )
     
+    # Submitter (who initiated the workflow)
+    submitter_id: Mapped[Optional[UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        doc="User who submitted/initiated the workflow"
+    )
+    
     # Multi-tenancy
     account_id: Mapped[str] = mapped_column(
         String(255),
@@ -183,6 +196,12 @@ class ApprovalRequest(Base):
     workflow_run: Mapped["WorkflowRun"] = relationship(
         "WorkflowRun",
         back_populates="approval_requests",
+        lazy="selectin"
+    )
+    
+    submitter: Mapped[Optional["User"]] = relationship(
+        "User",
+        foreign_keys=[submitter_id],
         lazy="selectin"
     )
     

@@ -98,7 +98,7 @@ class WorkflowExecutor:
         entity_id: UUID,
         inputs: Dict[str, Any],
         account_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         started_by: UUID,
         sla_hours: Optional[int] = None
     ) -> ServiceResult[Dict[str, Any]]:
@@ -191,8 +191,8 @@ class WorkflowExecutor:
             
             if not run_result.success:
                 return ServiceResult.error_result(
-                    message=f"Failed to create workflow run: {run_result.error}",
-                    errors=[run_result.error]
+                    message=f"Failed to create workflow run: {run_result.errors}",
+                    errors=run_result.errors if isinstance(run_result.errors, list) else [str(run_result.errors)]
                 )
             
             created_run = run_result.data
@@ -207,10 +207,11 @@ class WorkflowExecutor:
             )
             
             # Step 4: NEW - Track workflow_started event (Phase 2)
+            # Use the validated workspace_id from created_run (could be None if workspace doesn't exist)
             await self.tracking_repo.create_event(
                 workflow_run_id=created_run.id,
                 event_type=TrackingEventType.WORKFLOW_STARTED,
-                workspace_id=workspace_id,
+                workspace_id=created_run.workspace_id,  # Use validated workspace_id from created_run
                 account_id=account_id,
                 actor_id=started_by,
                 actor_type='user',

@@ -36,6 +36,7 @@ class ApprovalRequestRepository(BaseRepository[ApprovalRequest]):
         timeout_at: Optional[datetime] = None,
         entity_type: Optional[str] = None,
         entity_id: Optional[UUID] = None,
+        submitter_id: Optional[UUID] = None,
         metadata: Optional[Dict[str, Any]] = None
     ) -> ApprovalRequest:
         """
@@ -54,6 +55,7 @@ class ApprovalRequestRepository(BaseRepository[ApprovalRequest]):
             timeout_at: When the approval times out
             entity_type: Type of entity being approved
             entity_id: ID of entity being approved
+            submitter_id: ID of user who submitted/initiated the workflow
             metadata: Additional metadata
             
         Returns:
@@ -71,6 +73,7 @@ class ApprovalRequestRepository(BaseRepository[ApprovalRequest]):
             timeout_at=timeout_at,
             entity_type=entity_type,
             entity_id=entity_id,
+            submitter_id=submitter_id,
             additional_metadata=metadata or {},
             account_id=account_id,
             workspace_id=workspace_id
@@ -385,4 +388,75 @@ class ApprovalRequestRepository(BaseRepository[ApprovalRequest]):
         await self.session.refresh(approval_request)
         
         return approval_request
+    
+    async def get_submitted_by_user(
+        self,
+        user_id: UUID,
+        workspace_id: str,
+        status: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0
+    ) -> List[ApprovalRequest]:
+        """
+        Get approval requests submitted by a user.
+        
+        Args:
+            user_id: ID of the submitter
+            workspace_id: Workspace ID
+            status: Optional filter by status (pending, approved, rejected)
+            limit: Maximum number of results
+            offset: Offset for pagination
+            
+        Returns:
+            List of approval requests submitted by the user
+        """
+        conditions = [
+            ApprovalRequest.workspace_id == workspace_id,
+            ApprovalRequest.submitter_id == user_id
+        ]
+        
+        if status:
+            conditions.append(ApprovalRequest.status == status)
+        
+        query = (
+            select(ApprovalRequest)
+            .where(and_(*conditions))
+            .options(selectinload(ApprovalRequest.workflow_run))
+            .order_by(ApprovalRequest.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        
+        result = await self.session.execute(query)
+        return list(result.scalars().all())
+    
+    async def count_submitted_by_user(
+        self,
+        user_id: UUID,
+        workspace_id: str,
+        status: Optional[str] = None
+    ) -> int:
+        """
+        Count approval requests submitted by a user.
+        
+        Args:
+            user_id: ID of the submitter
+            workspace_id: Workspace ID
+            status: Optional filter by status
+            
+        Returns:
+            Count of approval requests
+        """
+        conditions = [
+            ApprovalRequest.workspace_id == workspace_id,
+            ApprovalRequest.submitter_id == user_id
+        ]
+        
+        if status:
+            conditions.append(ApprovalRequest.status == status)
+        
+        query = select(ApprovalRequest).where(and_(*conditions))
+        
+        result = await self.session.execute(query)
+        return len(list(result.scalars().all()))
 

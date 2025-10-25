@@ -6,6 +6,7 @@ all notifications (before and after approval decision).
 """
 from typing import Dict, Any, List, Optional
 from uuid import UUID
+from datetime import datetime, timedelta
 from flow.agents.base_agent import BaseAgent
 from flow.temporal.models import AgentExecutionInput, AgentExecutionResult
 from flow.tools.registry import tool_registry
@@ -138,12 +139,17 @@ class ApprovalAgent(BaseAgent):
             logger.info(f"  account_id: {input.context.get('account_id')}")
             logger.info(f"  workspace_id: {input.context.get('workspace_id')}")
             
+            # Get workspace_id and account_id from context
+            # workspace_id is optional and not used for approver filtering (account-level only)
+            workspace_id = input.context.get("workspace_id")
+            workspace_id_str = str(workspace_id) if workspace_id else None
+            
             approvers = await self._resolve_approvers(
                 approvers=approvers_input,
                 role_id=role_id,
                 user_ids=user_ids,
                 account_id=str(input.context.get("account_id", "")),
-                workspace_id=str(input.context.get("workspace_id", ""))
+                workspace_id=workspace_id_str
             )
             
             logger.info(f"Resolved approvers: {approvers}")
@@ -157,11 +163,17 @@ class ApprovalAgent(BaseAgent):
                     error=error_msg
                 )
             
-            # 2. Prepare notification message
+            # 2. Prepare notification message and context data
             entity_type = input.context.get("entity_type", "item")
             entity_id = input.context.get("entity_id")
             custom_message = input.inputs.get("message", "")
             workflow_run_id = input.context.get("workflow_run_id", "unknown")
+            account_id = str(input.context.get("account_id", ""))
+            timeout_hours = input.inputs.get("timeout_hours", 72)
+            priority = input.inputs.get("priority", "normal")
+            
+            # Get submitter_id from context
+            submitter_id = input.context.get("started_by") or input.context.get("submitter_id")
             
             message = f"""Approval Required: {entity_type} {entity_id}
 
@@ -169,7 +181,52 @@ class ApprovalAgent(BaseAgent):
 
 Please review and approve or reject this request."""
             
-            # 3. Send notification to approvers using send_notification tool
+            # 3. Create ApprovalRequest record in database
+            approval_request_id = None
+            try:
+                from core_platform.repositories.workflow import ApprovalRequestRepository
+                from datetime import timedelta
+                
+                async with AsyncSessionLocal() as session:  # type: ignore
+                    approval_repo = ApprovalRequestRepository(session)
+                    
+                    # Calculate timeout
+                    timeout_at = datetime.utcnow() + timedelta(hours=timeout_hours) if timeout_hours else None
+                    
+                    # Determine sequence number (get max sequence + 1 for this workflow)
+                    existing_approvals = await approval_repo.get_approval_chain(UUID(workflow_run_id))
+                    sequence_number = len(existing_approvals) + 1
+                    
+                    # Create approval request
+                    approval_request = await approval_repo.create_approval_request(
+                        workflow_run_id=UUID(workflow_run_id),
+                        step_id=input.step_id,
+                        title=f"Approval Required: {entity_type}",
+                        assigned_to=approvers,
+                        account_id=account_id,
+                        workspace_id=workspace_id_str or account_id,
+                        sequence_number=sequence_number,
+                        description=custom_message,
+                        priority=priority,
+                        timeout_at=timeout_at,
+                        entity_type=entity_type,
+                        entity_id=UUID(entity_id) if entity_id else None,
+                        submitter_id=UUID(submitter_id) if submitter_id else None,
+                        metadata={
+                            "step_id": input.step_id,
+                            "agent_id": self.agent_id
+                        }
+                    )
+                    
+                    await session.commit()
+                    approval_request_id = str(approval_request.id)
+                    logger.info(f"Created ApprovalRequest record: {approval_request_id}")
+                    
+            except Exception as e:
+                logger.error(f"Failed to create ApprovalRequest record: {e}", exc_info=True)
+                # Continue anyway - notification will still work
+            
+            # 4. Send notification to approvers using send_notification tool
             notification_tool = tool_registry.get_tool("send_notification")
             notification_result = await notification_tool.run({
                 "user_ids": approvers,
@@ -183,25 +240,32 @@ Please review and approve or reject this request."""
                     "workflow_run_id": str(workflow_run_id),
                     "step_id": input.step_id,
                     "approval_required": True,
-                    "action_url": f"/approvals?workflow_run_id={workflow_run_id}"
+                    "action_url": f"/finance/capex/workflow/?workflow_run_id={workflow_run_id}&step_id={input.step_id}"
                 }
             })
             
             logger.info(f"Sent notifications to {len(approvers)} approvers: {notification_result}")
             
-            # 4. Return immediately - workflow will wait for signal
+            # 5. Return immediately - workflow will wait for signal
+            outputs = {
+                "notification_sent": notification_result.get("sent", True),
+                "approvers": approvers,
+                "awaiting_decision": True,
+                "notification_ids": notification_result.get("notification_ids", [])
+            }
+            
+            # Add approval_request_id if created
+            if approval_request_id:
+                outputs["approval_request_id"] = approval_request_id
+            
             return AgentExecutionResult(
                 success=True,
-                outputs={
-                    "notification_sent": notification_result.get("sent", True),
-                    "approvers": approvers,
-                    "awaiting_decision": True,
-                    "notification_ids": notification_result.get("notification_ids", [])
-                },
+                outputs=outputs,
                 error=None,
                 metadata={
                     "approvers_count": len(approvers),
-                    "notification_ids": notification_result.get("notification_ids", [])
+                    "notification_ids": notification_result.get("notification_ids", []),
+                    "approval_request_id": approval_request_id
                 }
             )
             
@@ -219,10 +283,10 @@ Please review and approve or reject this request."""
         role_id: Optional[str] = None,
         user_ids: Optional[List[str]] = None,
         account_id: str = "",
-        workspace_id: str = ""
+        workspace_id: Optional[str] = None
     ) -> List[str]:
         """
-        Resolve approvers from various input formats.
+        Resolve approvers from various input formats based on account context.
         
         Priority:
         1. Parse 'approvers' array (format: "role:uuid" or "user:uuid")
@@ -233,8 +297,8 @@ Please review and approve or reject this request."""
             approvers: Array of "role:uuid" or "user:uuid" strings
             role_id: Legacy direct role ID
             user_ids: Legacy direct user IDs
-            account_id: Account context
-            workspace_id: Workspace context
+            account_id: Account context (required for role resolution)
+            workspace_id: Workspace context (optional, not used for filtering)
             
         Returns:
             List of user ID strings
@@ -304,15 +368,15 @@ Please review and approve or reject this request."""
         self,
         role_id: str,
         account_id: str,
-        workspace_id: str
+        workspace_id: Optional[str] = None
     ) -> List[str]:
         """
-        Resolve a role ID to list of user IDs.
+        Resolve a role ID to list of user IDs based on account context.
         
         Args:
             role_id: Role UUID
-            account_id: Account context
-            workspace_id: Workspace context (optional)
+            account_id: Account context (required for filtering)
+            workspace_id: Workspace context (optional, not used for filtering)
             
         Returns:
             List of user ID strings
@@ -326,12 +390,13 @@ Please review and approve or reject this request."""
                 logger.info("Created database session")
                 user_role_service = UserRoleService(session)
                 
-                # Get all users with this role
-                logger.info(f"Calling get_role_users with role_id={role_id}, account_id={account_id}, workspace_id={workspace_id}")
+                # Get all users with this role - filtering by account_id only
+                # workspace_id is optional and not used for filtering approvers
+                logger.info(f"Calling get_role_users with role_id={role_id}, account_id={account_id}")
                 result = await user_role_service.get_role_users(
                     role_id=UUID(role_id),
                     account_id=UUID(account_id),
-                    workspace_id=UUID(workspace_id) if workspace_id else None,
+                    workspace_id=None,  # Not used for approver filtering - account level only
                     page=1,
                     page_size=1000  # Get all users with this role
                 )
@@ -365,11 +430,14 @@ Please review and approve or reject this request."""
         """
         Send notification to submitter after approval decision.
         Called by workflow after receiving signal.
+        Also updates the ApprovalRequest record in database.
         """
         
         entity_type = context.get("entity_type", "item")
         entity_id = context.get("entity_id")
         entity = context.get("entity", {})
+        workflow_run_id = context.get("workflow_run_id")
+        step_id = context.get("step_id")
         
         # Try both created_by and submitter_id
         submitter_id = entity.get("created_by") or entity.get("submitter_id")
@@ -379,6 +447,37 @@ Please review and approve or reject this request."""
             return False
         
         logger.info(f"Sending decision notification to submitter {submitter_id}")
+        
+        # Update ApprovalRequest record in database
+        if workflow_run_id and step_id:
+            try:
+                from core_platform.repositories.workflow import ApprovalRequestRepository
+                
+                async with AsyncSessionLocal() as session:  # type: ignore
+                    approval_repo = ApprovalRequestRepository(session)
+                    
+                    # Get approval request
+                    approval_request = await approval_repo.get_by_workflow_run_and_step(
+                        workflow_run_id=UUID(workflow_run_id),
+                        step_id=step_id
+                    )
+                    
+                    if approval_request:
+                        # Update decision
+                        await approval_repo.update_decision(
+                            approval_request_id=approval_request.id,
+                            decision=decision,
+                            decided_by=UUID(decided_by),
+                            comment=comment
+                        )
+                        await session.commit()
+                        logger.info(f"Updated ApprovalRequest {approval_request.id} with decision: {decision}")
+                    else:
+                        logger.warning(f"ApprovalRequest not found for workflow_run_id={workflow_run_id}, step_id={step_id}")
+                        
+            except Exception as e:
+                logger.error(f"Failed to update ApprovalRequest: {e}", exc_info=True)
+                # Continue anyway - notification will still be sent
         
         # Determine message based on decision
         if decision == "approved":
