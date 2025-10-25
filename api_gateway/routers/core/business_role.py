@@ -84,6 +84,8 @@ async def create_business_role(
 
 @router.get("", summary="List business roles")
 async def list_business_roles(
+    page: int = 1,
+    page_size: int = 100,
     playbook_id: UUID | None = None,
     scope: str | None = None,
     _: bool = Depends(PermissionChecker("system.admin")),
@@ -91,24 +93,37 @@ async def list_business_roles(
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
-    List all business roles for the account.
+    List all business roles for the account with pagination.
 
     Requires permission: system.admin
     """
     handler = ServiceHandler(session, current_user)
 
     repo = BusinessRoleRepository(session)
-    roles = await repo.list_by_account(
+
+    # Get all roles (apply filters)
+    all_roles = await repo.list_by_account(
         account_id=current_user.account_id,
         playbook_id=playbook_id,
         scope=scope
     )
 
+    # Apply pagination
+    total = len(all_roles)
+    start_idx = (page - 1) * page_size
+    end_idx = start_idx + page_size
+    roles = all_roles[start_idx:end_idx]
+
     response_list = BusinessRoleMapper.to_list(roles)
 
     return handler.success_response(
-        data=[r.model_dump(mode='json') for r in response_list],
-        message=f"Retrieved {len(roles)} roles"
+        data={
+            'items': [r.model_dump(mode='json') for r in response_list],
+            'total': total,
+            'page': page,
+            'page_size': page_size,
+        },
+        message=f"Retrieved {len(roles)} of {total} roles"
     )
 
 
