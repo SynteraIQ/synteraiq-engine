@@ -33,7 +33,7 @@ router = APIRouter(prefix="/core/playbooks", tags=["Playbooks"])
 # USER ENDPOINTS (Read Access)
 # ==========================================
 
-@router.get("/", response_model=PlaybookListResponse, dependencies=[Depends(PermissionChecker("playbook.read"))])
+@router.get("", response_model=PlaybookListResponse, dependencies=[Depends(PermissionChecker("playbook.read"))])
 async def list_playbooks(
     workspace_id: Optional[UUID] = Query(None),
     department_id: Optional[UUID] = Query(None),
@@ -118,7 +118,7 @@ async def get_playbook(
 # ACCOUNT ADMIN ENDPOINTS
 # ==========================================
 
-@router.post("/", response_model=PlaybookCreateResponse, dependencies=[Depends(PermissionChecker("playbook.create"))])
+@router.post("", response_model=PlaybookCreateResponse, dependencies=[Depends(PermissionChecker("playbook.create"))])
 async def create_playbook(
     request: PlaybookCreateRequest = Body(...),
     session: AsyncSession = Depends(get_async_session),
