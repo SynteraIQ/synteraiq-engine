@@ -174,7 +174,7 @@ class RoleMapRepository(BaseRepository[RoleMap]):
         """
         from core_platform.entities.core import User
         from sqlalchemy.orm import selectinload
-        
+
         stmt = select(RoleMap).where(
             RoleMap.business_role_id == business_role_id
         )

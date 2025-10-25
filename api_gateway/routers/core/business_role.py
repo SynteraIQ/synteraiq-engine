@@ -213,7 +213,7 @@ async def delete_business_role(
     handler = ServiceHandler(session, current_user)
 
     repo = BusinessRoleRepository(session)
-    await repo.soft_delete(role_id)
+    await repo.delete_by_id(role_id, soft=True, current_user_id=current_user.id)
     await session.commit()
 
     return handler.success_response(
@@ -373,7 +373,7 @@ async def delete_role_mapping(
     handler = ServiceHandler(session, current_user)
 
     repo = RoleMapRepository(session)
-    await repo.soft_delete(role_map_id)
+    await repo.delete_by_id(role_map_id, soft=True, current_user_id=current_user.id)
     await session.commit()
 
     return handler.success_response(
