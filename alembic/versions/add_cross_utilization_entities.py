@@ -35,11 +35,11 @@ def upgrade() -> None:
         sa.Column('updated_by', postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column('deleted_by', postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column('delete_reason', sa.String(length=500), nullable=True),
-        sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], ondelete='CASCADE'),
-        sa.ForeignKeyConstraint(['created_by'], ['users.id'], ondelete='SET NULL'),
-        sa.ForeignKeyConstraint(['updated_by'], ['users.id'], ondelete='SET NULL'),
-        sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], ondelete='SET NULL'),
-        sa.ForeignKeyConstraint(['playbook_id'], ['playbooks.id'], ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_business_roles_account_id', ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['created_by'], ['users.id'], name='fk_business_roles_created_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['updated_by'], ['users.id'], name='fk_business_roles_updated_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_business_roles_deleted_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['playbook_id'], ['playbooks.id'], name='fk_business_roles_playbook_id', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id')
     )
 
@@ -70,15 +70,15 @@ def upgrade() -> None:
         sa.Column('updated_by', postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column('deleted_by', postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column('delete_reason', sa.String(length=500), nullable=True),
-        sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], ondelete='CASCADE'),
-        sa.ForeignKeyConstraint(['created_by'], ['users.id'], ondelete='SET NULL'),
-        sa.ForeignKeyConstraint(['updated_by'], ['users.id'], ondelete='SET NULL'),
-        sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], ondelete='SET NULL'),
-        sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], ondelete='CASCADE'),
-        sa.ForeignKeyConstraint(['department_id'], ['departments.id'], ondelete='CASCADE'),
-        sa.ForeignKeyConstraint(['playbook_id'], ['playbooks.id'], ondelete='CASCADE'),
-        sa.ForeignKeyConstraint(['business_role_id'], ['business_roles.id'], ondelete='CASCADE'),
-        sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_role_maps_account_id', ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['created_by'], ['users.id'], name='fk_role_maps_created_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['updated_by'], ['users.id'], name='fk_role_maps_updated_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_role_maps_deleted_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name='fk_role_maps_workspace_id', ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['department_id'], ['departments.id'], name='fk_role_maps_department_id', ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['playbook_id'], ['playbooks.id'], name='fk_role_maps_playbook_id', ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['business_role_id'], ['business_roles.id'], name='fk_role_maps_business_role_id', ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['user_id'], ['users.id'], name='fk_role_maps_user_id', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id')
     )
 
