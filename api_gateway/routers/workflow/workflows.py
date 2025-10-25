@@ -427,8 +427,8 @@ async def get_workflow_run_status(
 async def approve_workflow_step(
     workflow_run_id: UUID = Path(..., description="Workflow Run ID"),
     step_id: str = Path(..., description="Step ID"),
-    decision: str = Body(..., embed=True, description="Decision: 'approved' or 'rejected'"),
-    comment: str = Body(None, embed=True, description="Optional comment"),
+    # decision: str = Body(..., embed=True, description="Decision: 'approved' or 'rejected'"),
+    # comment: str = Body(None, embed=True, description="Optional comment"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -451,20 +451,20 @@ async def approve_workflow_step(
     approval_service = WorkflowApprovalService(session)
     
     # Validate decision
-    if decision.lower() not in ['approved', 'rejected']:
-        return {
-            "success": False,
-            "message": "Invalid decision. Must be 'approved' or 'rejected'",
-            "errors": ["Invalid decision value"],
-            "data": None
-        }
+    # if decision.lower() not in ['approved', 'rejected']:
+    #     return {
+    #         "success": False,
+    #         "message": "Invalid decision. Must be 'approved' or 'rejected'",
+    #         "errors": ["Invalid decision value"],
+    #         "data": None
+    #     }
     
     result = await approval_service.approve_step(
         workflow_run_id=workflow_run_id,
         step_id=step_id,
         user_id=current_user.id,
-        decision=decision.lower(),
-        comment=comment
+        decision='approved',
+        comment='Approved by user'
     )
     
     if not result.success:

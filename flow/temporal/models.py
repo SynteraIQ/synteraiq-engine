@@ -29,7 +29,7 @@ class WorkflowInput(BaseModel):
     entity_data: Dict[str, Any] = Field(..., description="Entity data snapshot")
     
     # Execution context
-    workspace_id: UUID = Field(..., description="Workspace identifier")
+    workspace_id: Optional[UUID] = Field(None, description="Workspace identifier (optional - can be None for account-level workflows)")
     account_id: UUID = Field(..., description="Account identifier")
     started_by: UUID = Field(..., description="User who started the workflow")
     
@@ -107,7 +107,7 @@ class StepExecutionInput(BaseModel):
     context: Dict[str, Any] = Field(default_factory=dict)
     entity_type: str
     entity_id: UUID
-    workspace_id: UUID
+    workspace_id: Optional[UUID] = None
     account_id: UUID
     
     class Config:
@@ -185,7 +185,7 @@ class AgentExecutionInput(BaseModel):
     context: Dict[str, Any] = Field(default_factory=dict)
     entity_type: str
     entity_id: UUID
-    workspace_id: UUID
+    workspace_id: Optional[UUID] = None
     account_id: UUID
     
     class Config:

@@ -105,6 +105,7 @@ class UniversalWorkflowService:
         self.session = session
         self.definition_repo = WorkflowDefinitionRepository(session)
         self.run_repo = WorkflowRunRepository(session)
+        self.workspace_repo = None  # Lazy loaded when needed
     
     async def start_workflow_run(
         self,
@@ -113,7 +114,7 @@ class UniversalWorkflowService:
         entity_id: UUID,
         entity_data: Dict[str, Any],
         started_by: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         account_id: UUID,
         context: Optional[Dict[str, Any]] = None,
         sla_hours: Optional[int] = None
@@ -134,7 +135,7 @@ class UniversalWorkflowService:
             entity_id: ID of the business entity
             entity_data: Complete entity data for validation and snapshot
             started_by: User who started the workflow
-            workspace_id: Workspace ID
+            workspace_id: Workspace ID (optional - validated and set to None if invalid)
             account_id: Account ID
             context: Additional context data (optional)
             sla_hours: Override SLA deadline (optional)
@@ -176,6 +177,15 @@ class UniversalWorkflowService:
                 )
             
             logger.info(f"Entity type matches: {entity_type}")
+            
+            # Step 2.5: Validate workspace exists (or set to None if invalid)
+            validated_workspace_id = await self._validate_workspace(workspace_id, account_id)
+            if validated_workspace_id != workspace_id:
+                if workspace_id:
+                    logger.warning(
+                        f"Workspace {workspace_id} not found - setting to None for account-level workflow"
+                    )
+                workspace_id = validated_workspace_id
             
             # Step 3: Validate entity data against JSON schema
             validation_result = await self._validate_entity(
@@ -294,6 +304,47 @@ class UniversalWorkflowService:
                 message=f"Failed to start workflow: {str(e)}",
                 errors=["INTERNAL_ERROR"]
             )
+    
+    async def _validate_workspace(
+        self,
+        workspace_id: Optional[UUID],
+        account_id: UUID
+    ) -> Optional[UUID]:
+        """
+        Validate that the workspace exists and belongs to the account.
+        
+        Returns:
+            - The workspace_id if valid
+            - None if workspace_id is None or doesn't exist
+        """
+        if not workspace_id:
+            return None
+        
+        try:
+            # Lazy load workspace repository
+            if self.workspace_repo is None:
+                from core_platform.repositories import WorkspaceRepository
+                self.workspace_repo = WorkspaceRepository(self.session)
+            
+            # Check if workspace exists and belongs to account
+            workspace = await self.workspace_repo.get_by_id(workspace_id)
+            
+            if not workspace:
+                logger.warning(f"Workspace {workspace_id} not found")
+                return None
+            
+            if workspace.account_id != account_id:
+                logger.warning(
+                    f"Workspace {workspace_id} does not belong to account {account_id}"
+                )
+                return None
+            
+            return workspace_id
+            
+        except Exception as e:
+            logger.error(f"Error validating workspace: {e}", exc_info=True)
+            # On error, default to None for safety
+            return None
     
     async def _validate_entity(
         self,
@@ -421,19 +472,30 @@ class UniversalWorkflowService:
         
         return None
     
-    async def _generate_run_number(self, workspace_id: UUID) -> str:
+    async def _generate_run_number(self, workspace_id: Optional[UUID]) -> str:
         """
         Generate human-readable run number.
         
         Format: WF-YYYY-NNNNNN (e.g., WF-2025-000001)
+        
+        For workspace-level: Count within workspace
+        For account-level: Count all (workspace_id is None)
         """
         year = datetime.utcnow().year
         
-        # Count existing runs for this year and workspace
-        stmt = select(WorkflowRun).where(
-            WorkflowRun.workspace_id == workspace_id,
-            WorkflowRun.run_number.like(f"WF-{year}-%")
-        )
+        # Count existing runs for this year and workspace (or account-level if None)
+        if workspace_id:
+            stmt = select(WorkflowRun).where(
+                WorkflowRun.workspace_id == workspace_id,
+                WorkflowRun.run_number.like(f"WF-{year}-%")
+            )
+        else:
+            # For account-level workflows, count all runs with NULL workspace_id
+            stmt = select(WorkflowRun).where(
+                WorkflowRun.workspace_id.is_(None),
+                WorkflowRun.run_number.like(f"WF-{year}-%")
+            )
+        
         result = await self.session.execute(stmt)
         existing_runs = result.scalars().all()
         
@@ -576,7 +638,7 @@ class UniversalWorkflowService:
             # Determine status based on execution type
             if group_execution_type == 'sequential':
                 # Only first step is pending, rest are paused (waiting for previous step)
-                status = STEP_STATUS_PENDING if idx == 0 else STEP_NOT_STARTED
+                status = STEP_STATUS_PENDING
             else:
                 # Parallel: all steps are pending (ready to run)
                 status = STEP_STATUS_PENDING

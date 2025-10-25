@@ -38,12 +38,17 @@ class UserRepository(BaseRepository[User]):
         Returns:
             User if found, None otherwise
         """
+        from core_platform.entities.core.rbac import Role, RolePermission
+        
         stmt = select(User).where(
             and_(
                 User.id == user_id
             )
         ).options(
-            selectinload(User.user_roles).selectinload(UserRole.role),
+            selectinload(User.user_roles)
+                .selectinload(UserRole.role)
+                .selectinload(Role.role_permissions)
+                .selectinload(RolePermission.permission),
             selectinload(User.department_memberships).selectinload(DepartmentMembership.department),
             selectinload(User.account_memberships).selectinload(AccountMembership.account),
             selectinload(User.workspace_memberships).selectinload(WorkspaceMembership.workspace)
@@ -62,12 +67,17 @@ class UserRepository(BaseRepository[User]):
         Returns:
             User if found, None otherwise
         """
+        from core_platform.entities.core.rbac import Role, RolePermission
+        
         stmt = select(User).where(
             and_(
                 User.email == email.lower()
             )
         ).options(
-            selectinload(User.user_roles).selectinload(UserRole.role),
+            selectinload(User.user_roles)
+                .selectinload(UserRole.role)
+                .selectinload(Role.role_permissions)
+                .selectinload(RolePermission.permission),
             selectinload(User.department_memberships).selectinload(DepartmentMembership.department),
             selectinload(User.account_memberships).selectinload(AccountMembership.account),
             selectinload(User.workspace_memberships).selectinload(WorkspaceMembership.workspace)
@@ -204,8 +214,12 @@ class UserRepository(BaseRepository[User]):
                 UserRole.role_id == role_id
             )
 
+        from core_platform.entities.core.role import Role, RolePermission
         stmt = stmt.options(
-            selectinload(User.user_roles).selectinload(UserRole.role),
+            selectinload(User.user_roles)
+                .selectinload(UserRole.role)
+                .selectinload(Role.role_permissions)
+                .selectinload(RolePermission.permission),
             selectinload(User.department_memberships).selectinload(DepartmentMembership.department),
             selectinload(User.workspace_memberships).selectinload(WorkspaceMembership.workspace),
         )

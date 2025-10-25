@@ -48,7 +48,7 @@ class WorkflowTrackingRepository(BaseRepository[WorkflowTrackingEvent]):
         self,
         workflow_run_id: UUID,
         event_type: TrackingEventType,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         account_id: UUID,
         actor_id: Optional[UUID] = None,
         actor_type: Optional[str] = None,
@@ -65,7 +65,7 @@ class WorkflowTrackingRepository(BaseRepository[WorkflowTrackingEvent]):
         Args:
             workflow_run_id: ID of the workflow run
             event_type: Type of event (from TrackingEventType enum)
-            workspace_id: Workspace ID (for filtering)
+            workspace_id: Workspace ID (for filtering, optional - can be None for account-level workflows)
             account_id: Account ID (for multi-tenancy)
             actor_id: User who triggered the event (optional)
             actor_type: Type of actor ('user', 'system', 'integration')

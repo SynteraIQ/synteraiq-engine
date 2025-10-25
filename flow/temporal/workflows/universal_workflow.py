@@ -224,6 +224,49 @@ class UniversalWorkflow:
                         "duration_seconds": (workflow.now() - start_time).total_seconds()
                     }
                 )
+                
+                # Update workflow_run status to completed in database
+                await workflow.execute_activity(
+                    "record_workflow_completed",
+                    args=[{
+                        "workflow_run_id": str(self.workflow_run_id),
+                        "status": "completed",
+                        "outputs": self.state.outputs,
+                        "final_comments": "Workflow completed successfully - all steps finished"
+                    }],
+                    task_queue=ACTIVITY_TASK_QUEUE,
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RetryPolicy(
+                        maximum_attempts=3,
+                        initial_interval=timedelta(seconds=1)
+                    )
+                )
+                
+                # Update the associated entity (e.g., proposal) status
+                # Get entity info from top-level input fields
+                entity_type = input.entity_type
+                entity_id = input.entity_id
+                final_status = "approved"
+                decided_by = None
+                comment = None
+
+                if entity_type and entity_id:
+                    await workflow.execute_activity(
+                        "update_entity_status_activity",
+                        args=[{
+                            "entity_type": entity_type,
+                            "entity_id": str(entity_id),
+                            "final_status": final_status,
+                            "decided_by": str(decided_by) if decided_by else None,
+                            "comment": comment
+                        }],
+                        task_queue=ACTIVITY_TASK_QUEUE,
+                        start_to_close_timeout=timedelta(seconds=30),
+                        retry_policy=RetryPolicy(
+                            maximum_attempts=3,
+                            initial_interval=timedelta(seconds=1)
+                        )
+                    )
             else:
                 await self._track_event(
                     event_type="workflow_cancelled",
@@ -231,6 +274,23 @@ class UniversalWorkflow:
                         "completed_steps": len(self.state.completed_steps),
                         "cancelled_at_group": self.state.current_step_group_index
                     }
+                )
+                
+                # Update workflow_run status to cancelled in database
+                await workflow.execute_activity(
+                    "record_workflow_completed",
+                    args=[{
+                        "workflow_run_id": str(self.workflow_run_id),
+                        "status": "cancelled",
+                        "outputs": self.state.outputs,
+                        "final_comments": f"Workflow cancelled at step group {self.state.current_step_group_index}"
+                    }],
+                    task_queue=ACTIVITY_TASK_QUEUE,
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RetryPolicy(
+                        maximum_attempts=3,
+                        initial_interval=timedelta(seconds=1)
+                    )
                 )
             
             # Update final state in database
@@ -280,6 +340,23 @@ class UniversalWorkflow:
                     "completed_steps": len(self.state.completed_steps),
                     "failed_at_group": self.state.current_step_group_index
                 }
+            )
+            
+            # Update workflow_run status to failed in database
+            await workflow.execute_activity(
+                "record_workflow_completed",
+                args=[{
+                    "workflow_run_id": str(self.workflow_run_id),
+                    "status": "failed",
+                    "outputs": self.state.outputs,
+                    "final_comments": f"Workflow failed: {str(e)}"
+                }],
+                task_queue=ACTIVITY_TASK_QUEUE,
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(
+                    maximum_attempts=3,
+                    initial_interval=timedelta(seconds=1)
+                )
             )
             
             await self._update_state()

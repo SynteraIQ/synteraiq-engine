@@ -474,21 +474,32 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 )
             
             # Build final metadata
-            metadata = {
+            completion_metadata = {
                 "extended_status": status,
                 "outputs": outputs,
                 "sla_violated": sla_violated
             }
             
             if final_comments:
-                metadata["final_comments"] = final_comments
+                completion_metadata["final_comments"] = final_comments
             
             # Calculate duration
             duration_hours = None
             if workflow_run.started_at:
-                duration = completed_at - workflow_run.started_at
+                # Ensure both datetimes are timezone-naive for subtraction
+                started_at_naive = workflow_run.started_at.replace(tzinfo=None) if workflow_run.started_at.tzinfo else workflow_run.started_at
+                completed_at_naive = completed_at.replace(tzinfo=None) if completed_at.tzinfo else completed_at
+                
+                duration = completed_at_naive - started_at_naive
                 duration_hours = duration.total_seconds() / 3600
-                metadata["duration_hours"] = round(duration_hours, 2)
+                completion_metadata["duration_hours"] = round(duration_hours, 2)
+            
+            # Merge completion metadata into existing context
+            updated_context = workflow_run.context or {}
+            if isinstance(updated_context, dict):
+                updated_context["completion"] = completion_metadata
+            else:
+                updated_context = {"completion": completion_metadata}
             
             # Update workflow run
             stmt = (
@@ -497,7 +508,7 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 .values(
                     status=core_status,
                     completed_at=completed_at,
-                    meta_data=metadata,
+                    context=updated_context,
                     updated_at=datetime.now(timezone.utc).replace(tzinfo=None)
                 )
             )
@@ -669,12 +680,14 @@ async def track_workflow_event_activity(event: Dict[str, Any]) -> None:
             else:
                 timestamp = datetime.now(timezone.utc).replace(tzinfo=None)
             
-            # Get workspace_id and account_id - they are required
+            # Get workspace_id and account_id
+            # workspace_id is optional (can be None for account-level workflows)
+            # account_id is required
             workspace_id = event.get("workspace_id")
             account_id = event.get("account_id")
             
-            if not workspace_id or not account_id:
-                logger.warning(f"Missing workspace_id or account_id in event, skipping tracking")
+            if not account_id:
+                logger.warning(f"Missing account_id in event, skipping tracking")
                 return
             
             tracking_event = WorkflowTrackingEvent(
@@ -685,7 +698,7 @@ async def track_workflow_event_activity(event: Dict[str, Any]) -> None:
                 actor_id=UUID(event["actor_id"]) if event.get("actor_id") else None,
                 metadata=event.get("metadata", {}),
                 timestamp=timestamp,
-                workspace_id=UUID(workspace_id),
+                workspace_id=UUID(workspace_id) if workspace_id else None,
                 account_id=UUID(account_id)
             )
             session.add(tracking_event)
