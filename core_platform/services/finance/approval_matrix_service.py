@@ -137,8 +137,12 @@ class ApprovalMatrixService:
     @audit_event(
         event_type="approval_chain.created",
         entity_type="ApprovalChain",
-        get_entity_id=lambda result: result.data.id if result.success else None,
-        get_entity_name=lambda kwargs: kwargs.get("name", "Unknown")
+        extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "name": kwargs.get("name"),
+            "levels_count": len(kwargs.get("levels", [])),
+        },
+        extract_actor_id=lambda args, kwargs: kwargs.get("current_user_id")
     )
     async def create_chain_with_levels(
         self,
@@ -222,8 +226,13 @@ class ApprovalMatrixService:
     @audit_event(
         event_type="approval_matrix.created",
         entity_type="ApprovalMatrix",
-        get_entity_id=lambda result: result.data.id if result.success else None,
-        get_entity_name=lambda kwargs: kwargs.get("name", "Unknown")
+        extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_payload=lambda args, kwargs, result: {
+            "name": kwargs.get("name"),
+            "conditions": kwargs.get("conditions"),
+            "priority": kwargs.get("priority"),
+        },
+        extract_actor_id=lambda args, kwargs: kwargs.get("current_user_id")
     )
     async def create_matrix(
         self,
@@ -344,8 +353,9 @@ class ApprovalMatrixService:
     @audit_event(
         event_type="approval_matrix.updated",
         entity_type="ApprovalMatrix",
-        get_entity_id=lambda kwargs: kwargs.get("matrix_id"),
-        get_entity_name=lambda kwargs: "Approval Matrix"
+        extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_payload=lambda args, kwargs, result: kwargs.get("update_data", {}),
+        extract_actor_id=lambda args, kwargs: kwargs.get("current_user_id")
     )
     async def update_matrix(
         self,
@@ -399,8 +409,9 @@ class ApprovalMatrixService:
     @audit_event(
         event_type="approval_matrix.deleted",
         entity_type="ApprovalMatrix",
-        get_entity_id=lambda kwargs: kwargs.get("matrix_id"),
-        get_entity_name=lambda kwargs: "Approval Matrix"
+        extract_entity_id=lambda result: None,  # Entity deleted, no ID to return
+        extract_payload=lambda args, kwargs, result: {"matrix_id": str(kwargs.get("matrix_id"))},
+        extract_actor_id=lambda args, kwargs: kwargs.get("current_user_id")
     )
     async def delete_matrix(
         self,
@@ -450,8 +461,9 @@ class ApprovalMatrixService:
     @audit_event(
         event_type="approval_chain.deleted",
         entity_type="ApprovalChain",
-        get_entity_id=lambda kwargs: kwargs.get("chain_id"),
-        get_entity_name=lambda kwargs: "Approval Chain"
+        extract_entity_id=lambda result: None,  # Entity deleted, no ID to return
+        extract_payload=lambda args, kwargs, result: {"chain_id": str(kwargs.get("chain_id"))},
+        extract_actor_id=lambda args, kwargs: kwargs.get("current_user_id")
     )
     async def delete_chain(
         self,
