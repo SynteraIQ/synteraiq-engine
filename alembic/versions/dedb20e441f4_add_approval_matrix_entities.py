@@ -49,7 +49,7 @@ def upgrade() -> None:
     )
     op.create_index('ix_approval_chain_active', 'approval_chains', ['is_active'])
     op.create_index(op.f('ix_approval_chains_account_id'), 'approval_chains', ['account_id'])
-    
+
     # Create approval_levels table
     op.create_table(
         'approval_levels',
@@ -79,7 +79,7 @@ def upgrade() -> None:
     )
     op.create_index('ix_approval_level_chain', 'approval_levels', ['chain_id'])
     op.create_index('ix_approval_level_order', 'approval_levels', ['chain_id', 'level_order'])
-    
+
     # Create approval_matrices table
     op.create_table(
         'approval_matrices',
@@ -130,12 +130,12 @@ def downgrade() -> None:
     op.drop_index('ix_approval_matrix_active', table_name='approval_matrices')
     op.drop_index('ix_approval_matrix_priority', table_name='approval_matrices')
     op.drop_table('approval_matrices')
-    
+
     # Drop approval_levels table
     op.drop_index('ix_approval_level_order', table_name='approval_levels')
     op.drop_index('ix_approval_level_chain', table_name='approval_levels')
     op.drop_table('approval_levels')
-    
+
     # Drop approval_chains table
     op.drop_index(op.f('ix_approval_chains_account_id'), table_name='approval_chains')
     op.drop_index('ix_approval_chain_active', table_name='approval_chains')
