@@ -27,6 +27,7 @@ from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.approval_matrix_service import ApprovalMatrixService
+from core_platform.services.core.service_handler import ServiceHandler
 from core_platform.exceptions import ResourceNotFoundException
 
 router = APIRouter(prefix="/approval-matrices", tags=["Approval Matrices"])
@@ -67,7 +68,7 @@ async def create_chain(
     return ApprovalMatrixMapper.chain_to_response(result.data)
 
 
-@router.get("/chains", response_model=ApprovalChainListResponse)
+@router.get("/chains")
 async def list_chains(
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
@@ -78,6 +79,7 @@ async def list_chains(
 
     Requires: finance.approval_matrix.read permission
     """
+    handler = ServiceHandler(session, current_user)
     service = ApprovalMatrixService(session)
 
     chains = await service.chain_repo.find_by_account(
@@ -85,9 +87,14 @@ async def list_chains(
         active_only=True
     )
 
-    return ApprovalChainListResponse(
+    response_data = ApprovalChainListResponse(
         items=ApprovalMatrixMapper.chains_to_list_response(chains),
         total=len(chains)
+    )
+
+    return handler.success_response(
+        data=response_data.model_dump(mode='json'),
+        message=f"Retrieved {len(chains)} approval chains"
     )
 
 
@@ -201,7 +208,7 @@ async def create_matrix(
     return ApprovalMatrixMapper.matrix_to_response(result.data)
 
 
-@router.get("", response_model=ApprovalMatrixListResponse)
+@router.get("")
 async def list_matrices(
     workspace_id: Optional[UUID] = Query(None, description="Workspace ID filter"),
     playbook_id: Optional[UUID] = Query(None, description="Playbook ID filter"),
@@ -217,6 +224,7 @@ async def list_matrices(
 
     Requires: finance.approval_matrix.read permission
     """
+    handler = ServiceHandler(session, current_user)
     service = ApprovalMatrixService(session)
 
     result = await service.list_matrices(
@@ -237,11 +245,16 @@ async def list_matrices(
     end = start + page_size
     paginated = matrices[start:end]
 
-    return ApprovalMatrixListResponse(
+    response_data = ApprovalMatrixListResponse(
         items=ApprovalMatrixMapper.matrices_to_list_response(paginated),
         total=total,
         page=page,
         page_size=page_size
+    )
+
+    return handler.success_response(
+        data=response_data.model_dump(mode='json'),
+        message=f"Retrieved {len(paginated)} of {total} approval matrices"
     )
 
 
