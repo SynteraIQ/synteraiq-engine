@@ -21,27 +21,27 @@ logger = logging.getLogger(__name__)
 class BudgetCheckAgent(BaseAgent):
     """
     Agent for checking budget availability for proposals.
-    
+
     Uses BudgetCheckHelper for actual business logic.
     Returns Temporal-safe outputs (strings, booleans, no Decimal).
     """
-    
+
     @property
     def agent_id(self) -> str:
         return "budget_check_agent"
-    
+
     @property
     def name(self) -> str:
         return "Budget Check"
-    
+
     @property
     def description(self) -> str:
         return "Check if proposal has sufficient budget available"
-    
+
     @property
     def domain(self) -> str:
         return "finance"
-    
+
     @property
     def input_schema(self):
         return {
@@ -55,7 +55,7 @@ class BudgetCheckAgent(BaseAgent):
             },
             "required": ["proposal_id"]
         }
-    
+
     @property
     def output_schema(self):
         return {
@@ -88,16 +88,16 @@ class BudgetCheckAgent(BaseAgent):
             },
             "required": ["has_sufficient", "required", "available", "shortfall"]
         }
-    
+
     async def execute(self, input: AgentExecutionInput) -> AgentExecutionResult:
         """
         Check budget availability using BudgetCheckHelper.
-        
+
         Input Sources (priority order):
         1. input.inputs.get("proposal_id") - Explicit from workflow step
         2. input.entity_id - From workflow context
         3. input.context.get("entity_id") - From global context
-        
+
         Returns:
         - AgentExecutionResult with budget status
         - success=True if check completed (even if insufficient)
@@ -106,22 +106,22 @@ class BudgetCheckAgent(BaseAgent):
         try:
             # Extract proposal ID (try multiple sources)
             proposal_id_str: Optional[str] = None
-            
+
             # Priority 1: Explicit input
             if "proposal_id" in input.inputs:
                 proposal_id_str = str(input.inputs["proposal_id"])
                 logger.info(f"Using proposal_id from inputs: {proposal_id_str}")
-            
+
             # Priority 2: Entity ID from workflow
             elif input.entity_id:
                 proposal_id_str = str(input.entity_id)
                 logger.info(f"Using entity_id as proposal_id: {proposal_id_str}")
-            
+
             # Priority 3: Context
             elif input.context.get("entity_id"):
                 proposal_id_str = str(input.context["entity_id"])
                 logger.info(f"Using context entity_id as proposal_id: {proposal_id_str}")
-            
+
             # Validation
             if not proposal_id_str:
                 logger.error("proposal_id not found in any input source")
@@ -130,7 +130,7 @@ class BudgetCheckAgent(BaseAgent):
                     outputs={},
                     error="proposal_id is required but not found in input, entity_id, or context"
                 )
-            
+
             # Convert to UUID
             try:
                 proposal_id = UUID(proposal_id_str)
@@ -141,16 +141,16 @@ class BudgetCheckAgent(BaseAgent):
                     outputs={},
                     error=f"Invalid proposal_id format: {proposal_id_str}"
                 )
-            
+
             logger.info(f"Checking budget for proposal: {proposal_id}")
-            
+
             # Use helper for business logic
             async with get_async_session_context() as session:
                 helper = BudgetCheckHelper(session)
-                
+
                 # Call helper (contains all business logic)
                 result = await helper.check_proposal_budget(proposal_id)
-                
+
                 logger.info(
                     f"Budget check complete | "
                     f"required=₹{result.required} | "
@@ -158,7 +158,7 @@ class BudgetCheckAgent(BaseAgent):
                     f"shortfall=₹{result.shortfall} | "
                     f"sufficient={result.has_sufficient}"
                 )
-                
+
                 # Transform to Temporal-safe outputs (no Decimal, UUID → str)
                 outputs = {
                     "has_sufficient": result.has_sufficient,
@@ -168,14 +168,14 @@ class BudgetCheckAgent(BaseAgent):
                     "fiscal_year": result.fiscal_year,
                     "department_id": str(result.department_id) if result.department_id else None
                 }
-                
+
                 # Success even if budget insufficient
                 # (insufficient budget is a valid business outcome, not an error)
                 return AgentExecutionResult(
                     success=True,
                     outputs=outputs
                 )
-        
+
         except Exception as e:
             logger.error(
                 f"Budget check failed for proposal {proposal_id_str}: {str(e)}",
