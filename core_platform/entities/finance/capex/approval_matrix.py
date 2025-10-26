@@ -203,11 +203,14 @@ class ApprovalLevel(BaseEntity, StandardEntityMixin):
     Individual approver within an approval chain.
 
     Represents one step in a sequential approval process.
-    Links to BusinessRole for dynamic user resolution.
+    Links to BusinessRole for dynamic user resolution via role mappings.
+
+    Architecture:
+        ApprovalLevel → BusinessRole → RoleMap → User
 
     Example:
-        Level 1: GM (General Manager)
-        Level 2: VP (Vice President)
+        Level 1: business_role_id = GM (resolves to Marketing GM)
+        Level 2: business_role_id = VP (resolves to Marketing VP)
     """
 
     __tablename__ = "approval_levels"
@@ -227,16 +230,13 @@ class ApprovalLevel(BaseEntity, StandardEntityMixin):
         comment="Sequential order (1=first, 2=second, etc.)"
     )
 
-    role_code: Mapped[str] = mapped_column(
-        String(50),
+    # ========== Business Role Reference (NEW) ==========
+    business_role_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("business_roles.id", ondelete="RESTRICT"),
         nullable=False,
-        comment="Business role code (links to BusinessRole.code)"
-    )
-
-    role_title: Mapped[str] = mapped_column(
-        String(100),
-        nullable=False,
-        comment="Display title (e.g., 'General Manager')"
+        index=True,
+        comment="FK to BusinessRole (GM, VP, EVP, CEO, etc.)"
     )
 
     # ========== Optional: Level Behavior ==========
@@ -266,18 +266,25 @@ class ApprovalLevel(BaseEntity, StandardEntityMixin):
         back_populates="levels"
     )
 
+    business_role: Mapped["BusinessRole"] = relationship(
+        "BusinessRole",
+        foreign_keys=[business_role_id]
+    )
+
     # ========== Table Constraints ==========
     __table_args__ = (
         # Unique level_order per chain
         UniqueConstraint("chain_id", "level_order", name="uq_approval_level_order"),
         # Unique role per chain (can't have GM twice)
-        UniqueConstraint("chain_id", "role_code", name="uq_approval_level_role"),
+        UniqueConstraint("chain_id", "business_role_id", name="uq_approval_level_role"),
         # Valid level order
         CheckConstraint("level_order >= 1 AND level_order <= 20", name="ck_valid_level_order"),
         # Indexes
         Index("ix_approval_level_chain", "chain_id"),
         Index("ix_approval_level_order", "chain_id", "level_order"),
+        Index("ix_approval_level_business_role", "business_role_id"),
     )
 
     def __repr__(self) -> str:
-        return f"<ApprovalLevel L{self.level_order}: {self.role_code} ({self.role_title})>"
+        role_display = self.business_role.code if hasattr(self, 'business_role') and self.business_role else 'unknown'
+        return f"<ApprovalLevel L{self.level_order}: {role_display}>"

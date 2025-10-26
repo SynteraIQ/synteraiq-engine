@@ -22,6 +22,7 @@ from core_platform.repositories.finance.approval_matrix_repository import (
     ApprovalChainRepository,
     ApprovalLevelRepository
 )
+from core_platform.repositories.playbook.business_role_repository import BusinessRoleRepository
 from core_platform.exceptions import ResourceNotFoundException, BusinessException
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.logging import get_logger
@@ -42,6 +43,7 @@ class ApprovalMatrixService:
         self.matrix_repo = ApprovalMatrixRepository(session)
         self.chain_repo = ApprovalChainRepository(session)
         self.level_repo = ApprovalLevelRepository(session)
+        self.business_role_repo = BusinessRoleRepository(session)
 
     async def resolve_approval_chain(
         self,
@@ -157,8 +159,8 @@ class ApprovalMatrixService:
 
         Args:
             account_id: Account UUID
-            name: Chain name (e.g., "GM + VP")
-            levels: List of level configs [{level_order: 1, role_code: "GM", role_title: "General Manager"}, ...]
+            name: Chain name (e.g., "Standard Executive Approval")
+            levels: List of level configs [{level_order: 1, business_role_id: UUID, ...}, ...]
             description: Optional description
             current_user_id: User creating the chain
 
@@ -171,6 +173,21 @@ class ApprovalMatrixService:
             # Validate levels
             if not levels:
                 return ServiceResult.error_result(message="At least one approval level required")
+
+            # Validate all business_role_ids exist
+            for level_data in levels:
+                business_role_id = level_data.get("business_role_id")
+                if not business_role_id:
+                    return ServiceResult.error_result(
+                        message=f"Level {level_data.get('level_order')}: business_role_id is required"
+                    )
+
+                # Verify business role exists
+                business_role = await self.business_role_repo.get_by_id(business_role_id)
+                if not business_role:
+                    return ServiceResult.error_result(
+                        message=f"Business role with ID {business_role_id} not found"
+                    )
 
             # Check for duplicate chain name
             existing = await self.chain_repo.find_by_name(account_id, name)
@@ -198,8 +215,7 @@ class ApprovalMatrixService:
                 level = ApprovalLevel(
                     chain_id=created_chain.id,
                     level_order=level_data["level_order"],
-                    role_code=level_data["role_code"],
-                    role_title=level_data["role_title"],
+                    business_role_id=level_data["business_role_id"],
                     sla_hours=level_data.get("sla_hours"),
                     can_delegate=level_data.get("can_delegate", False),
                     is_parallel=level_data.get("is_parallel", False),
@@ -207,7 +223,7 @@ class ApprovalMatrixService:
                     updated_by=current_user_id
                 )
                 await self.level_repo.create(level)
-                logger.debug(f"  ✅ Level {level.level_order}: {level.role_code}")
+                logger.debug(f"  ✅ Level {level.level_order}: business_role_id={level.business_role_id}")
 
             # Reload with levels
             final_chain = await self.get_approval_chain_with_levels(created_chain.id)

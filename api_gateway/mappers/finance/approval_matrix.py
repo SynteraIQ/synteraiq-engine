@@ -24,12 +24,23 @@ class ApprovalMatrixMapper:
     @staticmethod
     def level_to_response(level: ApprovalLevel) -> ApprovalLevelResponse:
         """Convert ApprovalLevel entity to response."""
+
+        # Build business_role nested object
+        business_role_data = None
+        if hasattr(level, 'business_role') and level.business_role:
+            business_role_data = {
+                "id": str(level.business_role.id),
+                "code": level.business_role.code,
+                "name": level.business_role.name,
+                "scope": level.business_role.scope,
+            }
+
         return ApprovalLevelResponse(
             id=level.id,
             chain_id=level.chain_id,
             level_order=level.level_order,
-            role_code=level.role_code,
-            role_title=level.role_title,
+            business_role_id=level.business_role_id,
+            business_role=business_role_data,
             sla_hours=level.sla_hours,
             can_delegate=level.can_delegate,
             is_parallel=level.is_parallel,

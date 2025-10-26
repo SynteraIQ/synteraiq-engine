@@ -44,7 +44,7 @@ class ApprovalChainRepository(BaseRepository[ApprovalChain]):
         query = select(ApprovalChain).where(
             ApprovalChain.account_id == account_id
         ).options(
-            selectinload(ApprovalChain.levels)
+            selectinload(ApprovalChain.levels).selectinload(ApprovalLevel.business_role).selectinload(ApprovalLevel.business_role)
         )
 
         if active_only:
@@ -77,7 +77,7 @@ class ApprovalChainRepository(BaseRepository[ApprovalChain]):
                 ApprovalChain.deleted_at.is_(None)
             )
         ).options(
-            selectinload(ApprovalChain.levels)
+            selectinload(ApprovalChain.levels).selectinload(ApprovalLevel.business_role)
         )
 
         result = await self.session.execute(query)

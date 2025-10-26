@@ -16,8 +16,7 @@ class ApprovalLevelRequest(BaseModel):
     """Request model for creating/updating an approval level."""
 
     level_order: int = Field(..., ge=1, le=20, description="Sequential order (1-20)")
-    role_code: str = Field(..., min_length=1, max_length=50, description="Business role code")
-    role_title: str = Field(..., min_length=1, max_length=100, description="Display title")
+    business_role_id: UUID = Field(..., description="FK to BusinessRole")
     sla_hours: Optional[int] = Field(None, ge=1, description="SLA in hours")
     can_delegate: bool = Field(False, description="Can approver delegate?")
     is_parallel: bool = Field(False, description="Parallel approval at this level?")
@@ -29,8 +28,8 @@ class ApprovalLevelResponse(BaseModel):
     id: UUID
     chain_id: UUID
     level_order: int
-    role_code: str
-    role_title: str
+    business_role_id: UUID
+    business_role: Optional[Dict[str, Any]] = Field(None, description="Nested business role info")
     sla_hours: Optional[int]
     can_delegate: bool
     is_parallel: bool
