@@ -1256,10 +1256,10 @@ class UniversalWorkflow:
     async def handle_edit_sources(self, decision: Dict[str, Any]) -> None:
         """
         Signal for editing source selections (e.g., HOD selecting projects).
-        
+
         GENERIC - Works with any business role that can edit sources.
         The business role is determined by workflow configuration, not hardcoded.
-        
+
         Args:
             decision: Source editing decision data
                 - step_id: str
@@ -1273,9 +1273,9 @@ class UniversalWorkflow:
         if not step_id:
             workflow.logger.warning("❌ Received edit sources decision without step_id")
             return
-        
+
         business_role = decision.get("business_role", "User")
-        
+
         workflow.logger.info(
             f"✓ Processing source edit decision for step: {step_id}",
             extra={
@@ -1285,9 +1285,9 @@ class UniversalWorkflow:
                 "selected_sources_count": len(decision.get("selected_sources", []))
             }
         )
-        
+
         current_time = workflow.now()
-        
+
         # Create approval decision with metadata containing selected sources
         approval_decision = ApprovalDecision(
             step_id=step_id,
@@ -1296,11 +1296,11 @@ class UniversalWorkflow:
             comment=decision.get("comment"),
             decided_at=decision.get("timestamp", current_time)
         )
-        
+
         # Store selected sources in outputs for next steps to use
         if step_id not in self.state.outputs:
             self.state.outputs[step_id] = {}
-        
+
         self.state.outputs[step_id].update({
             "decision": "approved",
             "decided_by": str(decision.get("user_id")) if decision.get("user_id") else None,
@@ -1309,15 +1309,15 @@ class UniversalWorkflow:
             "comment": decision.get("comment"),
             "decided_at": current_time.isoformat() if hasattr(current_time, 'isoformat') else str(current_time)
         })
-        
+
         # Store in context for downstream steps
         if "source_selection" not in self.state.context:
             self.state.context["source_selection"] = {}
         self.state.context["source_selection"]["selected_sources"] = decision.get("selected_sources", [])
         self.state.context["source_selection"]["selected_by_role"] = business_role
-        
+
         self._approval_decisions[step_id] = approval_decision
-        
+
         workflow.logger.info(
             f"✅ Source edit decision stored by {business_role}",
             extra={
@@ -1325,15 +1325,15 @@ class UniversalWorkflow:
                 "selected_sources": decision.get("selected_sources", [])
             }
         )
-    
+
     @workflow.signal(name="approval_with_edits_decision")
     async def handle_approval_with_edits(self, decision: Dict[str, Any]) -> None:
         """
         Signal for approval with optional edits (e.g., SPG approving with modifications).
-        
+
         GENERIC - Works with any business role that can approve and modify.
         Supports: full approval, rejection, or partial approval (editing some items).
-        
+
         Args:
             decision: Approval decision data
                 - step_id: str
@@ -1348,10 +1348,10 @@ class UniversalWorkflow:
         if not step_id:
             workflow.logger.warning("❌ Received approval decision without step_id")
             return
-        
+
         decision_type = decision.get("decision", "approved")
         business_role = decision.get("business_role", "Approver")
-        
+
         workflow.logger.info(
             f"✓ Processing approval decision for step: {step_id}",
             extra={
@@ -1361,9 +1361,9 @@ class UniversalWorkflow:
                 "business_role": business_role
             }
         )
-        
+
         current_time = workflow.now()
-        
+
         approval_decision = ApprovalDecision(
             step_id=step_id,
             decision=decision_type,
@@ -1371,11 +1371,11 @@ class UniversalWorkflow:
             comment=decision.get("comment"),
             decided_at=decision.get("timestamp", current_time)
         )
-        
+
         # Store decision details in outputs
         if step_id not in self.state.outputs:
             self.state.outputs[step_id] = {}
-        
+
         self.state.outputs[step_id].update({
             "decision": decision_type,
             "decided_by": str(decision.get("user_id")) if decision.get("user_id") else None,
@@ -1383,27 +1383,27 @@ class UniversalWorkflow:
             "comment": decision.get("comment"),
             "decided_at": current_time.isoformat() if hasattr(current_time, 'isoformat') else str(current_time)
         })
-        
+
         # For partial approval, store approved and rejected items
         if decision_type == "partial_approved":
             approved_items = decision.get("approved_items", [])
             rejected_items = decision.get("rejected_items", [])
-            
+
             self.state.outputs[step_id]["approved_items"] = approved_items
             self.state.outputs[step_id]["rejected_items"] = rejected_items
-            
+
             # Update context for downstream steps
             if "approval_edits" not in self.state.context:
                 self.state.context["approval_edits"] = {}
             self.state.context["approval_edits"]["approved_items"] = approved_items
             self.state.context["approval_edits"]["rejected_items"] = rejected_items
-            
+
             workflow.logger.info(
                 f"✅ {business_role} partial approval - approved {len(approved_items)}, rejected {len(rejected_items)}"
             )
-        
+
         self._approval_decisions[step_id] = approval_decision
-        
+
         workflow.logger.info(
             f"✅ Approval decision stored by {business_role}",
             extra={

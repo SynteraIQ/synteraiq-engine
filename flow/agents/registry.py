@@ -87,10 +87,12 @@ class AgentRegistry:
         from flow.agents.core.start_agent import StartAgent
         from flow.agents.core.end_agent import EndAgent
         from flow.agents.core.approval_agent import ApprovalAgent
+        from flow.agents.core.resolve_approvers import ResolveApproversAgent
 
         self.register_core("start", StartAgent)
         self.register_core("end", EndAgent)
         self.register_core("approval", ApprovalAgent)
+        self.register_core("resolve_approvers_agent", ResolveApproversAgent)
         
         logger.info(f"Registered {len(self._core_agents)} core agents")
     
@@ -101,10 +103,10 @@ class AgentRegistry:
         from flow.agents.domain.finance.roi_calculator import RoicalculatorAgent
         from flow.agents.domain.finance.three_way_match import ThreewaymatchAgent
         from flow.agents.domain.finance.gl_posting import GlpostingAgent
+        from flow.agents.domain.finance.budget_transfer import BudgetTransferAgent
         
-        
-
         self.register_domain("budget_check_agent", BudgetCheckAgent)
+        self.register_domain("budget_transfer_agent", BudgetTransferAgent)
         self.register_domain("roi_calculator_agent", RoicalculatorAgent)
         self.register_domain("three_way_match_agent", ThreewaymatchAgent)
         self.register_domain("gl_posting_agent", GlpostingAgent)
