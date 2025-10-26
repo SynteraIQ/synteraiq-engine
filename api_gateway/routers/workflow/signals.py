@@ -42,7 +42,7 @@ class ApprovalDecisionRequest(BaseModel):
     step_id: str = Field(..., description="Workflow step ID waiting for approval")
     decision: str = Field(..., description="Decision: approved | rejected")
     comment: Optional[str] = Field(None, description="Optional comment")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -66,7 +66,7 @@ class EditSourcesDecisionRequest(BaseModel):
     business_role: str = Field(..., description="Business role making the edit (for logging)")
     selected_sources: List[SelectedSource] = Field(..., description="Selected budget sources")
     comment: Optional[str] = Field(None, description="Optional comment")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -102,7 +102,7 @@ class ApprovalWithEditsDecisionRequest(BaseModel):
     approved_items: Optional[List[ApprovedItem]] = Field(None, description="Approved items (for partial)")
     rejected_items: Optional[List[RejectedItem]] = Field(None, description="Rejected items (for partial)")
     comment: Optional[str] = Field(None, description="Optional comment")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -137,9 +137,9 @@ async def send_approval_signal(
 ) -> Dict[str, Any]:
     """
     Send approval decision signal to workflow.
-    
+
     Used for standard approval steps where user approves or rejects.
-    
+
     Workflow must be waiting on the specified step_id.
     """
     try:
@@ -150,10 +150,10 @@ async def send_approval_signal(
             f"decision={request.decision} | "
             f"user={current_user.id}"
         )
-        
+
         # Get Temporal client
         client = await get_temporal_client()
-        
+
         # Prepare signal data
         signal_data = {
             "step_id": request.step_id,
@@ -162,13 +162,13 @@ async def send_approval_signal(
             "comment": request.comment,
             "timestamp": datetime.utcnow().isoformat()
         }
-        
+
         # Send signal to workflow
         workflow_handle = client.get_workflow_handle(workflow_run_id)
         await workflow_handle.signal("approval_decision", signal_data)
-        
+
         logger.info(f"✅ Approval signal sent successfully")
-        
+
         return {
             "success": True,
             "message": f"Approval decision sent to workflow",
@@ -178,7 +178,7 @@ async def send_approval_signal(
                 "decision": request.decision
             }
         }
-    
+
     except Exception as e:
         logger.error(f"Failed to send approval signal: {str(e)}", exc_info=True)
         raise HTTPException(
@@ -199,10 +199,10 @@ async def send_edit_sources_signal(
 ) -> Dict[str, Any]:
     """
     Send source editing decision signal to workflow.
-    
+
     Used for steps where user selects/edits budget sources.
     Generic - works with any business role (HOD, Manager, etc.).
-    
+
     Workflow must be waiting on the specified step_id.
     """
     try:
@@ -214,10 +214,10 @@ async def send_edit_sources_signal(
             f"sources={len(request.selected_sources)} | "
             f"user={current_user.id}"
         )
-        
+
         # Get Temporal client
         client = await get_temporal_client()
-        
+
         # Prepare signal data
         signal_data = {
             "step_id": request.step_id,
@@ -235,13 +235,13 @@ async def send_edit_sources_signal(
             "comment": request.comment,
             "timestamp": datetime.utcnow().isoformat()
         }
-        
+
         # Send signal to workflow
         workflow_handle = client.get_workflow_handle(workflow_run_id)
         await workflow_handle.signal("edit_sources_decision", signal_data)
-        
+
         logger.info(f"✅ Edit sources signal sent successfully")
-        
+
         return {
             "success": True,
             "message": f"Source editing decision sent to workflow",
@@ -252,7 +252,7 @@ async def send_edit_sources_signal(
                 "business_role": request.business_role
             }
         }
-    
+
     except Exception as e:
         logger.error(f"Failed to send edit sources signal: {str(e)}", exc_info=True)
         raise HTTPException(
@@ -273,11 +273,11 @@ async def send_approval_with_edits_signal(
 ) -> Dict[str, Any]:
     """
     Send approval with edits decision signal to workflow.
-    
+
     Used for steps where user can approve with modifications.
     Supports: full approval, rejection, or partial approval.
     Generic - works with any business role (SPG, VP, CEO, etc.).
-    
+
     Workflow must be waiting on the specified step_id.
     """
     try:
@@ -289,10 +289,10 @@ async def send_approval_with_edits_signal(
             f"role={request.business_role} | "
             f"user={current_user.id}"
         )
-        
+
         # Get Temporal client
         client = await get_temporal_client()
-        
+
         # Prepare signal data
         signal_data = {
             "step_id": request.step_id,
@@ -302,7 +302,7 @@ async def send_approval_with_edits_signal(
             "comment": request.comment,
             "timestamp": datetime.utcnow().isoformat()
         }
-        
+
         # Add approved/rejected items for partial approval
         if request.decision == "partial_approved":
             signal_data["approved_items"] = [
@@ -320,13 +320,13 @@ async def send_approval_with_edits_signal(
                 }
                 for item in (request.rejected_items or [])
             ]
-        
+
         # Send signal to workflow
         workflow_handle = client.get_workflow_handle(workflow_run_id)
         await workflow_handle.signal("approval_with_edits_decision", signal_data)
-        
+
         logger.info(f"✅ Approval with edits signal sent successfully")
-        
+
         return {
             "success": True,
             "message": f"Approval with edits decision sent to workflow",
@@ -339,7 +339,7 @@ async def send_approval_with_edits_signal(
                 "rejected_count": len(request.rejected_items or [])
             }
         }
-    
+
     except Exception as e:
         logger.error(f"Failed to send approval with edits signal: {str(e)}", exc_info=True)
         raise HTTPException(
@@ -360,17 +360,17 @@ async def pause_workflow(
     """Pause workflow execution"""
     try:
         logger.info(f"Pausing workflow | workflow={workflow_run_id} | user={current_user.id}")
-        
+
         client = await get_temporal_client()
         workflow_handle = client.get_workflow_handle(workflow_run_id)
         await workflow_handle.signal("pause")
-        
+
         return {
             "success": True,
             "message": "Workflow paused",
             "data": {"workflow_run_id": workflow_run_id}
         }
-    
+
     except Exception as e:
         logger.error(f"Failed to pause workflow: {str(e)}", exc_info=True)
         raise HTTPException(
@@ -391,17 +391,17 @@ async def resume_workflow(
     """Resume paused workflow execution"""
     try:
         logger.info(f"Resuming workflow | workflow={workflow_run_id} | user={current_user.id}")
-        
+
         client = await get_temporal_client()
         workflow_handle = client.get_workflow_handle(workflow_run_id)
         await workflow_handle.signal("resume")
-        
+
         return {
             "success": True,
             "message": "Workflow resumed",
             "data": {"workflow_run_id": workflow_run_id}
         }
-    
+
     except Exception as e:
         logger.error(f"Failed to resume workflow: {str(e)}", exc_info=True)
         raise HTTPException(
@@ -422,17 +422,17 @@ async def cancel_workflow(
     """Cancel workflow execution"""
     try:
         logger.info(f"Cancelling workflow | workflow={workflow_run_id} | user={current_user.id}")
-        
+
         client = await get_temporal_client()
         workflow_handle = client.get_workflow_handle(workflow_run_id)
         await workflow_handle.signal("cancel")
-        
+
         return {
             "success": True,
             "message": "Workflow cancelled",
             "data": {"workflow_run_id": workflow_run_id}
         }
-    
+
     except Exception as e:
         logger.error(f"Failed to cancel workflow: {str(e)}", exc_info=True)
         raise HTTPException(
