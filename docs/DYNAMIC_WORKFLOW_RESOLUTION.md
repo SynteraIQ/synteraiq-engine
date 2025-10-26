@@ -1,6 +1,6 @@
 # Dynamic Workflow Resolution - Complete Use Cases
 
-**Date:** October 26, 2025  
+**Date:** October 26, 2025
 **Context:** How to dynamically create workflows based on proposal details + approval configuration
 
 ---
@@ -100,26 +100,26 @@ When a user submits a CapEx proposal, the system must:
 def match_approval_matrix(proposal):
     """
     Find the highest-priority matrix that matches proposal conditions.
-    
+
     Returns: ApprovalMatrix | None
     """
-    
+
     # Get all active matrices for account/workspace/playbook
     matrices = await get_active_matrices(
         account_id=proposal.account_id,
         workspace_id=proposal.workspace_id,
         playbook_id=proposal.playbook_id
     )
-    
+
     # Filter by conditions
     matching_matrices = []
     for matrix in matrices:
         if matches_conditions(proposal, matrix.conditions):
             matching_matrices.append(matrix)
-    
+
     # Sort by priority (highest first)
     matching_matrices.sort(key=lambda m: m.priority, reverse=True)
-    
+
     # Return first match (highest priority)
     return matching_matrices[0] if matching_matrices else None
 
@@ -131,16 +131,16 @@ def matches_conditions(proposal, conditions):
     # Amount range
     if proposal.amount < conditions.amount_min:
         return False
-    
+
     if conditions.amount_max and proposal.amount > conditions.amount_max:
         return False
-    
+
     # Budget status (if specified)
     if conditions.is_budgeted is not None:
         proposal_is_budgeted = (proposal.budget_status == "budgeted")
         if proposal_is_budgeted != conditions.is_budgeted:
             return False
-    
+
     # All conditions match
     return True
 ```
@@ -153,7 +153,7 @@ def matches_conditions(proposal, conditions):
 def get_approval_chain(matrix):
     """
     Get the approval chain for a matched matrix.
-    
+
     Returns: ApprovalChain with levels
     """
     return matrix.chain  # Already eager-loaded
@@ -170,18 +170,18 @@ async def resolve_approvers_for_level(
 ) -> List[User]:
     """
     Resolve actual user(s) for an approval level.
-    
+
     Resolution hierarchy:
     1. Department scope → Find role mapping in proposal's department
     2. Workspace scope → Find role mapping in proposal's workspace
     3. Account scope → Find role mapping at account level
-    
+
     Returns: List of User objects who can approve at this level
     """
-    
+
     business_role = level.business_role
     scope = business_role.scope
-    
+
     # Query role_maps based on scope
     if scope == "department":
         role_maps = await find_role_maps(
@@ -200,16 +200,16 @@ async def resolve_approvers_for_level(
         )
     else:
         raise ValueError(f"Unknown scope: {scope}")
-    
+
     # Get users from role maps
     users = [rm.user for rm in role_maps]
-    
+
     # Handle no approvers found
     if not users:
         raise NoApproverFoundException(
             f"No {business_role.code} found for {scope}: {get_scope_name(proposal, scope)}"
         )
-    
+
     return users
 ```
 
@@ -221,29 +221,29 @@ async def resolve_approvers_for_level(
 async def generate_workflow_steps(proposal: Proposal) -> List[WorkflowStep]:
     """
     Dynamically generate workflow steps based on approval configuration.
-    
+
     Returns: List of workflow steps to execute
     """
-    
+
     # 1. Match approval matrix
     matrix = await match_approval_matrix(proposal)
-    
+
     if not matrix:
         # No approval required (or use default)
         return [
             WorkflowStep(type="auto_approve", reason="No approval threshold matched")
         ]
-    
+
     # 2. Get approval chain
     chain = matrix.chain
-    
+
     # 3. Generate steps for each level
     steps = []
-    
+
     for level in sorted(chain.levels, key=lambda l: l.level_order):
         # Resolve approvers for this level
         approvers = await resolve_approvers_for_level(level, proposal)
-        
+
         # Create approval step
         step = WorkflowStep(
             type="approval",
@@ -256,7 +256,7 @@ async def generate_workflow_steps(proposal: Proposal) -> List[WorkflowStep]:
             is_parallel=level.is_parallel
         )
         steps.append(step)
-    
+
     return steps
 ```
 
@@ -620,7 +620,7 @@ if not matched_matrix:
 async def resolve_and_create_workflow(proposal: Proposal):
     """
     Complete workflow resolution and creation.
-    
+
     Steps:
     1. Match approval matrix
     2. Get approval chain
@@ -629,31 +629,31 @@ async def resolve_and_create_workflow(proposal: Proposal):
     5. Create Temporal workflow
     6. Start workflow execution
     """
-    
+
     # ========== Step 1: Match Matrix ==========
     matrix = await match_approval_matrix(proposal)
-    
+
     if not matrix:
         # No approval required or use default
         return await auto_approve_or_default(proposal)
-    
+
     # ========== Step 2: Get Chain ==========
     chain = matrix.chain
-    
+
     logger.info(f"Matched matrix: {matrix.name} → Chain: {chain.name}")
-    
+
     # ========== Step 3: Resolve Approvers ==========
     approval_steps = []
-    
+
     for level in sorted(chain.levels, key=lambda l: l.level_order):
         approvers = await resolve_approvers_for_level(level, proposal)
-        
+
         if not approvers:
             raise NoApproverException(
                 f"No {level.business_role.code} found for "
                 f"{level.business_role.scope}: {get_scope_name(proposal, level.business_role.scope)}"
             )
-        
+
         approval_steps.append({
             "level_order": level.level_order,
             "business_role_id": level.business_role.id,
@@ -664,10 +664,10 @@ async def resolve_and_create_workflow(proposal: Proposal):
             "can_delegate": level.can_delegate,
             "is_parallel": level.is_parallel
         })
-    
+
     # ========== Step 4: Check Budget ==========
     budget_status = await check_budget_availability(proposal)
-    
+
     if budget_status.shortfall > 0:
         # Insert cross-utilization wait step BEFORE approvals
         approval_steps.insert(0, {
@@ -676,7 +676,7 @@ async def resolve_and_create_workflow(proposal: Proposal):
             "required_amount": proposal.amount,
             "available_amount": budget_status.available
         })
-    
+
     # ========== Step 5: Generate Workflow Definition ==========
     workflow_def = {
         "proposal_id": proposal.id,
@@ -690,13 +690,13 @@ async def resolve_and_create_workflow(proposal: Proposal):
         "total_approval_levels": len(approval_steps),
         "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in approval_steps)
     }
-    
+
     # ========== Step 6: Create Temporal Workflow ==========
     workflow_run_id = await create_temporal_workflow(
         workflow_type="capex_approval",
         workflow_input=workflow_def
     )
-    
+
     # ========== Step 7: Link to Proposal ==========
     await update_proposal(
         proposal_id=proposal.id,
@@ -704,12 +704,12 @@ async def resolve_and_create_workflow(proposal: Proposal):
         status="pending_approval",
         matched_matrix_id=matrix.id
     )
-    
+
     # ========== Step 8: Start Workflow ==========
     await start_workflow(workflow_run_id)
-    
+
     logger.info(f"✅ Workflow created | run_id={workflow_run_id} | steps={len(approval_steps)}")
-    
+
     return {
         "workflow_run_id": workflow_run_id,
         "approval_steps": approval_steps,
@@ -854,10 +854,10 @@ async def resolve_and_create_workflow(proposal: Proposal):
 
 **What should we tackle first?**
 
-**A) Create ApprovalResolutionService** (backend logic for matching + resolution)  
-**B) Update Proposal Detail Page** (frontend UI first, mock backend)  
-**C) Review existing proposal approval flow** (see what's in place)  
-**D) Create complete test scenarios** (document all edge cases)  
+**A) Create ApprovalResolutionService** (backend logic for matching + resolution)
+**B) Update Proposal Detail Page** (frontend UI first, mock backend)
+**C) Review existing proposal approval flow** (see what's in place)
+**D) Create complete test scenarios** (document all edge cases)
 
 **My recommendation:** **Option C** - Let's review what's already in place for proposal approval, then decide what needs to be added.
 
