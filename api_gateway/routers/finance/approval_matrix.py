@@ -151,12 +151,12 @@ async def delete_chain(
 ):
     """
     Delete an approval chain (fails if used by active matrices).
-    
+
     Requires: finance.approval_matrix.delete permission
     """
     service = ApprovalMatrixService(session)
     result = await service.delete_chain(chain_id, current_user_id=current_user.id)
-    
+
     if not result.success:
         if result.status == "NOT_FOUND":
             raise HTTPException(status_code=404, detail=result.message)
@@ -328,13 +328,13 @@ async def resolve_approval_chain(
 ):
     """
     Resolve the correct approval chain for a proposal.
-    
+
     This is the main API used by proposal workflows to determine approvers.
-    
+
     Requires: finance.approval_matrix.read permission
     """
     service = ApprovalMatrixService(session)
-    
+
     result = await service.resolve_approval_chain(
         account_id=current_user.account_id,
         amount=request.amount,
@@ -345,33 +345,33 @@ async def resolve_approval_chain(
         department_id=request.department_id,
         urgency=request.urgency
     )
-    
+
     if not result.success:
         raise HTTPException(status_code=400, detail=result.message)
-    
+
     chain = result.data
-    
+
     if not chain:
         return ResolveApprovalChainResponse(
             chain=None,
             matched_matrix=None,
             message="No matching approval matrix found. Using default approval process."
         )
-    
+
     # Find the matrix that was matched (for debugging/transparency)
     matrices_result = await service.list_matrices(
         account_id=current_user.account_id,
         workspace_id=request.workspace_id,
         playbook_id=request.playbook_id
     )
-    
+
     matched_matrix = None
     if matrices_result.success:
         for matrix in matrices_result.data:
             if matrix.approval_chain_id == chain.id:
                 matched_matrix = matrix
                 break
-    
+
     return ResolveApprovalChainResponse(
         chain=ApprovalMatrixMapper.chain_to_response(chain),
         matched_matrix=ApprovalMatrixMapper.matrix_to_response(matched_matrix) if matched_matrix else None,

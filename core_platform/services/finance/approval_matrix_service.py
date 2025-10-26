@@ -25,7 +25,7 @@ from core_platform.repositories.finance.approval_matrix_repository import (
 from core_platform.exceptions import ResourceNotFoundException, BusinessException
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.logging import get_logger
-from core_platform.services.audit.decorators import audited
+from core_platform.services.audit.decorators import audit_event
 
 logger = get_logger(__name__)
 
@@ -134,7 +134,7 @@ class ApprovalMatrixService:
         """
         return await self.chain_repo.get_by_id(chain_id)
 
-    @audited(
+    @audit_event(
         event_type="approval_chain.created",
         entity_type="ApprovalChain",
         get_entity_id=lambda result: result.data.id if result.success else None,
@@ -219,7 +219,7 @@ class ApprovalMatrixService:
                 message=f"Failed to create approval chain: {str(e)}"
             )
 
-    @audited(
+    @audit_event(
         event_type="approval_matrix.created",
         entity_type="ApprovalMatrix",
         get_entity_id=lambda result: result.data.id if result.success else None,
@@ -341,7 +341,7 @@ class ApprovalMatrixService:
                 message=f"Failed to list approval matrices: {str(e)}"
             )
 
-    @audited(
+    @audit_event(
         event_type="approval_matrix.updated",
         entity_type="ApprovalMatrix",
         get_entity_id=lambda kwargs: kwargs.get("matrix_id"),
@@ -396,7 +396,7 @@ class ApprovalMatrixService:
                 message=f"Failed to update approval matrix: {str(e)}"
             )
 
-    @audited(
+    @audit_event(
         event_type="approval_matrix.deleted",
         entity_type="ApprovalMatrix",
         get_entity_id=lambda kwargs: kwargs.get("matrix_id"),
@@ -447,7 +447,7 @@ class ApprovalMatrixService:
                 message=f"Failed to delete approval matrix: {str(e)}"
             )
 
-    @audited(
+    @audit_event(
         event_type="approval_chain.deleted",
         entity_type="ApprovalChain",
         get_entity_id=lambda kwargs: kwargs.get("chain_id"),
