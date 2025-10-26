@@ -529,3 +529,112 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         )
 
         return allocation
+
+    async def get_department_available_budget(
+        self,
+        department_id: UUID,
+        fiscal_year: int
+    ) -> Decimal:
+        """
+        Get total available budget for a department.
+
+        Args:
+            department_id: Department UUID
+            fiscal_year: Fiscal year
+
+        Returns:
+            Available budget amount
+        """
+        query = select(BudgetAllocation).where(
+            and_(
+                BudgetAllocation.department_id == department_id,
+                BudgetAllocation.fiscal_year == fiscal_year,
+                BudgetAllocation.entity_type == "Department"
+            )
+        )
+
+        result = await self.session.execute(query)
+        budget = result.scalar_one_or_none()
+
+        if not budget:
+            return Decimal(0)
+
+        # Available = Total - Allocated - Committed - Spent
+        available = (
+            budget.total_budget -
+            budget.allocated_amount -
+            budget.committed_amount -
+            budget.spent_amount
+        )
+
+        return max(Decimal(0), available)
+
+    async def deduct_from_project(
+        self,
+        project_id: UUID,
+        amount: Decimal
+    ):
+        """
+        Deduct budget from a project (for cross-util transfer).
+
+        Args:
+            project_id: AOPProject UUID
+            amount: Amount to deduct
+        """
+        query = select(BudgetAllocation).where(
+            and_(
+                BudgetAllocation.entity_type == "AOPProject",
+                BudgetAllocation.entity_id == project_id
+            )
+        )
+
+        result = await self.session.execute(query)
+        budget = result.scalar_one_or_none()
+
+        if not budget:
+            raise ValueError(f"No budget found for project {project_id}")
+
+        available = budget.total_budget - budget.allocated_amount - budget.committed_amount - budget.spent_amount
+
+        if available < amount:
+            raise ValueError(
+                f"Insufficient budget in project {project_id}: "
+                f"available=₹{available}, requested=₹{amount}"
+            )
+
+        # Deduct from total_budget (reduce available)
+        budget.total_budget -= amount
+        await self.session.commit()
+
+        logger.info(f"✅ Deducted ₹{amount} from project {project_id}")
+
+    async def add_to_department(
+        self,
+        department_id: UUID,
+        amount: Decimal
+    ):
+        """
+        Add budget to a department (for cross-util transfer).
+
+        Args:
+            department_id: Department UUID
+            amount: Amount to add
+        """
+        query = select(BudgetAllocation).where(
+            and_(
+                BudgetAllocation.entity_type == "Department",
+                BudgetAllocation.entity_id == department_id
+            )
+        )
+
+        result = await self.session.execute(query)
+        budget = result.scalar_one_or_none()
+
+        if not budget:
+            raise ValueError(f"No budget found for department {department_id}")
+
+        # Add to total_budget (increase available)
+        budget.total_budget += amount
+        await self.session.commit()
+
+        logger.info(f"✅ Added ₹{amount} to department {department_id}")

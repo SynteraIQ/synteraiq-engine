@@ -11,10 +11,8 @@ from typing import Dict, List, Optional, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session_context
-from core_platform.repositories.finance.cross_utilization_repository import (
-    CrossUtilizationRequestRepository,
-    CrossUtilizationAllocationRepository
-)
+from core_platform.repositories.finance.cross_utilization_request import CrossUtilizationRequestRepository
+from core_platform.repositories.finance.cross_utilization_allocation import CrossUtilizationAllocationRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.repositories.finance.aop_project_repository import AOPProjectRepository
 from core_platform.repositories.core.department_repository import DepartmentRepository
