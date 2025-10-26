@@ -1,7 +1,7 @@
 # Approval Matrix Dialog - Step 2 Deep Dive
 
-**Step:** Define Matrix Conditions  
-**Purpose:** Configure when this approval chain should be triggered  
+**Step:** Define Matrix Conditions
+**Purpose:** Configure when this approval chain should be triggered
 **File:** `CreateApprovalMatrixDialog.tsx` (lines 367-452)
 
 ---
