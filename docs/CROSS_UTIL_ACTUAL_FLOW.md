@@ -1,6 +1,6 @@
 # Cross-Utilization - Actual GMR Flow
 
-**Date:** October 26, 2025  
+**Date:** October 26, 2025
 **Source:** User clarification (actual GMR process)
 
 ---
@@ -253,7 +253,7 @@ IF (total_dept_budget >= requested_amount):
       - Approve as-is
       - Edit amounts from projects
       - Reject
-    
+
     IF approved:
         Status: "approved"
         Next: Transfer budgets (automatic)
@@ -263,13 +263,13 @@ IF (total_dept_budget >= requested_amount):
 ```
 IF (total_dept_budget < requested_amount):
     HOD reviews → Forwards to SPG
-    
+
     Status: "pending_strategic_approval"
-    
+
     SPG can:
       - Approve
       - Reject
-    
+
     IF approved:
         Status: "approved"
         Next: Transfer budgets
@@ -333,7 +333,7 @@ Example:
 SPG reviews all edits
   - Final approve
   - Transfer budgets
-  
+
 Status: "approved"
 Next: Transfer budgets
 ```
@@ -377,12 +377,12 @@ Next: Transfer budgets
 ```python
 class CrossUtilizationRequest:
     # ... existing fields ...
-    
+
     # NEW FIELDS:
     type: str  # "internal" | "external"
     justification: str | None  # Required for external
     initiator_selected_sources: bool  # True for internal, False for external
-    
+
     # Approval tracking
     hod_approved_at: datetime | None
     hod_approved_by: UUID | None
@@ -398,7 +398,7 @@ class CrossUtilizationRequest:
 ```python
 class CrossUtilizationAllocation:
     # ... existing fields ...
-    
+
     # NEW FIELDS:
     allocated_by: str  # "initiator" | "spg" | "source_hod"
     original_amount: Decimal | None  # Before HOD edit
@@ -479,10 +479,10 @@ const budgetStatus = await checkBudgetAvailability(proposal);
         Shortfall: ₹{formatAmount(shortfall)}
       </DialogDescription>
     </DialogHeader>
-    
+
     <div className="space-y-4">
       <Label>Select Type:</Label>
-      
+
       <div className="space-y-2">
         <Button
           variant={type === 'internal' ? 'default' : 'outline'}
@@ -496,7 +496,7 @@ const budgetStatus = await checkBudgetAvailability(proposal);
             </span>
           </div>
         </Button>
-        
+
         <Button
           variant={type === 'external' ? 'default' : 'outline'}
           onClick={() => setType('external')}
@@ -511,7 +511,7 @@ const budgetStatus = await checkBudgetAvailability(proposal);
         </Button>
       </div>
     </div>
-    
+
     <DialogFooter>
       <Button variant="outline" onClick={onClose}>Cancel</Button>
       <Button onClick={handleNext} disabled={!type}>Next</Button>
@@ -530,7 +530,7 @@ const budgetStatus = await checkBudgetAvailability(proposal);
         Internal cross-utilization within {department.name}
       </DialogDescription>
     </DialogHeader>
-    
+
     <div className="space-y-4">
       {/* Progress */}
       <div className="p-3 bg-muted rounded-md">
@@ -549,14 +549,14 @@ const budgetStatus = await checkBudgetAvailability(proposal);
         </div>
         {totalSelected !== shortfall && (
           <p className="text-xs text-muted-foreground mt-1">
-            {totalSelected < shortfall 
+            {totalSelected < shortfall
               ? `₹${formatAmount(shortfall - totalSelected)} remaining`
               : `₹${formatAmount(totalSelected - shortfall)} over budget`
             }
           </p>
         )}
       </div>
-      
+
       {/* Projects List */}
       <div className="space-y-2 max-h-96 overflow-y-auto">
         {projects.map(project => (
@@ -571,7 +571,7 @@ const budgetStatus = await checkBudgetAvailability(proposal);
                 <div className="text-xs text-muted-foreground mt-0.5">
                   Available: ₹{formatAmount(project.available_budget)}
                 </div>
-                
+
                 {selectedProjects.includes(project.id) && (
                   <div className="mt-2">
                     <Label className="text-xs">Amount to use:</Label>
@@ -591,10 +591,10 @@ const budgetStatus = await checkBudgetAvailability(proposal);
         ))}
       </div>
     </div>
-    
+
     <DialogFooter>
       <Button variant="outline" onClick={onBack}>Back</Button>
-      <Button 
+      <Button
         onClick={handleSubmitToHOD}
         disabled={totalSelected !== shortfall}
       >
@@ -615,7 +615,7 @@ const budgetStatus = await checkBudgetAvailability(proposal);
         Requesting ₹{formatAmount(shortfall)} from other departments
       </DialogDescription>
     </DialogHeader>
-    
+
     <div className="space-y-4">
       <div className="space-y-2">
         <Label>Justification *</Label>
@@ -631,10 +631,10 @@ const budgetStatus = await checkBudgetAvailability(proposal);
         </p>
       </div>
     </div>
-    
+
     <DialogFooter>
       <Button variant="outline" onClick={onBack}>Back</Button>
-      <Button 
+      <Button
         onClick={handleSubmitExternal}
         disabled={!justification.trim()}
       >
@@ -660,7 +660,7 @@ const budgetStatus = await checkBudgetAvailability(proposal);
         Request from: {initiator.name}
       </DialogDescription>
     </DialogHeader>
-    
+
     <div className="space-y-4">
       {/* Request Summary */}
       <div className="border rounded-md p-3 bg-muted/30">
@@ -680,7 +680,7 @@ const budgetStatus = await checkBudgetAvailability(proposal);
           </div>
         </div>
       </div>
-      
+
       {/* Selected Projects (Editable by HOD) */}
       <div className="space-y-2">
         <Label>Budget Sources (You can edit):</Label>
@@ -702,13 +702,13 @@ const budgetStatus = await checkBudgetAvailability(proposal);
             </div>
           </div>
         ))}
-        
+
         <div className="flex justify-between text-sm font-semibold pt-2 border-t">
           <span>Total:</span>
           <span className="font-mono">₹{formatAmount(totalAllocated)}</span>
         </div>
       </div>
-      
+
       {/* Department Budget Check */}
       {departmentBudget < request.requested_amount && (
         <Alert variant="warning">
@@ -720,7 +720,7 @@ const budgetStatus = await checkBudgetAvailability(proposal);
         </Alert>
       )}
     </div>
-    
+
     <DialogFooter>
       <Button variant="outline" onClick={handleReject}>Reject</Button>
       <Button onClick={handleHODApprove}>
@@ -741,7 +741,7 @@ const budgetStatus = await checkBudgetAvailability(proposal);
     <DialogHeader>
       <DialogTitle>Review External Cross-Utilization</DialogTitle>
     </DialogHeader>
-    
+
     <div className="space-y-4">
       <div className="border rounded-md p-3 bg-muted/30">
         <div className="space-y-2 text-sm">
@@ -750,14 +750,14 @@ const budgetStatus = await checkBudgetAvailability(proposal);
           <div><strong>Initiator:</strong> {initiator.name}</div>
         </div>
       </div>
-      
+
       <div className="space-y-2">
         <Label>Justification:</Label>
         <div className="border rounded-md p-3 bg-background text-sm">
           {request.justification}
         </div>
       </div>
-      
+
       <Alert>
         <Info className="h-4 w-4" />
         <AlertDescription className="text-xs">
@@ -765,7 +765,7 @@ const budgetStatus = await checkBudgetAvailability(proposal);
         </AlertDescription>
       </Alert>
     </div>
-    
+
     <DialogFooter>
       <Button variant="outline" onClick={handleReject}>Reject</Button>
       <Button onClick={handleForwardToSPG}>Approve & Forward to SPG</Button>
@@ -783,7 +783,7 @@ const budgetStatus = await checkBudgetAvailability(proposal);
 async def check_budget_availability(proposal_id: UUID):
     """
     Check if department has enough budget for proposal.
-    
+
     Returns:
     {
         "available": Decimal,
@@ -825,7 +825,7 @@ async def hod_approve_cross_util(
 ):
     """
     HOD approves and optionally edits allocations.
-    
+
     Logic:
     - If internal + budget available → Approve directly
     - If internal + budget insufficient → Forward to SPG
@@ -842,7 +842,7 @@ async def spg_allocate_sources(
 ):
     """
     SPG allocates budget sources for external requests.
-    
+
     Creates CrossUtilizationAllocation records.
     Notifies source department HODs.
     """
@@ -859,7 +859,7 @@ async def source_hod_edit_allocation(
 ):
     """
     Source department HOD can edit their allocation.
-    
+
     Options:
     - Change amount from same project
     - Change to different project in their dept
@@ -875,7 +875,7 @@ async def spg_final_approve(
 ):
     """
     SPG final approval after source HOD edits.
-    
+
     Triggers budget transfer.
     Resumes proposal workflow.
     """
@@ -886,7 +886,7 @@ async def spg_final_approve(
 async def transfer_budgets(request_id: UUID):
     """
     Execute actual budget transfers.
-    
+
     For each allocation:
     1. Deduct from source project
     2. Add to requesting proposal/department
@@ -987,7 +987,7 @@ completed
 
 ---
 
-**Ready to start implementation?** 
+**Ready to start implementation?**
 
 **Recommended approach:**
 1. Start with entities and migration (30 min)
