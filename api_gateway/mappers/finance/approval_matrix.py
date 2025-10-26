@@ -4,6 +4,8 @@ Approval Matrix Mappers
 Maps approval matrix entities to API contracts.
 """
 
+from typing import List
+
 from api_gateway.contracts.v1.finance.approval_matrix import (
     ApprovalLevelResponse,
     ApprovalChainResponse,
@@ -18,7 +20,7 @@ from core_platform.entities.finance.capex.approval_matrix import (
 
 class ApprovalMatrixMapper:
     """Mapper for approval matrix entities to response contracts."""
-    
+
     @staticmethod
     def level_to_response(level: ApprovalLevel) -> ApprovalLevelResponse:
         """Convert ApprovalLevel entity to response."""
@@ -33,7 +35,7 @@ class ApprovalMatrixMapper:
             is_parallel=level.is_parallel,
             created_at=level.created_at.isoformat(),
         )
-    
+
     @staticmethod
     def chain_to_response(chain: ApprovalChain) -> ApprovalChainResponse:
         """Convert ApprovalChain entity to response."""
@@ -47,7 +49,7 @@ class ApprovalMatrixMapper:
             created_at=chain.created_at.isoformat(),
             updated_at=chain.updated_at.isoformat(),
         )
-    
+
     @staticmethod
     def matrix_to_response(matrix: ApprovalMatrix) -> ApprovalMatrixResponse:
         """Convert ApprovalMatrix entity to response."""
@@ -66,12 +68,12 @@ class ApprovalMatrixMapper:
             created_at=matrix.created_at.isoformat(),
             updated_at=matrix.updated_at.isoformat(),
         )
-    
+
     @staticmethod
     def chains_to_list_response(chains: List[ApprovalChain]) -> List[ApprovalChainResponse]:
         """Convert list of chains to response list."""
         return [ApprovalMatrixMapper.chain_to_response(chain) for chain in chains]
-    
+
     @staticmethod
     def matrices_to_list_response(matrices: List[ApprovalMatrix]) -> List[ApprovalMatrixResponse]:
         """Convert list of matrices to response list."""
