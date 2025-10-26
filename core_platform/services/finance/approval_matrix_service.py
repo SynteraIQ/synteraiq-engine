@@ -22,7 +22,7 @@ from core_platform.repositories.finance.approval_matrix_repository import (
     ApprovalChainRepository,
     ApprovalLevelRepository
 )
-from core_platform.repositories.playbook.business_role_repository import BusinessRoleRepository
+from core_platform.repositories.playbook.business_role import BusinessRoleRepository
 from core_platform.exceptions import ResourceNotFoundException, BusinessException
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.logging import get_logger
