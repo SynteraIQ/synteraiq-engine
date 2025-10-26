@@ -102,20 +102,20 @@ class ApprovalMatrixService:
 
             if matrix:
                 logger.info(f"✅ Matched matrix: {matrix.name} | chain={matrix.chain.name} | levels={len(matrix.chain.levels)}")
-                return ServiceResult.success(
+                return ServiceResult.success_result(
                     data=matrix.chain,
                     message=f"Matched approval matrix: {matrix.name}"
                 )
             else:
                 logger.warning(f"⚠️ No matching approval matrix found | amount={amount} | budgeted={is_budgeted}")
-                return ServiceResult.success(
+                return ServiceResult.success_result(
                     data=None,
                     message="No matching approval matrix found"
                 )
 
         except Exception as e:
             logger.error(f"❌ Error resolving approval chain: {str(e)}", exc_info=True)
-            return ServiceResult.error(
+            return ServiceResult.error_result(
                 message=f"Failed to resolve approval chain: {str(e)}"
             )
 
@@ -170,12 +170,12 @@ class ApprovalMatrixService:
 
             # Validate levels
             if not levels:
-                return ServiceResult.error(message="At least one approval level required")
+                return ServiceResult.error_result(message="At least one approval level required")
 
             # Check for duplicate chain name
             existing = await self.chain_repo.find_by_name(account_id, name)
             if existing:
-                return ServiceResult.error(
+                return ServiceResult.error_result(
                     message=f"Approval chain '{name}' already exists",
                     status=ServiceResultStatus.CONFLICT
                 )
@@ -212,14 +212,14 @@ class ApprovalMatrixService:
             # Reload with levels
             final_chain = await self.get_approval_chain_with_levels(created_chain.id)
 
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 data=final_chain,
                 message=f"Approval chain '{name}' created with {len(levels)} levels"
             )
 
         except Exception as e:
             logger.error(f"❌ Error creating approval chain: {str(e)}", exc_info=True)
-            return ServiceResult.error(
+            return ServiceResult.error_result(
                 message=f"Failed to create approval chain: {str(e)}"
             )
 
@@ -268,12 +268,12 @@ class ApprovalMatrixService:
 
             # Validate conditions
             if not conditions or "amount_min" not in conditions:
-                return ServiceResult.error(message="Conditions must include 'amount_min'")
+                return ServiceResult.error_result(message="Conditions must include 'amount_min'")
 
             # Verify chain exists
             chain = await self.chain_repo.get_by_id(approval_chain_id)
             if not chain:
-                return ServiceResult.error(
+                return ServiceResult.error_result(
                     message=f"Approval chain {approval_chain_id} not found",
                     status=ServiceResultStatus.NOT_FOUND
                 )
@@ -297,14 +297,14 @@ class ApprovalMatrixService:
             created = await self.matrix_repo.create(matrix)
             logger.info(f"✅ Matrix created | id={created.id}")
 
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 data=created,
                 message=f"Approval matrix '{name}' created successfully"
             )
 
         except Exception as e:
             logger.error(f"❌ Error creating approval matrix: {str(e)}", exc_info=True)
-            return ServiceResult.error(
+            return ServiceResult.error_result(
                 message=f"Failed to create approval matrix: {str(e)}"
             )
 
@@ -339,14 +339,14 @@ class ApprovalMatrixService:
 
             logger.info(f"✅ Found {len(matrices)} approval matrices")
 
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 data=matrices,
                 message=f"Retrieved {len(matrices)} approval matrices"
             )
 
         except Exception as e:
             logger.error(f"❌ Error listing approval matrices: {str(e)}", exc_info=True)
-            return ServiceResult.error(
+            return ServiceResult.error_result(
                 message=f"Failed to list approval matrices: {str(e)}"
             )
 
@@ -379,7 +379,7 @@ class ApprovalMatrixService:
 
             matrix = await self.matrix_repo.get_by_id(matrix_id)
             if not matrix:
-                return ServiceResult.error(
+                return ServiceResult.error_result(
                     message=f"Approval matrix {matrix_id} not found",
                     status=ServiceResultStatus.NOT_FOUND
                 )
@@ -395,14 +395,14 @@ class ApprovalMatrixService:
             updated = await self.matrix_repo.update(matrix)
             logger.info(f"✅ Matrix updated | name={updated.name}")
 
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 data=updated,
                 message=f"Approval matrix '{updated.name}' updated successfully"
             )
 
         except Exception as e:
             logger.error(f"❌ Error updating approval matrix: {str(e)}", exc_info=True)
-            return ServiceResult.error(
+            return ServiceResult.error_result(
                 message=f"Failed to update approval matrix: {str(e)}"
             )
 
@@ -434,7 +434,7 @@ class ApprovalMatrixService:
             # Check if matrix exists
             matrix = await self.matrix_repo.get_by_id(matrix_id)
             if not matrix:
-                return ServiceResult.error(
+                return ServiceResult.error_result(
                     message=f"Approval matrix {matrix_id} not found",
                     status=ServiceResultStatus.NOT_FOUND
                 )
@@ -447,14 +447,14 @@ class ApprovalMatrixService:
 
             logger.info(f"✅ Matrix deleted | name={matrix.name}")
 
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 data=None,
                 message=f"Approval matrix '{matrix.name}' deleted successfully"
             )
 
         except Exception as e:
             logger.error(f"❌ Error deleting approval matrix: {str(e)}", exc_info=True)
-            return ServiceResult.error(
+            return ServiceResult.error_result(
                 message=f"Failed to delete approval matrix: {str(e)}"
             )
 
@@ -488,7 +488,7 @@ class ApprovalMatrixService:
             # Check if chain exists
             chain = await self.chain_repo.get_by_id(chain_id)
             if not chain:
-                return ServiceResult.error(
+                return ServiceResult.error_result(
                     message=f"Approval chain {chain_id} not found",
                     status=ServiceResultStatus.NOT_FOUND
                 )
@@ -498,7 +498,7 @@ class ApprovalMatrixService:
                 active_matrices = [m for m in chain.matrices if m.is_active and not m.deleted_at]
                 if active_matrices:
                     logger.warning(f"⚠️ Chain in use | matrices={len(active_matrices)}")
-                    return ServiceResult.error(
+                    return ServiceResult.error_result(
                         message=f"Cannot delete chain '{chain.name}' - used by {len(active_matrices)} active matrices",
                         status=ServiceResultStatus.CONFLICT
                     )
@@ -511,14 +511,14 @@ class ApprovalMatrixService:
 
             logger.info(f"✅ Chain deleted | name={chain.name}")
 
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 data=None,
                 message=f"Approval chain '{chain.name}' deleted successfully"
             )
 
         except Exception as e:
             logger.error(f"❌ Error deleting approval chain: {str(e)}", exc_info=True)
-            return ServiceResult.error(
+            return ServiceResult.error_result(
                 message=f"Failed to delete approval chain: {str(e)}"
             )
 
