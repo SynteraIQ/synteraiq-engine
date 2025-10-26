@@ -51,7 +51,7 @@ async def create_chain(
     # Convert level requests to dict
     levels_data = [level.model_dump() for level in request.levels]
 
-    chain = await service.create_chain_with_levels(
+    result = await service.create_chain_with_levels(
         account_id=current_user.account_id,
         name=request.name,
         levels=levels_data,
@@ -59,7 +59,12 @@ async def create_chain(
         current_user_id=current_user.id
     )
 
-    return ApprovalMatrixMapper.chain_to_response(chain)
+    if not result.success:
+        if result.status == "CONFLICT":
+            raise HTTPException(status_code=409, detail=result.message)
+        raise HTTPException(status_code=400, detail=result.message)
+
+    return ApprovalMatrixMapper.chain_to_response(result.data)
 
 
 @router.get("/chains", response_model=ApprovalChainListResponse)
@@ -146,11 +151,18 @@ async def delete_chain(
 ):
     """
     Delete an approval chain (fails if used by active matrices).
-
+    
     Requires: finance.approval_matrix.delete permission
     """
     service = ApprovalMatrixService(session)
-    await service.delete_chain(chain_id, current_user_id=current_user.id)
+    result = await service.delete_chain(chain_id, current_user_id=current_user.id)
+    
+    if not result.success:
+        if result.status == "NOT_FOUND":
+            raise HTTPException(status_code=404, detail=result.message)
+        if result.status == "CONFLICT":
+            raise HTTPException(status_code=409, detail=result.message)
+        raise HTTPException(status_code=400, detail=result.message)
 
 
 # ========== Approval Matrix Endpoints ==========
@@ -169,7 +181,7 @@ async def create_matrix(
     """
     service = ApprovalMatrixService(session)
 
-    matrix = await service.create_matrix(
+    result = await service.create_matrix(
         account_id=current_user.account_id,
         name=request.name,
         conditions=request.conditions,
@@ -181,7 +193,12 @@ async def create_matrix(
         current_user_id=current_user.id
     )
 
-    return ApprovalMatrixMapper.matrix_to_response(matrix)
+    if not result.success:
+        if result.status == "NOT_FOUND":
+            raise HTTPException(status_code=404, detail=result.message)
+        raise HTTPException(status_code=400, detail=result.message)
+
+    return ApprovalMatrixMapper.matrix_to_response(result.data)
 
 
 @router.get("", response_model=ApprovalMatrixListResponse)
@@ -202,12 +219,17 @@ async def list_matrices(
     """
     service = ApprovalMatrixService(session)
 
-    matrices = await service.list_matrices(
+    result = await service.list_matrices(
         account_id=current_user.account_id,
         workspace_id=workspace_id,
         playbook_id=playbook_id,
         active_only=is_active if is_active is not None else True
     )
+
+    if not result.success:
+        raise HTTPException(status_code=400, detail=result.message)
+
+    matrices = result.data
 
     # Apply pagination
     total = len(matrices)
@@ -260,13 +282,18 @@ async def update_matrix(
     service = ApprovalMatrixService(session)
 
     update_data = request.model_dump(exclude_unset=True)
-    matrix = await service.update_matrix(
+    result = await service.update_matrix(
         matrix_id=matrix_id,
         update_data=update_data,
         current_user_id=current_user.id
     )
 
-    return ApprovalMatrixMapper.matrix_to_response(matrix)
+    if not result.success:
+        if result.status == "NOT_FOUND":
+            raise HTTPException(status_code=404, detail=result.message)
+        raise HTTPException(status_code=400, detail=result.message)
+
+    return ApprovalMatrixMapper.matrix_to_response(result.data)
 
 
 @router.delete("/{matrix_id}", status_code=204)
@@ -282,7 +309,12 @@ async def delete_matrix(
     Requires: finance.approval_matrix.delete permission
     """
     service = ApprovalMatrixService(session)
-    await service.delete_matrix(matrix_id, current_user_id=current_user.id)
+    result = await service.delete_matrix(matrix_id, current_user_id=current_user.id)
+
+    if not result.success:
+        if result.status == "NOT_FOUND":
+            raise HTTPException(status_code=404, detail=result.message)
+        raise HTTPException(status_code=400, detail=result.message)
 
 
 # ========== Resolution Endpoint ==========
@@ -296,14 +328,14 @@ async def resolve_approval_chain(
 ):
     """
     Resolve the correct approval chain for a proposal.
-
+    
     This is the main API used by proposal workflows to determine approvers.
-
+    
     Requires: finance.approval_matrix.read permission
     """
     service = ApprovalMatrixService(session)
-
-    chain = await service.resolve_approval_chain(
+    
+    result = await service.resolve_approval_chain(
         account_id=current_user.account_id,
         amount=request.amount,
         is_budgeted=request.is_budgeted,
@@ -313,27 +345,33 @@ async def resolve_approval_chain(
         department_id=request.department_id,
         urgency=request.urgency
     )
-
+    
+    if not result.success:
+        raise HTTPException(status_code=400, detail=result.message)
+    
+    chain = result.data
+    
     if not chain:
         return ResolveApprovalChainResponse(
             chain=None,
             matched_matrix=None,
             message="No matching approval matrix found. Using default approval process."
         )
-
+    
     # Find the matrix that was matched (for debugging/transparency)
-    matrices = await service.list_matrices(
+    matrices_result = await service.list_matrices(
         account_id=current_user.account_id,
         workspace_id=request.workspace_id,
         playbook_id=request.playbook_id
     )
-
+    
     matched_matrix = None
-    for matrix in matrices:
-        if matrix.approval_chain_id == chain.id:
-            matched_matrix = matrix
-            break
-
+    if matrices_result.success:
+        for matrix in matrices_result.data:
+            if matrix.approval_chain_id == chain.id:
+                matched_matrix = matrix
+                break
+    
     return ResolveApprovalChainResponse(
         chain=ApprovalMatrixMapper.chain_to_response(chain),
         matched_matrix=ApprovalMatrixMapper.matrix_to_response(matched_matrix) if matched_matrix else None,
