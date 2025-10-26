@@ -1252,102 +1252,118 @@ class UniversalWorkflow:
         )
         workflow.logger.info("=" * 80)
 
-    @workflow.signal(name="hod_edit_decision")
-    async def handle_hod_edit(self, decision: Dict[str, Any]) -> None:
+    @workflow.signal(name="edit_sources_decision")
+    async def handle_edit_sources(self, decision: Dict[str, Any]) -> None:
         """
-        Signal for HOD to edit cross-utilization source selections.
-
+        Signal for editing source selections (e.g., HOD selecting projects).
+        
+        GENERIC - Works with any business role that can edit sources.
+        The business role is determined by workflow configuration, not hardcoded.
+        
         Args:
-            decision: HOD edit decision data
+            decision: Source editing decision data
                 - step_id: str
                 - decision: "approved" (after editing)
-                - user_id: UUID (HOD who edited)
-                - selected_sources: List[Dict] with project_id and amount
+                - user_id: UUID (user who edited)
+                - business_role: str (e.g., "HOD", "Manager", etc.) - for logging only
+                - selected_sources: List[Dict] with source details
                 - comment: str (optional)
         """
         step_id = decision.get("step_id")
         if not step_id:
-            workflow.logger.warning("❌ Received HOD edit decision without step_id")
+            workflow.logger.warning("❌ Received edit sources decision without step_id")
             return
-
+        
+        business_role = decision.get("business_role", "User")
+        
         workflow.logger.info(
-            f"✓ Processing HOD edit decision for step: {step_id}",
+            f"✓ Processing source edit decision for step: {step_id}",
             extra={
                 "step_id": step_id,
                 "user_id": decision.get("user_id"),
+                "business_role": business_role,
                 "selected_sources_count": len(decision.get("selected_sources", []))
             }
         )
-
+        
         current_time = workflow.now()
-
+        
         # Create approval decision with metadata containing selected sources
         approval_decision = ApprovalDecision(
             step_id=step_id,
-            decision="approved",  # HOD editing means approval
+            decision="approved",  # Editing and submitting means approval
             actor_id=UUID(decision.get("user_id")) if decision.get("user_id") else None,
             comment=decision.get("comment"),
             decided_at=decision.get("timestamp", current_time)
         )
-
+        
         # Store selected sources in outputs for next steps to use
         if step_id not in self.state.outputs:
             self.state.outputs[step_id] = {}
-
+        
         self.state.outputs[step_id].update({
             "decision": "approved",
             "decided_by": str(decision.get("user_id")) if decision.get("user_id") else None,
+            "business_role": business_role,
             "selected_sources": decision.get("selected_sources", []),
             "comment": decision.get("comment"),
             "decided_at": current_time.isoformat() if hasattr(current_time, 'isoformat') else str(current_time)
         })
-
+        
         # Store in context for downstream steps
-        if "cross_util" not in self.state.context:
-            self.state.context["cross_util"] = {}
-        self.state.context["cross_util"]["selected_sources"] = decision.get("selected_sources", [])
-
+        if "source_selection" not in self.state.context:
+            self.state.context["source_selection"] = {}
+        self.state.context["source_selection"]["selected_sources"] = decision.get("selected_sources", [])
+        self.state.context["source_selection"]["selected_by_role"] = business_role
+        
         self._approval_decisions[step_id] = approval_decision
-
+        
         workflow.logger.info(
-            f"✅ HOD edit decision stored",
+            f"✅ Source edit decision stored by {business_role}",
             extra={
                 "step_id": step_id,
                 "selected_sources": decision.get("selected_sources", [])
             }
         )
-
-    @workflow.signal(name="spg_approval_decision")
-    async def handle_spg_approval(self, decision: Dict[str, Any]) -> None:
+    
+    @workflow.signal(name="approval_with_edits_decision")
+    async def handle_approval_with_edits(self, decision: Dict[str, Any]) -> None:
         """
-        Signal for SPG (Strategic Planning Group) approval.
-
+        Signal for approval with optional edits (e.g., SPG approving with modifications).
+        
+        GENERIC - Works with any business role that can approve and modify.
+        Supports: full approval, rejection, or partial approval (editing some items).
+        
         Args:
-            decision: SPG approval decision data
+            decision: Approval decision data
                 - step_id: str
-                - decision: "approved" | "rejected" | "partial_rejected"
-                - user_id: UUID (SPG member who decided)
-                - approved_sources: List[Dict] (for partial rejection)
+                - decision: "approved" | "rejected" | "partial_approved"
+                - user_id: UUID (user who decided)
+                - business_role: str (e.g., "SPG", "VP", etc.) - for logging only
+                - approved_items: List[Dict] (for partial approval - edited subset)
+                - rejected_items: List[Dict] (for partial approval - rejected subset)
                 - comment: str (optional)
         """
         step_id = decision.get("step_id")
         if not step_id:
-            workflow.logger.warning("❌ Received SPG decision without step_id")
+            workflow.logger.warning("❌ Received approval decision without step_id")
             return
-
+        
         decision_type = decision.get("decision", "approved")
-
+        business_role = decision.get("business_role", "Approver")
+        
         workflow.logger.info(
-            f"✓ Processing SPG decision for step: {step_id}",
+            f"✓ Processing approval decision for step: {step_id}",
             extra={
                 "step_id": step_id,
                 "decision": decision_type,
-                "user_id": decision.get("user_id")
+                "user_id": decision.get("user_id"),
+                "business_role": business_role
             }
         )
-
+        
         current_time = workflow.now()
-
+        
         approval_decision = ApprovalDecision(
             step_id=step_id,
             decision=decision_type,
@@ -1355,36 +1371,41 @@ class UniversalWorkflow:
             comment=decision.get("comment"),
             decided_at=decision.get("timestamp", current_time)
         )
-
-        # Store approved sources in outputs
+        
+        # Store decision details in outputs
         if step_id not in self.state.outputs:
             self.state.outputs[step_id] = {}
-
+        
         self.state.outputs[step_id].update({
             "decision": decision_type,
             "decided_by": str(decision.get("user_id")) if decision.get("user_id") else None,
+            "business_role": business_role,
             "comment": decision.get("comment"),
             "decided_at": current_time.isoformat() if hasattr(current_time, 'isoformat') else str(current_time)
         })
-
-        # For partial rejection, store approved sources
-        if decision_type == "partial_rejected":
-            approved_sources = decision.get("approved_sources", [])
-            self.state.outputs[step_id]["approved_sources"] = approved_sources
-
-            # Update context for budget transfer step
-            if "cross_util" not in self.state.context:
-                self.state.context["cross_util"] = {}
-            self.state.context["cross_util"]["approved_sources"] = approved_sources
-
+        
+        # For partial approval, store approved and rejected items
+        if decision_type == "partial_approved":
+            approved_items = decision.get("approved_items", [])
+            rejected_items = decision.get("rejected_items", [])
+            
+            self.state.outputs[step_id]["approved_items"] = approved_items
+            self.state.outputs[step_id]["rejected_items"] = rejected_items
+            
+            # Update context for downstream steps
+            if "approval_edits" not in self.state.context:
+                self.state.context["approval_edits"] = {}
+            self.state.context["approval_edits"]["approved_items"] = approved_items
+            self.state.context["approval_edits"]["rejected_items"] = rejected_items
+            
             workflow.logger.info(
-                f"✅ SPG partial rejection - approved {len(approved_sources)} sources"
+                f"✅ {business_role} partial approval - approved {len(approved_items)}, rejected {len(rejected_items)}"
             )
-
+        
         self._approval_decisions[step_id] = approval_decision
-
+        
         workflow.logger.info(
-            f"✅ SPG decision stored",
+            f"✅ Approval decision stored by {business_role}",
             extra={
                 "step_id": step_id,
                 "decision": decision_type
