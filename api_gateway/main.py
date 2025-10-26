@@ -70,6 +70,7 @@ from api_gateway.routers.workflow.definition import router as workflow_definitio
 from api_gateway.routers.workflow.workflows import router as workflows_router
 from api_gateway.routers.workflow.builder import router as workflow_builder_router
 from api_gateway.routers.workflow.approvals import router as workflow_approvals_router
+from api_gateway.routers.workflow.signals import router as workflow_signals_router
 
 # Other routers
 from api_gateway.routers.chat import router as chat_router
@@ -585,6 +586,7 @@ app.include_router(workflow_definition_router, prefix=API_V1_STR, tags=["Workflo
 app.include_router(workflows_router,           prefix=API_V1_STR, tags=["Workflows"])
 app.include_router(workflow_builder_router,    prefix=API_V1_STR, tags=["Workflow Builder"])
 app.include_router(workflow_approvals_router,  prefix=API_V1_STR, tags=["Workflow Approvals"])
+app.include_router(workflow_signals_router,    prefix=API_V1_STR, tags=["Workflow Signals"])
 
 # Other routers
 # Analytics router removed - will implement insights properly later
