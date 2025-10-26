@@ -1,6 +1,6 @@
 # Cross-Utilization - GMR Exact Flow
 
-**Date:** October 26, 2025  
+**Date:** October 26, 2025
 **Source:** Direct user specification (GMR actual process)
 
 ---
@@ -701,17 +701,17 @@ approved ✅
 
 ### **2. Initiator Involvement**
 
-**Internal:** Initiator selects projects ✅  
+**Internal:** Initiator selects projects ✅
 **External:** SPG selects projects (initiator only justifies)
 
 ### **3. HOD Edit Rights**
 
-**Requesting HOD:** Can edit allocations from their own dept  
+**Requesting HOD:** Can edit allocations from their own dept
 **Source HODs:** Can edit allocations from their dept (external only)
 
 ### **4. SPG Role**
 
-**Internal (budget insufficient):** Handles remaining shortfall  
+**Internal (budget insufficient):** Handles remaining shortfall
 **External (always):** Full allocation + final approval after source HOD edits
 
 ---
