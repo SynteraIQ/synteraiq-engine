@@ -1,6 +1,6 @@
 # Workflow Builder & Runtime System - Complete Analysis
 
-**Date**: October 26, 2025  
+**Date**: October 26, 2025
 **Purpose**: Comprehensive understanding of how workflows are built and executed
 
 ---
@@ -251,7 +251,7 @@ class UniversalWorkflow:
             outputs={}
         )
         self._approval_decisions = {}
-    
+
     @workflow.run
     async def run(self, input: WorkflowInput) -> WorkflowOutput:
         # Initialize context
@@ -262,17 +262,17 @@ class UniversalWorkflow:
             "variables": {},
             "outputs": {}
         }
-        
+
         # Execute step groups
         for step_group in input.workflow_definition.step_groups:
             if step_group.execution_type == ExecutionType.SEQUENTIAL:
                 for step in step_group.steps:
                     await self._execute_step(step, input)
-            
+
             elif step_group.execution_type == ExecutionType.PARALLEL:
                 tasks = [self._execute_step(s, input) for s in step_group.steps]
                 await asyncio.gather(*tasks)
-        
+
         return WorkflowOutput(
             workflow_run_id=self.workflow_run_id,
             status="completed",
@@ -291,7 +291,7 @@ async def execute_step_activity(input: StepExecutionInput):
         agent_type=input.step.agent_type,
         workspace_id=input.workspace_id
     )
-    
+
     # 2. Prepare agent input
     agent_input = AgentExecutionInput(
         step_type=input.step.type,
@@ -302,10 +302,10 @@ async def execute_step_activity(input: StepExecutionInput):
         entity_type=input.entity_type,
         entity_id=input.entity_id
     )
-    
+
     # 3. Execute agent
     result = await agent.execute(agent_input)
-    
+
     # 4. Return result to workflow
     return {
         "step_id": input.step.id,
@@ -323,14 +323,14 @@ class BudgetCheckAgent(BaseAgent):
     async def execute(self, input: AgentExecutionInput):
         # Extract entity ID
         proposal_id = UUID(input.entity_id)
-        
+
         # Get session and instantiate helper
         async with get_async_session_context() as session:
             helper = BudgetCheckHelper(session)
-            
+
             # Call helper (business logic)
             result = await helper.check_proposal_budget(proposal_id)
-            
+
             # Return to workflow
             return AgentExecutionResult(
                 success=True,
@@ -361,28 +361,28 @@ await self._execute_step(next_step, input)
 if step.type == StepType.APPROVAL:
     # Approval agent sends notification
     result = await execute_step_activity(...)  # Notifies HOD
-    
+
     # Workflow WAITS for signal
     await workflow.wait_condition(
         lambda: step.id in self._approval_decisions
     )
-    
+
     # BLOCKS HERE until signal received
     # ... hours/days pass ...
-    
+
     # Signal arrives (from UI)
     # wait_condition() unblocks
-    
+
     # Get decision
     decision = self._approval_decisions[step.id]
-    
+
     # Store in outputs
     self.state.outputs[step.id] = {
         "decision": decision.decision,
         "decided_by": str(decision.actor_id),
         "comment": decision.comment
     }
-    
+
     # Continue to next step
     await self._execute_step(next_step, input)
 ```
@@ -484,19 +484,19 @@ await workflow_handle.signal("edit_sources_decision", {
 @workflow.signal(name="edit_sources_decision")
 async def handle_edit_sources(self, decision: Dict):
     step_id = decision["step_id"]
-    
+
     # Store decision
     self._approval_decisions[step_id] = ApprovalDecision(
         step_id=step_id,
         decision="approved",
         actor_id=UUID(decision["user_id"])
     )
-    
+
     # Store selected sources in context
     self.state.context["source_selection"] = {
         "selected_sources": decision["selected_sources"]
     }
-    
+
     # ✅ This makes wait_condition() return True
 ```
 
