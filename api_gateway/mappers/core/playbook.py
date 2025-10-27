@@ -70,6 +70,7 @@ class PlaybookMapper:
             status=playbook.status,
             workspace_id=playbook.workspace_id,
             department_id=playbook.department_id,
+            manifest=playbook.manifest,  # NEW: Include manifest in list response
             created_at=playbook.created_at,
             updated_at=playbook.updated_at
         )

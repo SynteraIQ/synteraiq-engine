@@ -108,7 +108,7 @@ class PlaybookResponse(BaseModel):
 
 
 class PlaybookListItem(BaseModel):
-    """Response model for playbook in list view (minimal fields)"""
+    """Response model for playbook in list view"""
     id: UUID
     code: str
     name: str
@@ -119,6 +119,7 @@ class PlaybookListItem(BaseModel):
     status: str
     workspace_id: Optional[UUID]
     department_id: Optional[UUID]
+    manifest: Optional[dict] = None  # NEW: Include manifest for navigation/routing
     created_at: datetime
     updated_at: datetime
 
