@@ -81,18 +81,84 @@ class BaseNodeData(BaseModel):
         extra = 'allow'  # Allow extra fields for flexibility
 
 
+class ApproverRole(BaseModel):
+    """Business role for approval"""
+    id: str = Field(..., description="Business role ID")
+    name: str = Field(..., description="Business role name")
+    code: str = Field(..., description="Business role code")
+
+    class Config:
+        extra = 'allow'
+
+
+class ApproverUser(BaseModel):
+    """User for approval"""
+    id: str = Field(..., description="User ID")
+    email: str = Field(..., description="User email")
+    name: Optional[str] = Field(None, description="User name")
+
+    class Config:
+        extra = 'allow'
+
+
 class ApprovalNodeData(BaseNodeData):
-    """Type-safe approval node data"""
-    approvers: List[str] = Field(..., min_length=1, description="List of approver IDs/emails")
-    approval_type: Literal["any", "all", "threshold"] = Field("all", description="Approval type")
-    threshold: Optional[int] = Field(None, ge=1, description="Required approvals if threshold type")
+    """
+    Type-safe approval node data
+
+    Frontend Schema (2025-10-26):
+    - approvalType: "any" | "all" | "majority" - approval strategy
+    - approverSelection: "roles" | "users" - how approvers are assigned
+    - approverRoles: array of business role objects (when approverSelection='roles')
+    - approverUsers: array of user objects (when approverSelection='users')
+    """
+    nodeType: str = Field(..., description="Node type identifier (must be 'approval')")
+    approvalType: Literal["any", "all", "majority"] = Field(
+        "any",
+        description="Approval strategy: 'any' (OR), 'all' (AND/unanimous), 'majority' (>50%)",
+        alias="approval_type"
+    )
+    approverSelection: Literal["roles", "users"] = Field(
+        "roles",
+        description="How to assign approvers: 'roles' (business roles) or 'users' (specific users)",
+        alias="approver_selection"
+    )
+    approverRoles: List[ApproverRole] = Field(
+        default_factory=list,
+        description="Business roles that can approve (used when approverSelection='roles')",
+        alias="approver_roles"
+    )
+    approverUsers: List[ApproverUser] = Field(
+        default_factory=list,
+        description="Specific users that can approve (used when approverSelection='users')",
+        alias="approver_users"
+    )
     timeout_hours: Optional[int] = Field(48, ge=1, le=720, description="Approval timeout in hours")
-    
-    @validator('threshold')
-    def validate_threshold(cls, v, values):
-        """Validate threshold is provided when approval_type is 'threshold'"""
-        if values.get('approval_type') == 'threshold' and v is None:
-            raise ValueError("threshold is required when approval_type is 'threshold'")
+
+    class Config:
+        populate_by_name = True  # Allow both camelCase and snake_case field names
+        extra = 'allow'
+
+    @validator('nodeType')
+    def validate_node_type(cls, v):
+        """Ensure nodeType is 'approval'"""
+        if v != 'approval':
+            raise ValueError("nodeType must be 'approval' for ApprovalNodeData")
+        return v
+
+    @validator('approverRoles')
+    def validate_approver_roles(cls, v, values):
+        """Validate approverRoles when approverSelection is 'roles'"""
+        approver_selection = values.get('approverSelection') or values.get('approver_selection')
+        if approver_selection == 'roles' and len(v) == 0:
+            raise ValueError("At least one business role must be selected when approverSelection is 'roles'")
+        return v
+
+    @validator('approverUsers')
+    def validate_approver_users(cls, v, values):
+        """Validate approverUsers when approverSelection is 'users'"""
+        approver_selection = values.get('approverSelection') or values.get('approver_selection')
+        if approver_selection == 'users' and len(v) == 0:
+            raise ValueError("At least one user must be selected when approverSelection is 'users'")
         return v
 
 
@@ -168,8 +234,24 @@ class ReactFlowNode(BaseModel):
         
         # Validate required fields by node type
         if node_type == NodeType.APPROVAL:
-            if 'approvers' not in v:
-                raise ValueError(f"Approval node requires 'approvers' field")
+            # Check for new approval schema (2025-10-26)
+            if 'nodeType' not in v or v.get('nodeType') != 'approval':
+                raise ValueError(f"Approval node requires 'nodeType' field with value 'approval'")
+            if 'approvalType' not in v and 'approval_type' not in v:
+                raise ValueError(f"Approval node requires 'approvalType' field")
+            if 'approverSelection' not in v and 'approver_selection' not in v:
+                raise ValueError(f"Approval node requires 'approverSelection' field")
+
+            # Validate approver lists based on selection type
+            approver_selection = v.get('approverSelection') or v.get('approver_selection')
+            if approver_selection == 'roles':
+                approver_roles = v.get('approverRoles') or v.get('approver_roles', [])
+                if not approver_roles or len(approver_roles) == 0:
+                    raise ValueError(f"Approval node with approverSelection='roles' requires at least one business role")
+            elif approver_selection == 'users':
+                approver_users = v.get('approverUsers') or v.get('approver_users', [])
+                if not approver_users or len(approver_users) == 0:
+                    raise ValueError(f"Approval node with approverSelection='users' requires at least one user")
         
         elif node_type == NodeType.VALIDATION:
             if 'validation_type' not in v:
