@@ -796,6 +796,7 @@ class WorkflowExecutionService:
 
         return ServiceResult(
             success=True,
+            status=ServiceResultStatus.SUCCESS,
             message=f"Found {total} workflow runs",
             data={
                 "items": runs,
