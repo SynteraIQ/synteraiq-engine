@@ -159,17 +159,11 @@ class CapExProposalWorkflow:
             self.approval_config = approval_config
 
             if not approval_config or not approval_config.get("levels"):
-                # No approval required or auto-approve
-                workflow.logger.info("✅ No approval required (auto-approve)")
-
-                await workflow.execute_activity(
-                    "approve_proposal",
-                    args=[proposal_id],
-                    start_to_close_timeout=timedelta(seconds=30)
+                # This should not happen - validation should catch this earlier
+                workflow.logger.error("❌ No approval levels found - this should have been caught during submission")
+                raise ValueError(
+                    "No approval levels configured. Approval matrix and chain must be configured before submitting proposals."
                 )
-
-                self.final_status = "approved"
-                return {"status": "approved", "reason": "Auto-approved"}
 
             workflow.logger.info(
                 f"📋 Approval chain matched | "

@@ -76,9 +76,20 @@ class WorkflowResolutionService:
         matrix = await self._match_approval_matrix(proposal)
 
         if not matrix:
-            # No approval required - auto-approve or use default
-            logger.info("No approval matrix matched - using auto-approve")
-            return self._generate_auto_approve_workflow(proposal)
+            # No approval matrix configured - THROW ERROR (no auto-approve)
+            logger.error(
+                f"No approval matrix configured for proposal | "
+                f"amount={proposal.amount} | "
+                f"category={proposal.category} | "
+                f"workspace={proposal.workspace_id}"
+            )
+            raise BusinessException(
+                message=(
+                    f"No approval matrix configured for proposals with amount ₹{proposal.amount:,.2f} "
+                    f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
+                ),
+                code="NO_APPROVAL_MATRIX"
+            )
 
         logger.info(f"Matched matrix: {matrix.name} (priority={matrix.priority})")
 
@@ -86,7 +97,11 @@ class WorkflowResolutionService:
         chain = await self._get_approval_chain(matrix)
 
         if not chain or not chain.levels:
-            raise BusinessException(f"Approval matrix '{matrix.name}' has no approval chain configured")
+            logger.error(f"Approval matrix '{matrix.name}' has no approval chain configured")
+            raise BusinessException(
+                message=f"Approval matrix '{matrix.name}' has no approval chain configured. Please configure approval levels.",
+                code="NO_APPROVAL_CHAIN"
+            )
 
         logger.info(f"Using approval chain: {chain.name} ({len(chain.levels)} levels)")
 
@@ -144,7 +159,7 @@ class WorkflowResolutionService:
             "amount": float(proposal.amount),
             "is_budgeted": (proposal.category == 'budgeted'),
         }
-        
+
         if proposal.department_id:
             proposal_conditions["department_id"] = str(proposal.department_id)
 
@@ -322,37 +337,6 @@ class WorkflowResolutionService:
 
         return workflow_def
 
-    def _generate_auto_approve_workflow(
-        self,
-        proposal: CapExProposal
-    ) -> Dict[str, Any]:
-        """
-        Generate an auto-approve workflow when no matrix matches.
-
-        Used for:
-        - Very low amounts (below threshold)
-        - No approval matrices configured
-        """
-        logger.info("Generating auto-approve workflow")
-
-        return {
-            "workflow_type": "capex_approval",
-            "entity_type": "capex_proposal",
-            "entity_id": str(proposal.id),
-            "proposal_id": str(proposal.id),
-            "proposal_no": proposal.proposal_no,
-            "proposal_name": proposal.name,
-            "proposal_amount": float(proposal.amount),
-            "proposal_category": proposal.category,
-            "steps": [
-                {
-                    "type": "auto_approve",
-                    "reason": "Below approval threshold or no approval required"
-                }
-            ],
-            "total_approval_levels": 0,
-            "needs_cross_util": False,
-            "estimated_duration_hours": 0,
-            "auto_approved": True
-        }
+    # Removed _generate_auto_approve_workflow method
+    # Now we always require approval chains - no auto-approve
 

@@ -895,10 +895,46 @@ async def submit_proposal(
 
         except BusinessException as e:
             logger.error(f"Workflow resolution failed: {e}")
-            return handler.error_response(
-                message=f"Failed to resolve workflow: {str(e)}",
-                code="WORKFLOW_RESOLUTION_FAILED"
-            )
+
+            # Handle specific error codes - raise HTTPException for proper status code
+            error_code = getattr(e, 'code', 'WORKFLOW_RESOLUTION_FAILED')
+
+            if error_code == "NO_APPROVAL_MATRIX":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "success": False,
+                        "code": "NO_APPROVAL_MATRIX",
+                        "message": str(e),
+                        "errors": {
+                            "proposal_amount": float(proposal.amount),
+                            "proposal_category": proposal.category,
+                            "workspace_id": str(proposal.workspace_id) if proposal.workspace_id else None,
+                            "suggestion": "Please configure an approval matrix for this workspace before submitting proposals."
+                        }
+                    }
+                )
+            elif error_code == "NO_APPROVAL_CHAIN":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "success": False,
+                        "code": "NO_APPROVAL_CHAIN",
+                        "message": str(e),
+                        "errors": {
+                            "suggestion": "Please configure approval levels for the matched approval matrix."
+                        }
+                    }
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "success": False,
+                        "code": "WORKFLOW_RESOLUTION_FAILED",
+                        "message": f"Failed to resolve workflow: {str(e)}"
+                    }
+                )
 
     # If workflow_id exists, execute it
     from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
