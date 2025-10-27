@@ -740,6 +740,7 @@ class ImprovedAOPUploadService(BaseService):
                 upload_history = AOPUploadHistory(
                     account_id=upload_session.account_id,
                     workspace_id=upload_session.workspace_id,
+                    playbook_id=upload_session.playbook_id,  # NEW: Add playbook_id
                     filename=upload_session.filename,
                     original_filename=upload_session.filename,
                     file_size=0,  # Would need to pass file size

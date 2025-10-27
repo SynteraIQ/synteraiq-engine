@@ -57,7 +57,7 @@ class PlaybookValidator:
             HTTPException: 404 if not found, 403 if wrong account, 400 if invalid status
         """
         # 1. Check playbook exists
-        playbook = await self.playbook_repo.get_by_id(playbook_id)
+        playbook = await self.playbook_repo.get_by_id(playbook_id, account_id)
 
         if not playbook:
             logger.warning(
