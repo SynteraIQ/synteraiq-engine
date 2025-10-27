@@ -722,7 +722,7 @@ async def update_proposal(
 
     # Validate update data
     is_valid, validated_data, error_msg = ProposalValidator.validate_update(request_body)
-    
+
     if not is_valid:
         handler.error_response(
             message=error_msg,

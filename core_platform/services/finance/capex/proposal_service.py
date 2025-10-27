@@ -862,6 +862,52 @@ class CapExProposalService(BaseService):
             data=proposal
         )
 
+    @transactional()
+    async def update_proposal(
+        self,
+        proposal_id: UUID,
+        updated_by: UUID,
+        **update_data
+    ) -> ServiceResult[CapExProposal]:
+        """
+        Update a CapEx proposal.
+
+        Args:
+            proposal_id: Proposal ID to update
+            updated_by: User ID performing the update
+            **update_data: Fields to update
+
+        Returns:
+            ServiceResult with updated proposal
+        """
+        # Get existing proposal
+        proposal = await self._proposal_repo.find_by_id(proposal_id)
+
+        if not proposal:
+            return ServiceResult.error_result(
+                message=f"Proposal {proposal_id} not found",
+                errors=["PROPOSAL_NOT_FOUND"]
+            )
+
+        # Update fields
+        for key, value in update_data.items():
+            if hasattr(proposal, key):
+                setattr(proposal, key, value)
+
+        # Set updated_by
+        proposal.updated_by = updated_by
+
+        # Save changes
+        await self.session.flush()
+        await self.session.refresh(proposal)
+
+        logger.info(f"Proposal {proposal_id} updated successfully")
+
+        return ServiceResult.success_result(
+            message="Proposal updated successfully",
+            data=proposal
+        )
+
     async def get_proposal_by_workflow_run_id(
         self,
         workflow_run_id: UUID
