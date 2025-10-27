@@ -153,6 +153,12 @@ class AttachmentService(BaseService):
             # 1. Validate file and proposal
             await self._validate_upload(file, proposal_id, account_id, workspace_id)
             
+            # 1b. Get proposal to extract playbook_id
+            proposal = await self._get_proposal(proposal_id, account_id, workspace_id)
+            if not proposal:
+                raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
+            playbook_id = proposal.playbook_id
+            
             # 2. Generate file path and metadata
             file_path, file_name, checksum, public_url = await self._prepare_file_metadata(
                 file, proposal_id
@@ -195,6 +201,7 @@ class AttachmentService(BaseService):
             # 7. Create database record
             attachment = await self._create_attachment_record(
                 proposal_id=proposal_id,
+                playbook_id=playbook_id,  # NEW: Pass playbook_id from proposal
                 file_name=file_name,
                 file_path=file_path,
                 file_type=file.content_type[:50] if file.content_type else 'application/octet-stream',
@@ -657,6 +664,7 @@ class AttachmentService(BaseService):
     async def _create_attachment_record(
         self,
         proposal_id: UUID,
+        playbook_id: UUID,  # NEW: Required playbook_id
         file_name: str,
         file_path: str,
         file_type: str,
@@ -677,6 +685,7 @@ class AttachmentService(BaseService):
         try:
             attachment = CapExAttachment(
                 proposal_id=proposal_id,
+                playbook_id=playbook_id,  # NEW: Required field
                 file_name=file_name,
                 file_type=file_type,
                 file_size=file_size,
