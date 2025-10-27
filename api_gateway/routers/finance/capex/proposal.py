@@ -721,7 +721,14 @@ async def update_proposal(
     handler = ServiceHandler(session, current_user)
 
     # Validate update data
-    validated_data = ProposalValidator.validate_update(request_body)
+    is_valid, validated_data, error_msg = ProposalValidator.validate_update(request_body)
+    
+    if not is_valid:
+        handler.error_response(
+            message=error_msg,
+            code="VALIDATION_ERROR",
+            status_code=400
+        )
 
     # Prevent playbook_id changes (business rule: immutable after creation)
     if "playbook_id" in validated_data:
