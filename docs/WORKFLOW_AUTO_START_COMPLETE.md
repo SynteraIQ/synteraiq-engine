@@ -1,6 +1,6 @@
 # Workflow Auto-Start - COMPLETE ✅
 
-**Date**: October 26, 2025  
+**Date**: October 26, 2025
 **Status**: Backend 100% complete, ready for testing
 
 ---
@@ -71,7 +71,7 @@ async def _determine_workflow_for_proposal(proposal):
     # CONDITION 1: Unbudgeted
     if proposal.category == "unbudgeted":
         return "CapEx External Cross-Util"
-    
+
     # CONDITION 2: Budgeted
     if proposal.category == "budgeted":
         # Check budget
@@ -79,7 +79,7 @@ async def _determine_workflow_for_proposal(proposal):
             department_id=proposal.department_id,
             fiscal_year=proposal.fiscal_year
         )
-        
+
         # CONDITION 3: Budget availability
         if proposal.amount <= available:
             return "CapEx Standard Approval"
@@ -186,7 +186,7 @@ except Exception as e:
     return None  # ← Don't fail proposal submission
 ```
 
-**Philosophy**: 
+**Philosophy**:
 - Proposal submission succeeds even if workflow fails
 - User's work is saved
 - Workflow can be manually started later
@@ -291,8 +291,8 @@ Create 3 workflow definitions in database:
 
 ---
 
-**Commits today**: 14 total  
-**This is commit**: #14 - Auto-start workflow  
+**Commits today**: 14 total
+**This is commit**: #14 - Auto-start workflow
 **Next**: Frontend integration
 
 🚀 **You're 85% done!**

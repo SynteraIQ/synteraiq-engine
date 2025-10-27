@@ -1,6 +1,6 @@
 # Cross-Util Feature - COMPLETE ✅
 
-**Date**: October 26, 2025  
+**Date**: October 26, 2025
 **Status**: Backend + Frontend 100% Complete, Ready for E2E Testing
 
 ---
@@ -97,7 +97,7 @@ When a user creates and submits a CapEx proposal, the system now:
    - Required: ₹12L
    - Available: ₹5L
    - Shortfall: ₹7L
-   
+
 4. UI shows BudgetShortfallAlert:
    ⚠️ Budget Shortfall: ₹7L
    ○ Internal (Same Department)

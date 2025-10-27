@@ -1,0 +1,163 @@
+{
+  "name": "CapEx Standard Approval",
+  "description": "Standard approval workflow for budgeted proposals with sufficient budget",
+  "workflow_type": "approval",
+  "is_active": true,
+  "step_groups": [
+    {
+      "name": "Initialization",
+      "execution_type": "sequential",
+      "stop_on_failure": true,
+      "steps": [
+        {
+          "id": "start_1",
+          "name": "Start Workflow",
+          "type": "start",
+          "agent_type": "start",
+          "inputs": {},
+          "timeout_seconds": 60,
+          "retries": 0
+        },
+        {
+          "id": "validate_proposal_1",
+          "name": "Validate Proposal",
+          "type": "agent",
+          "agent_type": "validate_proposal_agent",
+          "inputs": {
+            "proposal_id": "{{entity_id}}"
+          },
+          "timeout_seconds": 120,
+          "retries": 2
+        }
+      ]
+    },
+    {
+      "name": "Budget Verification",
+      "execution_type": "sequential",
+      "stop_on_failure": true,
+      "steps": [
+        {
+          "id": "check_budget_1",
+          "name": "Check Budget Availability",
+          "type": "agent",
+          "agent_type": "budget_check_agent",
+          "inputs": {
+            "proposal_id": "{{entity_id}}"
+          },
+          "timeout_seconds": 300,
+          "retries": 2
+        }
+      ]
+    },
+    {
+      "name": "Approval Chain Resolution",
+      "execution_type": "sequential",
+      "stop_on_failure": true,
+      "steps": [
+        {
+          "id": "match_approval_matrix_1",
+          "name": "Match Approval Matrix",
+          "type": "agent",
+          "agent_type": "match_approval_matrix_agent",
+          "inputs": {
+            "proposal_id": "{{entity_id}}",
+            "amount": "{{entity.amount}}",
+            "is_budgeted": true
+          },
+          "timeout_seconds": 300,
+          "retries": 2
+        }
+      ]
+    },
+    {
+      "name": "Multi-Level Approvals",
+      "execution_type": "sequential",
+      "stop_on_failure": true,
+      "steps": [
+        {
+          "id": "approval_level_1",
+          "name": "Level 1 Approval (GM)",
+          "type": "approval",
+          "agent_type": "approval_agent",
+          "inputs": {
+            "business_role_code": "GM",
+            "department_id": "{{entity.department_id}}",
+            "account_id": "{{account_id}}",
+            "timeout_hours": 48,
+            "approval_type": "any"
+          },
+          "timeout_seconds": 172800,
+          "retries": 0
+        },
+        {
+          "id": "approval_level_2",
+          "name": "Level 2 Approval (VP)",
+          "type": "approval",
+          "agent_type": "approval_agent",
+          "inputs": {
+            "business_role_code": "VP",
+            "workspace_id": "{{workspace_id}}",
+            "account_id": "{{account_id}}",
+            "timeout_hours": 48,
+            "approval_type": "any"
+          },
+          "timeout_seconds": 172800,
+          "retries": 0,
+          "rules": [
+            {
+              "conditions": [
+                {
+                  "field": "entity.amount",
+                  "operator": "greater_than",
+                  "value": 500000
+                }
+              ],
+              "action": "EXECUTE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Finalization",
+      "execution_type": "sequential",
+      "stop_on_failure": false,
+      "steps": [
+        {
+          "id": "mark_approved_1",
+          "name": "Mark Proposal as Approved",
+          "type": "agent",
+          "agent_type": "mark_proposal_approved_agent",
+          "inputs": {
+            "proposal_id": "{{entity_id}}"
+          },
+          "timeout_seconds": 120,
+          "retries": 2
+        },
+        {
+          "id": "send_completion_notification_1",
+          "name": "Send Completion Notification",
+          "type": "agent",
+          "agent_type": "notification_agent",
+          "inputs": {
+            "recipient_id": "{{entity.submitted_by}}",
+            "title": "Proposal Approved",
+            "message": "Your proposal {{entity.name}} has been approved"
+          },
+          "timeout_seconds": 60,
+          "retries": 3
+        },
+        {
+          "id": "end_1",
+          "name": "End Workflow",
+          "type": "end",
+          "agent_type": "end",
+          "inputs": {},
+          "timeout_seconds": 60,
+          "retries": 0
+        }
+      ]
+    }
+  ]
+}
+
