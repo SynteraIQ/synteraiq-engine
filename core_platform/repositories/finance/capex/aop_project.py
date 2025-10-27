@@ -153,7 +153,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         # Workspace filtering
         if workspace_id:
             stmt = stmt.where(AOPProject.workspace_id == workspace_id)
-        
+
         # Playbook filtering
         if playbook_id:
             stmt = stmt.where(AOPProject.playbook_id == playbook_id)

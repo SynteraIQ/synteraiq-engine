@@ -88,8 +88,10 @@ async def check_budget_availability(
             f"sufficient={has_sufficient}"
         )
 
-        return ServiceHandler.success_response(
-            data={
+        # Return standard response format
+        return {
+            "success": True,
+            "data": {
                 "has_sufficient": has_sufficient,
                 "required": float(amount),
                 "available": float(available_budget),
@@ -97,8 +99,8 @@ async def check_budget_availability(
                 "fiscal_year": fiscal_year,
                 "department_id": str(department_id)
             },
-            message="Budget check completed"
-        )
+            "message": "Budget check completed"
+        }
 
     except Exception as e:
         logger.error(f"Budget check failed: {str(e)}", exc_info=True)
