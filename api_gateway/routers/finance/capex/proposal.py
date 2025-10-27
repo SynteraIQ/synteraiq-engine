@@ -524,7 +524,7 @@ async def create_proposal(
     """
 
     handler = ServiceHandler(session, current_user)
-    
+
     # Explicit validation for playbook_id with user-friendly error
     if not playbook_id:
         handler.error_response(
@@ -532,7 +532,7 @@ async def create_proposal(
             code="PLAYBOOK_ID_REQUIRED",
             status_code=400
         )
-    
+
     # Parse and validate UUID format
     try:
         parsed_playbook_id = UUID(playbook_id)
@@ -542,7 +542,7 @@ async def create_proposal(
             code="INVALID_PLAYBOOK_ID",
             status_code=400
         )
-    
+
     # Validate playbook exists and is active
     from api_gateway.validators.playbook_validator import validate_playbook
     playbook = await validate_playbook(

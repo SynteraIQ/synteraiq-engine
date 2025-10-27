@@ -492,52 +492,173 @@ class PlaybookService:
         """Get native playbook definitions"""
         return [
             {
-                "code": "capex",
-                "name": "CapExIQ",
+                "code": "capex-iq",  # Changed to match navigation structure
+                "name": "CapEx Intelligence",
                 "domain": "finance",
                 "version": "1.0.0",
-                "description": "AI CapEx Assistant - Capital expenditure proposal management with intelligent approvals",
+                "description": "AI-powered capital expenditure proposal management with intelligent approvals, cross-utilization, and budget tracking",
                 "manifest": self._get_capex_manifest()
             }
         ]
 
     def _get_capex_manifest(self) -> Dict[str, Any]:
-        """Get CapEx playbook manifest"""
+        """
+        Get CapEx playbook manifest.
+        
+        Comprehensive configuration for CapExIQ playbook including:
+        - Navigation structure
+        - Workflow definitions
+        - Business roles
+        - Entities
+        - Approval matrix config
+        """
         return {
-            "forms": [
-                {
-                    "entity": "capex_proposal",
-                    "fields": [
-                        {"name": "title", "type": "text", "required": True},
-                        {"name": "amount", "type": "decimal", "required": True},
-                        {"name": "department_id", "type": "reference", "entity": "department"},
-                        {"name": "justification", "type": "richtext", "required": True}
-                    ]
-                }
-            ],
+            # Navigation Configuration
+            "navigation": {
+                "route_base": "finance/capex",
+                "icon": "briefcase",
+                "slug": "capex",
+                "color": "#8B5CF6",  # Purple
+                "tabs": [
+                    {"id": "proposals", "label": "Proposals", "route": "proposals"},
+                    {"id": "approvals", "label": "Approvals", "route": "approvals"},
+                    {"id": "projects", "label": "Projects", "route": "projects"},
+                    {"id": "aop", "label": "AOP Upload", "route": "aop"},
+                    {"id": "cross-utilization", "label": "Cross-Utilization", "route": "cross-utilization"},
+                    {"id": "configuration", "label": "Configuration", "type": "dropdown", "items": [
+                        {"id": "approval-thresholds", "label": "Approval Thresholds", "route": "approval-thresholds"},
+                        {"id": "approval-chains", "label": "Approval Chains", "route": "approval-chains"},
+                        {"id": "business-roles", "label": "Business Roles", "route": "business-roles"},
+                        {"id": "role-mappings", "label": "Role Assignments", "route": "role-mappings"}
+                    ]}
+                ]
+            },
+            
+            # Workflow Definitions (references to workflow_definitions table)
             "workflows": [
                 {
-                    "id": "approval_workflow",
-                    "name": "3-Tier Approval Workflow",
-                    "trigger": "proposal.submitted",
-                    "steps": [
-                        {
-                            "id": "manager_approval",
-                            "name": "Manager Approval",
-                            "type": "HumanTask",
-                            "assignee": {"type": "role", "value": "manager"},
-                            "actions": ["approve", "reject", "request_info"],
-                            "sla_days": 3
-                        }
-                    ]
+                    "code": "capex_standard_approval",
+                    "name": "Standard Approval",
+                    "version": "1.0.0",
+                    "is_default": true,
+                    "triggers": ["proposal.submitted:budgeted:sufficient_budget"],
+                    "description": "Standard multi-level approval for budgeted proposals with sufficient budget"
+                },
+                {
+                    "code": "capex_internal_crossutil",
+                    "name": "Internal Cross-Utilization",
+                    "version": "1.0.0",
+                    "triggers": ["proposal.submitted:budgeted:insufficient_budget:internal"],
+                    "description": "Workflow for internal budget reallocation within same department"
+                },
+                {
+                    "code": "capex_external_crossutil",
+                    "name": "External Cross-Utilization",
+                    "version": "1.0.0",
+                    "triggers": ["proposal.submitted:budgeted:insufficient_budget:external", "proposal.submitted:unbudgeted"],
+                    "description": "Workflow for external budget reallocation across departments"
                 }
             ],
+            
+            # Business Roles (for approval routing)
+            "business_roles": [
+                {
+                    "code": "HOD",
+                    "name": "Head of Department",
+                    "category": "approval",
+                    "scope": "department",
+                    "description": "Department head responsible for budget approvals"
+                },
+                {
+                    "code": "GM",
+                    "name": "General Manager",
+                    "category": "approval",
+                    "scope": "department",
+                    "description": "Level 1 approver for CapEx proposals"
+                },
+                {
+                    "code": "VP",
+                    "name": "Vice President",
+                    "category": "approval",
+                    "scope": "workspace",
+                    "description": "Level 2 approver for high-value proposals"
+                },
+                {
+                    "code": "EVP",
+                    "name": "Executive Vice President",
+                    "category": "approval",
+                    "scope": "workspace",
+                    "description": "Level 3 approver for very high-value proposals"
+                },
+                {
+                    "code": "DyCEO",
+                    "name": "Deputy CEO",
+                    "category": "approval",
+                    "scope": "account",
+                    "description": "Level 4 approver for critical proposals"
+                },
+                {
+                    "code": "CEO",
+                    "name": "Chief Executive Officer",
+                    "category": "approval",
+                    "scope": "account",
+                    "description": "Final approver for highest-value proposals"
+                },
+                {
+                    "code": "SPG",
+                    "name": "Strategic Planning Group",
+                    "category": "approval",
+                    "scope": "account",
+                    "description": "Approves cross-utilization requests"
+                }
+            ],
+            
+            # Entities managed by this playbook
+            "entities": [
+                "capex_proposal",
+                "aop_project",
+                "cross_utilization_request",
+                "cross_utilization_allocation",
+                "approval_threshold",
+                "approval_matrix",
+                "approval_chain",
+                "approval_level"
+            ],
+            
+            # Approval Matrix Configuration
+            "approval_matrix": {
+                "default_chain": "standard_3_tier",
+                "thresholds": [
+                    {"min": 0, "max": 500000, "chain": "gm_only"},
+                    {"min": 500000, "max": 1000000, "chain": "gm_vp"},
+                    {"min": 1000000, "max": 1500000, "chain": "gm_vp_evp"},
+                    {"min": 1500000, "max": 2000000, "chain": "gm_vp_evp_dyceo"},
+                    {"min": 2000000, "max": null, "chain": "full_chain"}
+                ]
+            },
+            
+            # AI Agents Configuration
             "agents": [
                 {
                     "id": "capex_assistant",
                     "name": "CapEx Assistant",
                     "model": "gpt-4",
-                    "purpose": "Help users create and manage CapEx proposals"
+                    "purpose": "Help users create and manage CapEx proposals",
+                    "capabilities": [
+                        "proposal_drafting",
+                        "cost_breakdown_analysis",
+                        "roi_calculation",
+                        "budget_optimization"
+                    ]
                 }
-            ]
+            ],
+            
+            # Feature Flags
+            "features": {
+                "cross_utilization": True,
+                "multi_year_planning": True,
+                "ai_insights": True,
+                "approval_matrix": True,
+                "budget_tracking": True
+            }
         }
