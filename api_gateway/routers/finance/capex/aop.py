@@ -606,28 +606,14 @@ async def upload_aop_projects(
                 [f"fiscal_year: {fiscal_year}"]
             )
 
-    # Validate playbook exists and is active
-    from core_platform.repositories.playbook.playbook import PlaybookRepository
-    playbook_repo = PlaybookRepository(session)
-    playbook = await playbook_repo.get_by_id(playbook_id)
-
-    if not playbook:
-        handler.validation_error(
-            f"Playbook not found: {playbook_id}",
-            ["playbook_id"]
-        )
-
-    if playbook.account_id != current_user.account_id:
-        handler.validation_error(
-            "Playbook does not belong to your account",
-            ["playbook_id"]
-        )
-
-    if playbook.status != 'active':
-        handler.validation_error(
-            f"Playbook is not active. Status: {playbook.status}",
-            ["playbook_id"]
-        )
+    # Validate playbook exists and is active (using centralized validator)
+    from api_gateway.validators.playbook_validator import validate_playbook
+    playbook = await validate_playbook(
+        playbook_id=playbook_id,
+        account_id=current_user.account_id,
+        session=session,
+        require_active=True
+    )
 
     logger.info(f"=== AOP Upload Started ===")
     logger.info(f"User: {current_user.email} (ID: {current_user.id})")
