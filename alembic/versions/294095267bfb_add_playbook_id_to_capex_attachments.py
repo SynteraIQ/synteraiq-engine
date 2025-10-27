@@ -20,20 +20,20 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # Add playbook_id column to capex_attachments table
-    op.add_column('capex_attachments', 
+    op.add_column('capex_attachments',
         sa.Column('playbook_id', sa.UUID(), nullable=True)
     )
-    
+
     # Add foreign key constraint to playbooks table
     op.create_foreign_key(
         'fk_capex_attachments_playbook_id',
-        'capex_attachments', 
+        'capex_attachments',
         'playbooks',
-        ['playbook_id'], 
+        ['playbook_id'],
         ['id'],
         ondelete='CASCADE'
     )
-    
+
     # Create index for better query performance
     op.create_index(
         'ix_capex_attachments_playbook_id',
@@ -45,9 +45,9 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Drop index
     op.drop_index('ix_capex_attachments_playbook_id', table_name='capex_attachments')
-    
+
     # Drop foreign key constraint
     op.drop_constraint('fk_capex_attachments_playbook_id', 'capex_attachments', type_='foreignkey')
-    
+
     # Drop column
     op.drop_column('capex_attachments', 'playbook_id')
