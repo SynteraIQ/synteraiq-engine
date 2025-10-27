@@ -139,7 +139,7 @@ async def _emit_audit_event(
             entity_id = extract_entity_id_fn(result)
         else:
             # Default: result.data.get("id")
-            entity_id = result.data.get("id") if result.data else None
+            entity_id = result.data.get("id") if hasattr(result, 'data') and result.data else None
 
         if not entity_id:
             logger.warning(
@@ -167,7 +167,7 @@ async def _emit_audit_event(
                     account_id = potential_account_id
 
             # 3. result.data.get("account_id")
-            if not account_id and result.data:
+            if not account_id and hasattr(result, 'data') and result.data:
                 account_id_str = result.data.get("account_id")
                 if account_id_str:
                     try:
@@ -191,7 +191,7 @@ async def _emit_audit_event(
             payload = extract_payload_fn(args, kwargs, result)
         else:
             # Default: result.data
-            payload = result.data if result.data else {}
+            payload = result.data if hasattr(result, 'data') and result.data else {}
 
         # Extract actor_id (optional)
         actor_id = None

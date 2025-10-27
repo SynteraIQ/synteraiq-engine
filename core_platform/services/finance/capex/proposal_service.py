@@ -644,6 +644,11 @@ class CapExProposalService(BaseService):
         event_type="proposal.created",
         entity_type="proposal",
         extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_account_id=lambda args, kwargs, result: (
+            result.data.account_id
+            if hasattr(result, 'data') and result.data and hasattr(result.data, 'account_id')
+            else None
+        ),
         extract_payload=lambda args, kwargs, result: {
             "name": result.data.name,
             "amount": str(result.data.amount),
@@ -1054,6 +1059,11 @@ class CapExProposalService(BaseService):
         event_type="proposal.updated",
         entity_type="proposal",
         extract_entity_id=lambda result: result.data.id if result.data else None,
+        extract_account_id=lambda args, kwargs, result: (
+            result.data.account_id
+            if hasattr(result, 'data') and result.data and hasattr(result.data, 'account_id')
+            else None
+        ),
         extract_payload=lambda args, kwargs, result: {
             "updated_fields": list(kwargs.get("updates", {}).keys()),
             "status": result.data.status,
@@ -1169,6 +1179,11 @@ class CapExProposalService(BaseService):
         event_type="proposal.submitted",
         entity_type="proposal",
         extract_entity_id=lambda result: UUID(result.data.get("proposal_id")) if result.data and result.data.get("proposal_id") else None,
+        extract_account_id=lambda args, kwargs, result: (
+            UUID(result.data.get("account_id"))
+            if result.data and result.data.get("account_id")
+            else None
+        ),
         extract_payload=lambda args, kwargs, result: {
             "proposal_id": result.data.get("proposal_id"),
             "status": result.data.get("status"),
@@ -1342,6 +1357,10 @@ class CapExProposalService(BaseService):
 
             # Prepare response data
             result_data = {
+                "proposal_id": str(proposal.id),
+                "account_id": str(proposal.account_id),
+                "status": proposal.status,
+                "workflow_started": False,
                 "proposal": {
                     "id": str(proposal.id),
                     "proposal_no": proposal.proposal_no,
@@ -1361,6 +1380,7 @@ class CapExProposalService(BaseService):
                 await self.session.flush()
 
                 result_data["workflow_run_id"] = str(workflow_run_id)
+                result_data["workflow_started"] = True
 
                 self.logger.info(
                     f"🚀 Workflow auto-started | "
@@ -1502,9 +1522,15 @@ class CapExProposalService(BaseService):
         event_type="proposal.deleted",
         entity_type="proposal",
         extract_entity_id=lambda result: UUID(result.data.get("proposal_id")) if result.data and result.data.get("proposal_id") else None,
+        extract_account_id=lambda args, kwargs, result: (
+            UUID(result.data.get("account_id"))
+            if result.data and result.data.get("account_id")
+            else None
+        ),
         extract_payload=lambda args, kwargs, result: {
             "proposal_id": result.data.get("proposal_id"),
-            "deleted_at": result.data.get("deleted_at")
+            "deleted_at": result.data.get("deleted_at"),
+            "status": result.data.get("status")
         } if result.data else {},
         extract_actor_id=lambda args, kwargs: kwargs.get("deleted_by")
     )
@@ -1568,7 +1594,9 @@ class CapExProposalService(BaseService):
                 message="Proposal deleted successfully",
                 data={
                     "proposal_id": str(proposal_id),
+                    "account_id": str(proposal.account_id),
                     "status": "cancelled",
+                    "deleted_at": datetime.utcnow().isoformat(),
                     "deleted_by": str(deleted_by)
                 }
             )
