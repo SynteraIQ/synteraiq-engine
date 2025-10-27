@@ -424,20 +424,16 @@ class PlaybookService:
                 existing = await self._repo.get_by_code(code, account_id)
 
                 if existing:
-                    # Update if version changed
-                    if existing.version != pb_data["version"]:
-                        existing.name = pb_data["name"]
-                        existing.version = pb_data["version"]
-                        existing.domain = pb_data["domain"]
-                        existing.description = pb_data["description"]
-                        existing.manifest = pb_data["manifest"]
-                        existing.updated_by = user_id
+                    # Always update to ensure manifest is current (not just on version change)
+                    existing.name = pb_data["name"]
+                    existing.version = pb_data["version"]
+                    existing.domain = pb_data["domain"]
+                    existing.description = pb_data["description"]
+                    existing.manifest = pb_data["manifest"]  # Always update manifest
+                    existing.updated_by = user_id
 
-                        updated.append({"code": code, "version": pb_data["version"]})
-                        self.logger.info(f"Updated native playbook '{code}' to version {pb_data['version']}")
-                    else:
-                        skipped.append({"code": code, "version": existing.version})
-                        self.logger.debug(f"Skipped playbook '{code}' (already up-to-date)")
+                    updated.append({"code": code, "version": pb_data["version"]})
+                    self.logger.info(f"Updated native playbook '{code}' (version {pb_data['version']}, manifest refreshed)")
                 else:
                     # Create new
                     playbook = Playbook(
