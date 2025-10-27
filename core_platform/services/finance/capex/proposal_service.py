@@ -811,8 +811,8 @@ class CapExProposalService(BaseService):
         """
         Get a CapEx proposal by ID using repository pattern.
 
-        This is the main method for getting proposals.
-        The get_proposal_by_id method is kept for backward compatibility.
+        This is the internal method for getting proposals (returns entity directly).
+        For router/ServiceHandler use, see get_proposal_with_result().
 
         Args:
             proposal_id: Proposal ID
@@ -831,6 +831,36 @@ class CapExProposalService(BaseService):
             return None  # Security check
 
         return proposal
+    
+    async def get_proposal_with_result(
+        self,
+        proposal_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None
+    ) -> ServiceResult[CapExProposal]:
+        """
+        Get a CapEx proposal by ID - ServiceResult wrapper for router use.
+
+        Args:
+            proposal_id: Proposal ID
+            workspace_id: Optional workspace filter for security
+            account_id: Optional account filter for security
+
+        Returns:
+            ServiceResult with CapExProposal entity or error
+        """
+        proposal = await self.get_proposal(proposal_id, workspace_id, None, account_id)
+
+        if not proposal:
+            return ServiceResult.error_result(
+                message=f"Proposal {proposal_id} not found",
+                errors=["PROPOSAL_NOT_FOUND"]
+            )
+
+        return ServiceResult.success_result(
+            message="Proposal retrieved successfully",
+            data=proposal
+        )
 
     async def get_proposal_by_workflow_run_id(
         self,

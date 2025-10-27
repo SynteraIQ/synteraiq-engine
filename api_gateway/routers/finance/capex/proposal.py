@@ -469,9 +469,10 @@ async def get_proposal(
 
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
-        method_name="get_proposal",
+        method_name="get_proposal_with_result",
         proposal_id=proposal_id,
-        workspace_id=current_user.workspace_id
+        workspace_id=current_user.workspace_id,
+        account_id=current_user.account_id
     )
 
     if not service_result.success:
