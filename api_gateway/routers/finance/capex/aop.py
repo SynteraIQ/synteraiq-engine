@@ -574,8 +574,8 @@ async def delete_aop_project(
 # ============================================================================
 @router.post("/upload")
 async def upload_aop_projects(
-    file: UploadFile = File(...),
-    playbook_id: UUID = Form(..., description="Playbook ID (required for traceability)"),
+    file: UploadFile = File(..., description="Excel/CSV file with AOP projects"),
+    playbook_id: Optional[str] = Form(None, description="Playbook ID - REQUIRED for traceability"),
     fiscal_year: Optional[int] = Form(None, description="Fiscal year for the projects"),
     validate_only: bool = Form(False, description="Only validate without uploading"),
     version_note: Optional[str] = Form(None, description="Version note for this upload"),
@@ -583,9 +583,38 @@ async def upload_aop_projects(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Upload AOP projects from Excel/CSV file with validation and audit."""
+    """
+    Upload AOP projects from Excel/CSV file with validation and audit.
+
+    REQUIRED FIELDS:
+    - file: Excel (.xlsx, .xls) or CSV file
+    - playbook_id: UUID of the playbook (e.g., CapExIQ instance)
+
+    OPTIONAL FIELDS:
+    - fiscal_year: Fiscal year for projects
+    - validate_only: Set to true to only validate without saving
+    - version_note: Note about this upload version
+    """
 
     handler = ServiceHandler(session, current_user)
+
+    # Explicit validation for playbook_id with user-friendly error
+    if not playbook_id:
+        handler.error_response(
+            message="playbook_id is required. Please provide the Playbook ID (UUID) for this upload.",
+            code="PLAYBOOK_ID_REQUIRED",
+            status_code=400
+        )
+
+    # Parse and validate UUID format
+    try:
+        parsed_playbook_id = UUID(playbook_id)
+    except (ValueError, AttributeError) as e:
+        handler.error_response(
+            message=f"Invalid playbook_id format. Expected UUID, got: {playbook_id}",
+            code="INVALID_PLAYBOOK_ID",
+            status_code=400
+        )
 
     # Get workspace from X-Workspace-Id header (optional - AOP can be account-level)
     workspace_id = await get_user_default_workspace(current_user, session)
@@ -621,7 +650,7 @@ async def upload_aop_projects(
     # Validate playbook exists and is active (using centralized validator)
     from api_gateway.validators.playbook_validator import validate_playbook
     playbook = await validate_playbook(
-        playbook_id=playbook_id,
+        playbook_id=parsed_playbook_id,
         account_id=current_user.account_id,
         session=session,
         require_active=True
@@ -631,7 +660,7 @@ async def upload_aop_projects(
     logger.info(f"User: {current_user.email} (ID: {current_user.id})")
     logger.info(f"Account: {current_user.account_id}")
     logger.info(f"Workspace: {workspace_id}")
-    logger.info(f"Playbook: {playbook.name} (ID: {playbook_id}, Version: {playbook.version})")
+    logger.info(f"Playbook: {playbook.name} (ID: {parsed_playbook_id}, Version: {playbook.version})")
     logger.info(f"File: {file.filename} ({file_size} bytes)")
 
     if validate_only:
@@ -653,7 +682,7 @@ async def upload_aop_projects(
             fiscal_year=fiscal_year,
             version_note=version_note,
             workspace_id=workspace_id,
-            playbook_id=playbook_id  # NEW: Pass playbook_id to service
+            playbook_id=parsed_playbook_id  # NEW: Pass validated playbook_id to service
         )
 
         # Check if service call was successful

@@ -504,7 +504,7 @@ async def create_proposal(
     # Frontend sends data as JSON string in 'data' field
     data: Optional[str] = Form(default=None),
     # Playbook ID - Required for traceability
-    playbook_id: UUID = Form(..., description="Playbook ID (required for traceability)"),
+    playbook_id: Optional[str] = Form(None, description="Playbook ID - REQUIRED for traceability"),
     # File uploads - frontend sends as 'files'
     files: List[UploadFile] = File(default=[]),
     # Authorization and dependencies
@@ -512,11 +512,12 @@ async def create_proposal(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Create a new CapEx proposal with optional file attachments.
+    """
+    Create a new CapEx proposal with optional file attachments.
 
     This endpoint accepts multipart/form-data with:
     - 'data' field: JSON string containing proposal data
-    - 'playbook_id' field: Playbook UUID (required)
+    - 'playbook_id' field: Playbook UUID - REQUIRED
     - 'files' field: Optional file attachments (multiple files supported)
 
     Files are automatically processed and attached to the created proposal.
@@ -524,10 +525,28 @@ async def create_proposal(
 
     handler = ServiceHandler(session, current_user)
     
+    # Explicit validation for playbook_id with user-friendly error
+    if not playbook_id:
+        handler.error_response(
+            message="playbook_id is required. Please provide the Playbook ID (UUID) for this proposal.",
+            code="PLAYBOOK_ID_REQUIRED",
+            status_code=400
+        )
+    
+    # Parse and validate UUID format
+    try:
+        parsed_playbook_id = UUID(playbook_id)
+    except (ValueError, AttributeError) as e:
+        handler.error_response(
+            message=f"Invalid playbook_id format. Expected UUID, got: {playbook_id}",
+            code="INVALID_PLAYBOOK_ID",
+            status_code=400
+        )
+    
     # Validate playbook exists and is active
     from api_gateway.validators.playbook_validator import validate_playbook
     playbook = await validate_playbook(
-        playbook_id=playbook_id,
+        playbook_id=parsed_playbook_id,
         account_id=current_user.account_id,
         session=session,
         require_active=True
@@ -566,7 +585,7 @@ async def create_proposal(
     validated_data["workspace_id"] = current_user.workspace_id
     validated_data["created_by"] = current_user.id
     validated_data["account_id"] = current_user.account_id
-    validated_data["playbook_id"] = playbook_id  # NEW: Add validated playbook_id
+    validated_data["playbook_id"] = parsed_playbook_id  # NEW: Add validated playbook_id
 
     # Ensure amount is a Decimal
     if "amount" in validated_data:
@@ -702,7 +721,7 @@ async def update_proposal(
 
     # Validate update data
     validated_data = ProposalValidator.validate_update(request_body)
-    
+
     # Prevent playbook_id changes (business rule: immutable after creation)
     if "playbook_id" in validated_data:
         handler.error_response(
@@ -795,7 +814,7 @@ async def submit_proposal(
 ) -> Dict[str, Any]:
     """
     Submit a proposal for approval workflow.
-    
+
     This will:
     1. Update proposal status to 'pending_approval'
     2. Automatically trigger the workflow assigned to this proposal
@@ -808,7 +827,7 @@ async def submit_proposal(
     from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
     proposal_repo = CapExProposalRepository(session)
     proposal = await proposal_repo.get_by_id(proposal_id)
-    
+
     if not proposal:
         handler.error_response(
             message="Proposal not found",
@@ -832,9 +851,9 @@ async def submit_proposal(
     # Step 3: Trigger workflow if workflow_id is assigned
     workflow_run_id = None
     workflow_id = getattr(proposal, 'workflow_definition_id', None) or UUID("")
-    
+
     from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
-    
+
     executor = WorkflowExecutor(session)
     amount_value = getattr(proposal, 'amount', 0)
     workflow_result = await executor.execute_workflow(
@@ -851,7 +870,7 @@ async def submit_proposal(
         workspace_id=current_user.workspace_id or current_user.account_id,  # Fallback to account_id
         started_by=current_user.id
     )
-    
+
     if workflow_result.success:
         workflow_run_id = workflow_result.data.get("workflow_run_id")
     else:

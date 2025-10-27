@@ -89,7 +89,7 @@ async def list_thresholds(
             session=session,
             require_active=False  # Allow filtering by inactive playbooks
         )
-    
+
     repo = ApprovalThresholdRepository(session)
 
     # Get thresholds for workspace

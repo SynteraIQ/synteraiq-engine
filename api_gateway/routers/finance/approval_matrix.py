@@ -233,7 +233,7 @@ async def list_matrices(
             session=session,
             require_active=False  # Allow filtering by inactive playbooks
         )
-    
+
     handler = ServiceHandler(session, current_user)
     service = ApprovalMatrixService(session)
 
