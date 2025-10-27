@@ -44,7 +44,7 @@ class ApprovalChainRepository(BaseRepository[ApprovalChain]):
         query = select(ApprovalChain).where(
             ApprovalChain.account_id == account_id
         ).options(
-            selectinload(ApprovalChain.levels).selectinload(ApprovalLevel.business_role).selectinload(ApprovalLevel.business_role)
+            selectinload(ApprovalChain.levels).selectinload(ApprovalLevel.business_role)
         )
 
         if active_only:
