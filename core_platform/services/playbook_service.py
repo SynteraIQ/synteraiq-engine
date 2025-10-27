@@ -504,7 +504,7 @@ class PlaybookService:
     def _get_capex_manifest(self) -> Dict[str, Any]:
         """
         Get CapEx playbook manifest.
-        
+
         Comprehensive configuration for CapExIQ playbook including:
         - Navigation structure
         - Workflow definitions
@@ -533,14 +533,14 @@ class PlaybookService:
                     ]}
                 ]
             },
-            
+
             # Workflow Definitions (references to workflow_definitions table)
             "workflows": [
                 {
                     "code": "capex_standard_approval",
                     "name": "Standard Approval",
                     "version": "1.0.0",
-                    "is_default": true,
+                    "is_default": True,  # Python boolean
                     "triggers": ["proposal.submitted:budgeted:sufficient_budget"],
                     "description": "Standard multi-level approval for budgeted proposals with sufficient budget"
                 },
@@ -559,7 +559,7 @@ class PlaybookService:
                     "description": "Workflow for external budget reallocation across departments"
                 }
             ],
-            
+
             # Business Roles (for approval routing)
             "business_roles": [
                 {
@@ -612,7 +612,7 @@ class PlaybookService:
                     "description": "Approves cross-utilization requests"
                 }
             ],
-            
+
             # Entities managed by this playbook
             "entities": [
                 "capex_proposal",
@@ -624,7 +624,7 @@ class PlaybookService:
                 "approval_chain",
                 "approval_level"
             ],
-            
+
             # Approval Matrix Configuration
             "approval_matrix": {
                 "default_chain": "standard_3_tier",
@@ -636,7 +636,7 @@ class PlaybookService:
                     {"min": 2000000, "max": null, "chain": "full_chain"}
                 ]
             },
-            
+
             # AI Agents Configuration
             "agents": [
                 {
@@ -652,10 +652,10 @@ class PlaybookService:
                     ]
                 }
             ],
-            
+
             # Feature Flags
             "features": {
-                "cross_utilization": True,
+                "cross_utilization": True,  # Python booleans (capital T)
                 "multi_year_planning": True,
                 "ai_insights": True,
                 "approval_matrix": True,
