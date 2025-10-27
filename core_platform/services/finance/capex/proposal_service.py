@@ -1275,6 +1275,21 @@ class CapExProposalService(BaseService):
                 }
             }
 
+            # ========== AUTO-START WORKFLOW (NEW) ==========
+            workflow_run_id = await self._auto_start_workflow_for_proposal(proposal, user_id)
+
+            if workflow_run_id:
+                proposal.workflow_run_id = workflow_run_id
+                await self.session.flush()
+
+                result_data["workflow_run_id"] = str(workflow_run_id)
+
+                self.logger.info(
+                    f"🚀 Workflow auto-started | "
+                    f"proposal={proposal.proposal_no} | "
+                    f"workflow_run={workflow_run_id}"
+                )
+
             # Final success logging
             self.service_logger.logger.info(
                 f"Proposal submitted successfully: {proposal.proposal_no}",
@@ -1284,6 +1299,7 @@ class CapExProposalService(BaseService):
                     'status': proposal.status,
                     'submission_count': proposal.submission_count,
                     'is_locked': proposal.is_locked,
+                    'workflow_run_id': str(workflow_run_id) if workflow_run_id else None,
                     'operation_success': True
                 }
             )
@@ -1294,7 +1310,8 @@ class CapExProposalService(BaseService):
                 metadata={
                     "proposal_no": proposal.proposal_no,
                     "status": proposal.status,
-                    "submission_count": proposal.submission_count
+                    "submission_count": proposal.submission_count,
+                    "workflow_run_id": str(workflow_run_id) if workflow_run_id else None
                 }
             )
 
@@ -1521,19 +1538,19 @@ class CapExProposalService(BaseService):
                         "workflow_run_id": None
                     }
                 )
-            
+
             # Get workflow status from WorkflowRun entity
             from core_platform.repositories.workflow import WorkflowRunRepository
             workflow_run_repo = WorkflowRunRepository(self.session)
-            
+
             workflow_run = await workflow_run_repo.get_by_id(proposal.workflow_run_id)
-            
+
             if not workflow_run:
                 return ServiceResult.error_result(
                     message="Workflow run not found",
                     errors=["WORKFLOW_RUN_NOT_FOUND"]
                 )
-            
+
             workflow_status = {
                 "status": workflow_run.status,
                 "started_at": workflow_run.started_at.isoformat() if workflow_run.started_at else None,
@@ -1541,7 +1558,7 @@ class CapExProposalService(BaseService):
                 "current_step": workflow_run.current_step,
                 "error": workflow_run.error_message
             }
-            
+
             return ServiceResult.success_result(
                 message="Workflow status retrieved successfully",
                 data={
@@ -2026,5 +2043,179 @@ class CapExProposalService(BaseService):
     # ========================================
     # Lightweight Internal Methods for Service-to-Service Calls
     # ========================================
+
+    # ========================================
+    # Workflow Auto-Start (NEW)
+    # ========================================
+    
+    async def _auto_start_workflow_for_proposal(
+        self,
+        proposal: CapExProposal,
+        submitter_id: UUID
+    ) -> Optional[UUID]:
+        """
+        Automatically start the appropriate workflow when proposal is submitted.
+        
+        Smart routing based on conditions:
+        1. Unbudgeted → External Cross-Util workflow
+        2. Budgeted + Sufficient → Standard Approval workflow
+        3. Budgeted + Insufficient + Internal → Internal Cross-Util workflow
+        4. Budgeted + Insufficient + External → External Cross-Util workflow
+        
+        Args:
+            proposal: The submitted proposal
+            submitter_id: User who submitted
+        
+        Returns:
+            Workflow run ID if started, None if error
+        """
+        try:
+            logger.info(
+                f"Determining workflow for proposal | "
+                f"id={proposal.id} | "
+                f"category={proposal.category} | "
+                f"amount=₹{proposal.amount}"
+            )
+            
+            # Determine which workflow to start
+            workflow_name = await self._determine_workflow_for_proposal(proposal)
+            
+            if not workflow_name:
+                logger.warning("Could not determine workflow, skipping auto-start")
+                return None
+            
+            logger.info(f"Selected workflow: {workflow_name}")
+            
+            # Find workflow definition by name
+            from core_platform.repositories.workflow import WorkflowDefinitionRepository
+            
+            workflow_def_repo = WorkflowDefinitionRepository(self.session)
+            workflow_def = await workflow_def_repo.find_by_name_and_account(
+                name=workflow_name,
+                account_id=proposal.account_id
+            )
+            
+            if not workflow_def:
+                logger.error(f"Workflow definition not found: {workflow_name}")
+                return None
+            
+            # Start workflow using WorkflowExecutor
+            from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
+            
+            executor = WorkflowExecutionService(self.session)
+            
+            # Prepare entity data for workflow
+            entity_data = {
+                "id": str(proposal.id),
+                "name": proposal.name,
+                "amount": float(proposal.amount),
+                "category": proposal.category,
+                "department_id": str(proposal.department_id) if proposal.department_id else None,
+                "fiscal_year": proposal.fiscal_year,
+                "cross_util_type": proposal.cross_util_type,
+                "cross_util_initiator_selections": proposal.cross_util_initiator_selections
+            }
+            
+            # Execute workflow
+            workflow_run_id = await executor.execute(
+                workflow_definition_id=workflow_def.id,
+                entity_type="CapExProposal",
+                entity_id=proposal.id,
+                entity_data=entity_data,
+                workspace_id=proposal.workspace_id,
+                account_id=proposal.account_id,
+                triggered_by=submitter_id
+            )
+            
+            logger.info(
+                f"✅ Workflow started successfully | "
+                f"workflow={workflow_name} | "
+                f"run_id={workflow_run_id}"
+            )
+            
+            return workflow_run_id
+        
+        except Exception as e:
+            logger.error(
+                f"Failed to auto-start workflow: {str(e)}",
+                exc_info=True
+            )
+            # Don't fail proposal submission if workflow fails
+            # Just log and continue
+            return None
+    
+    async def _determine_workflow_for_proposal(
+        self,
+        proposal: CapExProposal
+    ) -> Optional[str]:
+        """
+        Determine which workflow to start based on proposal conditions.
+        
+        Routing Logic:
+        1. Unbudgeted → "CapEx External Cross-Util"
+        2. Budgeted + Sufficient → "CapEx Standard Approval"
+        3. Budgeted + Insufficient + Internal → "CapEx Internal Cross-Util"
+        4. Budgeted + Insufficient + External → "CapEx External Cross-Util"
+        
+        Args:
+            proposal: The proposal to route
+        
+        Returns:
+            Workflow definition name, or None if cannot determine
+        """
+        try:
+            # CONDITION 1: Unbudgeted always needs external cross-util
+            if proposal.category == "unbudgeted":
+                logger.info("Unbudgeted proposal → External Cross-Util workflow")
+                return "CapEx External Cross-Util"
+            
+            # CONDITION 2: Budgeted - Check budget availability
+            if proposal.category == "budgeted":
+                if not proposal.department_id:
+                    logger.warning("Budgeted proposal has no department, defaulting to standard")
+                    return "CapEx Standard Approval"
+                
+                # Check available budget
+                available_budget = await self._budget_repo.get_department_available_budget(
+                    department_id=proposal.department_id,
+                    fiscal_year=proposal.fiscal_year
+                )
+                
+                has_sufficient = (proposal.amount <= available_budget)
+                
+                logger.info(
+                    f"Budget check | "
+                    f"required=₹{proposal.amount} | "
+                    f"available=₹{available_budget} | "
+                    f"sufficient={has_sufficient}"
+                )
+                
+                if has_sufficient:
+                    # Sufficient budget → Standard approval
+                    logger.info("Sufficient budget → Standard Approval workflow")
+                    return "CapEx Standard Approval"
+                else:
+                    # Insufficient budget → Check user's choice
+                    cross_util_type = proposal.cross_util_type
+                    
+                    if cross_util_type == "internal":
+                        logger.info("Insufficient budget + Internal → Internal Cross-Util workflow")
+                        return "CapEx Internal Cross-Util"
+                    elif cross_util_type == "external":
+                        logger.info("Insufficient budget + External → External Cross-Util workflow")
+                        return "CapEx External Cross-Util"
+                    else:
+                        logger.warning(
+                            f"Insufficient budget but no cross_util_type set, defaulting to external"
+                        )
+                        return "CapEx External Cross-Util"
+            
+            # DEFAULT (should not reach here)
+            logger.warning(f"Unknown category: {proposal.category}, defaulting to standard")
+            return "CapEx Standard Approval"
+        
+        except Exception as e:
+            logger.error(f"Error determining workflow: {str(e)}", exc_info=True)
+            return None
 
 
