@@ -20,20 +20,20 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # Add playbook_id column to workflow_definitions table
-    op.add_column('workflow_definitions', 
+    op.add_column('workflow_definitions',
         sa.Column('playbook_id', sa.UUID(), nullable=True)
     )
-    
+
     # Add foreign key constraint to playbooks table
     op.create_foreign_key(
         'fk_workflow_definitions_playbook_id',
-        'workflow_definitions', 
+        'workflow_definitions',
         'playbooks',
-        ['playbook_id'], 
+        ['playbook_id'],
         ['id'],
         ondelete='CASCADE'
     )
-    
+
     # Create index for better query performance
     op.create_index(
         'ix_workflow_definitions_playbook_id',
@@ -45,9 +45,9 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Drop index
     op.drop_index('ix_workflow_definitions_playbook_id', table_name='workflow_definitions')
-    
+
     # Drop foreign key constraint
     op.drop_constraint('fk_workflow_definitions_playbook_id', 'workflow_definitions', type_='foreignkey')
-    
+
     # Drop column
     op.drop_column('workflow_definitions', 'playbook_id')
