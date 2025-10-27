@@ -89,10 +89,22 @@ class AgentRegistry:
         from flow.agents.core.approval_agent import ApprovalAgent
         from flow.agents.core.resolve_approvers import ResolveApproversAgent
 
+        # NEW: Minimal autonomous agents (universal, works with any entity/playbook)
+        from flow.agents.core.entity_agent import EntityAgent
+        from flow.agents.core.workflow_agent import WorkflowAgent
+        from flow.agents.core.data_agent import DataAgent
+        from flow.agents.core.notification_agent import NotificationAgent
+
         self.register_core("start", StartAgent)
         self.register_core("end", EndAgent)
         self.register_core("approval", ApprovalAgent)
         self.register_core("resolve_approvers_agent", ResolveApproversAgent)
+
+        # NEW: Register autonomous agents
+        self.register_core("entity_agent", EntityAgent)
+        self.register_core("workflow_agent", WorkflowAgent)
+        self.register_core("data_agent", DataAgent)
+        self.register_core("notification_agent", NotificationAgent)
 
         logger.info(f"Registered {len(self._core_agents)} core agents")
 

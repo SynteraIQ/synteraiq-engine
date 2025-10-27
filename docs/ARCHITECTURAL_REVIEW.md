@@ -1,6 +1,6 @@
 # Architectural Review - Code Quality Check
 
-**Date**: October 27, 2025  
+**Date**: October 27, 2025
 **Scope**: Review all code created today for patterns, violations, and best practices
 
 ---
@@ -462,9 +462,9 @@ await self.session.flush()  # ✅ Flush only, router commits
 
 ### **🟡 MINOR ISSUE #3: Inconsistent Commit Pattern**
 
-**BudgetCheckHelper**: Doesn't commit (read-only) ✅  
-**ApprovalWorkflowHelper**: Commits explicitly ✅  
-**CrossUtilWorkflowHelper**: Commits explicitly ✅  
+**BudgetCheckHelper**: Doesn't commit (read-only) ✅
+**ApprovalWorkflowHelper**: Commits explicitly ✅
+**CrossUtilWorkflowHelper**: Commits explicitly ✅
 **ProposalService auto-start**: Uses flush ✅
 
 **Issue**: Mixing `commit()` and `flush()` patterns
