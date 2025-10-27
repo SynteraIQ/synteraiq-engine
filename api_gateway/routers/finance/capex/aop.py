@@ -1208,3 +1208,85 @@ async def bulk_update_aop_projects(
     )
 
 
+# ============================================================================
+# Projects with Budget (for Cross-Utilization)
+# ============================================================================
+@router.get(
+    "/projects/with-budget",
+    summary="Get projects with available budget",
+    description="Get projects that have available budget > 0 for cross-utilization"
+)
+async def get_projects_with_budget(
+    department_id: UUID = Query(..., description="Department ID"),
+    fiscal_year: int = Query(..., description="Fiscal year"),
+    min_available: float = Query(0.01, description="Minimum available budget"),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> dict:
+    """
+    Get projects with available budget for cross-utilization.
+
+    Used by initiator when selecting sources for internal cross-util.
+    Only returns projects where available_budget > min_available.
+
+    Returns:
+        List of projects with budget details
+    """
+    try:
+        logger.info(
+            f"Fetching projects with budget | "
+            f"dept={department_id} | "
+            f"fy={fiscal_year} | "
+            f"min={min_available}"
+        )
+
+        from core_platform.repositories.finance.aop_project_repository import AOPProjectRepository
+        from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+
+        project_repo = AOPProjectRepository(session)
+        budget_repo = BudgetAllocationRepository(session)
+
+        # Get all projects in department for fiscal year
+        projects = await project_repo.find_by_department_and_year(
+            department_id=department_id,
+            fiscal_year=fiscal_year
+        )
+
+        # Get budget for each and filter
+        projects_with_budget = []
+
+        for project in projects:
+            # Get project budget
+            available = await budget_repo.get_department_available_budget(
+                department_id=department_id,
+                fiscal_year=fiscal_year
+            )
+
+            # For now, use department budget (TODO: project-specific budget)
+            # This is a simplification - proper implementation would track per-project
+
+            if available > Decimal(min_available):
+                projects_with_budget.append({
+                    "id": str(project.id),
+                    "project_name": project.project_name,
+                    "project_no": project.project_no,
+                    "available_budget": float(available),
+                    "allocated_budget": float(available),  # Simplified
+                    "spent_budget": 0.0  # Simplified
+                })
+
+        logger.info(f"Found {len(projects_with_budget)} project(s) with budget")
+
+        return ServiceHandler.success_response(
+            data=projects_with_budget,
+            message=f"Retrieved {len(projects_with_budget)} projects with available budget"
+        )
+
+    except Exception as e:
+        logger.error(f"Failed to fetch projects with budget: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch projects with budget: {str(e)}"
+        )
+
+

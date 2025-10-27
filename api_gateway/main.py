@@ -56,6 +56,7 @@ from api_gateway.routers.core.business_role import router as business_role_route
 # Finance routers
 from api_gateway.routers.finance.capex import capex_router
 from api_gateway.routers.finance.budget import router as budget_router  # Budget management
+from api_gateway.routers.finance.budget_check import router as budget_check_router  # Budget availability check
 from api_gateway.routers.finance.cross_utilization import router as cross_utilization_router
 from api_gateway.routers.finance.approval_threshold import router as approval_threshold_router
 from api_gateway.routers.finance.approval_matrix import router as approval_matrix_router
@@ -572,6 +573,7 @@ app.include_router(role_map_router,   prefix=f"{API_V1_STR}/core")
 # Finance routers
 app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
 app.include_router(budget_router,     prefix=f"{API_V1_STR}/finance")
+app.include_router(budget_check_router, prefix=f"{API_V1_STR}/finance")
 app.include_router(cross_utilization_router, prefix=f"{API_V1_STR}/finance")
 app.include_router(approval_threshold_router, prefix=f"{API_V1_STR}/finance")
 app.include_router(approval_matrix_router, prefix=f"{API_V1_STR}/finance")

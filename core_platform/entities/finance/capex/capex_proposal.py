@@ -16,7 +16,7 @@ from sqlalchemy import (
     DateTime, DECIMAL, JSON, Index, UniqueConstraint,
     CheckConstraint, text, Integer
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship, validates
 
 from core_platform.entities.base import BaseEntity
@@ -126,6 +126,19 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         nullable=False,
         default="budgeted",
         comment="Budgeted (linked to AOP) or Unbudgeted"
+    )
+
+    # Cross-utilization fields
+    cross_util_type = Column(
+        String(20),
+        nullable=True,
+        comment="Cross-utilization type: internal | external | none"
+    )
+
+    cross_util_initiator_selections = Column(
+        JSONB,
+        nullable=True,
+        comment="Initiator's project selections for internal cross-util (JSON array)"
     )
 
     # Playbook reference (which playbook's workflow/rules to use)

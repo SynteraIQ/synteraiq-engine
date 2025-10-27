@@ -1,6 +1,6 @@
 # Proposal Workflow Routing Conditions
 
-**Date**: October 26, 2025  
+**Date**: October 26, 2025
 **Purpose**: Identify ALL conditions for automatic workflow selection
 
 ---
@@ -83,7 +83,7 @@ if budget_status == "budgeted":
         department_id=proposal.department_id,
         fiscal_year=proposal.fiscal_year
     )
-    
+
     has_sufficient = (proposal.amount <= available_budget)
 ```
 
@@ -123,19 +123,19 @@ async def _determine_workflow_for_proposal(
 ) -> str:
     """
     Determine which workflow to start based on proposal conditions.
-    
+
     Returns:
         Workflow definition name to start
     """
-    
+
     # ========== CONDITION 1: Budget Status ==========
     budget_status = proposal.budget_status
-    
+
     if budget_status == "unbudgeted":
         # ALWAYS needs external cross-util
         logger.info("Unbudgeted proposal → Cross-util workflow (external)")
         return "CapEx Unbudgeted with Cross-Util"
-    
+
     # ========== CONDITION 2: Budget Availability (for budgeted) ==========
     if budget_status == "budgeted":
         # Check if department has sufficient budget
@@ -143,16 +143,16 @@ async def _determine_workflow_for_proposal(
             department_id=proposal.department_id,
             fiscal_year=proposal.fiscal_year
         )
-        
+
         has_sufficient = (proposal.amount <= available_budget)
-        
+
         logger.info(
             f"Budget check | "
             f"requested=₹{proposal.amount} | "
             f"available=₹{available_budget} | "
             f"sufficient={has_sufficient}"
         )
-        
+
         if has_sufficient:
             # Sufficient budget → Direct to approval
             logger.info("Sufficient budget → Standard approval workflow")
@@ -161,7 +161,7 @@ async def _determine_workflow_for_proposal(
             # Insufficient budget → Internal cross-util
             logger.info("Insufficient budget → Internal cross-util workflow")
             return "CapEx Budgeted with Cross-Util (Internal)"
-    
+
     # ========== DEFAULT ==========
     logger.warning(f"Unknown budget status: {budget_status}, defaulting to standard")
     return "CapEx Standard Approval"
@@ -264,31 +264,31 @@ async def _determine_workflow_for_proposal(
 async def route_to_workflow(proposal: CapExProposal) -> str:
     """
     Route proposal to correct workflow.
-    
+
     Decision tree:
     1. Unbudgeted → "Unbudgeted Cross-Util" (external, SPG mandatory)
     2. Budgeted + Sufficient → "Standard Approval" (no cross-util)
     3. Budgeted + Insufficient → "Budgeted Cross-Util" (internal, SPG conditional)
     """
-    
+
     # CONDITION 1: Budget Status
     if proposal.budget_status == "unbudgeted":
         return "CapEx Unbudgeted with Cross-Util"
-    
+
     # CONDITION 2: Budget Availability (for budgeted only)
     if proposal.budget_status == "budgeted":
         available = await get_department_budget(
             proposal.department_id,
             proposal.fiscal_year
         )
-        
+
         if proposal.amount <= available:
             # Sufficient
             return "CapEx Standard Approval"
         else:
             # Insufficient
             return "CapEx Budgeted with Cross-Util (Internal)"
-    
+
     # DEFAULT
     return "CapEx Standard Approval"
 ```
@@ -307,41 +307,41 @@ async def submit_proposal(
 ) -> ServiceResult[CapExProposal]:
     """
     Submit proposal for approval.
-    
+
     NEW: Auto-starts workflow based on conditions.
     """
-    
+
     # 1. Get proposal
     proposal = await self._proposal_repo.get_by_id(proposal_id)
-    
+
     if not proposal:
         return ServiceResult.error_result("Proposal not found")
-    
+
     # 2. Validate state
     if proposal.status != "draft":
         return ServiceResult.error_result(
             f"Cannot submit proposal in status '{proposal.status}'"
         )
-    
+
     # 3. Update status
     proposal.status = "submitted"
     proposal.submitted_by = submitter_id
     proposal.submitted_at = datetime.now(timezone.utc)
     proposal.updated_by = submitter_id
-    
+
     await self._proposal_repo.update(proposal)
     await self.session.commit()
-    
+
     # 4. ✅ AUTO-START WORKFLOW
     workflow_run_id = await self._auto_start_workflow(proposal)
-    
+
     if workflow_run_id:
         proposal.workflow_run_id = workflow_run_id
         await self._proposal_repo.update(proposal)
         await self.session.commit()
-    
+
     logger.info(f"✅ Proposal submitted with workflow {workflow_run_id}")
-    
+
     return ServiceResult.success_result(
         data=proposal,
         message="Proposal submitted and workflow started"
