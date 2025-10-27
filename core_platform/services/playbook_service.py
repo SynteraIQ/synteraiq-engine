@@ -633,7 +633,7 @@ class PlaybookService:
                     {"min": 500000, "max": 1000000, "chain": "gm_vp"},
                     {"min": 1000000, "max": 1500000, "chain": "gm_vp_evp"},
                     {"min": 1500000, "max": 2000000, "chain": "gm_vp_evp_dyceo"},
-                    {"min": 2000000, "max": null, "chain": "full_chain"}
+                    {"min": 2000000, "max": None, "chain": "full_chain"}  # Python None (not null)
                 ]
             },
 
