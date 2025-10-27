@@ -214,7 +214,7 @@ async def update_workflow(
 @router.get(
     "/list",
     summary="List workflows",
-    description="List all workflows in workspace"
+    description="List all workflows in workspace or account"
 )
 async def list_workflows(
     include_inactive: bool = Query(False, description="Include inactive workflows"),
@@ -222,16 +222,20 @@ async def list_workflows(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
-    List all workflows in the current workspace.
-    
+    List all workflows in the current workspace or account.
+
     - Returns workflows created from React Flow
     - Optionally includes inactive workflows
     - Returns summary information only
+    - Falls back to account_id if workspace_id is not available
     """
     service = ReactFlowWorkflowService(session)
-    
+
+    # Use workspace_id if available, otherwise fall back to account_id
+    context_id = current_user.workspace_id or current_user.account_id
+
     result = await service.list_visual_workflows(
-        workspace_id=current_user.workspace_id,
+        workspace_id=context_id,
         include_inactive=include_inactive
     )
     
@@ -250,7 +254,7 @@ async def list_workflows(
         "data": {
             "workflows": workflows,
             "total": len(workflows),
-            "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None
+            "workspace_id": str(context_id) if context_id else None
         }
     }
 

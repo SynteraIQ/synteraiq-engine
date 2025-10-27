@@ -183,15 +183,18 @@ async def list_workflow_runs(
     """
     
     handler = ServiceHandler(session, current_user)
-    
+
     # Calculate offset
     offset = (page - 1) * page_size
-    
+
+    # Use workspace_id if available, otherwise fall back to account_id for account-level view
+    context_id = current_user.workspace_id or current_user.account_id
+
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
         method_name="list_workflow_runs",
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=context_id,
         status=status_filter,
         definition_id=definition_id,
         target_entity_id=target_entity_id,
