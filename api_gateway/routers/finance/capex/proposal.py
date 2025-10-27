@@ -22,6 +22,7 @@ from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.middleware.rbac_access_middleware import RBACAccessMiddleware
+from core_platform.exceptions import BusinessException, ResourceNotFoundException
 from api_gateway.validators.finance.capex import ProposalValidator
 from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
 from api_gateway.mappers.finance.capex.attachment import AttachmentMapper
