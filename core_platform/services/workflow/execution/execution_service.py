@@ -743,7 +743,7 @@ class WorkflowExecutionService:
         target_entity_id: Optional[UUID] = None,
         limit: int = 20,
         offset: int = 0
-    ) -> Dict[str, Any]:
+    ) -> ServiceResult:
         """
         List workflow runs with filtering and pagination.
 
@@ -757,7 +757,7 @@ class WorkflowExecutionService:
             offset: Offset for pagination
 
         Returns:
-            Dict with items and total count
+            ServiceResult with data containing items and total count
         """
         from sqlalchemy import select, func, and_
         from core_platform.entities.workflow.workflow_run import WorkflowRun
@@ -794,10 +794,14 @@ class WorkflowExecutionService:
         result = await self.session.execute(query)
         runs = result.scalars().all()
 
-        return {
-            "items": runs,
-            "total": total
-        }
+        return ServiceResult(
+            success=True,
+            message=f"Found {total} workflow runs",
+            data={
+                "items": runs,
+                "total": total
+            }
+        )
 
     async def get_steps_for_run(self, run_id: UUID) -> List[Any]:
         """
