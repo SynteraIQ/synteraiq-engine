@@ -831,7 +831,7 @@ class CapExProposalService(BaseService):
             return None  # Security check
 
         return proposal
-    
+
     async def get_proposal_with_result(
         self,
         proposal_id: UUID,
