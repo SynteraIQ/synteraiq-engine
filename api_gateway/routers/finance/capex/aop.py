@@ -563,6 +563,7 @@ async def delete_aop_project(
 @router.post("/upload")
 async def upload_aop_projects(
     file: UploadFile = File(...),
+    playbook_id: UUID = Form(..., description="Playbook ID (required for traceability)"),
     fiscal_year: Optional[int] = Form(None, description="Fiscal year for the projects"),
     validate_only: bool = Form(False, description="Only validate without uploading"),
     version_note: Optional[str] = Form(None, description="Version note for this upload"),
@@ -605,10 +606,34 @@ async def upload_aop_projects(
                 [f"fiscal_year: {fiscal_year}"]
             )
 
+    # Validate playbook exists and is active
+    from core_platform.repositories.playbook.playbook import PlaybookRepository
+    playbook_repo = PlaybookRepository(session)
+    playbook = await playbook_repo.get_by_id(playbook_id)
+
+    if not playbook:
+        handler.validation_error(
+            f"Playbook not found: {playbook_id}",
+            ["playbook_id"]
+        )
+
+    if playbook.account_id != current_user.account_id:
+        handler.validation_error(
+            "Playbook does not belong to your account",
+            ["playbook_id"]
+        )
+
+    if playbook.status != 'active':
+        handler.validation_error(
+            f"Playbook is not active. Status: {playbook.status}",
+            ["playbook_id"]
+        )
+
     logger.info(f"=== AOP Upload Started ===")
     logger.info(f"User: {current_user.email} (ID: {current_user.id})")
     logger.info(f"Account: {current_user.account_id}")
     logger.info(f"Workspace: {workspace_id}")
+    logger.info(f"Playbook: {playbook.name} (ID: {playbook_id}, Version: {playbook.version})")
     logger.info(f"File: {file.filename} ({file_size} bytes)")
 
     if validate_only:
@@ -629,7 +654,8 @@ async def upload_aop_projects(
             user_id=current_user.id,
             fiscal_year=fiscal_year,
             version_note=version_note,
-            workspace_id=workspace_id
+            workspace_id=workspace_id,
+            playbook_id=playbook_id  # NEW: Pass playbook_id to service
         )
 
         # Check if service call was successful

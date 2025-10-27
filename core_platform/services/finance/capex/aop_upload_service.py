@@ -85,6 +85,7 @@ class UploadSession:
     account_id: UUID
     user_id: UUID
     workspace_id: UUID
+    playbook_id: UUID  # NEW: Required playbook_id for traceability
     stage: ProcessingStage
     start_time: float
     total_rows: int = 0
@@ -220,7 +221,8 @@ class BatchProcessor:
                                 account_id=upload_session.account_id,
                                 workspace_id=upload_session.workspace_id,
                                 project_data=project_data,
-                                user_id=upload_session.user_id
+                                user_id=upload_session.user_id,
+                                playbook_id=upload_session.playbook_id  # NEW: Pass playbook_id from upload session
                             )
 
                             if create_result.success:
@@ -437,6 +439,7 @@ class ImprovedAOPUploadService(BaseService):
         filename: str,
         account_id: UUID,
         user_id: UUID,
+        playbook_id: UUID,  # NEW: Required playbook_id
         fiscal_year: Optional[int] = None,
         version_note: Optional[str] = None,
         workspace_id: Optional[UUID] = None,
@@ -459,6 +462,7 @@ class ImprovedAOPUploadService(BaseService):
             account_id=account_id,
             user_id=user_id,
             workspace_id=workspace_id,
+            playbook_id=playbook_id,  # NEW: Pass playbook_id to session
             stage=ProcessingStage.PARSING,
             start_time=time.time()
         )

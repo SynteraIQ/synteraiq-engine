@@ -68,7 +68,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         account_id: UUID,
         workspace_id: UUID,
         project_data: Dict[str, Any],
-        user_id: UUID
+        user_id: UUID,
+        playbook_id: Optional[UUID] = None  # NEW: Optional playbook_id (can come from project_data or parameter)
     ) -> ServiceResult[AOPProject]:
         """
         Create a new AOP Project.
@@ -151,10 +152,20 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 )
                 project_data['department_id'] = department.id
 
+            # Get playbook_id (from parameter or project_data)
+            final_playbook_id = playbook_id or project_data.get('playbook_id')
+            if not final_playbook_id:
+                return ServiceResult.error_result(
+                    message="playbook_id is required for AOP projects",
+                    errors=["playbook_id must be provided"],
+                    metadata={"validation_error": True}
+                )
+
             # Create project using repository
             project_entity = AOPProject(
                 account_id=account_id,
                 workspace_id=workspace_id,
+                playbook_id=final_playbook_id,  # NEW: Required field
                 project_no=project_data['project_no'],
                 name=project_data['name'],
                 description=project_data.get('description'),
