@@ -742,6 +742,7 @@ async def update_proposal(
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
         method_name="update_proposal",
+        session=session,
         proposal_id=proposal_id,
         updated_by=current_user.id,
         **validated_data

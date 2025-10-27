@@ -884,27 +884,27 @@ class CapExProposalService(BaseService):
         """
         # Get existing proposal
         proposal = await self._proposal_repo.find_by_id(proposal_id)
-        
+
         if not proposal:
             return ServiceResult.error_result(
                 message=f"Proposal {proposal_id} not found",
                 errors=["PROPOSAL_NOT_FOUND"]
             )
-        
+
         # Update fields
         for key, value in update_data.items():
             if hasattr(proposal, key):
                 setattr(proposal, key, value)
-        
+
         # Set updated_by
         proposal.updated_by = updated_by
-        
+
         # Save changes
         await session.flush()
         await session.refresh(proposal)
-        
+
         logger.info(f"Proposal {proposal_id} updated successfully")
-        
+
         return ServiceResult.success_result(
             message="Proposal updated successfully",
             data=proposal
