@@ -11,7 +11,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories.playbook.business_role import BusinessRoleRepository
-from core_platform.repositories.playbook.role_map_repository import RoleMapRepository
+from core_platform.repositories.playbook.role_map import RoleMapRepository
 from core_platform.repositories.core.user_repository import UserRepository
 from core_platform.entities.core.user import User
 from core_platform.exceptions import ResourceNotFoundException, BusinessException
