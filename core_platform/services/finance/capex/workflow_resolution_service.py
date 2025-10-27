@@ -139,83 +139,30 @@ class WorkflowResolutionService:
         Returns:
             Matching ApprovalMatrix or None if no match
         """
-        # Get all active matrices for account/workspace/playbook
-        matrices = await self.matrix_repo.find_by_filters(
+        # Build proposal conditions dict
+        proposal_conditions = {
+            "amount": float(proposal.amount),
+            "is_budgeted": (proposal.category == 'budgeted'),
+        }
+        
+        if proposal.department_id:
+            proposal_conditions["department_id"] = str(proposal.department_id)
+
+        # Use repository method to find matching matrix
+        matrix = await self.matrix_repo.find_matching_matrix(
             account_id=proposal.account_id,
+            proposal_conditions=proposal_conditions,
             workspace_id=proposal.workspace_id,
-            playbook_id=proposal.playbook_id,
-            is_active=True
+            playbook_id=proposal.playbook_id
         )
 
-        if not matrices:
-            logger.info("No approval matrices configured for this playbook/workspace")
-            return None
+        if matrix:
+            logger.info(f"Matched approval matrix: {matrix.name} (priority={matrix.priority})")
+        else:
+            logger.info("No approval matrix matched proposal conditions")
 
-        logger.info(f"Found {len(matrices)} active approval matrices, evaluating conditions...")
+        return matrix
 
-        # Filter by conditions
-        matching_matrices = []
-
-        for matrix in matrices:
-            if self._matches_conditions(proposal, matrix):
-                matching_matrices.append(matrix)
-                logger.info(f"  ✅ Matched: {matrix.name} (priority={matrix.priority})")
-            else:
-                logger.debug(f"  ❌ No match: {matrix.name}")
-
-        if not matching_matrices:
-            logger.info("No matrices matched proposal conditions")
-            return None
-
-        # Sort by priority (highest first)
-        matching_matrices.sort(key=lambda m: m.priority, reverse=True)
-
-        # Return first match (highest priority)
-        return matching_matrices[0]
-
-    def _matches_conditions(
-        self,
-        proposal: CapExProposal,
-        matrix: ApprovalMatrix
-    ) -> bool:
-        """
-        Check if proposal matches matrix conditions.
-
-        Conditions in matrix.conditions JSON:
-        {
-            "amount_min": 500000,
-            "amount_max": 1500000,
-            "is_budgeted": true,
-            "department_ids": ["uuid1", "uuid2"]  // Optional
-        }
-        """
-        conditions = matrix.conditions or {}
-
-        # Check amount range
-        amount_min = conditions.get('amount_min', 0)
-        amount_max = conditions.get('amount_max')
-
-        proposal_amount = float(proposal.amount)
-
-        if proposal_amount < amount_min:
-            return False
-
-        if amount_max and proposal_amount > amount_max:
-            return False
-
-        # Check budget status (if specified)
-        if 'is_budgeted' in conditions:
-            proposal_is_budgeted = (proposal.category == 'budgeted')
-            if proposal_is_budgeted != conditions['is_budgeted']:
-                return False
-
-        # Check department filter (if specified)
-        if 'department_ids' in conditions:
-            if str(proposal.department_id) not in conditions['department_ids']:
-                return False
-
-        # All conditions match
-        return True
 
     async def _get_approval_chain(
         self,
