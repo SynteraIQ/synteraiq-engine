@@ -516,7 +516,7 @@ class PlaybookService:
             # Navigation Configuration
             "navigation": {
                 "route_base": "finance/capex",
-                "icon": "briefcase",
+                "icon": "trending-up",  # Changed from briefcase to match UI expectation
                 "slug": "capex",
                 "color": "#8B5CF6",  # Purple
                 "tabs": [
