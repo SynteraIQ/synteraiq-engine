@@ -734,6 +734,71 @@ class WorkflowExecutionService:
         """
         return await self._run_repo.get_by_id(run_id)
 
+    async def list_workflow_runs(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        status: Optional[str] = None,
+        definition_id: Optional[UUID] = None,
+        target_entity_id: Optional[UUID] = None,
+        limit: int = 20,
+        offset: int = 0
+    ) -> Dict[str, Any]:
+        """
+        List workflow runs with filtering and pagination.
+
+        Args:
+            account_id: Account ID
+            workspace_id: Optional workspace ID for scoping
+            status: Optional status filter
+            definition_id: Optional definition ID filter
+            target_entity_id: Optional target entity ID filter
+            limit: Number of results to return
+            offset: Offset for pagination
+
+        Returns:
+            Dict with items and total count
+        """
+        from sqlalchemy import select, func, and_
+        from core_platform.entities.workflow.workflow_run import WorkflowRun
+
+        # Build query filters
+        filters = [WorkflowRun.account_id == account_id]
+
+        if workspace_id:
+            filters.append(WorkflowRun.workspace_id == workspace_id)
+
+        if status:
+            filters.append(WorkflowRun.status == status)
+
+        if definition_id:
+            filters.append(WorkflowRun.workflow_definition_id == definition_id)
+
+        if target_entity_id:
+            filters.append(WorkflowRun.target_entity_id == target_entity_id)
+
+        # Count total
+        count_query = select(func.count()).select_from(WorkflowRun).where(and_(*filters))
+        total_result = await self.session.execute(count_query)
+        total = total_result.scalar() or 0
+
+        # Get paginated results
+        query = (
+            select(WorkflowRun)
+            .where(and_(*filters))
+            .order_by(WorkflowRun.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+
+        result = await self.session.execute(query)
+        runs = result.scalars().all()
+
+        return {
+            "items": runs,
+            "total": total
+        }
+
     async def get_steps_for_run(self, run_id: UUID) -> List[Any]:
         """
         Get all steps for a workflow run.
