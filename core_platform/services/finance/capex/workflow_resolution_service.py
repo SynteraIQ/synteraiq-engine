@@ -18,8 +18,7 @@ from core_platform.repositories.finance.approval_matrix_repository import (
 )
 from core_platform.services.finance.approver_resolution_service import ApproverResolutionService
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
-from core_platform.entities.finance.approval_matrix import ApprovalMatrix
-from core_platform.entities.finance.approval_chain import ApprovalChain
+from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix, ApprovalChain
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
 from core_platform.utils.logging import get_logger
 
