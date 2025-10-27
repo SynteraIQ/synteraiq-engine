@@ -88,6 +88,7 @@ def transform_project_entities_to_response(entities: List[Any]) -> List[Dict[str
 @router.get("/projects")
 async def list_aop_projects(
     workspace_id: Optional[str] = Query(None, description="Filter by workspace (None = account-level, requires admin)"),
+    playbook_id: Optional[UUID] = Query(None, description="Filter by playbook"),
     pagination: PaginationParams = Depends(),
     search: SearchParams = Depends(),
     status: Optional[str] = Query(None, description="Filter by status"),
@@ -97,6 +98,16 @@ async def list_aop_projects(
     _: bool = Depends(PermissionChecker("capex.project.read"))
 ) -> Dict[str, Any]:
     """List AOP projects with pagination and filtering."""
+
+    # Validate optional playbook_id filter
+    if playbook_id:
+        from api_gateway.validators.playbook_validator import validate_playbook
+        await validate_playbook(
+            playbook_id=playbook_id,
+            account_id=current_user.account_id,
+            session=session,
+            require_active=False  # Allow filtering by inactive playbooks
+        )
 
     handler = ServiceHandler(session, current_user)
 
@@ -143,6 +154,7 @@ async def list_aop_projects(
         method_name="list_projects",
         account_id=current_user.account_id,
         workspace_id=parsed_workspace_id,
+        playbook_id=playbook_id,  # NEW: Optional playbook filter
         search=search.search,
         status=status,
         fiscal_year=year,

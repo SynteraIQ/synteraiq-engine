@@ -67,7 +67,7 @@ async def create_threshold(
 @router.get("", response_model=ApprovalThresholdListResponse)
 async def list_thresholds(
     workspace_id: UUID = Query(..., description="Workspace ID to filter by"),
-    playbook_id: Optional[UUID] = Query(None, description="Optional playbook ID"),
+    playbook_id: Optional[UUID] = Query(None, description="Optional playbook ID filter"),
     is_active: Optional[bool] = Query(None, description="Filter by active status"),
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=1000),
@@ -80,6 +80,16 @@ async def list_thresholds(
 
     Requires: approval_threshold.read permission
     """
+    # Validate optional playbook_id filter
+    if playbook_id:
+        from api_gateway.validators.playbook_validator import validate_playbook
+        await validate_playbook(
+            playbook_id=playbook_id,
+            account_id=current_user.account_id,
+            session=session,
+            require_active=False  # Allow filtering by inactive playbooks
+        )
+    
     repo = ApprovalThresholdRepository(session)
 
     # Get thresholds for workspace

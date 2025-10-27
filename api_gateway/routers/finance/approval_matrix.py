@@ -224,6 +224,16 @@ async def list_matrices(
 
     Requires: finance.approval_matrix.read permission
     """
+    # Validate optional playbook_id filter
+    if playbook_id:
+        from api_gateway.validators.playbook_validator import validate_playbook
+        await validate_playbook(
+            playbook_id=playbook_id,
+            account_id=current_user.account_id,
+            session=session,
+            require_active=False  # Allow filtering by inactive playbooks
+        )
+    
     handler = ServiceHandler(session, current_user)
     service = ApprovalMatrixService(session)
 

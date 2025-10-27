@@ -133,6 +133,7 @@ def ensure_json_serializable(obj):
 @router.get("")
 async def list_proposals(
     workspace_id: Optional[str] = Query(None, description="Filter by workspace (None = account-level, requires admin)"),
+    playbook_id: Optional[UUID] = Query(None, description="Filter by playbook"),
     pagination: PaginationParams = Depends(),
     search: SearchParams = Depends(),
     status_filter: Optional[str] = Query(None, description="Filter by status"),
@@ -143,6 +144,16 @@ async def list_proposals(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List proposals with filters and pagination."""
+
+    # Validate optional playbook_id filter
+    if playbook_id:
+        from api_gateway.validators.playbook_validator import validate_playbook
+        await validate_playbook(
+            playbook_id=playbook_id,
+            account_id=current_user.account_id,
+            session=session,
+            require_active=False  # Allow filtering by inactive playbooks
+        )
 
     handler = ServiceHandler(session, current_user)
 
@@ -197,6 +208,7 @@ async def list_proposals(
         method_name="list_proposals",
         account_id=current_user.account_id,
         workspace_id=parsed_workspace_id,  # Parsed and validated
+        playbook_id=playbook_id,  # NEW: Optional playbook filter
         status=status_filter,
         category=category,
         priority=priority,
@@ -491,6 +503,8 @@ async def get_proposal(
 async def create_proposal(
     # Frontend sends data as JSON string in 'data' field
     data: Optional[str] = Form(default=None),
+    # Playbook ID - Required for traceability
+    playbook_id: UUID = Form(..., description="Playbook ID (required for traceability)"),
     # File uploads - frontend sends as 'files'
     files: List[UploadFile] = File(default=[]),
     # Authorization and dependencies
@@ -502,12 +516,22 @@ async def create_proposal(
 
     This endpoint accepts multipart/form-data with:
     - 'data' field: JSON string containing proposal data
+    - 'playbook_id' field: Playbook UUID (required)
     - 'files' field: Optional file attachments (multiple files supported)
 
     Files are automatically processed and attached to the created proposal.
     """
 
     handler = ServiceHandler(session, current_user)
+    
+    # Validate playbook exists and is active
+    from api_gateway.validators.playbook_validator import validate_playbook
+    playbook = await validate_playbook(
+        playbook_id=playbook_id,
+        account_id=current_user.account_id,
+        session=session,
+        require_active=True
+    )
 
     # Parse request data from JSON data field
     if not data:
@@ -542,6 +566,7 @@ async def create_proposal(
     validated_data["workspace_id"] = current_user.workspace_id
     validated_data["created_by"] = current_user.id
     validated_data["account_id"] = current_user.account_id
+    validated_data["playbook_id"] = playbook_id  # NEW: Add validated playbook_id
 
     # Ensure amount is a Decimal
     if "amount" in validated_data:
@@ -677,6 +702,14 @@ async def update_proposal(
 
     # Validate update data
     validated_data = ProposalValidator.validate_update(request_body)
+    
+    # Prevent playbook_id changes (business rule: immutable after creation)
+    if "playbook_id" in validated_data:
+        handler.error_response(
+            message="playbook_id cannot be changed after proposal creation",
+            code="PLAYBOOK_IMMUTABLE",
+            status_code=400
+        )
 
     # Execute with service
     service_result = await handler.execute_service(
