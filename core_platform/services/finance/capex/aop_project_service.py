@@ -417,6 +417,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         self,
         account_id: UUID,
         workspace_id: Optional[UUID] = None,
+        playbook_id: Optional[UUID] = None,  # NEW: Optional playbook filter
         search: Optional[str] = None,
         department: Optional[str] = None,
         status: Optional[str] = None,
@@ -449,6 +450,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             filters = {"account_id": account_id}
             if workspace_id:
                 filters["workspace_id"] = workspace_id
+            if playbook_id:
+                filters["playbook_id"] = playbook_id
 
             if department:
                 filters["department_id"] = department
@@ -460,6 +463,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             projects = await self._project_repo.list_by_account(
                 account_id=account_id,
                 workspace_id=workspace_id,
+                playbook_id=playbook_id,  # NEW: Pass playbook filter
                 dept_id=department,  # department is actually dept_id
                 status=status,
                 fiscal_year=fiscal_year,  # Now properly handled in repository

@@ -17,24 +17,24 @@ from core_platform.repositories.base_repository import BaseRepository
 
 class AOPProjectRepository(BaseRepository[AOPProject]):
     """Repository for AOP Project data operations"""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(AOPProject, session)
-    
+
     # create method inherited from BaseRepository
-    
+
     async def find_by_id(
-        self, 
+        self,
         project_id: UUID,
         account_id: Optional[UUID] = None
     ) -> Optional[AOPProject]:
         """
         Fetch project by ID with optional account filter.
-        
+
         Args:
             project_id: Project UUID
             account_id: Optional account UUID for filtering
-            
+
         Returns:
             AOPProject if found, None otherwise
         """
@@ -46,13 +46,13 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             selectinload(AOPProject.years),
             selectinload(AOPProject.department_entity)
         )
-        
+
         if account_id:
             stmt = stmt.where(AOPProject.account_id == account_id)
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def find_by_project_no(
         self,
         project_no: str,
@@ -60,11 +60,11 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
     ) -> Optional[AOPProject]:
         """
         Fetch project by project number within an account.
-        
+
         Args:
             project_no: Project number
             account_id: Account UUID
-            
+
         Returns:
             AOPProject if found, None otherwise
         """
@@ -74,42 +74,43 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 AOPProject.account_id == account_id
             )
         ).options(selectinload(AOPProject.years))
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     # bulk_create method inherited from BaseRepository
-    
+
     async def bulk_create_projects(self, projects: List[AOPProject]) -> List[AOPProject]:
         """
         Insert multiple projects at once.
-        
+
         Args:
             projects: List of AOPProject entities to insert
-            
+
         Returns:
             List of created AOPProject entities
         """
         if not projects:
             return []
-        
+
         # Add all projects to session
         for project in projects:
             self.session.add(project)
-        
+
         # Commit all at once
         await self.session.commit()
-        
+
         # Refresh all projects to get generated fields
         for project in projects:
             await self.session.refresh(project)
-        
+
         return projects
-    
+
     async def list_by_account(
         self,
         account_id: UUID,
         workspace_id: Optional[UUID] = None,
+        playbook_id: Optional[UUID] = None,  # NEW: Playbook filter
         dept_id: Optional[UUID] = None,
         department: Optional[str] = None,
         status: Optional[str] = None,
@@ -123,7 +124,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
     ) -> List[AOPProject]:
         """
         List all projects for an account with filters including budget range.
-        
+
         Args:
             account_id: Account UUID
             workspace_id: Optional workspace UUID filter
@@ -136,7 +137,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             search: Optional search term for name/description
             limit: Maximum results
             offset: Result offset
-            
+
         Returns:
             List of AOPProject entities
         """
@@ -148,21 +149,25 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             selectinload(AOPProject.years),
             selectinload(AOPProject.department_entity)
         )
-        
+
         # Workspace filtering
         if workspace_id:
             stmt = stmt.where(AOPProject.workspace_id == workspace_id)
         
+        # Playbook filtering
+        if playbook_id:
+            stmt = stmt.where(AOPProject.playbook_id == playbook_id)
+
         # Department filtering by UUID
         if dept_id:
             stmt = stmt.where(AOPProject.department_id == dept_id)
-        
+
         if status:
             stmt = stmt.where(AOPProject.status == status)
-        
+
         if project_type:
             stmt = stmt.where(AOPProject.type == project_type)
-        
+
         # Search functionality
         if search:
             search_term = f"%{search}%"
@@ -173,7 +178,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                     AOPProject.project_no.ilike(search_term)
                 )
             )
-        
+
         # Fiscal year filter - join with AOPProjectYear
         if fiscal_year is not None:
             stmt = stmt.join(
@@ -182,7 +187,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             ).where(
                 AOPProjectYear.fiscal_year == fiscal_year
             ).distinct()
-        
+
         # Budget filter requires joining with years and calculating sum
         if min_budget is not None or max_budget is not None:
             # Subquery to calculate total budget per project
@@ -194,31 +199,31 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 .group_by(AOPProjectYear.project_id)
                 .subquery()
             )
-            
+
             stmt = stmt.join(
                 budget_subq,
                 AOPProject.id == budget_subq.c.project_id
             )
-            
+
             if min_budget is not None:
                 stmt = stmt.where(budget_subq.c.total_budget >= min_budget)
-            
+
             if max_budget is not None:
                 stmt = stmt.where(budget_subq.c.total_budget <= max_budget)
-        
+
         stmt = stmt.order_by(AOPProject.created_at.desc())
         stmt = stmt.limit(limit).offset(offset)
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-    
+
     async def get_filter_metadata(self, account_id: UUID) -> Dict[str, Any]:
         """
         Get metadata for filtering projects including available departments and statuses.
-        
+
         Args:
             account_id: Account UUID
-            
+
         Returns:
             Dictionary with filter options
         """
@@ -230,10 +235,10 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 AOPProject.department_id.is_not(None)
             )
         ).distinct()
-        
+
         dept_result = await self.session.execute(dept_stmt)
         department_ids = [dept_id for dept_id in dept_result.scalars().all() if dept_id]
-        
+
         # Get distinct statuses
         status_stmt = select(AOPProject.status).where(
             and_(
@@ -241,10 +246,10 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 AOPProject.status.is_not(None)
             )
         ).distinct()
-        
+
         status_result = await self.session.execute(status_stmt)
         statuses = [status for status in status_result.scalars().all() if status]
-        
+
         # Get distinct project types
         type_stmt = select(AOPProject.type).where(
             and_(
@@ -252,10 +257,10 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 AOPProject.type.is_not(None)
             )
         ).distinct()
-        
+
         type_result = await self.session.execute(type_stmt)
         project_types = [ptype for ptype in type_result.scalars().all() if ptype]
-        
+
         # Get budget range (min/max)
         budget_stmt = select(
             func.min(AOPProjectYear.planned).label('min_budget'),
@@ -268,10 +273,10 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 AOPProjectYear.planned.is_not(None)
             )
         )
-        
+
         budget_result = await self.session.execute(budget_stmt)
         budget_row = budget_result.first()
-        
+
         return {
             "department_ids": sorted(str(d) for d in department_ids),
             "statuses": sorted(statuses),
@@ -281,14 +286,14 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 "max": float(budget_row.max_budget) if budget_row and budget_row.max_budget else 0
             }
         }
-    
+
     async def get_latest_version(self, account_id: UUID) -> int:
         """
         Fetch highest version number for an account.
-        
+
         Args:
             account_id: Account UUID
-            
+
         Returns:
             Highest version number, or 0 if no projects exist
         """
@@ -297,12 +302,12 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 AOPProject.account_id == account_id
             )
         )
-        
+
         result = await self.session.execute(stmt)
         max_version = result.scalar()
-        
+
         return max_version or 0
-    
+
     async def update(
         self,
         project_id: UUID,
@@ -310,23 +315,23 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
     ) -> Optional[AOPProject]:
         """
         Update project fields.
-        
+
         Args:
             project_id: Project UUID
             data: Dict[str, Any]ionary of fields to update
-            
+
         Returns:
             Updated AOPProject if found, None otherwise
         """
         # Remove None values and system fields
         update_data = {
-            k: v for k, v in data.items() 
+            k: v for k, v in data.items()
             if v is not None and k not in ['id', 'created_at', 'updated_at', 'deleted_at']
         }
-        
+
         if not update_data:
             return await self.find_by_id(project_id)
-        
+
         stmt = (
             update(AOPProject)
             .where(
@@ -337,25 +342,25 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             .values(**update_data)
             .returning(AOPProject)
         )
-        
+
         result = await self.session.execute(stmt)
         await self.session.commit()
-        
+
         # Fetch with relationships
         return await self.find_by_id(project_id)
-    
+
     async def delete(self, project_id: UUID) -> bool:
         """
         Soft delete a project.
-        
+
         Args:
             project_id: Project UUID
-            
+
         Returns:
             True if deleted, False if not found
         """
         from datetime import datetime, timezone
-        
+
         stmt = (
             update(AOPProject)
             .where(
@@ -365,12 +370,12 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             )
             .values(deleted_at=datetime.now(timezone.utc))
         )
-        
+
         result = await self.session.execute(stmt)
         await self.session.commit()
-        
+
         return result.rowcount > 0
-    
+
     async def count_by_account(
         self,
         account_id: UUID,
@@ -380,32 +385,32 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
     ) -> int:
         """
         Count projects for an account.
-        
+
         Args:
             account_id: Account UUID
             workspace_id: Optional workspace filter
             dept_id: Optional department filter
             status: Optional status filter
-            
+
         Returns:
             Count of projects
         """
         from sqlalchemy import func
-        
+
         stmt = select(func.count(AOPProject.id)).where(
             and_(
                 AOPProject.account_id == account_id
             )
         )
-        
+
         if workspace_id:
             stmt = stmt.where(AOPProject.workspace_id == workspace_id)
-        
+
         if dept_id:
             stmt = stmt.where(AOPProject.department_id == dept_id)
-        
+
         if status:
             stmt = stmt.where(AOPProject.status == status)
-        
+
         result = await self.session.execute(stmt)
         return result.scalar() or 0
