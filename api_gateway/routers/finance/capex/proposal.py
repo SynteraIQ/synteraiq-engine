@@ -848,10 +848,49 @@ async def submit_proposal(
             code="SUBMIT_ERROR"
         )
 
-    # Step 3: Trigger workflow if workflow_id is assigned
+    # Step 3: Resolve and trigger workflow
     workflow_run_id = None
     workflow_id = getattr(proposal, 'workflow_definition_id', None)
 
+    # If no workflow_id, dynamically resolve workflow based on proposal details
+    if not workflow_id:
+        logger.info(f"No workflow_id found, dynamically resolving workflow for proposal {proposal_id}")
+
+        from core_platform.services.finance.capex.workflow_resolution_service import WorkflowResolutionService
+
+        resolution_service = WorkflowResolutionService(session)
+
+        try:
+            # Resolve workflow definition dynamically
+            workflow_def = await resolution_service.resolve_workflow_for_proposal(proposal)
+
+            logger.info(f"Workflow resolved: {workflow_def.get('matched_matrix_name', 'auto-approve')}")
+
+            # For now, log the workflow definition
+            # TODO: Create WorkflowDefinition entity and execute via Temporal
+            logger.info(f"Workflow definition: {workflow_def}")
+
+            # Temporary: Return success without executing
+            # In next phase, we'll create the workflow definition and execute it
+            return handler.success_response(
+                data={
+                    "proposal_id": str(proposal_id),
+                    "workflow_run_id": None,
+                    "status": "pending_approval",
+                    "workflow_triggered": False,
+                    "workflow_definition": workflow_def,
+                    "message": "Workflow resolved but not executed yet (Phase 1)"
+                }
+            )
+
+        except BusinessException as e:
+            logger.error(f"Workflow resolution failed: {e}")
+            return handler.error_response(
+                message=f"Failed to resolve workflow: {str(e)}",
+                code="WORKFLOW_RESOLUTION_FAILED"
+            )
+
+    # If workflow_id exists, execute it
     from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
 
     executor = WorkflowExecutor(session)

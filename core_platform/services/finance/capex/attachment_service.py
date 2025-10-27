@@ -42,7 +42,7 @@ ALLOWED_EXTENSIONS = [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".txt", ".csv", 
 class AttachmentService(BaseService):
     """
     Service for handling CapEx proposal attachments with AI processing capabilities.
-    
+
     Features:
     - Secure file storage with encryption
     - Virus scanning integration
@@ -50,80 +50,80 @@ class AttachmentService(BaseService):
     - Vector embeddings for semantic search
     - Automated retention management
     """
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(session)
-        
+
         # Initialize repositories
         self._attachment_repo = AttachmentRepository(session)
         self._proposal_repo = CapExProposalRepository(session)
-        
+
         # Storage configuration - use relative path within project
         default_storage = os.path.join(os.getcwd(), "public", "uploads", "capex")
         self.base_storage_path = os.environ.get("ATTACHMENT_STORAGE_PATH", default_storage)
         self.max_file_size = int(os.environ.get("MAX_ATTACHMENT_SIZE", str(DEFAULT_MAX_FILE_SIZE)))
         self.allowed_extensions = os.environ.get("ALLOWED_ATTACHMENT_EXTENSIONS", ",".join(ALLOWED_EXTENSIONS)).split(",")
-        
+
         # AI processing configuration
         self.max_text_length = int(os.environ.get("MAX_EXTRACTED_TEXT_LENGTH", str(DEFAULT_MAX_TEXT_LENGTH)))
         self.enable_ai_processing = os.environ.get("ENABLE_AI_PROCESSING", "true").lower() == "true"
         self.enable_virus_scan = os.environ.get("ENABLE_VIRUS_SCAN", "true").lower() == "true"
         self.enable_encryption = os.environ.get("ENABLE_ATTACHMENT_ENCRYPTION", "true").lower() == "true"
-        
+
         # Ensure storage directory exists
         self._ensure_storage_directories()
-        
+
         # Log the storage path for debugging
         logger.info(f"Attachment storage configured at: {self.base_storage_path}")
-    
+
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
         return "AttachmentService"
-    
+
     def _ensure_storage_directories(self):
         """Ensure all required storage directories exist"""
         try:
             base_path = Path(self.base_storage_path)
-            
+
             # Create the base directory
             base_path.mkdir(parents=True, exist_ok=True)
             logger.info(f"✓ Created base storage directory: {base_path}")
-            
+
             # Create year/month subdirectories for current year and next year
             from datetime import datetime
             current_year = datetime.now().year
-            
+
             for year in [current_year, current_year + 1]:
                 for month in range(1, 13):
                     month_path = base_path / str(year) / f"{month:02d}"
                     month_path.mkdir(parents=True, exist_ok=True)
                     logger.debug(f"✓ Ensured month directory: {month_path}")
-            
+
             # Create a .gitkeep file to ensure the directory is tracked in git
             gitkeep_file = base_path / ".gitkeep"
             if not gitkeep_file.exists():
                 gitkeep_file.touch()
                 logger.info(f"✓ Created .gitkeep file: {gitkeep_file}")
-            
+
             # Set directory permissions (readable by web server)
             try:
                 os.chmod(base_path, 0o755)
                 logger.debug(f"✓ Set directory permissions to 755")
             except Exception as perm_error:
                 logger.warning(f"⚠ Could not set directory permissions: {perm_error}")
-            
+
             logger.info(f"🎉 Storage directories setup complete at: {base_path}")
             logger.info(f"📁 Files will be stored in: {base_path.absolute()}")
             logger.info(f"🌐 Public URL base: /public/uploads/capex/")
-        
+
         except Exception as e:
             logger.error(f"❌ Failed to create storage directories: {e}")
             raise
-    
+
     @transactional()
     async def upload_attachment(
-        self, 
-        file: UploadFile, 
+        self,
+        file: UploadFile,
         proposal_id: UUID,
         uploaded_by: UUID,
         account_id: UUID,
@@ -133,7 +133,7 @@ class AttachmentService(BaseService):
     ) -> ServiceResult:
         """
         Upload and process an attachment for a CapEx proposal.
-        
+
         Args:
             file: Uploaded file from FastAPI
             proposal_id: ID of the proposal to attach to
@@ -142,62 +142,62 @@ class AttachmentService(BaseService):
             workspace_id: Workspace ID for isolation
             description: Optional description of the attachment
             attachment_type: Type[Any]of attachment (quote, spec, etc.)
-        
+
         Returns:
             CapExAttachment entity with all metadata and AI processing results
         """
         try:
             logger.info(f"Starting attachment upload for proposal {proposal_id}")
             logger.info(f"File: {file.filename}, Size: {file.size}, Type: {file.content_type}")
-            
+
             # 1. Validate file and proposal
             await self._validate_upload(file, proposal_id, account_id, workspace_id)
-            
+
             # 1b. Get proposal to extract playbook_id
             proposal = await self._get_proposal(proposal_id, account_id, workspace_id)
             if not proposal:
                 raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
             playbook_id = proposal.playbook_id
-            
+
             # 2. Generate file path and metadata
             file_path, file_name, checksum, public_url = await self._prepare_file_metadata(
                 file, proposal_id
             )
-            
+
             # 3. Save file to filesystem
             await self._save_to_filesystem(file, file_path)
-            
+
             # 4. Virus scan (if enabled)
             if self.enable_virus_scan:
                 await self._scan_for_viruses(file_path)
-            
+
             # 5. AI Processing (if enabled) - BEFORE encryption
             extracted_text = None
             vector_embeddings = None
             ai_summary = None
             ai_metadata = None
-            
+
             if self.enable_ai_processing:
                 logger.info("Starting AI processing pipeline...")
-                
+
                 # Extract text content BEFORE encryption
                 extracted_text = await self._extract_text(file_path)
-                
+
                 # Generate embeddings
                 vector_embeddings = await self._generate_embeddings(extracted_text)
-                
+
                 # Generate AI summary
                 ai_summary = await self._generate_summary(extracted_text)
-                
+
                 # Extract structured metadata
                 ai_metadata = await self._extract_metadata(extracted_text)
-                
+
                 logger.info("AI processing completed successfully")
-            
+
             # 6. Encrypt file (if enabled) - AFTER text extraction
             if self.enable_encryption:
                 await self._encrypt_file(file_path)
-            
+
             # 7. Create database record
             attachment = await self._create_attachment_record(
                 proposal_id=proposal_id,
@@ -218,9 +218,9 @@ class AttachmentService(BaseService):
                 ai_metadata=ai_metadata,
                 public_url=public_url
             )
-            
+
             logger.info(f"Attachment uploaded successfully: {attachment.id}")
-            
+
             # Log business event for successful file upload
             self.logger.info(
                 "File attachment uploaded and processed successfully",
@@ -239,7 +239,7 @@ class AttachmentService(BaseService):
                     'audit_event': True
                 }
             )
-            
+
             return ServiceResult.success_result(
                 message="Attachment uploaded successfully",
                 data=attachment,
@@ -251,7 +251,7 @@ class AttachmentService(BaseService):
                     "encrypted": self.enable_encryption
                 }
             )
-            
+
         except HTTPException:
             # Re-raise HTTP exceptions (validation errors)
             raise
@@ -263,12 +263,12 @@ class AttachmentService(BaseService):
                 message="Failed to upload attachment",
                 errors=[f"Upload error: {str(e)}"]
             )
-    
+
     async def _validate_upload(
-        self, 
-        file: UploadFile, 
-        proposal_id: UUID, 
-        account_id: UUID, 
+        self,
+        file: UploadFile,
+        proposal_id: UUID,
+        account_id: UUID,
         workspace_id: UUID
     ):
         """Validate the upload request and file"""
@@ -288,7 +288,7 @@ class AttachmentService(BaseService):
                 }
             )
             raise ValidationException(f"File size {file.size} exceeds maximum allowed size {self.max_file_size}", "file")
-        
+
         # Check file type
         if not is_safe_file_type(file.filename, self.allowed_extensions):
             self.logger.warning(
@@ -305,7 +305,7 @@ class AttachmentService(BaseService):
                 }
             )
             raise ValidationException(f"File type not allowed. Allowed: {', '.join(self.allowed_extensions)}")
-        
+
         # Verify proposal exists and belongs to workspace
         proposal = await self._get_proposal(proposal_id, account_id, workspace_id)
         if not proposal:
@@ -320,7 +320,7 @@ class AttachmentService(BaseService):
                 }
             )
             raise ResourceNotFoundException("Proposal not found or access denied", "proposal")
-        
+
         # Check if proposal is in editable state
         if proposal.status not in ['draft', 'returned']:
             self.logger.warning(
@@ -336,35 +336,35 @@ class AttachmentService(BaseService):
                 }
             )
             raise ValidationException(f"Cannot add attachments to proposal in {proposal.status} status")
-    
+
     async def _prepare_file_metadata(
-        self, 
-        file: UploadFile, 
+        self,
+        file: UploadFile,
         proposal_id: UUID
     ) -> Tuple[str, str, str, str]:
         """Prepare file path, name, and generate checksum"""
         # Generate storage path: public/uploads/capex/{year}/{month}/{proposal_id}/
         now = datetime.now()
         year_month = now.strftime("%Y/%m")
-        
+
         # Create proposal-specific directory
         proposal_dir = Path(self.base_storage_path) / year_month / str(proposal_id)
         proposal_dir.mkdir(parents=True, exist_ok=True)
-        
+
         # Generate unique filename
         timestamp = now.strftime("%Y%m%d_%H%M%S")
         file_extension = get_file_extension(file.filename)
         unique_filename = f"{timestamp}_{file.filename}"
         file_path = str(proposal_dir / unique_filename)
-        
+
         # Generate checksum
         checksum = await self._generate_checksum(file)
-        
+
         # Generate public URL for file access
         public_url = f"/public/uploads/capex/{year_month}/{proposal_id}/{unique_filename}"
-        
+
         return file_path, unique_filename, checksum, public_url
-    
+
     async def _save_to_filesystem(self, file: UploadFile, file_path: str):
         """Save uploaded file to filesystem"""
         try:
@@ -373,82 +373,82 @@ class AttachmentService(BaseService):
                 chunk_size = DEFAULT_CHUNK_SIZE
                 while chunk := await file.read(chunk_size):
                     await f.write(chunk)
-            
+
             logger.info(f"File saved to: {file_path}")
         except Exception as e:
             logger.error(f"Failed to save file: {e}")
             raise DatabaseException("Failed to save file", "file_save")
-    
+
     async def _generate_checksum(self, file: UploadFile) -> str:
         """Generate SHA-256 checksum for file integrity"""
         sha256_hash = hashlib.sha256()
-        
+
         # Reset file pointer
         await file.seek(0)
-        
+
         # Read file in chunks and update hash
         chunk_size = DEFAULT_CHUNK_SIZE
         while chunk := await file.read(chunk_size):
             sha256_hash.update(chunk)
-        
+
         # Reset file pointer for later use
         await file.seek(0)
-        
+
         return sha256_hash.hexdigest()
-    
+
     async def _scan_for_viruses(self, file_path: str):
         """Scan file for viruses using on-premise antivirus"""
         try:
             # Integration with ClamAV or other on-premise antivirus
             # This is a placeholder - implement based on your antivirus solution
             logger.info(f"Virus scanning: {file_path}")
-            
+
             # Example ClamAV integration:
             # import subprocess
-            # result = subprocess.run(['clamscan', '--no-summary', file_path], 
+            # result = subprocess.run(['clamscan', '--no-summary', file_path],
             #                        capture_output=True, text=True)
             # if result.returncode != 0:
             #     raise HTTPException(
             #         status_code=status.HTTP_400_BAD_REQUEST,
             #         detail="File failed virus scan"
             #     )
-            
+
             logger.info("Virus scan completed successfully")
         except Exception as e:
             logger.error(f"Virus scan failed: {e}")
             # Decide whether to fail the upload or continue
             if os.environ.get("STRICT_VIRUS_SCAN", "true").lower() == "true":
                 raise ValidationException("File failed virus scan", "file")
-    
+
     async def _encrypt_file(self, file_path: str):
         """Encrypt file at rest for security"""
         try:
             logger.info(f"Encrypting file: {file_path}")
-            
+
             # Read file content
             async with aiofiles.open(file_path, 'rb') as f:
                 content = await f.read()
-            
+
             # Encrypt content
             encrypted_content = encrypt_file(content)
-            
+
             # Write encrypted content back
             async with aiofiles.open(file_path, 'wb') as f:
                 await f.write(encrypted_content)
-            
+
             logger.info("File encrypted successfully")
         except Exception as e:
             logger.error(f"File encryption failed: {e}")
             raise DatabaseException("Failed to encrypt file", "file_encryption")
-    
+
     async def _extract_text(self, file_path: str) -> Optional[str]:
         """Extract text content from document for AI processing"""
         try:
             logger.info(f"Extracting text from: {file_path}")
-            
+
             # Determine file type and use appropriate extraction method
             file_extension = Path(file_path).suffix.lower()
-            
+
             if file_extension in ['.pdf']:
                 text = await self._extract_pdf_text(file_path)
             elif file_extension in ['.doc', '.docx']:
@@ -460,38 +460,38 @@ class AttachmentService(BaseService):
             else:
                 logger.warning(f"Text extraction not supported for: {file_extension}")
                 return None
-            
+
             # Truncate if too long
             if text and len(text) > self.max_text_length:
                 text = text[:self.max_text_length]
                 logger.info(f"Text truncated to {self.max_text_length} characters")
-            
+
             logger.info(f"Text extraction completed: {len(text) if text else 0} characters")
             return text
-            
+
         except Exception as e:
             logger.error(f"Text extraction failed: {e}")
             return None
-    
+
     async def _extract_pdf_text(self, file_path: str) -> str:
         """Extract text from PDF files"""
         try:
             # Use PyPDF2 or pdfplumber for text extraction
             import PyPDF2
-            
+
             text = ""
             with open(file_path, 'rb') as file:
                 pdf_reader = PyPDF2.PdfReader(file)
                 for page in pdf_reader.pages:
                     text += page.extract_text() + "\n"
-            
+
             return text.strip()
         except ImportError:
             logger.warning("PyPDF2 not available, using fallback method")
             # Fallback: use system tools like pdftotext
             try:
                 import subprocess
-                result = subprocess.run(['pdftotext', file_path, '-'], 
+                result = subprocess.run(['pdftotext', file_path, '-'],
                                       capture_output=True, text=True)
                 return result.stdout
             except Exception:
@@ -500,7 +500,7 @@ class AttachmentService(BaseService):
         except Exception as e:
             logger.warning(f"PDF text extraction failed: {e}")
             return ""
-    
+
     async def _extract_word_text(self, file_path: str) -> str:
         """Extract text from Word documents"""
         try:
@@ -514,7 +514,7 @@ class AttachmentService(BaseService):
         except Exception as e:
             logger.warning(f"Word text extraction failed: {e}")
             return ""
-    
+
     async def _extract_excel_text(self, file_path: str) -> str:
         """Extract text from Excel files"""
         try:
@@ -522,12 +522,12 @@ class AttachmentService(BaseService):
             # Read all sheets
             excel_file = pd.ExcelFile(file_path)
             text_parts = []
-            
+
             for sheet_name in excel_file.sheet_names:
                 df = pd.read_excel(file_path, sheet_name=sheet_name)
                 text_parts.append(f"Sheet: {sheet_name}")
                 text_parts.append(df.to_string())
-            
+
             return "\n\n".join(text_parts)
         except ImportError:
             logger.warning("pandas not available")
@@ -535,7 +535,7 @@ class AttachmentService(BaseService):
         except Exception as e:
             logger.warning(f"Excel text extraction failed: {e}")
             return ""
-    
+
     async def _extract_plain_text(self, file_path: str) -> str:
         """Extract text from plain text files"""
         try:
@@ -550,18 +550,18 @@ class AttachmentService(BaseService):
                 except UnicodeDecodeError:
                     continue
             return ""
-    
+
     async def _generate_embeddings(self, text: str) -> Optional[Dict[str, Any]]:
         """Generate vector embeddings for semantic search"""
         try:
             if not text:
                 return None
-            
+
             logger.info("Generating vector embeddings...")
-            
+
             # Integration with embedding service (OpenAI, local model, etc.)
             # This is a placeholder - implement based on your embedding solution
-            
+
             # Example OpenAI integration:
             # import openai
             # response = openai.Embedding.create(
@@ -569,7 +569,7 @@ class AttachmentService(BaseService):
             #     model="text-embedding-ada-002"
             # )
             # embeddings = response['data'][0]['embedding']
-            
+
             # For now, return a placeholder structure
             embeddings = {
                 "model": "placeholder",
@@ -577,25 +577,25 @@ class AttachmentService(BaseService):
                 "vectors": [0.0] * 1536,  # Placeholder vector
                 "generated_at": datetime.now(timezone.utc).isoformat()
             }
-            
+
             logger.info("Embeddings generated successfully")
             return embeddings
-            
+
         except Exception as e:
             logger.error(f"Embedding generation failed: {e}")
             return None
-    
+
     async def _generate_summary(self, text: str) -> Optional[str]:
         """Generate AI summary of document content"""
         try:
             if not text:
                 return None
-            
+
             logger.info("Generating AI summary...")
-            
+
             # Integration with LLM service (OpenAI, local model, etc.)
             # This is a placeholder - implement based on your LLM solution
-            
+
             # Example OpenAI integration:
             # import openai
             # response = openai.ChatCompletion.create(
@@ -606,7 +606,7 @@ class AttachmentService(BaseService):
             #     ]
             # )
             # summary = response.choices[0].message.content
-            
+
             # For now, return a simple summary
             words = text.split()
             summary = f"Document contains {len(words)} words. "
@@ -614,22 +614,22 @@ class AttachmentService(BaseService):
                 summary += "This is a substantial document with detailed content."
             else:
                 summary += "This is a brief document."
-            
+
             logger.info("AI summary generated successfully")
             return summary
-            
+
         except Exception as e:
             logger.error(f"Summary generation failed: {e}")
             return None
-    
+
     async def _extract_metadata(self, text: str) -> Optional[Dict[str, Any]]:
         """Extract structured metadata from document content"""
         try:
             if not text:
                 return None
-            
+
             logger.info("Extracting structured metadata...")
-            
+
             # Extract common financial document metadata
             metadata = {
                 "extracted_at": datetime.now(timezone.utc).isoformat(),
@@ -637,12 +637,12 @@ class AttachmentService(BaseService):
                 "char_count": len(text),
                 "language": "en",  # Could use language detection
                 "has_amounts": any(char.isdigit() for char in text),
-                "has_dates": any(word.lower() in ['january', 'february', 'march', 'april', 'may', 'june', 
-                                                'july', 'august', 'september', 'october', 'november', 'december'] 
+                "has_dates": any(word.lower() in ['january', 'february', 'march', 'april', 'may', 'june',
+                                                'july', 'august', 'september', 'october', 'november', 'december']
                                for word in text.split()),
                 "document_type": "unknown"
             }
-            
+
             # Try to identify document type
             text_lower = text.lower()
             if any(word in text_lower for word in ['quote', 'quotation', 'estimate']):
@@ -653,14 +653,14 @@ class AttachmentService(BaseService):
                 metadata["document_type"] = "contract"
             elif any(word in text_lower for word in ['specification', 'spec', 'technical']):
                 metadata["document_type"] = "specification"
-            
+
             logger.info("Metadata extraction completed")
             return metadata
-            
+
         except Exception as e:
             logger.error(f"Metadata extraction failed: {e}")
             return None
-    
+
     async def _create_attachment_record(
         self,
         proposal_id: UUID,
@@ -701,32 +701,32 @@ class AttachmentService(BaseService):
                 ai_summary=ai_summary,
                 ai_metadata=ai_metadata
             )
-            
+
             # Set the public URL for easy access
             if public_url:
                 attachment.storage_url = public_url
-            
+
             # Use repository to create attachment
             attachment = await self._attachment_repo.create_entity(attachment)
-            
+
             logger.info(f"Attachment record created: {attachment.id}")
             return attachment
-            
+
         except Exception as e:
             logger.error(f"Failed to create attachment record: {e}")
             raise DatabaseException("Failed to create attachment record", "attachment_create")
-    
+
     async def _get_proposal(
-        self, 
-        proposal_id: UUID, 
-        account_id: UUID, 
+        self,
+        proposal_id: UUID,
+        account_id: UUID,
         workspace_id: UUID
     ) -> Optional[CapExProposal]:
         """Get proposal with access control"""
         return await self._proposal_repo.get_by_id_with_access(
             proposal_id, account_id, workspace_id
         )
-    
+
     async def _cleanup_failed_upload(self, file_path: Optional[str]):
         """Clean up files from failed uploads"""
         if file_path and os.path.exists(file_path):
@@ -735,14 +735,14 @@ class AttachmentService(BaseService):
                 logger.info(f"Cleaned up failed upload: {file_path}")
             except Exception as e:
                 logger.error(f"Failed to cleanup file: {e}")
-    
+
     async def get_attachment(self, attachment_id: UUID, account_id: UUID, workspace_id: UUID) -> ServiceResult:
         """Get attachment with access control"""
         try:
             attachment = await self._attachment_repo.get_by_id_with_access(
                 attachment_id, account_id, workspace_id
             )
-            
+
             if attachment:
                 return ServiceResult.success_result(
                     message="Attachment found",
@@ -759,31 +759,31 @@ class AttachmentService(BaseService):
                 message="Failed to retrieve attachment",
                 errors=[f"Database error: {str(e)}"]
             )
-    
+
     async def list_attachments(
-        self, 
-        proposal_id: UUID, 
-        account_id: UUID, 
+        self,
+        proposal_id: UUID,
+        account_id: UUID,
         workspace_id: UUID
     ) -> ServiceResult:
         """List all attachments for a proposal"""
         try:
             logger.info(f"Listing attachments for proposal {proposal_id}")
             logger.debug(f"Account: {account_id}, Workspace: {workspace_id}")
-            
+
             attachments = await self._attachment_repo.find_by_proposal(
                 proposal_id, account_id, workspace_id
             )
-            
+
             logger.info(f"Found {len(attachments)} attachments for proposal {proposal_id}")
-            
+
             # Log details of each attachment for debugging
             for idx, att in enumerate(attachments):
                 if hasattr(att, 'id'):
                     logger.debug(f"Attachment {idx+1}: id={att.id}, name={att.file_name}, path={att.file_path}")
                 else:
                     logger.debug(f"Attachment {idx+1}: {att}")
-            
+
             return ServiceResult.success_result(
                 message=f"Found {len(attachments)} attachments",
                 data=attachments,
@@ -798,12 +798,12 @@ class AttachmentService(BaseService):
                 message="Failed to list attachments",
                 errors=[f"Database error: {str(e)}"]
             )
-    
+
     @transactional()
     async def delete_attachment(
-        self, 
-        attachment_id: UUID, 
-        account_id: UUID, 
+        self,
+        attachment_id: UUID,
+        account_id: UUID,
         workspace_id: UUID,
         deleted_by: UUID
     ) -> ServiceResult:
@@ -816,14 +816,14 @@ class AttachmentService(BaseService):
                     message="Attachment not found",
                     errors=["Attachment does not exist or access denied"]
                 )
-            
+
             attachment = attachment_result.data
-            
+
             # Soft delete
             # Use repository soft delete
             await self._attachment_repo.soft_delete(attachment, deleted_by)
             logger.info(f"Attachment {attachment_id} soft deleted")
-            
+
             # Log business event for successful deletion
             self.logger.info(
                 "File attachment deleted successfully",
@@ -838,7 +838,7 @@ class AttachmentService(BaseService):
                     'audit_event': True
                 }
             )
-            
+
             return ServiceResult.success_result(
                 message="Attachment deleted successfully",
                 data=True,
@@ -847,14 +847,14 @@ class AttachmentService(BaseService):
                     "deleted_by": str(deleted_by)
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error deleting attachment: {e}")
             return ServiceResult.error_result(
                 message="Failed to delete attachment",
                 errors=[f"Delete error: {str(e)}"]
             )
-    
+
     async def search_attachments(
         self,
         account_id: UUID,
@@ -867,7 +867,7 @@ class AttachmentService(BaseService):
             attachments = await self._attachment_repo.search_by_text(
                 account_id, workspace_id, query, limit
             )
-            
+
             return ServiceResult.success_result(
                 message=f"Found {len(attachments)} attachments matching '{query}'",
                 data=attachments,
@@ -877,14 +877,14 @@ class AttachmentService(BaseService):
                     "limit": limit
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Attachment search failed: {e}")
             return ServiceResult.error_result(
                 message="Failed to search attachments",
                 errors=[f"Search error: {str(e)}"]
             )
-    
+
     @transactional()
     async def upload_multiple_attachments(
         self,
@@ -898,16 +898,16 @@ class AttachmentService(BaseService):
     ) -> ServiceResult:
         """
         Upload multiple attachments for a proposal with transaction management.
-        
+
         Args:
             files: List of uploaded files
-            proposal_id: Proposal ID to attach to  
+            proposal_id: Proposal ID to attach to
             uploaded_by: User ID who uploaded files
             account_id: Account ID for multi-tenancy
             workspace_id: Workspace ID for isolation
             description: Optional description
             attachment_type: Type[Any]of attachments
-            
+
         Returns:
             ServiceResult with list of uploaded attachments
         """
@@ -917,21 +917,21 @@ class AttachmentService(BaseService):
                 data=[],
                 metadata={"count": 0}
             )
-        
+
         # Filter valid files
         valid_files = [f for f in files if f and f.filename and f.size and f.size > 0]
         if not valid_files:
             return ServiceResult.success_result(
-                message="No valid files to upload", 
+                message="No valid files to upload",
                 data=[],
                 metadata={"count": 0}
             )
-        
+
         logger.info(f"Processing {len(valid_files)} file uploads for proposal {proposal_id}")
-        
+
         uploaded_attachments = []
         failed_uploads = []
-        
+
         try:
             # Upload each file
             for file in valid_files:
@@ -945,27 +945,27 @@ class AttachmentService(BaseService):
                         description=description,
                         attachment_type=attachment_type
                     )
-                    
+
                     if result.status == ServiceResultStatus.SUCCESS:
                         uploaded_attachments.append(result.data)
                         logger.info(f"File uploaded successfully: {file.filename}")
                     else:
                         failed_uploads.append(f"{file.filename}: {result.message}")
                         logger.error(f"Failed to upload {file.filename}: {result.message}")
-                        
+
                 except Exception as e:
                     failed_uploads.append(f"{file.filename}: {str(e)}")
                     logger.error(f"Failed to upload file {file.filename}: {e}")
-            
+
             # Transaction will auto-commit on success
             if uploaded_attachments:
                 logger.info(f"All {len(uploaded_attachments)} attachments processed successfully")
-            
+
             # Prepare result
             message = f"Uploaded {len(uploaded_attachments)} of {len(valid_files)} files successfully"
             if failed_uploads:
                 message += f". {len(failed_uploads)} failures."
-                
+
             return ServiceResult.success_result(
                 message=message,
                 data=uploaded_attachments,
@@ -976,7 +976,7 @@ class AttachmentService(BaseService):
                     "failures": failed_uploads
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Bulk upload failed: {e}")
             return ServiceResult.error_result(
