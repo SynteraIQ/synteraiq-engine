@@ -1022,13 +1022,11 @@ async def submit_proposal(
                 from decimal import Decimal
 
                 # Create the cross-util request entity
-                # workspace_id can be None for account-level requests
-                workspace_id_value = proposal.workspace_id or current_user.workspace_id
-
+                # For external cross-util, workspace_id should be None (account-level)
                 cross_util_request = CrossUtilizationRequest(
                     id=uuid4(),
                     account_id=current_user.account_id,
-                    workspace_id=workspace_id_value,  # Can be None
+                    workspace_id=None,  # External cross-util is account-level, not workspace-level
                     playbook_id=proposal.playbook_id,
 
                     # Link to proposal (triggering entity)
