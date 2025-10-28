@@ -245,6 +245,10 @@ class CapExProposalMapper(BaseDisplayMapper):
             approved_at_display=CapExProposalMapper.format_date_only(proposal.approved_at) if proposal.approved_at else None,
             approved_at_relative=CapExProposalMapper.format_relative_time(proposal.approved_at) if proposal.approved_at else None,
 
+            # Cross-Utilization
+            cross_util_type=proposal.cross_util_type if hasattr(proposal, 'cross_util_type') else None,
+            cross_util_initiator_selections=proposal.cross_util_initiator_selections if hasattr(proposal, 'cross_util_initiator_selections') else None,
+
             # Additional flags
             has_attachments=enriched_data.get('attachment_count', 0) > 0,
             attachment_count=enriched_data.get('attachment_count', 0),
