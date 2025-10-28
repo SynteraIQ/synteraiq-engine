@@ -98,24 +98,29 @@ async def get_request(
     """
     handler = ServiceHandler(session, current_user)
 
-    service_result = await handler.execute_service(
-        service_class=CrossUtilizationService,
-        method_name="get_request_with_allocations",
-        request_id=request_id
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "GET_ERROR"
-        )
-
-    # service_result.data is a tuple (request, allocations)
-    request_entity, _ = service_result.data
+    # Call service directly (returns tuple, not ServiceResult)
+    from core_platform.services.finance import CrossUtilizationService
+    service = CrossUtilizationService(session, current_user)
+    request_entity, allocations = await service.get_request_with_allocations(request_id)
+    
     response = transform_request_to_response(request_entity)
+    
+    # Include allocations in response
+    response_data = response.model_dump(mode='json')
+    response_data['allocations'] = [
+        {
+            'id': str(alloc.id),
+            'donor_budget_id': str(alloc.donor_budget_id),
+            'allocated_amount': float(alloc.allocated_amount),
+            'donor_name': alloc.donor_name,
+            'donor_code': alloc.donor_code,
+            'status': alloc.status,
+        }
+        for alloc in allocations
+    ]
 
     return handler.success_response(
-        data=response.model_dump(mode='json'),
+        data=response_data,
         message="Request retrieved successfully"
     )
 
