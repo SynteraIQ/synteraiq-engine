@@ -1464,15 +1464,28 @@ class CapExProposalService(BaseService):
                     errors=["PROPOSAL_NOT_FOUND"]
                 )
 
+            # Debug logging for constraint issue
+            logger.info(f"🔍 APPROVAL DEBUG | Proposal {proposal_id} current state:")
+            logger.info(f"  - status: {proposal.status}")
+            logger.info(f"  - is_locked: {proposal.is_locked}")
+            logger.info(f"  - updating to status: {status}")
+
             # Update status
             proposal.status = status
 
             # Update approval fields if approved
             if status == "approved" and approved_by:
+                # Ensure proposal is locked before approving (constraint requirement)
+                if not proposal.is_locked:
+                    logger.warning(f"🔍 APPROVAL DEBUG | Proposal {proposal_id} is not locked, setting is_locked=True")
+                    proposal.is_locked = True
+                    proposal.locked_by = approved_by
+                    proposal.locked_at = datetime.utcnow()
+                    proposal.lock_reason = "Approved - locked for constraint compliance"
+
                 proposal.approved_by = approved_by
                 proposal.approved_at = approved_at
                 proposal.approval_notes = approval_notes
-                # Note: is_locked should already be True from submission
 
             # Update rejection fields if rejected
             if status == "rejected" and rejection_reason:
