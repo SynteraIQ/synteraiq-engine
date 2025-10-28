@@ -76,9 +76,16 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         matrices = list(result.scalars().all())
 
         # Find first matrix where ALL conditions match
+        import logging
+        logger = logging.getLogger(__name__)
+        
         for matrix in matrices:
+            logger.info(f"Checking matrix '{matrix.name}': conditions={matrix.conditions}, proposal={proposal_conditions}")
             if self._matches_conditions(matrix.conditions, proposal_conditions):
+                logger.info(f"✅ Matrix '{matrix.name}' MATCHED!")
                 return matrix
+            else:
+                logger.info(f"❌ Matrix '{matrix.name}' did not match")
 
         return None
 
@@ -100,19 +107,32 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         Returns:
             True if all conditions match
         """
+        import logging
+        logger = logging.getLogger(__name__)
+        
         for key, expected_value in matrix_conditions.items():
             # Handle range conditions
             if key == "amount_min":
-                if proposal_conditions.get("amount", 0) < expected_value:
+                proposal_amount = proposal_conditions.get("amount", 0)
+                if proposal_amount < expected_value:
+                    logger.info(f"  ❌ amount {proposal_amount} < amount_min {expected_value}")
                     return False
+                logger.info(f"  ✅ amount {proposal_amount} >= amount_min {expected_value}")
             elif key == "amount_max":
-                if proposal_conditions.get("amount", 0) > expected_value:
+                proposal_amount = proposal_conditions.get("amount", 0)
+                if proposal_amount > expected_value:
+                    logger.info(f"  ❌ amount {proposal_amount} > amount_max {expected_value}")
                     return False
+                logger.info(f"  ✅ amount {proposal_amount} <= amount_max {expected_value}")
             # Handle exact match conditions
             else:
-                if proposal_conditions.get(key) != expected_value:
+                proposal_value = proposal_conditions.get(key)
+                if proposal_value != expected_value:
+                    logger.info(f"  ❌ {key}: {proposal_value} != {expected_value}")
                     return False
+                logger.info(f"  ✅ {key}: {proposal_value} == {expected_value}")
 
+        logger.info(f"  ✅ All conditions matched!")
         return True  # All conditions matched
 
     async def find_by_workspace(
