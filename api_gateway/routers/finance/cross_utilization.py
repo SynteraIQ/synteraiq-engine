@@ -99,12 +99,12 @@ async def get_request(
     handler = ServiceHandler(session, current_user)
 
     # Call service directly (returns tuple, not ServiceResult)
-    from core_platform.services.finance import CrossUtilizationService
+    from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
     service = CrossUtilizationService(session, current_user)
     request_entity, allocations = await service.get_request_with_allocations(request_id)
-    
+
     response = transform_request_to_response(request_entity)
-    
+
     # Include allocations in response
     response_data = response.model_dump(mode='json')
     response_data['allocations'] = [
