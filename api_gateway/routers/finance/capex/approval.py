@@ -479,6 +479,27 @@ async def decision_workflow_step(
 
 
 # ============================================================================
+# Approve Proposal (Alias)
+# ============================================================================
+@router.post("/{workflow_run_id}/approve")
+async def approve_workflow_step_alias(
+    workflow_run_id: UUID,
+    request_body: Dict[str, Any] = Body(default={}),
+    _: bool = Depends(PermissionChecker("capex.approval.approve")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Approve workflow step - alias for /decision endpoint for backward compatibility."""
+    return await decision_workflow_step(
+        workflow_run_id=workflow_run_id,
+        request_body=request_body,
+        _=_,
+        session=session,
+        current_user=current_user
+    )
+
+
+# ============================================================================
 # Reject Proposal
 # ============================================================================
 @router.post("/{workflow_run_id}/reject")
