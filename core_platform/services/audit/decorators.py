@@ -117,6 +117,15 @@ def audit_event(
     return decorator
 
 
+def _safe_get(obj, key, default=None):
+    """Safely get a value from either a dict or an object attribute."""
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
 async def _emit_audit_event(
     event_type: str,
     entity_type: str,
@@ -138,8 +147,8 @@ async def _emit_audit_event(
         if extract_entity_id_fn:
             entity_id = extract_entity_id_fn(result)
         else:
-            # Default: result.data.get("id")
-            entity_id = result.data.get("id") if hasattr(result, 'data') and result.data else None
+            # Default: result.data.id or result.data["id"]
+            entity_id = _safe_get(result.data, "id") if hasattr(result, 'data') and result.data else None
 
         if not entity_id:
             logger.warning(
@@ -166,9 +175,9 @@ async def _emit_audit_event(
                 if isinstance(potential_account_id, UUID):
                     account_id = potential_account_id
 
-            # 3. result.data.get("account_id")
+            # 3. result.data.account_id or result.data["account_id"]
             if not account_id and hasattr(result, 'data') and result.data:
-                account_id_str = result.data.get("account_id")
+                account_id_str = _safe_get(result.data, "account_id")
                 if account_id_str:
                     try:
                         account_id = UUID(account_id_str) if isinstance(account_id_str, str) else account_id_str
