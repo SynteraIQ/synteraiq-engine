@@ -152,7 +152,7 @@ class WorkflowExecutionService:
                 #     rule="definition_not_found",
                 #     entity_type="WorkflowDefinition"
                 # )
-                
+
                 return ServiceResult.error_result(
                     message="Workflow definition not found",
                     errors=["No workflow definition matches the provided criteria"],
@@ -170,7 +170,7 @@ class WorkflowExecutionService:
                 #     entity_id=definition.id,
                 #     context={"current_status": definition.status, "required_status": "published"}
                 # )
-                
+
                 return ServiceResult.error_result(
                     message=f"Workflow definition is not published",
                     errors=["Workflow definition is not published"],
@@ -199,7 +199,7 @@ class WorkflowExecutionService:
                     started_by_id = UUID(ctx['user_id']) if isinstance(ctx['user_id'], str) else ctx['user_id']
                 except (ValueError, TypeError):
                     pass
-            
+
             # Create the workflow run with snapshot (using definition.id for both workflow_id and definition_id)
             workflow_run = await self._run_repo.create_run_with_snapshot(
                 workflow_id=definition.id,  # Using definition ID directly as workflow ID
@@ -233,7 +233,7 @@ class WorkflowExecutionService:
                 raise ValueError("workspace_id is required")
             if not started_by_id:
                 raise ValueError("started_by is required (must be provided in context as 'submitter_id' or 'user_id')")
-            
+
             temporal_workflow_id = await self._start_temporal_workflow(
                 workflow_run_id=workflow_run.id,
                 workflow_definition=snapshot,
@@ -450,13 +450,13 @@ class WorkflowExecutionService:
         """
         from flow.temporal.models import WorkflowInput
         from flow.core.models import WorkflowDefinition as FlowWorkflowDefinition
-        
+
         temporal_workflow_id = f"workflow-run-{workflow_run_id}"
 
         if self.temporal_client:
             # Convert workflow_definition dict to FlowWorkflowDefinition object
             flow_workflow_def = FlowWorkflowDefinition.from_dict(workflow_definition)
-            
+
             # Create proper WorkflowInput Pydantic object
             workflow_input = WorkflowInput(
                 workflow_run_id=workflow_run_id,
@@ -470,7 +470,7 @@ class WorkflowExecutionService:
                 sla_deadline=None,
                 context={}  # Additional context if needed
             )
-            
+
             # Start actual Temporal workflow with proper input
             handle = await self.temporal_client.start_workflow(
                 UniversalWorkflow.run,
@@ -894,11 +894,11 @@ class WorkflowExecutionService:
 
             await self.session.flush()
 
-            # Check if there are more steps
+            # Check if there are more steps (pending OR not_started)
             stmt = select(StepRun).where(
                 StepRun.workflow_run_id == workflow_run_id,
-                StepRun.status == "pending"
-            ).order_by(StepRun.created_at)
+                StepRun.status.in_(["pending", "not_started"])
+            ).order_by(StepRun.sequence, StepRun.created_at)
 
             result = await self.session.execute(stmt)
             next_steps = result.all()
@@ -907,12 +907,13 @@ class WorkflowExecutionService:
             next_step_name = None
 
             if not workflow_complete and next_steps:
-                # Mark the next step as running (not in_progress - that's not a valid status)
+                # Activate the next step (not_started → pending, or keep pending)
                 next_step = next_steps[0][0]
-                next_step.status = "running"
-                next_step.started_at = datetime.now()
+                next_step.status = "pending"  # Ready for approval
+                next_step.started_at = datetime.now() if not next_step.started_at else next_step.started_at
                 next_step_name = next_step.step_name
                 await self.session.flush()
+                self.logger.info(f"Activated next step: {next_step_name} (sequence={next_step.sequence})")
 
             # Update workflow run status if complete
             if workflow_complete:

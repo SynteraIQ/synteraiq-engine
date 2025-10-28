@@ -62,24 +62,24 @@ class WorkflowDefinitionNotFoundError(Exception):
 class UniversalWorkflowService:
     """
     Universal Workflow Service - Domain-Agnostic
-    
+
     This service can handle workflows for ANY business domain:
     - Finance (CapEx proposals, invoices, expense reports)
     - HR (job applications, employee onboarding, performance reviews)
     - Procurement (purchase orders, RFQs, vendor management)
     - Legal (contract reviews, compliance checks)
     - Operations (maintenance tickets, facility requests)
-    
+
     Key Features:
     1. Entity Validation: Validates entities against JSON schemas
     2. Entity Snapshots: Creates immutable snapshots for audit trail
     3. SLA Management: Calculates and tracks SLA deadlines
     4. Progress Tracking: Initializes progress tracking
     5. Domain Classification: Works with any domain/entity type
-    
+
     Usage Example:
         service = UniversalWorkflowService(session)
-        
+
         # Works for CapEx
         result = await service.start_workflow_run(
             definition_id=capex_workflow_id,
@@ -89,7 +89,7 @@ class UniversalWorkflowService:
             started_by=user_id,
             workspace_id=workspace_id
         )
-        
+
         # Works for HR
         result = await service.start_workflow_run(
             definition_id=hiring_workflow_id,
@@ -100,13 +100,13 @@ class UniversalWorkflowService:
             workspace_id=workspace_id
         )
     """
-    
+
     def __init__(self, session: AsyncSession):
         self.session = session
         self.definition_repo = WorkflowDefinitionRepository(session)
         self.run_repo = WorkflowRunRepository(session)
         self.workspace_repo = None  # Lazy loaded when needed
-    
+
     async def start_workflow_run(
         self,
         definition_id: UUID,
@@ -121,14 +121,14 @@ class UniversalWorkflowService:
     ) -> ServiceResult[WorkflowRun]:
         """
         Start a workflow run for ANY entity type.
-        
+
         This is domain-agnostic - it works with:
         - CapEx proposals
         - Job applications
         - Purchase orders
         - Contract reviews
         - Any custom entity type
-        
+
         Args:
             definition_id: Workflow definition to execute
             entity_type: Type of entity (must match workflow's entity_type)
@@ -139,10 +139,10 @@ class UniversalWorkflowService:
             account_id: Account ID
             context: Additional context data (optional)
             sla_hours: Override SLA deadline (optional)
-            
+
         Returns:
             ServiceResult with WorkflowRun entity
-            
+
         Raises:
             WorkflowDefinitionNotFoundError: If workflow not found
             EntityTypeMismatchError: If entity type doesn't match
@@ -158,26 +158,26 @@ class UniversalWorkflowService:
                     "workspace_id": str(workspace_id)
                 }
             )
-            
+
             # Step 1: Load workflow definition
             definition = await self.definition_repo.get_by_id(definition_id)
-            
+
             if not definition:
                 raise WorkflowDefinitionNotFoundError(
                     f"Workflow definition {definition_id} not found"
                 )
-            
+
             logger.info(f"Loaded workflow definition: {definition.name}")
-            
+
             # Step 2: Validate entity type matches definition
             if definition.entity_type != entity_type:
                 raise EntityTypeMismatchError(
                     f"Workflow '{definition.name}' expects entity type "
                     f"'{definition.entity_type}', got '{entity_type}'"
                 )
-            
+
             logger.info(f"Entity type matches: {entity_type}")
-            
+
             # Step 2.5: Validate workspace exists (or set to None if invalid)
             validated_workspace_id = await self._validate_workspace(workspace_id, account_id)
             if validated_workspace_id != workspace_id:
@@ -186,14 +186,14 @@ class UniversalWorkflowService:
                         f"Workspace {workspace_id} not found - setting to None for account-level workflow"
                     )
                 workspace_id = validated_workspace_id
-            
+
             # Step 3: Validate entity data against JSON schema
             validation_result = await self._validate_entity(
                 entity_data=entity_data,
                 entity_schema=definition.entity_schema,
                 entity_type=entity_type
             )
-            
+
             if not validation_result['valid']:
                 error_msg = f"Entity validation failed: {', '.join(validation_result['errors'])}"
                 logger.error(error_msg)
@@ -201,32 +201,32 @@ class UniversalWorkflowService:
                     error_msg,
                     errors=validation_result.get('error_details', [])
                 )
-            
+
             logger.info("Entity validation passed")
-            
+
             # Step 4: Create entity snapshot (immutable audit trail)
             entity_snapshot = self._create_entity_snapshot(
                 entity_data=entity_data,
                 entity_type=entity_type,
                 entity_id=entity_id
             )
-            
+
             logger.info("Created entity snapshot")
-            
+
             # Step 5: Calculate SLA deadline (if configured)
             sla_deadline = self._calculate_sla_deadline(
                 definition=definition,
                 override_hours=sla_hours
             )
-            
+
             if sla_deadline:
                 logger.info(f"SLA deadline calculated: {sla_deadline}")
-            
+
             # Step 6: Generate run number
             run_number = await self._generate_run_number(workspace_id)
-            
+
             logger.info(f"Generated run number: {run_number}")
-            
+
             # Step 7: Prepare context
             workflow_context = {
                 "entity": entity_data,
@@ -237,7 +237,7 @@ class UniversalWorkflowService:
                 "started_at": datetime.utcnow().isoformat(),
                 **(context or {})
             }
-            
+
             # Step 8: Create workflow run with all Phase 1 features
             workflow_run = WorkflowRun(
                 id=uuid4(),
@@ -256,11 +256,11 @@ class UniversalWorkflowService:
                 account_id=account_id,
                 workspace_id=workspace_id
             )
-            
+
             # Step 9: Save workflow run
             self.session.add(workflow_run)
             await self.session.flush()
-            
+
             logger.info(
                 f"Created workflow run: {workflow_run.id}",
                 extra={
@@ -268,7 +268,7 @@ class UniversalWorkflowService:
                     "workflow_run_id": str(workflow_run.id)
                 }
             )
-            
+
             # Step 10: Seed initial step runs for progress tracking
             try:
                 first_steps, execution_type = self._get_first_executable_steps_with_type(definition)
@@ -282,12 +282,12 @@ class UniversalWorkflowService:
                     logger.info(f"Seeded {len(first_steps)} initial step runs (execution_type={execution_type})")
             except Exception as e:
                 logger.warning(f"Failed to seed initial step runs: {e}", exc_info=True)
-            
+
             return ServiceResult.success_result(
                 data=workflow_run,
                 message=f"Workflow run {run_number} started successfully"
             )
-            
+
         except (
             WorkflowDefinitionNotFoundError,
             EntityTypeMismatchError,
@@ -304,7 +304,7 @@ class UniversalWorkflowService:
                 message=f"Failed to start workflow: {str(e)}",
                 errors=["INTERNAL_ERROR"]
             )
-    
+
     async def _validate_workspace(
         self,
         workspace_id: Optional[UUID],
@@ -312,40 +312,40 @@ class UniversalWorkflowService:
     ) -> Optional[UUID]:
         """
         Validate that the workspace exists and belongs to the account.
-        
+
         Returns:
             - The workspace_id if valid
             - None if workspace_id is None or doesn't exist
         """
         if not workspace_id:
             return None
-        
+
         try:
             # Lazy load workspace repository
             if self.workspace_repo is None:
                 from core_platform.repositories import WorkspaceRepository
                 self.workspace_repo = WorkspaceRepository(self.session)
-            
+
             # Check if workspace exists and belongs to account
             workspace = await self.workspace_repo.get_by_id(workspace_id)
-            
+
             if not workspace:
                 logger.warning(f"Workspace {workspace_id} not found")
                 return None
-            
+
             if workspace.account_id != account_id:
                 logger.warning(
                     f"Workspace {workspace_id} does not belong to account {account_id}"
                 )
                 return None
-            
+
             return workspace_id
-            
+
         except Exception as e:
             logger.error(f"Error validating workspace: {e}", exc_info=True)
             # On error, default to None for safety
             return None
-    
+
     async def _validate_entity(
         self,
         entity_data: Dict[str, Any],
@@ -354,7 +354,7 @@ class UniversalWorkflowService:
     ) -> Dict[str, Any]:
         """
         Validate entity data against JSON schema.
-        
+
         Returns:
             Dict with 'valid' (bool) and 'errors' (list of str)
         """
@@ -362,17 +362,17 @@ class UniversalWorkflowService:
             if not entity_schema:
                 logger.warning(f"No schema defined for entity type: {entity_type}")
                 return {"valid": True, "errors": []}
-            
+
             # Validate using jsonschema
             jsonschema.validate(instance=entity_data, schema=entity_schema)
-            
+
             return {"valid": True, "errors": []}
-            
+
         except jsonschema.ValidationError as e:
             # Extract user-friendly error messages
             errors = []
             error_details = []
-            
+
             # Primary error
             error_path = ".".join(str(p) for p in e.path) if e.path else "root"
             error_msg = f"{error_path}: {e.message}"
@@ -382,7 +382,7 @@ class UniversalWorkflowService:
                 "message": e.message,
                 "validator": e.validator
             })
-            
+
             # Additional errors from validator
             if hasattr(e, 'context') and e.context:
                 for sub_error in e.context:
@@ -394,7 +394,7 @@ class UniversalWorkflowService:
                         "message": sub_error.message,
                         "validator": sub_error.validator
                     })
-            
+
             return {
                 "valid": False,
                 "errors": errors,
@@ -406,7 +406,7 @@ class UniversalWorkflowService:
                 "valid": False,
                 "errors": [f"Validation error: {str(e)}"]
             }
-    
+
     def _create_entity_snapshot(
         self,
         entity_data: Dict[str, Any],
@@ -415,7 +415,7 @@ class UniversalWorkflowService:
     ) -> Dict[str, Any]:
         """
         Create immutable entity snapshot for audit trail.
-        
+
         The snapshot includes:
         - Complete entity data
         - Metadata (timestamp, type, ID)
@@ -430,9 +430,9 @@ class UniversalWorkflowService:
             elif isinstance(obj, Decimal):
                 return float(obj)
             return obj
-        
+
         cleaned_data = convert_decimals(entity_data)
-        
+
         snapshot = {
             **cleaned_data,
             "_snapshot_metadata": {
@@ -443,9 +443,9 @@ class UniversalWorkflowService:
                 "snapshot_version": "1.0"
             }
         }
-        
+
         return snapshot
-    
+
     def _calculate_sla_deadline(
         self,
         definition: WorkflowDefinition,
@@ -453,36 +453,36 @@ class UniversalWorkflowService:
     ) -> Optional[datetime]:
         """
         Calculate SLA deadline for workflow completion.
-        
+
         Args:
             definition: Workflow definition (may have sla_hours in settings)
             override_hours: Override SLA hours
-            
+
         Returns:
             Deadline datetime or None
         """
         sla_hours = override_hours
-        
+
         # If not overridden, check definition settings
         if sla_hours is None and isinstance(definition.settings, dict):
             sla_hours = definition.settings.get('sla_hours')
-        
+
         if sla_hours and sla_hours > 0:
             return datetime.utcnow() + timedelta(hours=sla_hours)
-        
+
         return None
-    
+
     async def _generate_run_number(self, workspace_id: Optional[UUID]) -> str:
         """
         Generate human-readable run number.
-        
+
         Format: WF-YYYY-NNNNNN (e.g., WF-2025-000001)
-        
+
         For workspace-level: Count within workspace
         For account-level: Count all (workspace_id is None)
         """
         year = datetime.utcnow().year
-        
+
         # Count existing runs for this year and workspace (or account-level if None)
         if workspace_id:
             stmt = select(WorkflowRun).where(
@@ -495,14 +495,14 @@ class UniversalWorkflowService:
                 WorkflowRun.workspace_id.is_(None),
                 WorkflowRun.run_number.like(f"WF-{year}-%")
             )
-        
+
         result = await self.session.execute(stmt)
         existing_runs = result.scalars().all()
-        
+
         next_number = len(existing_runs) + 1
-        
+
         return f"WF-{year}-{next_number:06d}"
-    
+
     async def update_progress(
         self,
         workflow_run_id: UUID,
@@ -510,93 +510,93 @@ class UniversalWorkflowService:
     ) -> ServiceResult[WorkflowRun]:
         """
         Update workflow run progress.
-        
+
         Args:
             workflow_run_id: Workflow run ID
             progress_percentage: Progress (0-100)
-            
+
         Returns:
             ServiceResult with updated WorkflowRun
         """
         try:
             run = await self.run_repo.get_by_id(workflow_run_id)
-            
+
             if not run:
                 return ServiceResult.error_result(
                     message="Workflow run not found",
                     errors=["NOT_FOUND"]
                 )
-            
+
             # Validate progress percentage
             if not 0 <= progress_percentage <= 100:
                 return ServiceResult.error_result(
                     message="Progress must be between 0 and 100",
                     errors=["INVALID_PROGRESS"]
                 )
-            
+
             run.progress_percentage = progress_percentage
-            
+
             # Update SLA status based on progress and deadline
             if run.sla_deadline:
                 run.sla_status = self._calculate_sla_status(
                     deadline=run.sla_deadline,
                     progress=progress_percentage
                 )
-            
+
             await self.session.flush()
-            
+
             return ServiceResult.success_result(
                 data=run,
                 message=f"Progress updated to {progress_percentage}%"
             )
-            
+
         except Exception as e:
             logger.error(f"Error updating progress: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message=str(e),
                 errors=["UPDATE_FAILED"]
             )
-    
+
     def _calculate_sla_status(self, deadline: datetime, progress: int) -> str:
         """
         Calculate SLA status based on deadline and progress.
-        
+
         Returns: 'on_track', 'at_risk', or 'breached'
         """
         now = datetime.utcnow()
-        
+
         # Already breached?
         if now > deadline:
             return 'breached'
-        
+
         # Calculate time remaining
         time_remaining = deadline - now
         time_total = deadline - (deadline - timedelta(hours=48))  # Assume 48h default
-        
+
         time_remaining_pct = (time_remaining.total_seconds() / time_total.total_seconds()) * 100
-        
+
         # At risk if less than 20% time remaining and less than 80% complete
         if time_remaining_pct < 20 and progress < 80:
             return 'at_risk'
-        
+
         return 'on_track'
-    
+
     def _get_first_executable_steps(self, definition: 'WorkflowDefinition') -> List[Dict[str, Any]]:
         """Extract the first group of executable steps from workflow definition."""
         steps, _ = self._get_first_executable_steps_with_type(definition)
         return steps
-    
+
     def _get_first_executable_steps_with_type(self, definition: 'WorkflowDefinition') -> tuple[List[Dict[str, Any]], str]:
         """
         Extract the first group of executable steps and its execution type.
-        
+
         Returns:
             Tuple of (steps_list, execution_type) where execution_type is 'sequential' or 'parallel'
         """
         try:
             # Parse the definition JSON - it's stored as dict in the Column
             workflow_def = definition.definition
-            
+
             # If it's a dict already (from ORM), use it directly
             if isinstance(workflow_def, dict):
                 # Get first step group or direct steps
@@ -604,7 +604,7 @@ class UniversalWorkflowService:
                     first_group = workflow_def['step_groups'][0]
                     steps = first_group.get('steps', [])
                     execution_type = first_group.get('execution_type', 'sequential')
-                    
+
                     if isinstance(steps, list):
                         return (steps, execution_type)
                 elif 'steps' in workflow_def:
@@ -612,12 +612,12 @@ class UniversalWorkflowService:
                     if isinstance(steps, list):
                         # Direct steps default to sequential
                         return (steps[:1], 'sequential')
-            
+
         except Exception as e:
             logger.warning(f"Failed to extract first steps: {e}")
-        
+
         return ([], 'sequential')
-    
+
     async def _seed_initial_step_runs(
         self,
         workflow_run_id: UUID,
@@ -627,22 +627,22 @@ class UniversalWorkflowService:
     ) -> None:
         """
         Create initial StepRun records for the first executable group.
-        
+
         For sequential groups: Only first step is 'pending', rest are 'paused'
         For parallel groups: All steps are 'pending'
         """
         from core_platform.entities.workflow.step_run import StepRun
         from core_platform.constants import STEP_STATUS_PENDING, STEP_NOT_STARTED
-        
+
         for idx, step_def in enumerate(first_group_steps):
             # Determine status based on execution type
             if group_execution_type == 'sequential':
-                # Only first step is pending, rest are paused (waiting for previous step)
-                status = STEP_STATUS_PENDING
+                # Only first step is pending, rest are not_started (waiting for previous step)
+                status = STEP_STATUS_PENDING if idx == 0 else STEP_NOT_STARTED
             else:
                 # Parallel: all steps are pending (ready to run)
                 status = STEP_STATUS_PENDING
-            
+
             step_run = StepRun(
                 id=uuid4(),
                 workflow_run_id=workflow_run_id,
@@ -658,8 +658,8 @@ class UniversalWorkflowService:
                 account_id=workflow_run.account_id,
                 workspace_id=workflow_run.workspace_id
             )
-            
+
             self.session.add(step_run)
-        
+
         await self.session.flush()
 
