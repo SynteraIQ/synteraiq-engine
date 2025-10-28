@@ -308,33 +308,35 @@ class WorkflowResolutionService:
 
         # Add cross-util approval steps if external cross-util is needed
         if needs_cross_util and proposal.cross_util_type == 'external':
-            logger.info(f"🔄 Adding external cross-utilization steps before approval steps")
+            logger.info(f"🔄 Adding external cross-utilization approval steps before standard approval steps")
 
-            # Step 1: HOD (Head of Department) - Selects budget sources
+            # Step 1: HOD (Head of Department) - Approves budget source selection
             steps.append({
                 "id": "cross_util_hod",
-                "name": "HOD: Select Budget Sources",
-                "type": "cross_utilization",
-                "cross_util_action": "select_budget_sources",
-                "business_role_code": "HOD",  # Business role for HOD
+                "name": "HOD: Cross-Utilization Budget Selection",
+                "type": "approval",  # It's an approval step
+                "level_order": 0,  # Before standard approval levels (which start at 1)
+                "business_role_code": "HOD",
                 "business_role_name": "Head of Department",
+                "is_cross_util_step": True,  # Flag to differentiate from standard approval
+                "cross_util_action": "select_budget_sources",
                 "shortfall_amount": float(budget_shortfall),
                 "required_amount": float(proposal.amount),
-                "cross_util_type": "external",
-                "description": "HOD selects budget sources from other departments"
+                "description": "HOD selects and approves budget sources from other departments"
             })
 
-            # Step 2: SPG (Strategic Planning Group) - Approves cross-util
+            # Step 2: SPG (Strategic Planning Group) - Approves cross-util request
             steps.append({
                 "id": "cross_util_spg",
                 "name": "SPG: Approve Cross-Utilization",
-                "type": "cross_utilization",
-                "cross_util_action": "approve_cross_util",
-                "business_role_code": "SPG",  # Business role for SPG
+                "type": "approval",  # It's an approval step
+                "level_order": 0,  # Before standard approval levels
+                "business_role_code": "SPG",
                 "business_role_name": "Strategic Planning Group",
+                "is_cross_util_step": True,  # Flag to differentiate from standard approval
+                "cross_util_action": "approve_cross_util",
                 "shortfall_amount": float(budget_shortfall),
                 "required_amount": float(proposal.amount),
-                "cross_util_type": "external",
                 "description": "SPG approves the cross-department budget reallocation"
             })
 
