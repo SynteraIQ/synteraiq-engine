@@ -854,11 +854,12 @@ class WorkflowExecutionService:
         try:
             # Get the current pending step
             # Include 'waiting' for approval steps that are waiting for signals
+            # Order by sequence for sequential workflows (not created_at)
             from core_platform.entities.workflow import StepRun
             stmt = select(StepRun).where(
                 StepRun.workflow_run_id == workflow_run_id,
                 StepRun.status.in_(["pending", "running", "waiting"])
-            ).order_by(StepRun.created_at)
+            ).order_by(StepRun.sequence, StepRun.created_at)  # Use sequence first!
 
             result = await self.session.execute(stmt)
             current_step = result.first()
@@ -980,11 +981,12 @@ class WorkflowExecutionService:
         """
         try:
             # Get the current pending step
+            # Order by sequence for sequential workflows (not created_at)
             from core_platform.entities.workflow import StepRun
             stmt = select(StepRun).where(
                 StepRun.workflow_run_id == workflow_run_id,
                 StepRun.status.in_(["pending", "running"])
-            ).order_by(StepRun.created_at)
+            ).order_by(StepRun.sequence, StepRun.created_at)  # Use sequence first!
 
             result = await self.session.execute(stmt)
             current_step = result.first()

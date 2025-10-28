@@ -547,17 +547,17 @@ async def hold_workflow(
 ) -> Dict[str, Any]:
     """
     Put a workflow on hold (pause it).
-    
+
     This endpoint delegates to the generic workflow execution service.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     # Extract reason from request body
     reason = request.get("reason") if request else None
-    
+
     # Use WorkflowExecutionService directly
     from core_platform.services.workflow.execution import WorkflowExecutionService
-    
+
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
         method_name="pause_workflow",
@@ -565,13 +565,13 @@ async def hold_workflow(
         user_id=current_user.id,
         reason=reason
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "HOLD_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data if isinstance(service_result.data, dict) else {"status": "on_hold"},
         message="Workflow paused successfully"
@@ -591,27 +591,27 @@ async def release_workflow(
 ) -> Dict[str, Any]:
     """
     Release a workflow from hold (resume it).
-    
+
     This endpoint delegates to the generic workflow execution service.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     # Use WorkflowExecutionService directly
     from core_platform.services.workflow.execution import WorkflowExecutionService
-    
+
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
         method_name="resume_workflow",
         workflow_run_id=workflow_run_id,
         user_id=current_user.id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "RELEASE_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data if isinstance(service_result.data, dict) else {"status": "running"},
         message="Workflow resumed successfully"
