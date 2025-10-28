@@ -306,18 +306,39 @@ class WorkflowResolutionService:
         """
         steps = []
 
-        # Add cross-util wait step if needed
-        if needs_cross_util:
+        # Add cross-util approval steps if external cross-util is needed
+        if needs_cross_util and proposal.cross_util_type == 'external':
+            logger.info(f"🔄 Adding external cross-utilization steps before approval steps")
+
+            # Step 1: HOD (Head of Department) - Selects budget sources
             steps.append({
-                "id": "cross_util_wait",  # Required by UniversalWorkflowService
-                "name": "Cross Utilization Wait",  # Required
-                "type": "cross_utilization_wait",
+                "id": "cross_util_hod",
+                "name": "HOD: Select Budget Sources",
+                "type": "cross_utilization",
+                "cross_util_action": "select_budget_sources",
+                "business_role_code": "HOD",  # Business role for HOD
+                "business_role_name": "Head of Department",
                 "shortfall_amount": float(budget_shortfall),
                 "required_amount": float(proposal.amount),
-                "cross_util_type": proposal.cross_util_type or "none"
+                "cross_util_type": "external",
+                "description": "HOD selects budget sources from other departments"
             })
 
-        # Add approval steps with proper IDs for UniversalWorkflowService
+            # Step 2: SPG (Strategic Planning Group) - Approves cross-util
+            steps.append({
+                "id": "cross_util_spg",
+                "name": "SPG: Approve Cross-Utilization",
+                "type": "cross_utilization",
+                "cross_util_action": "approve_cross_util",
+                "business_role_code": "SPG",  # Business role for SPG
+                "business_role_name": "Strategic Planning Group",
+                "shortfall_amount": float(budget_shortfall),
+                "required_amount": float(proposal.amount),
+                "cross_util_type": "external",
+                "description": "SPG approves the cross-department budget reallocation"
+            })
+
+        # Add standard approval steps with proper IDs for UniversalWorkflowService
         for idx, step in enumerate(approval_steps, start=1):
             steps.append({
                 "id": f"approval_level_{step['level_order']}",  # Required by UniversalWorkflowService

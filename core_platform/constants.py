@@ -23,7 +23,7 @@ ACCOUNT_TYPE_INTERNAL = "internal"
 
 AccountType = Literal[
     "individual",
-    "business", 
+    "business",
     "enterprise",
     "demo",
     "internal"
@@ -401,13 +401,13 @@ AuditAction = Literal[
 def get_valid_values(literal_type: type) -> List[str]:
     """
     Get valid values from a Literal type.
-    
+
     Args:
         literal_type: A Literal type definition
-        
+
     Returns:
         List of valid values
-        
+
     Example:
         >>> get_valid_values(ProposalStatus)
         ['draft', 'pending_approval', 'approved', ...]
@@ -418,15 +418,15 @@ def get_valid_values(literal_type: type) -> List[str]:
 def validate_value(value: str, literal_type: type, field_name: str = "value") -> str:
     """
     Validate that a value is valid for a given Literal type.
-    
+
     Args:
         value: The value to validate
         literal_type: The Literal type to validate against
         field_name: Name of the field for error messages
-        
+
     Returns:
         The validated value
-        
+
     Raises:
         ValueError: If the value is not valid
     """
@@ -442,11 +442,11 @@ def validate_value(value: str, literal_type: type, field_name: str = "value") ->
 def is_valid_value(value: str, literal_type: type) -> bool:
     """
     Check if a value is valid for a given Literal type.
-    
+
     Args:
         value: The value to check
         literal_type: The Literal type to check against
-        
+
     Returns:
         True if valid, False otherwise
     """
