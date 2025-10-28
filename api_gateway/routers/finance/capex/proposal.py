@@ -1012,6 +1012,51 @@ async def submit_proposal(
         if workflow_run_id:
             proposal.workflow_run_id = workflow_run_id
             await session.flush()
+            
+            # Create CrossUtilizationRequest if external cross-util is detected
+            if proposal.cross_util_type == 'external':
+                logger.info(f"🔄 Creating CrossUtilizationRequest for external cross-util proposal")
+                
+                from core_platform.entities.finance.cross_utilization_request import CrossUtilizationRequest
+                from uuid import uuid4
+                from decimal import Decimal
+                
+                # Create the cross-util request entity
+                cross_util_request = CrossUtilizationRequest(
+                    id=uuid4(),
+                    account_id=current_user.account_id,
+                    workspace_id=proposal.workspace_id or current_user.workspace_id,
+                    playbook_id=proposal.playbook_id,
+                    
+                    # Link to proposal (triggering entity)
+                    triggering_entity_type='CapExProposal',
+                    triggering_entity_id=proposal.id,
+                    
+                    # Link to department (requesting entity)
+                    requesting_entity_type='Department',
+                    requesting_entity_id=proposal.department_id,
+                    
+                    # Type and amounts
+                    type='external',
+                    requested_amount=proposal.amount,
+                    total_allocated=Decimal('0.00'),
+                    
+                    # Status
+                    status='pending_hod_selection',  # HOD needs to select budget sources
+                    
+                    # Workflow linkage
+                    workflow_run_id=workflow_run_id,
+                    
+                    # Metadata
+                    justification=f"External cross-utilization for proposal: {proposal.name}",
+                    created_by=current_user.id,
+                    updated_by=current_user.id
+                )
+                
+                session.add(cross_util_request)
+                await session.flush()
+                logger.info(f"✅ Created CrossUtilizationRequest: {cross_util_request.id}")
+            
             await session.commit()
             logger.info(f"✅ Saved workflow_run_id to proposal: {proposal_id}")
     else:
