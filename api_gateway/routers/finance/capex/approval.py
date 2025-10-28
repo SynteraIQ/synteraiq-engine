@@ -397,10 +397,10 @@ async def search_approvals(
 
 
 # ============================================================================
-# Approve Proposal
+# Approve Workflow Step (NEW - delegates to workflow execution)
 # ============================================================================
-@router.post("/{workflow_run_id}/decision")
-async def decision_workflow_step(
+@router.post("/{workflow_run_id}/approve")
+async def approve_workflow_step(
     workflow_run_id: UUID,
     request_body: Dict[str, Any] = Body(default={}),
     _: bool = Depends(PermissionChecker("capex.approval.approve")),
@@ -410,34 +410,23 @@ async def decision_workflow_step(
     """
     Approve the current pending step in a workflow.
 
-    The workflow engine handles:
-    - Finding the current pending step
-    - Validating user permissions for that step
-    - Moving to the next step or completing the workflow
-    - Updating the proposal status accordingly
-    - Broadcasting approval_decision event to all running workflows
+    This endpoint delegates to the generic workflow execution service.
+    It finds the current pending step and completes it with 'approved' decision.
     """
-
     handler = ServiceHandler(session, current_user)
 
-    # Validate request
-    is_valid, validated_data, error_msg = ApprovalValidator.validate_approve_proposal(request_body)
+    # Get comment from request body
+    comment = request_body.get("reason") or request_body.get("comment", "Approved")
 
-    if not is_valid:
-        return handler.error_response(
-            message=error_msg,
-            code="VALIDATION_ERROR",
-            status_code=400
-        )
+    # Use WorkflowExecutionService directly
+    from core_platform.services.workflow.execution import WorkflowExecutionService
 
-    # Execute workflow step approval through ApprovalService
     service_result = await handler.execute_service(
-        service_class=ApprovalService,
+        service_class=WorkflowExecutionService,
         method_name="approve_workflow_step",
         workflow_run_id=workflow_run_id,
         user_id=current_user.id,
-        comment=validated_data.get("reason", "Approved"),
-        metadata=validated_data.get("metadata", {})
+        comment=comment
     )
 
     if not service_result.success:
@@ -446,61 +435,14 @@ async def decision_workflow_step(
             code=service_result.errors[0] if service_result.errors else "APPROVE_ERROR"
         )
 
-    # Broadcast approval_approved event to all running workflows
-    try:
-        from flow.events.emitter import broadcast_event
-        from api_gateway.routers.core.events import ApprovalApprovedEvent
-
-        await broadcast_event(
-            ApprovalApprovedEvent.event_name,
-            {
-                "workflow_run_id": str(workflow_run_id),
-                "user_id": str(current_user.id),
-                "comment": validated_data.get("reason", "Approved"),
-                "metadata": validated_data.get("metadata", {})
-            }
-        )
-    except Exception as e:
-        # Log error but don't fail the approval
-        import logging
-        logging.getLogger(__name__).warning(f"Failed to broadcast approval event: {e}")
-
-    # Transform using consistent helper
-    transformed_data = transform_approval_entity_to_response(service_result.data)
-
     return handler.success_response(
-        data=transformed_data,
-        message="Proposal approved successfully",
-        meta={
-            "workflow_run_id": str(workflow_run_id),
-            "approved_at": datetime.now().isoformat()
-        }
+        data=service_result.data,
+        message="Step approved successfully"
     )
 
 
 # ============================================================================
-# Approve Proposal (Alias)
-# ============================================================================
-@router.post("/{workflow_run_id}/approve")
-async def approve_workflow_step_alias(
-    workflow_run_id: UUID,
-    request_body: Dict[str, Any] = Body(default={}),
-    _: bool = Depends(PermissionChecker("capex.approval.approve")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Approve workflow step - alias for /decision endpoint for backward compatibility."""
-    return await decision_workflow_step(
-        workflow_run_id=workflow_run_id,
-        request_body=request_body,
-        _=_,
-        session=session,
-        current_user=current_user
-    )
-
-
-# ============================================================================
-# Reject Proposal
+# Reject Workflow Step (NEW - delegates to workflow execution)
 # ============================================================================
 @router.post("/{workflow_run_id}/reject")
 async def reject_workflow_step(
@@ -513,35 +455,23 @@ async def reject_workflow_step(
     """
     Reject the current pending step in a workflow.
 
-    When a step is rejected, the workflow engine handles:
-    - Marking the step as rejected
-    - Stopping the workflow
-    - Updating the proposal status to 'rejected'
+    This endpoint delegates to the generic workflow execution service.
+    It finds the current pending step and completes it with 'rejected' decision.
     """
-
     handler = ServiceHandler(session, current_user)
 
-    # Validate - reason is required for rejection
-    is_valid, validated_data, error_msg = ApprovalValidator.validate_reject_proposal(request_body)
+    # Get reason from request body (required for rejection)
+    reason = request_body.get("reason") or request_body.get("comment", "Rejected")
 
-    if not is_valid:
-        return handler.error_response(
-            message=error_msg,
-            code="VALIDATION_ERROR",
-            status_code=400
-        )
+    # Use WorkflowExecutionService directly
+    from core_platform.services.workflow.execution import WorkflowExecutionService
 
-    # Reason is optional but pass empty string if not provided
-    rejection_reason = validated_data.get("reason", "")
-
-    # Execute workflow step rejection through ApprovalService
     service_result = await handler.execute_service(
-        service_class=ApprovalService,
+        service_class=WorkflowExecutionService,
         method_name="reject_workflow_step",
         workflow_run_id=workflow_run_id,
         user_id=current_user.id,
-        reason=rejection_reason,
-        metadata=validated_data.get("metadata", {})
+        reason=reason
     )
 
     if not service_result.success:
@@ -550,35 +480,9 @@ async def reject_workflow_step(
             code=service_result.errors[0] if service_result.errors else "REJECT_ERROR"
         )
 
-    # Broadcast approval_rejected event to all running workflows
-    try:
-        from flow.events.emitter import broadcast_event
-        from api_gateway.routers.core.events import ApprovalRejectedEvent
-
-        await broadcast_event(
-            ApprovalRejectedEvent.event_name,
-            {
-                "workflow_run_id": str(workflow_run_id),
-                "user_id": str(current_user.id),
-                "comment": rejection_reason,
-                "metadata": validated_data.get("metadata", {})
-            }
-        )
-    except Exception as e:
-        # Log error but don't fail the rejection
-        import logging
-        logging.getLogger(__name__).warning(f"Failed to broadcast rejection event: {e}")
-
-    # Transform using consistent helper
-    transformed_data = transform_approval_entity_to_response(service_result.data)
-
     return handler.success_response(
-        data=transformed_data,
-        message="Proposal rejected",
-        meta={
-            "workflow_run_id": str(workflow_run_id),
-            "rejected_at": datetime.now().isoformat()
-        }
+        data=service_result.data,
+        message="Step rejected successfully"
     )
 
 
@@ -631,7 +535,7 @@ async def bulk_approve_proposals(
 
 
 # ============================================================================
-# Hold Proposal
+# Hold Workflow (NEW - delegates to workflow execution)
 # ============================================================================
 @router.post("/{workflow_run_id}/hold")
 async def hold_workflow(
@@ -643,48 +547,39 @@ async def hold_workflow(
 ) -> Dict[str, Any]:
     """
     Put a workflow on hold (pause it).
-
-    This pauses the workflow execution and updates the proposal status to 'on_hold'.
-    The workflow can be resumed later with the release endpoint.
+    
+    This endpoint delegates to the generic workflow execution service.
     """
-
     handler = ServiceHandler(session, current_user)
-
+    
     # Extract reason from request body
-    reason = None
-    if request and isinstance(request, dict):
-        reason = request.get("reason")
-
-    # Execute workflow hold through ApprovalService
+    reason = request.get("reason") if request else None
+    
+    # Use WorkflowExecutionService directly
+    from core_platform.services.workflow.execution import WorkflowExecutionService
+    
     service_result = await handler.execute_service(
-        service_class=ApprovalService,
-        method_name="hold_workflow",
+        service_class=WorkflowExecutionService,
+        method_name="pause_workflow",
         workflow_run_id=workflow_run_id,
         user_id=current_user.id,
         reason=reason
     )
-
+    
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "HOLD_ERROR"
         )
-
-    # Transform using consistent helper
-    transformed_data = transform_approval_entity_to_response(service_result.data)
-
+    
     return handler.success_response(
-        data=transformed_data,
-        message="Workflow put on hold",
-        meta={
-            "workflow_run_id": str(workflow_run_id),
-            "held_at": datetime.now().isoformat()
-        }
+        data=service_result.data if isinstance(service_result.data, dict) else {"status": "on_hold"},
+        message="Workflow paused successfully"
     )
 
 
 # ============================================================================
-# Release Proposal
+# Release Workflow (NEW - delegates to workflow execution)
 # ============================================================================
 @router.post("/{workflow_run_id}/release")
 async def release_workflow(
@@ -696,42 +591,30 @@ async def release_workflow(
 ) -> Dict[str, Any]:
     """
     Release a workflow from hold (resume it).
-
-    This resumes the workflow execution and updates the proposal status back to 'pending_approval'.
+    
+    This endpoint delegates to the generic workflow execution service.
     """
-
     handler = ServiceHandler(session, current_user)
-
-    # Extract reason from request body
-    reason = None
-    if request and isinstance(request, dict):
-        reason = request.get("reason")
-
-    # Execute workflow release through ApprovalService
+    
+    # Use WorkflowExecutionService directly
+    from core_platform.services.workflow.execution import WorkflowExecutionService
+    
     service_result = await handler.execute_service(
-        service_class=ApprovalService,
-        method_name="release_workflow",
+        service_class=WorkflowExecutionService,
+        method_name="resume_workflow",
         workflow_run_id=workflow_run_id,
-        user_id=current_user.id,
-        reason=reason
+        user_id=current_user.id
     )
-
+    
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "RELEASE_ERROR"
         )
-
-    # Transform using consistent helper
-    transformed_data = transform_approval_entity_to_response(service_result.data)
-
+    
     return handler.success_response(
-        data=transformed_data,
-        message="Workflow released from hold",
-        meta={
-            "workflow_run_id": str(workflow_run_id),
-            "released_at": datetime.now().isoformat()
-        }
+        data=service_result.data if isinstance(service_result.data, dict) else {"status": "running"},
+        message="Workflow resumed successfully"
     )
 
 
