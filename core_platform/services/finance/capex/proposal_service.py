@@ -1464,36 +1464,14 @@ class CapExProposalService(BaseService):
                     errors=["PROPOSAL_NOT_FOUND"]
                 )
 
-            # Debug logging for constraint issue
-            logger.info(f"🔍 APPROVAL DEBUG | Proposal {proposal_id} current state:")
-            logger.info(f"  - status: {proposal.status}")
-            logger.info(f"  - is_locked: {proposal.is_locked}")
-            logger.info(f"  - updating to status: {status}")
-
             # Update status
             proposal.status = status
 
             # Update approval fields if approved
             if status == "approved" and approved_by:
-                # Ensure proposal is locked before approving (constraint requirement)
-                if not proposal.is_locked:
-                    logger.warning(f"🔍 APPROVAL DEBUG | Proposal {proposal_id} is not locked, setting is_locked=True")
-                    proposal.is_locked = True
-                    proposal.locked_by = approved_by
-                    proposal.locked_at = datetime.utcnow()
-                    proposal.lock_reason = "Approved - locked for constraint compliance"
-                    # Explicitly mark is_locked as modified for SQLAlchemy
-                    from sqlalchemy.orm.attributes import flag_modified
-                    flag_modified(proposal, 'is_locked')
-
                 proposal.approved_by = approved_by
                 proposal.approved_at = approved_at
                 proposal.approval_notes = approval_notes
-
-                logger.info(f"🔍 APPROVAL DEBUG | After setting approval fields:")
-                logger.info(f"  - status: {proposal.status}")
-                logger.info(f"  - is_locked: {proposal.is_locked}")
-                logger.info(f"  - approved_by: {proposal.approved_by}")
 
             # Update rejection fields if rejected
             if status == "rejected" and rejection_reason:
@@ -1578,7 +1556,6 @@ class CapExProposalService(BaseService):
 
             # Soft delete by setting status to cancelled
             proposal.status = "cancelled"
-            proposal.is_locked = True  # Required by ck_capex_final_locked constraint
             proposal.updated_by = deleted_by
             proposal.updated_at = datetime.utcnow()
 
