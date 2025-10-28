@@ -67,42 +67,57 @@ class WorkflowResolutionService:
         logger.info(
             f"Resolving workflow for proposal {proposal.id} | "
             f"amount={proposal.amount} | "
-            f"category={proposal.category}"
+            f"category={proposal.category} | "
+            f"cross_util_type={proposal.cross_util_type}"
         )
 
-        # Step 1: Match approval matrix
+        # Check if external cross-util - if yes, we can skip approval matrix for now
+        # (it will be checked AFTER cross-util is approved)
+        is_external_cross_util = proposal.cross_util_type == 'external'
+
+        # Step 1: Match approval matrix (optional for external cross-util)
         matrix = await self._match_approval_matrix(proposal)
+        approval_steps = []
 
         if not matrix:
-            # No approval matrix configured - THROW ERROR (no auto-approve)
-            logger.error(
-                f"No approval matrix configured for proposal | "
-                f"amount={proposal.amount} | "
-                f"category={proposal.category} | "
-                f"workspace={proposal.workspace_id}"
-            )
-            raise BusinessException(
-                message=(
-                    f"No approval matrix configured for proposals with amount ₹{proposal.amount:,.2f} "
-                    f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
-                ),
-                code="NO_APPROVAL_MATRIX"
-            )
+            if is_external_cross_util:
+                # For external cross-util, no approval matrix is OK
+                # We'll just run HOD + SPG steps, then require matrix setup later
+                logger.info(
+                    f"⚠️ No approval matrix found, but external cross-util selected | "
+                    f"Will run cross-util steps only (HOD + SPG)"
+                )
+                approval_steps = []  # No standard approval steps yet
+            else:
+                # For standard approval, matrix is required
+                logger.error(
+                    f"No approval matrix configured for proposal | "
+                    f"amount={proposal.amount} | "
+                    f"category={proposal.category} | "
+                    f"workspace={proposal.workspace_id}"
+                )
+                raise BusinessException(
+                    message=(
+                        f"No approval matrix configured for proposals with amount ₹{proposal.amount:,.2f} "
+                        f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
+                    ),
+                    code="NO_APPROVAL_MATRIX"
+                )
+        else:
+            logger.info(f"Matched matrix: {matrix.name} (priority={matrix.priority})")
 
-        logger.info(f"Matched matrix: {matrix.name} (priority={matrix.priority})")
+            # Step 2: Check approval levels from JSON
+            if not matrix.approval_levels or len(matrix.approval_levels) == 0:
+                logger.error(f"Approval matrix '{matrix.name}' has no approval levels configured")
+                raise BusinessException(
+                    message=f"Approval matrix '{matrix.name}' has no approval levels configured. Please configure approval levels.",
+                    code="NO_APPROVAL_LEVELS"
+                )
 
-        # Step 2: Check approval levels from JSON
-        if not matrix.approval_levels or len(matrix.approval_levels) == 0:
-            logger.error(f"Approval matrix '{matrix.name}' has no approval levels configured")
-            raise BusinessException(
-                message=f"Approval matrix '{matrix.name}' has no approval levels configured. Please configure approval levels.",
-                code="NO_APPROVAL_LEVELS"
-            )
+            logger.info(f"Using {len(matrix.approval_levels)} approval levels from matrix JSON")
 
-        logger.info(f"Using {len(matrix.approval_levels)} approval levels from matrix JSON")
-
-        # Step 3: Resolve approvers for each level
-        approval_steps = await self._resolve_approval_steps(matrix.approval_levels, proposal)
+            # Step 3: Resolve approvers for each level
+            approval_steps = await self._resolve_approval_steps(matrix.approval_levels, proposal)
 
         # Step 4: Check budget availability (if budgeted)
         needs_cross_util = False
@@ -359,9 +374,9 @@ class WorkflowResolutionService:
             "proposal_name": proposal.name,
             "proposal_amount": float(proposal.amount),
             "proposal_category": proposal.category,
-            "matched_matrix_id": str(matrix.id),
-            "matched_matrix_name": matrix.name,
-            "approval_levels": matrix.approval_levels,  # Include JSON levels in workflow
+            "matched_matrix_id": str(matrix.id) if matrix else None,
+            "matched_matrix_name": matrix.name if matrix else "External Cross-Util Only",
+            "approval_levels": matrix.approval_levels if matrix else [],  # Include JSON levels in workflow
 
             # Use step_groups for proper sequential workflow execution
             # This ensures ALL steps are seeded, but only first is active
