@@ -233,24 +233,25 @@ async def list_requests(
     repo = CrossUtilizationRequestRepository(session)
 
     # Apply filters
+    # Note: workspace_id can be None for account-level cross-utilization requests
     workspace_id = filters.workspace_id or current_user.workspace_id
 
     if filters.playbook_id:
         requests = await repo.list_by_playbook(
             playbook_id=filters.playbook_id,
             status=filters.status,
-            workspace_id=workspace_id
+            workspace_id=None  # Don't filter by workspace to include account-level requests
         )
     elif filters.status:
         requests = await repo.list_by_status(
             account_id=current_user.account_id,
             status=filters.status,
-            workspace_id=workspace_id
+            workspace_id=None  # Don't filter by workspace to include account-level requests
         )
     else:
-        # Get all for workspace
+        # Get all for account (not filtered by workspace to include account-level requests)
         requests = await repo.find_many(
-            filters={"workspace_id": workspace_id},
+            filters={"account_id": current_user.account_id},
             limit=filters.page_size,
             offset=(filters.page - 1) * filters.page_size
         )
