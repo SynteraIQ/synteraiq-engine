@@ -1482,10 +1482,18 @@ class CapExProposalService(BaseService):
                     proposal.locked_by = approved_by
                     proposal.locked_at = datetime.utcnow()
                     proposal.lock_reason = "Approved - locked for constraint compliance"
+                    # Explicitly mark is_locked as modified for SQLAlchemy
+                    from sqlalchemy.orm.attributes import flag_modified
+                    flag_modified(proposal, 'is_locked')
 
                 proposal.approved_by = approved_by
                 proposal.approved_at = approved_at
                 proposal.approval_notes = approval_notes
+
+                logger.info(f"🔍 APPROVAL DEBUG | After setting approval fields:")
+                logger.info(f"  - status: {proposal.status}")
+                logger.info(f"  - is_locked: {proposal.is_locked}")
+                logger.info(f"  - approved_by: {proposal.approved_by}")
 
             # Update rejection fields if rejected
             if status == "rejected" and rejection_reason:
