@@ -109,12 +109,22 @@ class WorkflowResolutionService:
         budget_shortfall = Decimal('0')
 
         if proposal.category == 'budgeted':
+            # Check if cross-utilization is explicitly set
+            if proposal.cross_util_type and proposal.cross_util_type != 'none':
+                needs_cross_util = True
+                logger.info(
+                    f"🔄 Cross-utilization detected | "
+                    f"type={proposal.cross_util_type} | "
+                    f"aop_project={proposal.aop_project_id}"
+                )
+            
+            # Also check budget availability (for future use)
             budget_status = await self._check_budget_availability(proposal)
             if budget_status['shortfall'] > 0:
                 needs_cross_util = True
                 budget_shortfall = budget_status['shortfall']
                 logger.warning(
-                    f"Budget shortfall detected | "
+                    f"💰 Budget shortfall detected | "
                     f"required={proposal.amount} | "
                     f"available={budget_status['available']} | "
                     f"shortfall={budget_shortfall}"
