@@ -858,7 +858,24 @@ async def submit_proposal(
             code="SUBMIT_ERROR"
         )
 
-    # Step 3: Resolve and trigger workflow
+    # Step 3: Check if External Cross-Utilization is needed FIRST
+    # If yes, start cross-util workflow instead of standard approval workflow
+    if proposal.cross_util_type == 'external':
+        logger.info(f"🔄 External Cross-Utilization detected - starting cross-util workflow first")
+        logger.info(f"   Standard approval workflow will start AFTER cross-util is approved")
+        
+        # TODO: Start External Cross-Util workflow here
+        # For now, just update status and return success
+        proposal.status = 'waiting_for_cross_util'
+        await session.flush()
+        
+        return handler.success_response(
+            data=transform_proposal_entity_to_response(proposal),
+            message="Proposal submitted for external cross-utilization. Standard approval workflow will start after cross-util is approved."
+        )
+
+    # Step 4: Resolve and trigger STANDARD APPROVAL workflow
+    # (Only reached if NOT external cross-util)
     workflow_run_id = None
     workflow_id = getattr(proposal, 'workflow_definition_id', None)
 
@@ -872,7 +889,7 @@ async def submit_proposal(
 
         try:
             # Resolve workflow definition dynamically
-            logger.info(f"🔍 Step 1: Resolving workflow for proposal {proposal_id}...")
+            logger.info(f"🔍 Step 1: Resolving STANDARD APPROVAL workflow for proposal {proposal_id}...")
             logger.info(f"   Proposal: amount={proposal.amount}, category={proposal.category}")
             logger.info(f"   Account: {current_user.account_id}, Workspace: {proposal.workspace_id}")
 
