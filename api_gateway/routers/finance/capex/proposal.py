@@ -872,26 +872,69 @@ async def submit_proposal(
 
         try:
             # Resolve workflow definition dynamically
+            logger.info(f"🔍 Step 1: Resolving workflow for proposal {proposal_id}...")
+            logger.info(f"   Proposal: amount={proposal.amount}, category={proposal.category}")
+            logger.info(f"   Account: {current_user.account_id}, Workspace: {proposal.workspace_id}")
+
             workflow_def = await resolution_service.resolve_workflow_for_proposal(proposal)
 
-            logger.info(f"Workflow resolved: {workflow_def.get('matched_matrix_name', 'auto-approve')}")
+            logger.info(f"✅ Step 2: Workflow resolved successfully!")
+            logger.info(f"   Matched Matrix: {workflow_def.get('matched_matrix_name', 'N/A')}")
+            logger.info(f"   Approval Steps: {len([s for s in workflow_def.get('steps', []) if s.get('type') == 'approval'])}")
 
-            # For now, log the workflow definition
-            # TODO: Create WorkflowDefinition entity and execute via Temporal
-            logger.info(f"Workflow definition: {workflow_def}")
+            # Log each approval step detail
+            for step in workflow_def.get('steps', []):
+                if step.get('type') == 'approval':
+                    logger.info(f"   - Level {step.get('level_order')}: {step.get('business_role_code')} → {len(step.get('approver_user_ids', []))} approver(s)")
+                    for email in step.get('approver_emails', []):
+                        logger.info(f"     • {email}")
 
-            # Temporary: Return success without executing
-            # In next phase, we'll create the workflow definition and execute it
-            return handler.success_response(
-                data={
-                    "proposal_id": str(proposal_id),
-                    "workflow_run_id": None,
-                    "status": "pending_approval",
-                    "workflow_triggered": False,
-                    "workflow_definition": workflow_def,
-                    "message": "Workflow resolved but not executed yet (Phase 1)"
-                }
+            # Create workflow definition entity for resolved workflow
+            logger.info(f"🔨 Step 3: Creating workflow definition entity...")
+
+            from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
+            from uuid import uuid4
+
+            # Determine workspace_id - use current_user's workspace or proposal's workspace
+            workflow_workspace_id = None
+            if current_user.workspace_id:
+                workflow_workspace_id = str(current_user.workspace_id)
+            elif proposal.workspace_id:
+                workflow_workspace_id = str(proposal.workspace_id)
+
+            logger.info(f"   Workflow workspace_id: {workflow_workspace_id or 'Account-level (no workspace)'}")
+
+            # Create a WorkflowDefinition entity
+            workflow_definition = WorkflowDefinition(
+                id=uuid4(),
+                name=f"Approval: {proposal.name}",
+                workflow_type='capex_approval',
+                domain='finance',
+                entity_type='capex_proposal',
+                definition=workflow_def,
+                is_active=True,
+                account_id=str(current_user.account_id),
+                workspace_id=workflow_workspace_id,
+                created_by=current_user.id
             )
+
+            session.add(workflow_definition)
+            await session.flush()
+
+            workflow_id = workflow_definition.id
+            logger.info(f"✅ Workflow definition created: {workflow_id}")
+
+            # Store workflow_id in proposal
+            proposal.workflow_definition_id = workflow_id
+            proposal.workflow_metadata = {
+                'resolved_workflow': workflow_def,
+                'resolved_at': datetime.utcnow().isoformat(),
+                'resolved_by': str(current_user.id)
+            }
+            await session.flush()
+            logger.info(f"✅ Workflow definition stored in proposal")
+
+            logger.info(f"🚀 Step 4: Will execute workflow via Temporal...")
 
         except BusinessException as e:
             logger.error(f"Workflow resolution failed: {e}")
@@ -941,6 +984,9 @@ async def submit_proposal(
 
     executor = WorkflowExecutor(session)
     amount_value = getattr(proposal, 'amount', 0)
+
+    logger.info(f"📦 Executing workflow: {workflow_id}")
+
     workflow_result = await executor.execute_workflow(
         workflow_id=workflow_id,
         entity_type="capex_proposal",  # Changed from "proposal" to match workflow expectations
@@ -958,9 +1004,17 @@ async def submit_proposal(
 
     if workflow_result.success:
         workflow_run_id = workflow_result.data.get("workflow_run_id")
+        logger.info(f"✅ Workflow execution SUCCESS: workflow_run_id={workflow_run_id}")
+
+        # CRITICAL: Save workflow_run_id to proposal so it can be retrieved later
+        if workflow_run_id:
+            proposal.workflow_run_id = workflow_run_id
+            await session.flush()
+            await session.commit()
+            logger.info(f"✅ Saved workflow_run_id to proposal: {proposal_id}")
     else:
         logger.warning(
-            f"Failed to start workflow for proposal {proposal_id}: {workflow_result.message}"
+            f"❌ Workflow execution FAILED for proposal {proposal_id}: {workflow_result.message}"
         )
 
     return handler.success_response(

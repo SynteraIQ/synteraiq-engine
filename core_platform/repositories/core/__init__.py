@@ -5,11 +5,13 @@ from .role import RoleRepository
 from .permission import PermissionRepository
 from .account import AccountRepository
 from .workspace import WorkspaceRepository
+from .business_role import BusinessRoleRepository
 
 __all__ = [
     "UserRepository",
-    "RoleRepository", 
+    "RoleRepository",
     "PermissionRepository",
     "AccountRepository",
-    "WorkspaceRepository"
+    "WorkspaceRepository",
+    "BusinessRoleRepository"
 ]

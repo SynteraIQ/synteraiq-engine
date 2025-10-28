@@ -133,7 +133,7 @@ async def resolve_spg_approvers(
     """
     activity.logger.info(f"Resolving SPG approvers | account={account_id}")
 
-    from core_platform.repositories.playbook.business_role import BusinessRoleRepository
+    from core_platform.repositories.core.business_role import BusinessRoleRepository
 
     async with get_async_session_context() as session:
         # Get SPG business role
@@ -174,7 +174,7 @@ async def resolve_hod_approver(department_id: str, account_id: str) -> Dict[str,
     """
     activity.logger.info(f"Resolving HOD | dept={department_id}")
 
-    from core_platform.repositories.playbook.business_role import BusinessRoleRepository
+    from core_platform.repositories.core.business_role import BusinessRoleRepository
 
     async with get_async_session_context() as session:
         # Get HOD business role

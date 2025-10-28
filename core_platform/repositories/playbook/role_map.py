@@ -11,7 +11,8 @@ from datetime import datetime
 from sqlalchemy import select, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.entities.playbook import RoleMap, BusinessRole
+from core_platform.entities.playbook import RoleMap
+from core_platform.entities.core import BusinessRole
 from core_platform.repositories.base_repository import BaseRepository
 
 
@@ -214,6 +215,62 @@ class RoleMapRepository(BaseRepository[RoleMap]):
 
         if department_id is not None:
             conditions.append(RoleMap.department_id == department_id)
+
+        stmt = select(RoleMap).where(and_(*conditions))
+        stmt = self._apply_soft_delete_filter(stmt)
+        stmt = stmt.order_by(RoleMap.is_primary.desc())
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def find_by_role_and_department(
+        self,
+        business_role_id: UUID,
+        department_id: UUID
+    ) -> List[RoleMap]:
+        """Find role maps by role and department (department-scoped roles)."""
+        conditions = [
+            RoleMap.business_role_id == business_role_id,
+            RoleMap.department_id == department_id
+        ]
+
+        stmt = select(RoleMap).where(and_(*conditions))
+        stmt = self._apply_soft_delete_filter(stmt)
+        stmt = stmt.order_by(RoleMap.is_primary.desc())
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def find_by_role_and_workspace(
+        self,
+        business_role_id: UUID,
+        workspace_id: UUID
+    ) -> List[RoleMap]:
+        """Find role maps by role and workspace (workspace-scoped roles)."""
+        conditions = [
+            RoleMap.business_role_id == business_role_id,
+            RoleMap.workspace_id == workspace_id
+        ]
+
+        stmt = select(RoleMap).where(and_(*conditions))
+        stmt = self._apply_soft_delete_filter(stmt)
+        stmt = stmt.order_by(RoleMap.is_primary.desc())
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def find_by_role_and_account(
+        self,
+        business_role_id: UUID,
+        account_id: UUID
+    ) -> List[RoleMap]:
+        """Find role maps by role and account (account-scoped/global roles)."""
+        conditions = [
+            RoleMap.business_role_id == business_role_id,
+            RoleMap.account_id == account_id,
+            RoleMap.workspace_id.is_(None),
+            RoleMap.department_id.is_(None)
+        ]
 
         stmt = select(RoleMap).where(and_(*conditions))
         stmt = self._apply_soft_delete_filter(stmt)

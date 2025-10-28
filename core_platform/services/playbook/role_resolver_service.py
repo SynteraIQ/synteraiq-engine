@@ -14,9 +14,10 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.entities.playbook import BusinessRole, RoleMap
-from core_platform.entities.core import User
-from core_platform.repositories.playbook import BusinessRoleRepository, RoleMapRepository
+from core_platform.entities.playbook import RoleMap
+from core_platform.entities.core import User, BusinessRole
+from core_platform.repositories.playbook import RoleMapRepository
+from core_platform.repositories.core import BusinessRoleRepository
 from core_platform.repositories.core import UserRepository
 from core_platform.exceptions import ResourceNotFoundException, ValidationException
 

@@ -19,18 +19,18 @@ from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
 
 class ApprovalMapper(BaseDisplayMapper):
     """Maps approval entities to response dictionaries with dual value pattern"""
-    
+
     @staticmethod
     def _map_workflow_status_to_approval_status(workflow_status: Optional[str]) -> Optional[str]:
         """
         Map workflow run status to approval status.
-        
+
         Workflow statuses: running, completed, failed, cancelled, paused
         Approval statuses: pending_approval, approved, rejected, on_hold, cancelled
         """
         if not workflow_status:
             return None
-            
+
         status_mapping = {
             "running": "pending_approval",  # Workflow is running = approval is pending
             "pending": "pending_approval",   # Also handle pending status
@@ -39,17 +39,17 @@ class ApprovalMapper(BaseDisplayMapper):
             "cancelled": "cancelled",        # Workflow cancelled = proposal cancelled
             "paused": "on_hold"             # Workflow paused = proposal on hold
         }
-        
+
         return status_mapping.get(workflow_status, workflow_status)
-    
+
     @staticmethod
     def to_approval_rule_dict(rule: Any) -> Dict[str, Any]:
         """
         Transform approval rule to response dictionary.
-        
+
         Args:
             rule: CapexApprovalRule entity or dict
-            
+
         Returns:
             Dictionary formatted for API response
         """
@@ -93,15 +93,15 @@ class ApprovalMapper(BaseDisplayMapper):
                 "created_at": ApprovalMapper._format_datetime(rule.created_at if hasattr(rule, 'created_at') else None),
                 "updated_at": ApprovalMapper._format_datetime(rule.updated_at if hasattr(rule, 'updated_at') else None)
             }
-    
+
     @staticmethod
     def to_approval_matrix_dict(matrix_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform approval matrix data to response dictionary.
-        
+
         Args:
             matrix_data: Dict[str, Any]ionary with approval matrix data
-            
+
         Returns:
             Dictionary formatted for matrix response
         """
@@ -114,15 +114,15 @@ class ApprovalMapper(BaseDisplayMapper):
             "is_active": matrix_data.get("is_active", True),
             "metadata": matrix_data.get("metadata", {})
         }
-    
+
     @staticmethod
     def to_approval_level_dict(level: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform approval level to response dictionary.
-        
+
         Args:
             level: Dict[str, Any]ionary with approval level data
-            
+
         Returns:
             Dictionary formatted for level response
         """
@@ -138,7 +138,7 @@ class ApprovalMapper(BaseDisplayMapper):
             "conditions": level.get("conditions", {}),
             "approvers": level.get("approvers", [])
         }
-    
+
     @staticmethod
     def to_approval_request_dict_legacy(request_data: Dict[str, Any]) -> Dict[str, Any]:
         """Legacy method - kept for backward compatibility. Use to_approval_request_dict instead."""
@@ -148,21 +148,21 @@ class ApprovalMapper(BaseDisplayMapper):
     def to_approval_request_dict_full(request_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform approval request to response dictionary with enhanced fields and proposal details.
-        
+
         Args:
             request_data: Dict[str, Any]ionary with approval request data including proposal entity or proposal_details
-            
+
         Returns:
             Dictionary formatted for approval request response with nested proposal details
         """
         # Handle proposal_details - can be either a proposal entity or already formatted dict
         proposal_details = None
         proposal_entity = request_data.get("proposal_entity")
-        
+
         if proposal_entity:
             # If we have the actual proposal entity, use ProposalMapper to format it
             proposal_dict = CapExProposalMapper.to_response_dict(proposal_entity)
-            
+
             # Extract the fields we need for proposal_details
             proposal_details = {
                 "proposal_id": proposal_dict.get("id"),
@@ -248,7 +248,7 @@ class ApprovalMapper(BaseDisplayMapper):
                     "attachment_count": 0,
                     "has_attachments": False
                 }
-        
+
         # Return full structure for backward compatibility
         return {
             # Core identification
@@ -361,7 +361,7 @@ class ApprovalMapper(BaseDisplayMapper):
             "has_attachments": request_data.get("attachment_count", 0) > 0,
             "comments": request_data.get("comments")
         }
-    
+
     @staticmethod
     def to_list_item_response(enriched_data: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -374,7 +374,7 @@ class ApprovalMapper(BaseDisplayMapper):
             Dictionary formatted for approval list with minimal essential fields
         """
         workflow_run = enriched_data.get('workflow_run')
-        proposal = enriched_data.get('proposal')
+        proposal = enriched_data.get('proposal') or enriched_data.get('proposal_entity')  # Also check proposal_entity
 
         # Extract base values with safe defaults
         workflow_id = str(workflow_run.id) if workflow_run else None
@@ -409,6 +409,7 @@ class ApprovalMapper(BaseDisplayMapper):
             # Workflow progress - Simplified
             "current_step": enriched_data.get('current_step_name', 'Pending'),
             "progress": progress,
+            "workflow_run_id": enriched_data.get('workflow_run_id') or (str(proposal.workflow_run_id) if proposal and hasattr(proposal, 'workflow_run_id') and proposal.workflow_run_id else None),  # Get from enriched_data OR proposal entity
 
             # Essential proposal info only
             "category": proposal.category if proposal else "unbudgeted",
@@ -425,32 +426,32 @@ class ApprovalMapper(BaseDisplayMapper):
             # Minimal metadata
             "has_attachments": enriched_data.get('attachment_count', 0) > 0
         }
-    
+
     @staticmethod
     def _calculate_tat_display(proposal) -> Optional[str]:
         """
         Calculate TAT (Turn Around Time) display for a proposal.
-        
+
         Args:
             proposal: The proposal entity
-            
+
         Returns:
             TAT display string like "2d 3h" or "5h" or "30m"
         """
         if not proposal or not hasattr(proposal, 'submitted_at') or not proposal.submitted_at:
             return None
-            
+
         from datetime import datetime, timezone
-        
+
         # Make sure we have timezone-aware datetime for now
         now = datetime.now(timezone.utc)
-        
+
         # Ensure submitted_at is timezone-aware
         submitted_at = proposal.submitted_at
         if submitted_at.tzinfo is None:
             # If naive, assume UTC
             submitted_at = submitted_at.replace(tzinfo=timezone.utc)
-        
+
         if hasattr(proposal, 'approved_at') and proposal.approved_at:
             # Calculate from submission to approval
             approved_at = proposal.approved_at
@@ -466,11 +467,11 @@ class ApprovalMapper(BaseDisplayMapper):
         else:
             # Calculate from submission to now (for pending proposals)
             time_diff = now - submitted_at
-        
+
         # Format TAT display
         days = time_diff.days
         hours = time_diff.seconds // 3600
-        
+
         if days > 0:
             return f"{days}d {hours}h"
         elif hours > 0:
@@ -478,21 +479,21 @@ class ApprovalMapper(BaseDisplayMapper):
         else:
             minutes = time_diff.seconds // 60
             return f"{minutes}m"
-    
+
     @staticmethod
     def to_approval_history_dict(history: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Transform approval history to response dictionary with enhanced fields.
-        
+
         Args:
             history: List of approval history entries
-            
+
         Returns:
             Dictionary formatted for history response with enhanced data
         """
         # Transform each history entry with enhanced mapping
         enhanced_entries = [ApprovalMapper.to_approval_request_dict(entry) for entry in history]
-        
+
         return {
             "entries": enhanced_entries,
             "total": len(history),
@@ -502,16 +503,16 @@ class ApprovalMapper(BaseDisplayMapper):
             "in_progress_count": sum(1 for h in history if h.get("status") == "in_progress"),
             "draft_count": sum(1 for h in history if h.get("status") == "draft")
         }
-    
+
     @staticmethod
     def to_list_response_dict(rules: List[Any], total: int = 0) -> Dict[str, Any]:
         """
         Transform list of approval rules to list response dictionary.
-        
+
         Args:
             rules: List of approval rule entities or dicts
             total: Total count for pagination
-            
+
         Returns:
             Dictionary with rules list and metadata
         """
@@ -520,7 +521,7 @@ class ApprovalMapper(BaseDisplayMapper):
             "total": total,
             "count": len(rules)
         }
-    
+
     @staticmethod
     def _format_decimal(value: Any) -> Optional[float]:
         """Format decimal value to float"""
@@ -536,7 +537,7 @@ class ApprovalMapper(BaseDisplayMapper):
             except ValueError:
                 return None
         return None
-    
+
     @staticmethod
     def get_status_label(status: Optional[str]) -> str:
         """

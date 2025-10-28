@@ -12,13 +12,11 @@ from uuid import UUID
 from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.repositories.finance.approval_matrix_repository import (
-    ApprovalMatrixRepository,
-    ApprovalChainRepository
-)
+from core_platform.repositories.finance.approval_matrix_repository import ApprovalMatrixRepository
+from core_platform.repositories.core.business_role import BusinessRoleRepository
 from core_platform.services.finance.approver_resolution_service import ApproverResolutionService
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
-from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix, ApprovalChain
+from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
 from core_platform.utils.logging import get_logger
 
@@ -29,10 +27,10 @@ class WorkflowResolutionService:
     """
     Service for dynamically resolving workflows based on proposal details.
 
-    Key responsibilities:
+    Key responsibilities (SIMPLIFIED):
     1. Match approval matrix based on proposal amount, category, etc.
-    2. Get approval chain from matched matrix
-    3. Resolve actual approvers for each chain level
+    2. Read approval levels from matrix JSON
+    3. Resolve actual approvers for each level
     4. Generate workflow definition for Temporal
     5. Handle budget shortfall and cross-utilization
     """
@@ -40,7 +38,7 @@ class WorkflowResolutionService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.matrix_repo = ApprovalMatrixRepository(session)
-        self.chain_repo = ApprovalChainRepository(session)
+        self.business_role_repo = BusinessRoleRepository(session)
         self.approver_service = ApproverResolutionService(session)
 
     async def resolve_workflow_for_proposal(
@@ -93,20 +91,18 @@ class WorkflowResolutionService:
 
         logger.info(f"Matched matrix: {matrix.name} (priority={matrix.priority})")
 
-        # Step 2: Get approval chain
-        chain = await self._get_approval_chain(matrix)
-
-        if not chain or not chain.levels:
-            logger.error(f"Approval matrix '{matrix.name}' has no approval chain configured")
+        # Step 2: Check approval levels from JSON
+        if not matrix.approval_levels or len(matrix.approval_levels) == 0:
+            logger.error(f"Approval matrix '{matrix.name}' has no approval levels configured")
             raise BusinessException(
-                message=f"Approval matrix '{matrix.name}' has no approval chain configured. Please configure approval levels.",
-                code="NO_APPROVAL_CHAIN"
+                message=f"Approval matrix '{matrix.name}' has no approval levels configured. Please configure approval levels.",
+                code="NO_APPROVAL_LEVELS"
             )
 
-        logger.info(f"Using approval chain: {chain.name} ({len(chain.levels)} levels)")
+        logger.info(f"Using {len(matrix.approval_levels)} approval levels from matrix JSON")
 
         # Step 3: Resolve approvers for each level
-        approval_steps = await self._resolve_approval_steps(chain, proposal)
+        approval_steps = await self._resolve_approval_steps(matrix.approval_levels, proposal)
 
         # Step 4: Check budget availability (if budgeted)
         needs_cross_util = False
@@ -128,7 +124,6 @@ class WorkflowResolutionService:
         workflow_def = self._generate_workflow_definition(
             proposal=proposal,
             matrix=matrix,
-            chain=chain,
             approval_steps=approval_steps,
             needs_cross_util=needs_cross_util,
             budget_shortfall=budget_shortfall
@@ -179,79 +174,82 @@ class WorkflowResolutionService:
         return matrix
 
 
-    async def _get_approval_chain(
-        self,
-        matrix: ApprovalMatrix
-    ) -> Optional[ApprovalChain]:
-        """Get the approval chain for a matched matrix."""
-        if not matrix.chain_id:
-            logger.error(f"Approval matrix '{matrix.name}' has no chain_id")
-            return None
-
-        chain = await self.chain_repo.get_by_id(matrix.chain_id)
-
-        if not chain:
-            logger.error(f"Approval chain {matrix.chain_id} not found")
-            return None
-
-        return chain
-
     async def _resolve_approval_steps(
         self,
-        chain: ApprovalChain,
+        approval_levels: List[Dict[str, Any]],
         proposal: CapExProposal
     ) -> List[Dict[str, Any]]:
         """
-        Resolve approvers for each level in the approval chain.
+        Resolve approvers for each level from JSON approval_levels.
+
+        Args:
+            approval_levels: JSON array of approval levels
+            proposal: CapEx proposal
 
         Returns:
             List of approval steps with resolved approvers
         """
         approval_steps = []
 
-        # Sort levels by level_order
-        sorted_levels = sorted(chain.levels, key=lambda l: l.level_order)
+        # Sort levels by level number
+        sorted_levels = sorted(approval_levels, key=lambda l: l.get('level', 0))
 
-        for level in sorted_levels:
+        for level_data in sorted_levels:
+            level_num = level_data.get('level', 0)
+            role_code = level_data.get('business_role_code')
+
             logger.info(
-                f"Resolving level {level.level_order} | "
-                f"role={level.business_role.code if level.business_role else 'N/A'}"
+                f"Resolving level {level_num} | "
+                f"role={role_code}"
             )
 
-            # Resolve approvers for this level
+            # Resolve approvers for this level using role_code
             try:
+                # First, lookup business role by code
+                business_role = await self.business_role_repo.find_by_code(
+                    account_id=proposal.account_id,
+                    code=role_code
+                )
+
+                if not business_role:
+                    raise BusinessException(
+                        f"Business role '{role_code}' not found",
+                        code="BUSINESS_ROLE_NOT_FOUND"
+                    )
+
+                # Then resolve approvers using business_role_id
                 approvers = await self.approver_service.resolve_approvers_for_role(
-                    business_role_id=level.business_role_id,
+                    business_role_id=business_role.id,
+                    account_id=proposal.account_id,
                     department_id=proposal.department_id,
-                    workspace_id=proposal.workspace_id,
-                    account_id=proposal.account_id
+                    workspace_id=proposal.workspace_id
                 )
 
                 if not approvers:
                     raise BusinessException(
-                        f"No approvers found for {level.business_role.code} at level {level.level_order}"
+                        f"No approvers found for role '{role_code}' at level {level_num}",
+                        code="NO_APPROVERS_FOUND"
                     )
 
                 logger.info(f"  ✅ Resolved {len(approvers)} approver(s): {[u.email for u in approvers]}")
 
                 # Create approval step
                 step = {
-                    "level_order": level.level_order,
-                    "business_role_id": str(level.business_role_id),
-                    "business_role_code": level.business_role.code,
-                    "business_role_name": level.business_role.name,
+                    "level_order": level_num,
+                    "business_role_code": role_code,
+                    "business_role_name": role_code,  # Can enhance later
                     "approver_user_ids": [str(user.id) for user in approvers],
                     "approver_names": [user.full_name for user in approvers],
                     "approver_emails": [user.email for user in approvers],
-                    "sla_hours": level.sla_hours or 24,
-                    "can_delegate": level.can_delegate or False,
-                    "is_parallel": level.is_parallel or False
+                    "sla_hours": level_data.get('sla_hours', 24),
+                    "can_delegate": level_data.get('can_delegate', False),
+                    "is_parallel": level_data.get('is_parallel', False)
                 }
 
                 approval_steps.append(step)
 
             except BusinessException as e:
-                logger.error(f"Failed to resolve approvers for level {level.level_order}: {e}")
+                logger.error(f"Failed to resolve approvers for level {level_num}: {e}")
                 raise
 
         return approval_steps
@@ -286,13 +284,12 @@ class WorkflowResolutionService:
         self,
         proposal: CapExProposal,
         matrix: ApprovalMatrix,
-        chain: ApprovalChain,
         approval_steps: List[Dict[str, Any]],
         needs_cross_util: bool = False,
         budget_shortfall: Decimal = Decimal('0')
     ) -> Dict[str, Any]:
         """
-        Generate complete workflow definition for Temporal execution.
+        Generate complete workflow definition for Temporal execution (SIMPLIFIED).
 
         Returns:
             Workflow definition dict ready for Temporal
@@ -302,20 +299,24 @@ class WorkflowResolutionService:
         # Add cross-util wait step if needed
         if needs_cross_util:
             steps.append({
+                "id": "cross_util_wait",  # Required by UniversalWorkflowService
+                "name": "Cross Utilization Wait",  # Required
                 "type": "cross_utilization_wait",
                 "shortfall_amount": float(budget_shortfall),
                 "required_amount": float(proposal.amount),
                 "cross_util_type": proposal.cross_util_type or "none"
             })
 
-        # Add approval steps
-        for step in approval_steps:
+        # Add approval steps with proper IDs for UniversalWorkflowService
+        for idx, step in enumerate(approval_steps, start=1):
             steps.append({
+                "id": f"approval_level_{step['level_order']}",  # Required by UniversalWorkflowService
+                "name": f"Level {step['level_order']}: {step['business_role_name']}",  # Required
                 "type": "approval",
                 **step
             })
 
-        # Generate complete workflow definition
+        # Generate complete workflow definition (simplified - no chain references)
         workflow_def = {
             "workflow_type": "capex_approval",
             "entity_type": "capex_proposal",
@@ -327,16 +328,23 @@ class WorkflowResolutionService:
             "proposal_category": proposal.category,
             "matched_matrix_id": str(matrix.id),
             "matched_matrix_name": matrix.name,
-            "approval_chain_id": str(chain.id),
-            "approval_chain_name": chain.name,
-            "steps": steps,
+            "approval_levels": matrix.approval_levels,  # Include JSON levels in workflow
+
+            # Use step_groups for proper sequential workflow execution
+            # This ensures ALL steps are seeded, but only first is active
+            "step_groups": [
+                {
+                    "id": "approval_sequence",
+                    "name": "Approval Sequence",
+                    "execution_type": "sequential",  # One at a time
+                    "steps": steps
+                }
+            ],
+
             "total_approval_levels": len(approval_steps),
             "needs_cross_util": needs_cross_util,
             "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in approval_steps)
         }
 
         return workflow_def
-
-    # Removed _generate_auto_approve_workflow method
-    # Now we always require approval chains - no auto-approve
 

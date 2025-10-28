@@ -189,7 +189,7 @@ class ResolveApproversAgent(BaseAgent):
 
                 # If only code provided, resolve to ID first
                 if business_role_code and not business_role_id:
-                    from core_platform.repositories.playbook.business_role import BusinessRoleRepository
+                    from core_platform.repositories.core.business_role import BusinessRoleRepository
                     role_repo = BusinessRoleRepository(session)
 
                     business_role = await role_repo.find_by_code_and_account(
@@ -226,7 +226,7 @@ class ResolveApproversAgent(BaseAgent):
                 logger.info(f"Resolved {len(users)} approver(s)")
 
                 # Get business role for metadata
-                from core_platform.repositories.playbook.business_role import BusinessRoleRepository
+                from core_platform.repositories.core.business_role import BusinessRoleRepository
                 role_repo = BusinessRoleRepository(session)
                 business_role = await role_repo.get_by_id(business_role_id)
 

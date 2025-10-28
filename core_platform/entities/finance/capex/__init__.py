@@ -8,7 +8,7 @@ from .capex_proposal import CapExProposal
 from .capex_attachment import CapExAttachment
 from .capex_approval_history import CapExApprovalHistory
 from .approval_threshold import ApprovalThreshold
-from .approval_matrix import ApprovalMatrix, ApprovalChain, ApprovalLevel
+from .approval_matrix import ApprovalMatrix
 
 __all__ = [
     "AOPProject",
@@ -19,6 +19,4 @@ __all__ = [
     "CapExApprovalHistory",
     "ApprovalThreshold",
     "ApprovalMatrix",
-    "ApprovalChain",
-    "ApprovalLevel",
 ]

@@ -1,20 +1,14 @@
 """
-Approval Matrix Mappers
+Approval Matrix Mapper (Simplified)
 
-Maps approval matrix entities to API contracts.
+Maps between ApprovalMatrix entities and API contracts.
 """
 
 from typing import List
-
+from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
 from api_gateway.contracts.v1.finance.approval_matrix import (
-    ApprovalLevelResponse,
-    ApprovalChainResponse,
-    ApprovalMatrixResponse
-)
-from core_platform.entities.finance.capex.approval_matrix import (
-    ApprovalLevel,
-    ApprovalChain,
-    ApprovalMatrix
+    ApprovalMatrixResponse,
+    ApprovalMatrixListResponse,
 )
 
 
@@ -22,48 +16,12 @@ class ApprovalMatrixMapper:
     """Mapper for approval matrix entities to response contracts."""
 
     @staticmethod
-    def level_to_response(level: ApprovalLevel) -> ApprovalLevelResponse:
-        """Convert ApprovalLevel entity to response."""
-
-        # Build business_role nested object
-        business_role_data = None
-        if hasattr(level, 'business_role') and level.business_role:
-            business_role_data = {
-                "id": str(level.business_role.id),
-                "code": level.business_role.code,
-                "name": level.business_role.name,
-                "scope": level.business_role.scope,
-            }
-
-        return ApprovalLevelResponse(
-            id=level.id,
-            chain_id=level.chain_id,
-            level_order=level.level_order,
-            business_role_id=level.business_role_id,
-            business_role=business_role_data,
-            sla_hours=level.sla_hours,
-            can_delegate=level.can_delegate,
-            is_parallel=level.is_parallel,
-            created_at=level.created_at.isoformat(),
-        )
-
-    @staticmethod
-    def chain_to_response(chain: ApprovalChain) -> ApprovalChainResponse:
-        """Convert ApprovalChain entity to response."""
-        return ApprovalChainResponse(
-            id=chain.id,
-            account_id=chain.account_id,
-            name=chain.name,
-            description=chain.description,
-            is_active=chain.is_active,
-            levels=[ApprovalMatrixMapper.level_to_response(level) for level in (chain.levels or [])],
-            created_at=chain.created_at.isoformat(),
-            updated_at=chain.updated_at.isoformat(),
-        )
-
-    @staticmethod
     def matrix_to_response(matrix: ApprovalMatrix) -> ApprovalMatrixResponse:
-        """Convert ApprovalMatrix entity to response."""
+        """
+        Convert ApprovalMatrix entity to response.
+
+        Simple! Just copy the JSON approval_levels directly.
+        """
         return ApprovalMatrixResponse(
             id=matrix.id,
             account_id=matrix.account_id,
@@ -72,21 +30,24 @@ class ApprovalMatrixMapper:
             name=matrix.name,
             description=matrix.description,
             conditions=matrix.conditions,
+            approval_levels=matrix.approval_levels,  # JSON array - no conversion needed!
             priority=matrix.priority,
-            approval_chain_id=matrix.approval_chain_id,
-            chain=ApprovalMatrixMapper.chain_to_response(matrix.chain),
             is_active=matrix.is_active,
             created_at=matrix.created_at.isoformat(),
             updated_at=matrix.updated_at.isoformat(),
         )
 
     @staticmethod
-    def chains_to_list_response(chains: List[ApprovalChain]) -> List[ApprovalChainResponse]:
-        """Convert list of chains to response list."""
-        return [ApprovalMatrixMapper.chain_to_response(chain) for chain in chains]
-
-    @staticmethod
-    def matrices_to_list_response(matrices: List[ApprovalMatrix]) -> List[ApprovalMatrixResponse]:
-        """Convert list of matrices to response list."""
-        return [ApprovalMatrixMapper.matrix_to_response(matrix) for matrix in matrices]
-
+    def matrices_to_list_response(
+        matrices: List[ApprovalMatrix],
+        total: int,
+        page: int,
+        page_size: int
+    ) -> ApprovalMatrixListResponse:
+        """Convert list of matrices to paginated response."""
+        return ApprovalMatrixListResponse(
+            items=[ApprovalMatrixMapper.matrix_to_response(m) for m in matrices],
+            total=total,
+            page=page,
+            page_size=page_size
+        )

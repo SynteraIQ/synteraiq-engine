@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.entities.playbook import BusinessRole
+from core_platform.entities.core import BusinessRole
 from core_platform.repositories.base_repository import BaseRepository
 
 

@@ -1,7 +1,7 @@
 """
-Approval Matrix API Contracts
+Approval Matrix API Contracts (Simplified)
 
-Pydantic models for approval matrix system API requests/responses.
+Pydantic models for simplified JSON-based approval matrix system.
 """
 
 from decimal import Decimal
@@ -10,102 +10,29 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 
-# ========== ApprovalLevel Contracts ==========
+# ========== ApprovalLevel (JSON) ==========
 
-class ApprovalLevelRequest(BaseModel):
-    """Request model for creating/updating an approval level."""
+class ApprovalLevelData(BaseModel):
+    """JSON data for a single approval level (embedded in matrix)."""
 
-    level_order: int = Field(..., ge=1, le=20, description="Sequential order (1-20)")
-    business_role_id: UUID = Field(..., description="FK to BusinessRole")
+    level: int = Field(..., ge=1, le=20, description="Sequential order (1-20)")
+    business_role_code: str = Field(..., min_length=1, max_length=50, description="Business role code (e.g., 'GM', 'VP')")
     sla_hours: Optional[int] = Field(None, ge=1, description="SLA in hours")
     can_delegate: bool = Field(False, description="Can approver delegate?")
     is_parallel: bool = Field(False, description="Parallel approval at this level?")
 
 
-class ApprovalLevelResponse(BaseModel):
-    """Response model for approval level."""
-
-    id: UUID
-    chain_id: UUID
-    level_order: int
-    business_role_id: UUID
-    business_role: Optional[Dict[str, Any]] = Field(None, description="Nested business role info")
-    sla_hours: Optional[int]
-    can_delegate: bool
-    is_parallel: bool
-    created_at: str
-
-    model_config = {"from_attributes": True}
-
-
-# ========== ApprovalChain Contracts ==========
-
-class ApprovalChainCreateRequest(BaseModel):
-    """Request model for creating an approval chain."""
-
-    name: str = Field(..., min_length=1, max_length=100, description="Chain name")
-    description: Optional[str] = Field(None, description="Description")
-    levels: List[ApprovalLevelRequest] = Field(..., min_items=1, description="Approval levels")
-
-    @field_validator('levels')
-    @classmethod
-    def validate_levels(cls, v):
-        """Ensure level_order is sequential starting from 1."""
-        if not v:
-            raise ValueError('At least one approval level required')
-
-        orders = sorted([level.level_order for level in v])
-        if orders[0] != 1:
-            raise ValueError('First level must be order 1')
-
-        # Check for duplicates
-        if len(orders) != len(set(orders)):
-            raise ValueError('Duplicate level_order values not allowed')
-
-        return v
-
-
-class ApprovalChainUpdateRequest(BaseModel):
-    """Request model for updating an approval chain."""
-
-    name: Optional[str] = Field(None, min_length=1, max_length=100)
-    description: Optional[str] = None
-    is_active: Optional[bool] = None
-
-
-class ApprovalChainResponse(BaseModel):
-    """Response model for approval chain."""
-
-    id: UUID
-    account_id: UUID
-    name: str
-    description: Optional[str]
-    is_active: bool
-    levels: List[ApprovalLevelResponse]
-    created_at: str
-    updated_at: str
-
-    model_config = {"from_attributes": True}
-
-
-class ApprovalChainListResponse(BaseModel):
-    """Response model for list of approval chains."""
-
-    items: List[ApprovalChainResponse]
-    total: int
-
-
 # ========== ApprovalMatrix Contracts ==========
 
 class ApprovalMatrixCreateRequest(BaseModel):
-    """Request model for creating an approval matrix."""
+    """Request model for creating an approval matrix with JSON levels."""
 
-    name: str = Field(..., min_length=1, max_length=100, description="Matrix name")
+    name: str = Field(..., min_length=1, max_length=100, description="Matrix name (e.g., '5-10L Budgeted')")
     description: Optional[str] = Field(None, description="Description")
     workspace_id: Optional[UUID] = Field(None, description="Workspace scope (null = account-level)")
     playbook_id: Optional[UUID] = Field(None, description="Playbook scope (null = all)")
     conditions: Dict[str, Any] = Field(..., description="Matching conditions (JSON)")
-    approval_chain_id: UUID = Field(..., description="Chain to apply")
+    approval_levels: List[ApprovalLevelData] = Field(..., min_items=1, description="Approval sequence as JSON array")
     priority: int = Field(50, ge=1, le=100, description="Priority (higher = check first)")
     is_active: bool = Field(True, description="Active status")
 
@@ -127,6 +54,23 @@ class ApprovalMatrixCreateRequest(BaseModel):
 
         return v
 
+    @field_validator('approval_levels')
+    @classmethod
+    def validate_levels(cls, v):
+        """Ensure level ordering is sequential starting from 1."""
+        if not v:
+            raise ValueError('At least one approval level required')
+
+        orders = sorted([level.level for level in v])
+        if orders[0] != 1:
+            raise ValueError('First level must be order 1')
+
+        # Check for duplicates
+        if len(orders) != len(set(orders)):
+            raise ValueError('Duplicate level values not allowed')
+
+        return v
+
 
 class ApprovalMatrixUpdateRequest(BaseModel):
     """Request model for updating an approval matrix."""
@@ -134,13 +78,13 @@ class ApprovalMatrixUpdateRequest(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=100)
     description: Optional[str] = None
     conditions: Optional[Dict[str, Any]] = None
-    approval_chain_id: Optional[UUID] = None
+    approval_levels: Optional[List[ApprovalLevelData]] = None
     priority: Optional[int] = Field(None, ge=1, le=100)
     is_active: Optional[bool] = None
 
 
 class ApprovalMatrixResponse(BaseModel):
-    """Response model for approval matrix."""
+    """Response model for approval matrix with JSON levels."""
 
     id: UUID
     account_id: UUID
@@ -149,9 +93,8 @@ class ApprovalMatrixResponse(BaseModel):
     name: str
     description: Optional[str]
     conditions: Dict[str, Any]
+    approval_levels: List[Dict[str, Any]]  # JSON array of levels
     priority: int
-    approval_chain_id: UUID
-    chain: ApprovalChainResponse
     is_active: bool
     created_at: str
     updated_at: str
@@ -180,8 +123,8 @@ class ApprovalMatrixFilters(BaseModel):
 
 # ========== Resolution Contracts ==========
 
-class ResolveApprovalChainRequest(BaseModel):
-    """Request to resolve approval chain for a proposal."""
+class ResolveApprovalMatrixRequest(BaseModel):
+    """Request to resolve approval matrix for a proposal."""
 
     amount: Decimal = Field(..., ge=0, description="Proposal amount")
     is_budgeted: bool = Field(..., description="Is proposal budgeted in AOP?")
@@ -192,10 +135,8 @@ class ResolveApprovalChainRequest(BaseModel):
     urgency: Optional[str] = None
 
 
-class ResolveApprovalChainResponse(BaseModel):
-    """Response with resolved approval chain."""
+class ResolveApprovalMatrixResponse(BaseModel):
+    """Response with resolved approval matrix."""
 
-    chain: Optional[ApprovalChainResponse]
-    matched_matrix: Optional[ApprovalMatrixResponse]
+    matrix: Optional[ApprovalMatrixResponse]
     message: str
-

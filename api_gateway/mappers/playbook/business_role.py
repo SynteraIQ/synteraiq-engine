@@ -4,7 +4,8 @@ BusinessRole & RoleMap Mapper - Maps entities to response contracts
 
 from typing import List
 
-from core_platform.entities.playbook import BusinessRole, RoleMap
+from core_platform.entities.playbook import RoleMap
+from core_platform.entities.core import BusinessRole
 from api_gateway.contracts.v1.finance.cross_utilization import (
     BusinessRoleResponse,
     RoleMapResponse

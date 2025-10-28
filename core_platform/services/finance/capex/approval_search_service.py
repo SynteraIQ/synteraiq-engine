@@ -41,7 +41,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
         from core_platform.entities.finance import CapExProposal
         from core_platform.entities.core.department import Department
         from core_platform.services.core.user_service import UserService
-        
+
         # Fetch the related proposal with department relationship and attachments
         proposal = None
         if entity.entity_type == "capex_proposal" and entity.entity_id:
@@ -52,10 +52,10 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
             )
             result = await self.session.execute(stmt)
             proposal = result.scalar_one_or_none()
-        
+
         # Get amount (already in Lakhs)
         amount = float(proposal.amount) if proposal and proposal.amount else 0.0
-        
+
         # Fetch department information
         department_name = None
         if proposal and proposal.department_id:
@@ -64,7 +64,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
             department = dept_result.scalar_one_or_none()
             if department:
                 department_name = department.name
-        
+
         # Fetch requester (submitter) information
         requester_name = None
         requester_email = None
@@ -80,12 +80,12 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
                     if not requester_name:
                         requester_name = user.get('email')
                     requester_email = user.get('email')
-        
+
         # Count attachments
         attachment_count = 0
         if proposal and hasattr(proposal, 'attachments') and proposal.attachments:
             attachment_count = len(proposal.attachments)
-        
+
         # Build enriched data structure similar to proposal pattern
         enriched_data = {
             'workflow_run': entity,
@@ -96,9 +96,10 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
             'requester_name': requester_name,
             'requester_email': requester_email,
             'current_step_name': entity.current_step or "Pending Approval",
+            'workflow_run_id': str(proposal.workflow_run_id) if proposal and proposal.workflow_run_id else str(entity.id),  # Get from proposal (same as ProposalSearchService!)
             'attachment_count': attachment_count
         }
-        
+
         return enriched_data
 
     def get_base_query(self, account_id: UUID, workspace_id: Optional[UUID] = None):
@@ -155,12 +156,12 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
 
         # Add approval-specific filters
         metadata["statuses"] = [
-            "pending", "approved", "rejected", 
+            "pending", "approved", "rejected",
             "escalated", "delegated", "expired"
         ]
         metadata["levels"] = ["L1", "L2", "L3", "L4", "L5"]
         metadata["response_types"] = [
-            "approve", "reject", "escalate", 
+            "approve", "reject", "escalate",
             "delegate", "request_info"
         ]
 
@@ -175,15 +176,15 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
                 WorkflowRun.deleted_at.is_(None)
             )
         )
-        
+
         if workspace_id:
             stats_query = stats_query.where(WorkflowRun.workspace_id == workspace_id)
-        
+
         stats_query = stats_query.group_by(WorkflowRun.status)
-        
+
         result = await self.session.execute(stats_query)
         status_stats = {row.status: row.count for row in result}
-        
+
         metadata["status_statistics"] = status_stats
         metadata["total_pending"] = status_stats.get("pending", 0)
         metadata["total_approved"] = status_stats.get("approved", 0)
@@ -193,7 +194,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
             message="Search metadata retrieved successfully",
             data=metadata
         )
-    
+
     @staticmethod
     def build_search_request_from_params(
         account_id: UUID,
@@ -217,7 +218,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
     ) -> SearchRequest:
         """Build SearchRequest from query parameters (GET endpoint)"""
         filters = {}
-        
+
         if status:
             filters["status"] = status
         if level:
@@ -234,7 +235,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
                 filters["created_at"]["gte"] = date_from.isoformat()
             if date_to:
                 filters["created_at"]["lte"] = date_to.isoformat()
-        
+
         return SearchRequest(
             account_id=account_id,
             workspace_id=workspace_id,
@@ -245,7 +246,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
             page=page,
             page_size=page_size
         )
-    
+
     @staticmethod
     def build_search_request_from_body(
         account_id: UUID,
@@ -255,7 +256,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
         """Build SearchRequest from request body (POST endpoint)"""
         if not search_body:
             search_body = {}
-        
+
         return SearchRequest(
             account_id=account_id,
             workspace_id=workspace_id,
@@ -287,15 +288,15 @@ def build_search_request(
 ) -> Dict[str, Any]:
     """
     Build search request for CapEx approvals.
-    
+
     This helper function constructs the search request dict
     that can be passed to the search service.
     """
     from datetime import datetime
     from core_platform.services.base_search_service import SearchRequest
-    
+
     filters = {}
-    
+
     if status:
         filters["status"] = status
     if level:
@@ -304,14 +305,14 @@ def build_search_request(
         filters["approver_id"] = str(approver_id)
     if proposal_id:
         filters["proposal_id"] = str(proposal_id)
-    
+
     # Handle overdue filter
     if overdue_only:
         filters["due_date"] = {
             "lt": datetime.utcnow().isoformat()
         }
         filters["status"] = "pending"  # Only pending can be overdue
-    
+
     # Date range filter
     if date_from or date_to:
         filters["requested_at"] = {}
@@ -319,12 +320,12 @@ def build_search_request(
             filters["requested_at"]["gte"] = date_from.isoformat()
         if date_to:
             filters["requested_at"]["lte"] = date_to.isoformat()
-    
+
     # Add any additional filters from kwargs
     for key, value in kwargs.items():
         if value is not None and key not in filters:
             filters[key] = value
-    
+
     return SearchRequest(
         account_id=account_id,
         workspace_id=workspace_id,

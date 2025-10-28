@@ -1,117 +1,18 @@
 """
-Approval Matrix Repositories
+Approval Matrix Repository
 
-Handles database operations for approval matrix entities.
+Simplified repository for approval matrices with JSON levels.
 """
 
 from typing import List, Optional, Dict, Any
 from uuid import UUID
-from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, func
-from sqlalchemy.orm import selectinload
+from sqlalchemy import select, and_, or_
+from sqlalchemy.dialects.postgresql import JSONB
 
-from core_platform.entities.finance.capex.approval_matrix import (
-    ApprovalMatrix,
-    ApprovalChain,
-    ApprovalLevel
-)
+from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
 from core_platform.repositories.base_repository import BaseRepository
-
-
-class ApprovalChainRepository(BaseRepository[ApprovalChain]):
-    """Repository for ApprovalChain entities."""
-
-    def __init__(self, session: AsyncSession):
-        super().__init__(ApprovalChain, session)
-
-    async def find_by_account(
-        self,
-        account_id: UUID,
-        active_only: bool = True
-    ) -> List[ApprovalChain]:
-        """
-        Get all approval chains for an account.
-
-        Args:
-            account_id: Account UUID
-            active_only: Only return active chains
-
-        Returns:
-            List of approval chains with levels loaded
-        """
-        query = select(ApprovalChain).where(
-            ApprovalChain.account_id == account_id
-        ).options(
-            selectinload(ApprovalChain.levels).selectinload(ApprovalLevel.business_role)
-        )
-
-        if active_only:
-            query = query.where(ApprovalChain.is_active == True)
-
-        query = query.order_by(ApprovalChain.name)
-
-        result = await self.session.execute(query)
-        return list(result.scalars().all())
-
-    async def find_by_name(
-        self,
-        account_id: UUID,
-        name: str
-    ) -> Optional[ApprovalChain]:
-        """
-        Find approval chain by name.
-
-        Args:
-            account_id: Account UUID
-            name: Chain name
-
-        Returns:
-            ApprovalChain or None
-        """
-        query = select(ApprovalChain).where(
-            and_(
-                ApprovalChain.account_id == account_id,
-                ApprovalChain.name == name,
-                ApprovalChain.deleted_at.is_(None)
-            )
-        ).options(
-            selectinload(ApprovalChain.levels).selectinload(ApprovalLevel.business_role)
-        )
-
-        result = await self.session.execute(query)
-        return result.scalar_one_or_none()
-
-
-class ApprovalLevelRepository(BaseRepository[ApprovalLevel]):
-    """Repository for ApprovalLevel entities."""
-
-    def __init__(self, session: AsyncSession):
-        super().__init__(ApprovalLevel, session)
-
-    async def find_by_chain(
-        self,
-        chain_id: UUID
-    ) -> List[ApprovalLevel]:
-        """
-        Get all levels for a chain, ordered by level_order.
-
-        Args:
-            chain_id: ApprovalChain UUID
-
-        Returns:
-            List of approval levels in order
-        """
-        query = select(ApprovalLevel).where(
-            and_(
-                ApprovalLevel.chain_id == chain_id,
-                ApprovalLevel.deleted_at.is_(None)
-            )
-        ).order_by(ApprovalLevel.level_order)
-
-        result = await self.session.execute(query)
-        return list(result.scalars().all())
 
 
 class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
@@ -137,7 +38,7 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
             playbook_id: Optional playbook filter
 
         Returns:
-            ApprovalMatrix with chain and levels loaded, or None
+            ApprovalMatrix with approval_levels JSON, or None
         """
         # Build base query
         query = select(ApprovalMatrix).where(
@@ -146,8 +47,6 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
                 ApprovalMatrix.is_active == True,
                 ApprovalMatrix.deleted_at.is_(None)
             )
-        ).options(
-            selectinload(ApprovalMatrix.chain).selectinload(ApprovalChain.levels)
         )
 
         # Filter by workspace (include account-level matrices)
@@ -224,7 +123,7 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         active_only: bool = True
     ) -> List[ApprovalMatrix]:
         """
-        Get all matrices for a workspace, with chains and levels loaded.
+        Get all matrices for a workspace.
 
         Args:
             account_id: Account UUID
@@ -237,8 +136,6 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         """
         query = select(ApprovalMatrix).where(
             ApprovalMatrix.account_id == account_id
-        ).options(
-            selectinload(ApprovalMatrix.chain).selectinload(ApprovalChain.levels)
         )
 
         if workspace_id:
@@ -264,4 +161,3 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
 
         result = await self.session.execute(query)
         return list(result.scalars().all())
-

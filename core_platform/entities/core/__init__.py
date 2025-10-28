@@ -9,6 +9,7 @@ from .department import Department
 from .memberships import AccountMembership
 from .rbac import Role, Permission, UserRole, RolePermission
 from .notification import Notification
+from .business_role import BusinessRole
 
 __all__ = [
     "Account",
@@ -20,5 +21,6 @@ __all__ = [
     "Permission",
     "UserRole",
     "RolePermission",
-    "Notification"
+    "Notification",
+    "BusinessRole"
 ]

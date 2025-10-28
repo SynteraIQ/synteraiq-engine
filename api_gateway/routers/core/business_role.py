@@ -16,7 +16,8 @@ from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.playbook import BusinessRoleMapper, RoleMapMapper
-from core_platform.repositories.playbook import BusinessRoleRepository, RoleMapRepository
+from core_platform.repositories.core import BusinessRoleRepository
+from core_platform.repositories.playbook import RoleMapRepository
 from core_platform.services.playbook import RoleResolverService
 from api_gateway.contracts.v1.finance.cross_utilization import (
     BusinessRoleCreateRequest,

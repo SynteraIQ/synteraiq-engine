@@ -1,100 +1,69 @@
 """
 Approval Matrix Service
 
-Business logic for approval matrix matching and management.
-Follows clean architecture with ServiceResult pattern, logging, and audit trail.
+Simplified service for managing approval matrices with JSON levels.
 """
 
+import logging
 from typing import List, Optional, Dict, Any
 from uuid import UUID
-from decimal import Decimal
-import logging
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from core_platform.entities.finance.capex.approval_matrix import (
-    ApprovalMatrix,
-    ApprovalChain,
-    ApprovalLevel
-)
-from core_platform.repositories.finance.approval_matrix_repository import (
-    ApprovalMatrixRepository,
-    ApprovalChainRepository,
-    ApprovalLevelRepository
-)
-from core_platform.repositories.playbook.business_role import BusinessRoleRepository
-from core_platform.exceptions import ResourceNotFoundException, BusinessException
+from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
+from core_platform.repositories.finance.approval_matrix_repository import ApprovalMatrixRepository
+from core_platform.repositories.core.business_role import BusinessRoleRepository
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
-from core_platform.utils.logging import get_logger
 from core_platform.services.audit.decorators import audit_event
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class ApprovalMatrixService:
     """
-    Service for managing approval matrices and resolving approval chains.
+    Service for managing approval matrices with JSON-based approval levels.
 
-    Key responsibility: Match proposal attributes to correct approval chain.
+    Simplified approach - no separate chain/level tables!
     """
 
-    def __init__(self, session: AsyncSession):
-        self.session = session
-        self.matrix_repo = ApprovalMatrixRepository(session)
-        self.chain_repo = ApprovalChainRepository(session)
-        self.level_repo = ApprovalLevelRepository(session)
-        self.business_role_repo = BusinessRoleRepository(session)
+    def __init__(
+        self,
+        matrix_repo: ApprovalMatrixRepository,
+        business_role_repo: BusinessRoleRepository
+    ):
+        self.matrix_repo = matrix_repo
+        self.business_role_repo = business_role_repo
 
-    async def resolve_approval_chain(
+    async def resolve_approval_matrix_for_proposal(
         self,
         account_id: UUID,
-        amount: Decimal,
-        is_budgeted: bool,
+        amount: float,
+        category: str,
         workspace_id: Optional[UUID] = None,
         playbook_id: Optional[UUID] = None,
-        category: Optional[str] = None,
-        department_id: Optional[UUID] = None,
-        urgency: Optional[str] = None
-    ) -> ServiceResult[Optional[ApprovalChain]]:
+        **additional_conditions
+    ) -> ServiceResult[ApprovalMatrix]:
         """
-        Resolve the correct approval chain for a proposal.
-
-        Matches proposal attributes against matrix conditions.
-        Returns the highest priority matching chain.
+        Find matching approval matrix for a proposal.
 
         Args:
             account_id: Account UUID
             amount: Proposal amount
-            is_budgeted: Whether proposal is in AOP
+            category: Proposal category
             workspace_id: Optional workspace
             playbook_id: Optional playbook
-            category: Optional proposal category
-            department_id: Optional department
-            urgency: Optional urgency level
+            **additional_conditions: Additional matching criteria
 
         Returns:
-            ServiceResult with ApprovalChain or None if no match
+            ServiceResult with matched ApprovalMatrix
         """
         try:
-            logger.info(f"🔍 Resolving approval chain | amount={amount} | budgeted={is_budgeted}")
+            logger.info(f"🔍 Resolving approval matrix | amount={amount} | category={category}")
 
-            # Build proposal conditions
             proposal_conditions = {
-                "amount": float(amount),  # Convert Decimal to float for JSON comparison
-                "is_budgeted": is_budgeted,
+                "amount": amount,
+                "category": category,
+                **additional_conditions
             }
 
-            # Add optional conditions if provided
-            if category:
-                proposal_conditions["category"] = category
-            if department_id:
-                proposal_conditions["department_id"] = str(department_id)
-            if urgency:
-                proposal_conditions["urgency"] = urgency
-
-            logger.debug(f"Proposal conditions: {proposal_conditions}")
-
-            # Find matching matrix
             matrix = await self.matrix_repo.find_matching_matrix(
                 account_id=account_id,
                 proposal_conditions=proposal_conditions,
@@ -102,141 +71,24 @@ class ApprovalMatrixService:
                 playbook_id=playbook_id
             )
 
-            if matrix:
-                logger.info(f"✅ Matched matrix: {matrix.name} | chain={matrix.chain.name} | levels={len(matrix.chain.levels)}")
-                return ServiceResult.success_result(
-                    data=matrix.chain,
-                    message=f"Matched approval matrix: {matrix.name}"
-                )
-            else:
-                logger.warning(f"⚠️ No matching approval matrix found | amount={amount} | budgeted={is_budgeted}")
-                return ServiceResult.success_result(
-                    data=None,
-                    message="No matching approval matrix found"
-                )
-
-        except Exception as e:
-            logger.error(f"❌ Error resolving approval chain: {str(e)}", exc_info=True)
-            return ServiceResult.error_result(
-                message=f"Failed to resolve approval chain: {str(e)}"
-            )
-
-    async def get_approval_chain_with_levels(
-        self,
-        chain_id: UUID
-    ) -> Optional[ApprovalChain]:
-        """
-        Get approval chain with all levels loaded.
-
-        Args:
-            chain_id: ApprovalChain UUID
-
-        Returns:
-            ApprovalChain with levels, or None
-        """
-        return await self.chain_repo.get_by_id(chain_id)
-
-    @audit_event(
-        event_type="approval_chain.created",
-        entity_type="ApprovalChain",
-        extract_entity_id=lambda result: result.data.id if result.data else None,
-        extract_payload=lambda args, kwargs, result: {
-            "name": kwargs.get("name"),
-            "levels_count": len(kwargs.get("levels", [])),
-        },
-        extract_actor_id=lambda args, kwargs: kwargs.get("current_user_id")
-    )
-    async def create_chain_with_levels(
-        self,
-        account_id: UUID,
-        name: str,
-        levels: List[Dict[str, Any]],
-        description: Optional[str] = None,
-        current_user_id: Optional[UUID] = None
-    ) -> ServiceResult[ApprovalChain]:
-        """
-        Create a new approval chain with levels.
-
-        Args:
-            account_id: Account UUID
-            name: Chain name (e.g., "Standard Executive Approval")
-            levels: List of level configs [{level_order: 1, business_role_id: UUID, ...}, ...]
-            description: Optional description
-            current_user_id: User creating the chain
-
-        Returns:
-            ServiceResult with created ApprovalChain
-        """
-        try:
-            logger.info(f"📝 Creating approval chain | name={name} | levels={len(levels)}")
-
-            # Validate levels
-            if not levels:
-                return ServiceResult.error_result(message="At least one approval level required")
-
-            # Validate all business_role_ids exist
-            for level_data in levels:
-                business_role_id = level_data.get("business_role_id")
-                if not business_role_id:
-                    return ServiceResult.error_result(
-                        message=f"Level {level_data.get('level_order')}: business_role_id is required"
-                    )
-
-                # Verify business role exists
-                business_role = await self.business_role_repo.get_by_id(business_role_id)
-                if not business_role:
-                    return ServiceResult.error_result(
-                        message=f"Business role with ID {business_role_id} not found"
-                    )
-
-            # Check for duplicate chain name
-            existing = await self.chain_repo.find_by_name(account_id, name)
-            if existing:
+            if not matrix:
+                logger.warning(f"⚠️ No matching approval matrix found")
                 return ServiceResult.error_result(
-                    message=f"Approval chain '{name}' already exists",
-                    status=ServiceResultStatus.CONFLICT
+                    message=f"No approval matrix found for amount ₹{amount:,.2f} and category '{category}'",
+                    status=ServiceResultStatus.NOT_FOUND
                 )
 
-            # Create chain
-            chain = ApprovalChain(
-                account_id=account_id,
-                name=name,
-                description=description,
-                is_active=True,
-                created_by=current_user_id,
-                updated_by=current_user_id
-            )
-
-            created_chain = await self.chain_repo.create(chain)
-            logger.info(f"✅ Chain created | id={created_chain.id}")
-
-            # Create levels
-            for level_data in levels:
-                level = ApprovalLevel(
-                    chain_id=created_chain.id,
-                    level_order=level_data["level_order"],
-                    business_role_id=level_data["business_role_id"],
-                    sla_hours=level_data.get("sla_hours"),
-                    can_delegate=level_data.get("can_delegate", False),
-                    is_parallel=level_data.get("is_parallel", False),
-                    created_by=current_user_id,
-                    updated_by=current_user_id
-                )
-                await self.level_repo.create(level)
-                logger.debug(f"  ✅ Level {level.level_order}: business_role_id={level.business_role_id}")
-
-            # Reload with levels
-            final_chain = await self.get_approval_chain_with_levels(created_chain.id)
+            logger.info(f"✅ Matched matrix: {matrix.name} ({len(matrix.approval_levels)} levels)")
 
             return ServiceResult.success_result(
-                data=final_chain,
-                message=f"Approval chain '{name}' created with {len(levels)} levels"
+                data=matrix,
+                message=f"Found approval matrix: {matrix.name}"
             )
 
         except Exception as e:
-            logger.error(f"❌ Error creating approval chain: {str(e)}", exc_info=True)
+            logger.error(f"❌ Error resolving approval matrix: {str(e)}", exc_info=True)
             return ServiceResult.error_result(
-                message=f"Failed to create approval chain: {str(e)}"
+                message=f"Failed to resolve approval matrix: {str(e)}"
             )
 
     @audit_event(
@@ -255,7 +107,7 @@ class ApprovalMatrixService:
         account_id: UUID,
         name: str,
         conditions: Dict[str, Any],
-        approval_chain_id: UUID,
+        approval_levels: List[Dict[str, Any]],
         priority: int = 50,
         workspace_id: Optional[UUID] = None,
         playbook_id: Optional[UUID] = None,
@@ -263,13 +115,13 @@ class ApprovalMatrixService:
         current_user_id: Optional[UUID] = None
     ) -> ServiceResult[ApprovalMatrix]:
         """
-        Create a new approval matrix.
+        Create a new approval matrix with JSON approval levels.
 
         Args:
             account_id: Account UUID
-            name: Matrix name (e.g., "Budgeted ₹5-10L")
+            name: Matrix name (e.g., "5-10L Budgeted")
             conditions: JSON conditions for matching
-            approval_chain_id: Chain to apply when matched
+            approval_levels: JSON array of approval levels
             priority: Priority (higher = check first)
             workspace_id: Optional workspace scope
             playbook_id: Optional playbook scope
@@ -280,21 +132,30 @@ class ApprovalMatrixService:
             ServiceResult with created ApprovalMatrix
         """
         try:
-            logger.info(f"📝 Creating approval matrix | name={name} | priority={priority}")
+            logger.info(f"📝 Creating approval matrix | name={name} | levels={len(approval_levels)}")
 
             # Validate conditions
             if not conditions or "amount_min" not in conditions:
                 return ServiceResult.error_result(message="Conditions must include 'amount_min'")
 
-            # Verify chain exists
-            chain = await self.chain_repo.get_by_id(approval_chain_id)
-            if not chain:
-                return ServiceResult.error_result(
-                    message=f"Approval chain {approval_chain_id} not found",
-                    status=ServiceResultStatus.NOT_FOUND
-                )
+            # Validate approval levels
+            if not approval_levels or len(approval_levels) == 0:
+                return ServiceResult.error_result(message="At least one approval level required")
 
-            logger.info(f"  Using chain: {chain.name} ({len(chain.levels)} levels)")
+            # Verify all business_role_codes exist
+            for level in approval_levels:
+                role_code = level.get("business_role_code")
+                if not role_code:
+                    return ServiceResult.error_result(
+                        message=f"Level {level.get('level')}: business_role_code is required"
+                    )
+
+                # Verify business role exists
+                business_role = await self.business_role_repo.find_by_code(account_id, role_code)
+                if not business_role:
+                    return ServiceResult.error_result(
+                        message=f"Business role '{role_code}' not found"
+                    )
 
             matrix = ApprovalMatrix(
                 account_id=account_id,
@@ -303,14 +164,14 @@ class ApprovalMatrixService:
                 name=name,
                 description=description,
                 conditions=conditions,
+                approval_levels=approval_levels,
                 priority=priority,
-                approval_chain_id=approval_chain_id,
                 is_active=True,
                 created_by=current_user_id,
                 updated_by=current_user_id
             )
 
-            created = await self.matrix_repo.create(matrix)
+            created = await self.matrix_repo.create_entity(matrix)
             logger.info(f"✅ Matrix created | id={created.id}")
 
             return ServiceResult.success_result(
@@ -332,7 +193,7 @@ class ApprovalMatrixService:
         active_only: bool = True
     ) -> ServiceResult[List[ApprovalMatrix]]:
         """
-        List all approval matrices with chains and levels.
+        List all approval matrices.
 
         Args:
             account_id: Account UUID
@@ -425,7 +286,7 @@ class ApprovalMatrixService:
     @audit_event(
         event_type="approval_matrix.deleted",
         entity_type="ApprovalMatrix",
-        extract_entity_id=lambda result: None,  # Entity deleted, no ID to return
+        extract_entity_id=lambda result: None,
         extract_payload=lambda args, kwargs, result: {"matrix_id": str(kwargs.get("matrix_id"))},
         extract_actor_id=lambda args, kwargs: kwargs.get("current_user_id")
     )
@@ -447,7 +308,6 @@ class ApprovalMatrixService:
         try:
             logger.info(f"🗑️ Deleting approval matrix | id={matrix_id}")
 
-            # Check if matrix exists
             matrix = await self.matrix_repo.get_by_id(matrix_id)
             if not matrix:
                 return ServiceResult.error_result(
@@ -473,68 +333,3 @@ class ApprovalMatrixService:
             return ServiceResult.error_result(
                 message=f"Failed to delete approval matrix: {str(e)}"
             )
-
-    @audit_event(
-        event_type="approval_chain.deleted",
-        entity_type="ApprovalChain",
-        extract_entity_id=lambda result: None,  # Entity deleted, no ID to return
-        extract_payload=lambda args, kwargs, result: {"chain_id": str(kwargs.get("chain_id"))},
-        extract_actor_id=lambda args, kwargs: kwargs.get("current_user_id")
-    )
-    async def delete_chain(
-        self,
-        chain_id: UUID,
-        current_user_id: Optional[UUID] = None
-    ) -> ServiceResult[None]:
-        """
-        Soft delete an approval chain.
-
-        Note: Will fail if chain is referenced by active matrices.
-
-        Args:
-            chain_id: Chain UUID
-            current_user_id: User deleting
-
-        Returns:
-            ServiceResult indicating success/failure
-        """
-        try:
-            logger.info(f"🗑️ Deleting approval chain | id={chain_id}")
-
-            # Check if chain exists
-            chain = await self.chain_repo.get_by_id(chain_id)
-            if not chain:
-                return ServiceResult.error_result(
-                    message=f"Approval chain {chain_id} not found",
-                    status=ServiceResultStatus.NOT_FOUND
-                )
-
-            # Check if chain is used by any active matrices
-            if chain.matrices:
-                active_matrices = [m for m in chain.matrices if m.is_active and not m.deleted_at]
-                if active_matrices:
-                    logger.warning(f"⚠️ Chain in use | matrices={len(active_matrices)}")
-                    return ServiceResult.error_result(
-                        message=f"Cannot delete chain '{chain.name}' - used by {len(active_matrices)} active matrices",
-                        status=ServiceResultStatus.CONFLICT
-                    )
-
-            await self.chain_repo.delete_by_id(
-                chain_id,
-                soft=True,
-                current_user_id=current_user_id
-            )
-
-            logger.info(f"✅ Chain deleted | name={chain.name}")
-
-            return ServiceResult.success_result(
-                data=None,
-                message=f"Approval chain '{chain.name}' deleted successfully"
-            )
-
-        except Exception as e:
-            logger.error(f"❌ Error deleting approval chain: {str(e)}", exc_info=True)
-            return ServiceResult.error_result(
-                message=f"Failed to delete approval chain: {str(e)}"
-            )
-
