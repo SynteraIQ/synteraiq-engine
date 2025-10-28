@@ -1472,6 +1472,7 @@ class CapExProposalService(BaseService):
                 proposal.approved_by = approved_by
                 proposal.approved_at = approved_at
                 proposal.approval_notes = approval_notes
+                proposal.is_locked = True  # Required by ck_capex_final_locked constraint
 
             # Update rejection fields if rejected
             if status == "rejected" and rejection_reason:
@@ -1556,6 +1557,7 @@ class CapExProposalService(BaseService):
 
             # Soft delete by setting status to cancelled
             proposal.status = "cancelled"
+            proposal.is_locked = True  # Required by ck_capex_final_locked constraint
             proposal.updated_by = deleted_by
             proposal.updated_at = datetime.utcnow()
 
