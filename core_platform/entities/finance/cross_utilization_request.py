@@ -37,10 +37,11 @@ class CrossUtilizationRequest(BaseEntity, StandardEntityMixin):
         index=True
     )
 
-    workspace_id: Mapped[UUID] = mapped_column(
+    workspace_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True
+        nullable=True,
+        index=True,
+        doc="Workspace ID (null for account-level requests)"
     )
 
     # Playbook Configuration
