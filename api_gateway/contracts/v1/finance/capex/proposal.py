@@ -1046,6 +1046,10 @@ class ProposalListItemResponse(BaseResponse):
         description="List of department names for multi-department support"
     )
     workspace_name: Optional[str] = None
+    aop_project_id: Optional[str] = Field(
+        None,
+        description="AOP Project ID (for budgeted proposals)"
+    )
     aop_project_name: Optional[str] = None
     
     # ========== Financial Data ==========

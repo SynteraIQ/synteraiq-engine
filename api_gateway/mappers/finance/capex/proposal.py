@@ -17,7 +17,7 @@ from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
 class CapExProposalMapper(BaseDisplayMapper):
     """
     Mapper for CapExProposal entities to response models.
-    
+
     IMPORTANT: This mapper ensures all computed properties from the entity
     are included in the response:
     - is_current (whether this is the current version)
@@ -26,7 +26,7 @@ class CapExProposalMapper(BaseDisplayMapper):
     - total_approved_amount (sum of approved amounts)
     - pending_approval_amount (amount pending approval)
     """
-    
+
     @staticmethod
     def _safe_cost_breakdown(cost_breakdown) -> Optional[Dict[str, Any]]:
         """Safely convert cost_breakdown to dict, handling bad data."""
@@ -38,15 +38,15 @@ class CapExProposalMapper(BaseDisplayMapper):
             # Handle string data (bad data in DB) - return None instead of failing
             return None
         return None
-    
+
     @staticmethod
     def to_response(proposal: CapExProposal) -> ProposalResponse:
         """
         Convert CapExProposal entity to ProposalResponse.
-        
+
         Args:
             proposal: CapExProposal entity
-            
+
         Returns:
             ProposalResponse instance with all fields and computed properties
         """
@@ -57,7 +57,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             'workspace_id': proposal.workspace_id,
             'proposal_no': proposal.proposal_no,
             'aop_project_id': proposal.aop_project_id,
-            
+
             # Basic information
             'name': proposal.name,
             'description': proposal.description,
@@ -65,50 +65,50 @@ class CapExProposalMapper(BaseDisplayMapper):
             'category': proposal.category,
             'priority': proposal.priority,
             'status': proposal.status,
-            
+
             # Department and fiscal year
             'department_id': proposal.department_id,
             'fiscal_year': proposal.fiscal_year,
-            
+
             # Financial details
             'amount': float(proposal.amount) if proposal.amount else 0.0,
             'currency': proposal.currency or 'INR',
-            
+
             # ROI and payback (if exists)
             'payback_roi': proposal.payback_roi,
-            
+
             # Notes and submission info
             'notes_for_approval': proposal.notes_for_approval,
             'submitted_by': proposal.submitted_by,
             'submitted_at': proposal.submitted_at,
             'submission_count': proposal.submission_count,
-            
+
             # Approval info
             'approved_by': proposal.approved_by,
             'approved_at': proposal.approved_at,
             'approval_notes': proposal.approval_notes,
             'rejection_reason': proposal.rejection_reason,
-            
+
             # Workflow info
             'workflow_definition_id': proposal.workflow_definition_id,
             'workflow_run_id': proposal.workflow_run_id,
             'workflow_state': proposal.workflow_state,
-            
+
             # Cost breakdown (JSONB field)
             'cost_breakdown': proposal.cost_breakdown,
-            
+
             # Version information (if versioned entity)
             'version': proposal.version if hasattr(proposal, 'version') else None,
             'version_number': proposal.version_number if hasattr(proposal, 'version_number') else None,
             'version_tag': proposal.version_tag if hasattr(proposal, 'version_tag') else None,
             'version_type': proposal.version_type if hasattr(proposal, 'version_type') else None,
             'parent_version_id': proposal.parent_version_id if hasattr(proposal, 'parent_version_id') else None,
-            
+
             # Timestamps
             'created_at': proposal.created_at,
             'updated_at': proposal.updated_at,
             'deleted_at': proposal.deleted_at,
-            
+
             # Additional fields expected by ProposalResponse
             'workspace_name': None,  # TODO: Load from relationship
             'aop_project_name': None,  # TODO: Load from relationship
@@ -120,57 +120,57 @@ class CapExProposalMapper(BaseDisplayMapper):
             'attachment_count': 0,
             'has_attachments': False,
             'attachments': [],
-            
+
             # Computed flags
             'is_approved': proposal.status == 'approved' if hasattr(proposal, 'status') else False,
             'is_editable': proposal.status in ['draft', 'pending'] if hasattr(proposal, 'status') else True
         }
-        
+
         # Note: Computed financial properties removed as they're not in the ProposalResponse contract
         # If these fields are needed, they should be added to the contract first
-        
+
         # Note: Approval history removed as it's not in the ProposalResponse contract
         # If approvals are needed, they should be added to the contract first
-        
+
         return ProposalResponse.model_validate(proposal_dict)
-    
+
     @staticmethod
     def to_list_response(proposals: List[CapExProposal]) -> List[ProposalResponse]:
         """
         Convert list of CapExProposal entities to response models.
-        
+
         Args:
             proposals: List of CapExProposal entities
-            
+
         Returns:
             List of ProposalResponse instances
         """
         return [CapExProposalMapper.to_response(proposal) for proposal in proposals]
-    
+
     @staticmethod
     def to_list_item_response(enriched_data: Dict[str, Any]) -> ProposalListItemResponse:
         """
         Convert enriched proposal data to ProposalListItemResponse with dual value pattern.
         Includes both raw values and formatted display values.
-        
+
         Args:
             enriched_data: Dictionary with enriched proposal data from service
-            
+
         Returns:
             ProposalListItemResponse instance with raw and display values
         """
         proposal = enriched_data['proposal']
         workflow_progress = enriched_data.get('workflow_progress') or {}
-        
+
         # Extract amounts for formatting
         amount = float(proposal.amount) if proposal.amount else 0.0
         capex_amount = float(enriched_data.get('capex_amount', amount))
         opex_amount = float(enriched_data.get('opex_amount', 0))
-        
+
         # Determine status semantics
         status_semantic = CapExProposalMapper.get_status_semantic(proposal.status)
         priority_semantic = 'high' if proposal.priority == 'high' else 'medium' if proposal.priority == 'medium' else 'low'
-        
+
         return ProposalListItemResponse(
             # Core Identification
             id=str(proposal.id),
@@ -180,7 +180,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             justification=proposal.justification if hasattr(proposal, 'justification') else None,
             payback_roi=proposal.payback_roi if hasattr(proposal, 'payback_roi') else None,
             notes_for_approval=proposal.notes_for_approval if hasattr(proposal, 'notes_for_approval') else None,
-            
+
             # Status & Priority with semantics
             status=proposal.status,
             status_semantic=status_semantic,
@@ -189,52 +189,53 @@ class CapExProposalMapper(BaseDisplayMapper):
             priority_display=CapExProposalMapper.get_status_label(proposal.priority),
             priority_semantic=priority_semantic,
             category=proposal.category if hasattr(proposal, 'category') else 'budgeted',
-            
+
             # Category & Budget
             category_label='Budgeted' if proposal.category == 'budgeted' else 'Unbudgeted',
             is_budgeted=proposal.category == 'budgeted',
             fiscal_year_display=CapExProposalMapper.get_fiscal_year_display(proposal.fiscal_year),
-            
+
             # Organization
             department_id=str(proposal.department_id) if hasattr(proposal, 'department_id') and proposal.department_id else None,
             department_name=enriched_data.get('department_name'),
             department_ids=[str(proposal.department_id)] if hasattr(proposal, 'department_id') and proposal.department_id else [],
             department_names=[enriched_data.get('department_name')] if enriched_data.get('department_name') else [],
             workspace_name=enriched_data.get('workspace_name') or 'Default Workspace',
+            aop_project_id=str(proposal.aop_project_id) if hasattr(proposal, 'aop_project_id') and proposal.aop_project_id else None,
             aop_project_name=enriched_data.get('aop_project_name'),
-            
+
             # Financial Data - Raw values for calculations
             amount=amount,
             total_capex=capex_amount,
             total_opex=opex_amount,
             currency=proposal.currency if hasattr(proposal, 'currency') and proposal.currency else 'Lacs',
             cost_breakdown=CapExProposalMapper._safe_cost_breakdown(proposal.cost_breakdown if hasattr(proposal, 'cost_breakdown') else None),
-            
+
             # Financial Display - Formatted values
             amount_display=CapExProposalMapper.format_currency(amount),
             amount_display_full=CapExProposalMapper.format_currency_full(amount),
             capex_display=CapExProposalMapper.format_currency(capex_amount),
             opex_display=CapExProposalMapper.format_currency(opex_amount),
             total_cost_display=CapExProposalMapper.format_currency(amount),  # Total cost same as amount for now
-            
+
             # Workflow Progress
             workflow_run_id=enriched_data.get('workflow_run_id') or (str(proposal.workflow_run_id) if hasattr(proposal, 'workflow_run_id') and proposal.workflow_run_id else None),
             current_step_name=workflow_progress.get('current_step') if workflow_progress else None,
             tat_display=enriched_data.get('tat_display'),
-            
+
             # People
             submitted_by=str(proposal.submitted_by) if hasattr(proposal, 'submitted_by') and proposal.submitted_by else None,
             submitted_by_name=enriched_data.get('submitted_by_name') or enriched_data.get('submitter_name'),
             approver_name=enriched_data.get('approver_name'),
             requester_name=enriched_data.get('requester_name') or 'System',  # Requester is the submitter/creator
-            
+
             # Dates - Raw timestamps (ISO format)
             created_at=proposal.created_at,
             updated_at=proposal.updated_at,
             submitted_at=proposal.submitted_at if hasattr(proposal, 'submitted_at') else None,
             approved_at=proposal.approved_at if hasattr(proposal, 'approved_at') else None,
-            
-            # Dates - Formatted display values  
+
+            # Dates - Formatted display values
             created_at_display=CapExProposalMapper.format_date_only(proposal.created_at),
             created_at_relative=CapExProposalMapper.format_relative_time(proposal.created_at),
             updated_at_display=CapExProposalMapper.format_date_only(proposal.updated_at),
@@ -243,7 +244,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             submitted_at_relative=CapExProposalMapper.format_relative_time(proposal.submitted_at) if proposal.submitted_at else None,
             approved_at_display=CapExProposalMapper.format_date_only(proposal.approved_at) if proposal.approved_at else None,
             approved_at_relative=CapExProposalMapper.format_relative_time(proposal.approved_at) if proposal.approved_at else None,
-            
+
             # Additional flags
             has_attachments=enriched_data.get('attachment_count', 0) > 0,
             attachment_count=enriched_data.get('attachment_count', 0),
@@ -257,15 +258,15 @@ class CapExProposalMapper(BaseDisplayMapper):
             can_submit=proposal.status == 'draft' if hasattr(proposal, 'status') else False,
             can_approve=False  # Will be determined by user permissions
         )
-    
+
     @staticmethod
     def to_response_dict(proposal: CapExProposal) -> Dict[str, Any]:
         """
         Convert CapExProposal entity to response dictionary (clean architecture).
-        
+
         Args:
             proposal: CapExProposal entity
-            
+
         Returns:
             Dictionary with all proposal fields
         """
@@ -279,124 +280,124 @@ class CapExProposalMapper(BaseDisplayMapper):
             'aop_project_id': str(proposal.aop_project_id) if proposal.aop_project_id else None,
             'department_id': str(proposal.department_id) if proposal.department_id else None,
             'fiscal_year': proposal.fiscal_year,
-            
+
             # Basic information
             'name': proposal.name,
             'description': proposal.description,
             'justification': proposal.justification,
             'payback_roi': proposal.payback_roi,
             'notes_for_approval': proposal.notes_for_approval,
-            
+
             # Status and workflow
             'status': proposal.status,
             'priority': proposal.priority,
             'workflow_definition_id': str(proposal.workflow_definition_id) if proposal.workflow_definition_id else None,
             'workflow_run_id': str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
             'workflow_state': proposal.workflow_state,
-            
+
             # Financial details
             'amount': float(proposal.amount) if proposal.amount else 0.0,
             'cost_breakdown': CapExProposalMapper._safe_cost_breakdown(proposal.cost_breakdown),
-            
+
             # Submission info
             'submitted_by': str(proposal.submitted_by) if proposal.submitted_by else None,
             'submitted_at': proposal.submitted_at.isoformat() if proposal.submitted_at else None,
             'submission_count': proposal.submission_count,
-            
+
             # Approval info
             'approved_by': str(proposal.approved_by) if proposal.approved_by else None,
             'approved_at': proposal.approved_at.isoformat() if proposal.approved_at else None,
             'approval_notes': proposal.approval_notes,
             'rejection_reason': proposal.rejection_reason,
-            
+
             # Lock fields (from LockedMixin)
             'is_locked': proposal.is_locked if hasattr(proposal, 'is_locked') else False,
             'locked_at': proposal.locked_at.isoformat() if hasattr(proposal, 'locked_at') and proposal.locked_at else None,
             'locked_by': str(proposal.locked_by) if hasattr(proposal, 'locked_by') and proposal.locked_by else None,
-            
+
             # Audit fields (from BaseEntity)
             'created_at': proposal.created_at.isoformat() if proposal.created_at else None,
             'updated_at': proposal.updated_at.isoformat() if proposal.updated_at else None,
             'created_by': str(proposal.created_by) if proposal.created_by else None,
             'updated_by': str(proposal.updated_by) if proposal.updated_by else None,
         }
-    
+
     @staticmethod
     def to_list_item_dict(enriched_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Convert enriched proposal data to list item dictionary (clean architecture).
-        
+
         Args:
             enriched_data: Dict[str, Any]ionary with enriched proposal data from service
-            
+
         Returns:
             Dictionary with list item fields
         """
         proposal = enriched_data['proposal']
         workflow_progress = enriched_data.get('workflow_progress') or {}
-        
+
         return {
             # Core Identification
             'id': str(proposal.id),
             'proposal_no': proposal.proposal_no,
             'name': proposal.name,
             'description': proposal.description if hasattr(proposal, 'description') else None,
-            
+
             # Category and Status
             'category': proposal.category,
             'status': proposal.status,
             'priority': proposal.priority,
-            
+
             # Financial
             'amount': float(proposal.amount) if proposal.amount else 0.0,
-            
+
             # Department
             'department': enriched_data.get('department_name'),
-            
+
             # AOP
             'aop_project_name': enriched_data.get('aop_project_name'),
             'is_budgeted': proposal.category == 'budgeted',
-            
+
             # Submission
             'submitter_name': enriched_data.get('submitter_name'),
             'submitted_at': proposal.submitted_at.isoformat() if hasattr(proposal, 'submitted_at') and proposal.submitted_at else None,
-            
+
             # Workflow
             'workflow_run_id': str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
             'workflow_definition_id': str(proposal.workflow_definition_id) if proposal.workflow_definition_id else None,
             'current_step': workflow_progress.get('completed_steps') + 1 if workflow_progress and workflow_progress.get('completed_steps') is not None else None,
             'total_steps': workflow_progress.get('total_steps'),
-            
+
             # Lock status
             'is_locked': proposal.is_locked if hasattr(proposal, 'is_locked') else False,
-            
+
             # Metrics
             'tat': enriched_data.get('tat_days'),
             'attachment_count': enriched_data.get('attachment_count', 0),
-            
+
             # Audit
             'created_at': proposal.created_at.isoformat() if proposal.created_at else None,
             'updated_at': proposal.updated_at.isoformat() if proposal.updated_at else None,
         }
-    
+
     @staticmethod
     def to_dashboard_metrics_dict(metrics: Dict[str, Any]) -> Dict[str, Any]:
         """
         Convert dashboard metrics to response dictionary.
-        
+
         Args:
             metrics: Metrics data from service
-            
+
         Returns:
             Dictionary with dashboard metrics
         """
         return metrics  # Service already returns proper format
-    
+
     @staticmethod
     def validate_coverage():
         """
         Validate that all entity properties are mapped to the response.
-        
+
         Run this during development to ensure complete mapping.
         """
         BaseMapper.log_mapping_coverage(

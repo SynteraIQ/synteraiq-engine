@@ -117,7 +117,7 @@ class WorkflowResolutionService:
                     f"type={proposal.cross_util_type} | "
                     f"aop_project={proposal.aop_project_id}"
                 )
-            
+
             # Also check budget availability (for future use)
             budget_status = await self._check_budget_availability(proposal)
             if budget_status['shortfall'] > 0:
