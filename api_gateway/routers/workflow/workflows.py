@@ -107,108 +107,6 @@ async def create_workflow_from_builder(
 
 
 # ============================================================================
-# Get Workflow
-# ============================================================================
-@router.get(
-    "/{workflow_id}",
-    summary="Get workflow",
-    description="Get workflow by ID"
-)
-async def get_workflow(
-    workflow_id: UUID = Path(..., description="Workflow ID"),
-    include_ui: bool = Query(True, description="Include UI definition"),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get workflow by ID.
-    
-    - Returns workflow with executable definition
-    - Optionally includes UI definition (React Flow JSON)
-    - Includes metadata and statistics
-    """
-    service = ReactFlowWorkflowService(session)
-    
-    result = await service.get_visual_workflow(
-        workflow_id=workflow_id,
-        include_ui=include_ui
-    )
-    
-    if not result.success:
-        return {
-            "success": False,
-            "message": result.message,
-            "errors": result.errors,
-            "data": None
-        }
-    
-    return {
-        "success": True,
-        "message": result.message,
-        "data": result.data
-    }
-
-
-# ============================================================================
-# Update Workflow
-# ============================================================================
-@router.put(
-    "/{workflow_id}",
-    summary="Update workflow",
-    description="Update workflow with new React Flow JSON"
-)
-async def update_workflow(
-    workflow_id: UUID = Path(..., description="Workflow ID"),
-    request: UpdateWorkflowRequest = Body(...),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Update workflow with new React Flow JSON.
-    
-    - Validates new structure
-    - Transforms to executable format
-    - Updates both UI and executable definitions
-    """
-    service = ReactFlowWorkflowService(session)
-    
-    result = await service.update_visual_workflow(
-        workflow_id=workflow_id,
-        react_flow_data=request.react_flow_data,
-        updated_by=current_user.id
-    )
-    
-    if not result.success:
-        return {
-            "success": False,
-            "message": result.message,
-            "errors": result.errors,
-            "data": None
-        }
-    
-    workflow = result.data
-    assert workflow is not None
-    return {
-        "success": True,
-        "message": result.message,
-        "data": {
-            "id": str(workflow.id),
-            "name": workflow.name,
-            "description": workflow.description,
-            "workflow_type": workflow.workflow_type,
-            "workflow_flavor": workflow.workflow_flavor,
-            "is_active": workflow.is_active,
-            "definition": workflow.definition,
-            "settings": workflow.settings,
-            "node_count": workflow.settings.get("node_count", 0),
-            "step_groups": len(workflow.definition.get("step_groups", [])),
-            "created_at": workflow.created_at.isoformat() if workflow.created_at else None,
-            "updated_at": workflow.updated_at.isoformat() if workflow.updated_at else None
-        }
-    }
-
-
-# ============================================================================
 # List Workflows
 # ============================================================================
 @router.get(
@@ -238,7 +136,7 @@ async def list_workflows(
         workspace_id=context_id,
         include_inactive=include_inactive
     )
-    
+
     if not result.success:
         return {
             "success": False,
@@ -246,7 +144,7 @@ async def list_workflows(
             "errors": result.errors,
             "data": None
         }
-    
+
     workflows = result.data or []
     return {
         "success": True,
@@ -255,6 +153,108 @@ async def list_workflows(
             "workflows": workflows,
             "total": len(workflows),
             "workspace_id": str(context_id) if context_id else None
+        }
+    }
+
+
+# ============================================================================
+# Get Workflow
+# ============================================================================
+@router.get(
+    "/{workflow_id}",
+    summary="Get workflow",
+    description="Get workflow by ID"
+)
+async def get_workflow(
+    workflow_id: UUID = Path(..., description="Workflow ID"),
+    include_ui: bool = Query(True, description="Include UI definition"),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get workflow by ID.
+
+    - Returns workflow with executable definition
+    - Optionally includes UI definition (React Flow JSON)
+    - Includes metadata and statistics
+    """
+    service = ReactFlowWorkflowService(session)
+
+    result = await service.get_visual_workflow(
+        workflow_id=workflow_id,
+        include_ui=include_ui
+    )
+
+    if not result.success:
+        return {
+            "success": False,
+            "message": result.message,
+            "errors": result.errors,
+            "data": None
+        }
+
+    return {
+        "success": True,
+        "message": result.message,
+        "data": result.data
+    }
+
+
+# ============================================================================
+# Update Workflow
+# ============================================================================
+@router.put(
+    "/{workflow_id}",
+    summary="Update workflow",
+    description="Update workflow with new React Flow JSON"
+)
+async def update_workflow(
+    workflow_id: UUID = Path(..., description="Workflow ID"),
+    request: UpdateWorkflowRequest = Body(...),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Update workflow with new React Flow JSON.
+
+    - Validates new structure
+    - Transforms to executable format
+    - Updates both UI and executable definitions
+    """
+    service = ReactFlowWorkflowService(session)
+
+    result = await service.update_visual_workflow(
+        workflow_id=workflow_id,
+        react_flow_data=request.react_flow_data,
+        updated_by=current_user.id
+    )
+
+    if not result.success:
+        return {
+            "success": False,
+            "message": result.message,
+            "errors": result.errors,
+            "data": None
+        }
+
+    workflow = result.data
+    assert workflow is not None
+    return {
+        "success": True,
+        "message": result.message,
+        "data": {
+            "id": str(workflow.id),
+            "name": workflow.name,
+            "description": workflow.description,
+            "workflow_type": workflow.workflow_type,
+            "workflow_flavor": workflow.workflow_flavor,
+            "is_active": workflow.is_active,
+            "definition": workflow.definition,
+            "settings": workflow.settings,
+            "node_count": workflow.settings.get("node_count", 0),
+            "step_groups": len(workflow.definition.get("step_groups", [])),
+            "created_at": workflow.created_at.isoformat() if workflow.created_at else None,
+            "updated_at": workflow.updated_at.isoformat() if workflow.updated_at else None
         }
     }
 
