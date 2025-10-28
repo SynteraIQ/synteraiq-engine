@@ -398,6 +398,15 @@ class UpdateProposalRequest(BaseRequest):
         description="Updated completion date"
     )
 
+    # Cross-Utilization
+    cross_util_type: Optional[str] = Field(
+        None,
+        description="Updated cross-utilization type: 'internal', 'external', or 'none'"
+    )
+    cross_util_initiator_selections: Optional[List[Dict[str, Any]]] = Field(
+        None,
+        description="Updated project selections for internal cross-utilization"
+    )
 
     class Config:
         title = "Update Proposal Request"
