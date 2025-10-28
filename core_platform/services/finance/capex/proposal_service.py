@@ -471,20 +471,17 @@ class CapExProposalService(BaseService):
                 aop_project_id=data.get('aop_project_id')
             )
 
-            # Apply currency conversion if needed
-            original_amount = Decimal(str(data['amount']))
-            original_currency = data.get('currency', 'Lacs')
-            converted_amount, final_currency = self._convert_currency_if_needed(original_amount, original_currency)
-
-            logger.info(f"Amount conversion: {original_amount} {original_currency} → {converted_amount} {final_currency}")
+            # Store amount as-is (in Lacs)
+            amount = Decimal(str(data['amount']))
+            currency = data.get('currency', 'Lacs')
 
             # Call existing create_proposal method
             result = await self.create_proposal(
                 session=self.session,
                 name=data['name'],
                 description=data.get('description', ''),
-                requested_amount=converted_amount,
-                currency=final_currency,
+                requested_amount=amount,
+                currency=currency,
                 category=data.get('category', 'unbudgeted'),
                 priority=data.get('priority', 'medium'),
                 justification=data.get('justification', ''),
@@ -700,26 +697,9 @@ class CapExProposalService(BaseService):
                 }
             )
 
-        # Apply currency conversion logic
+        # Store amount as-is (in Lacs)
         if currency is None:
             currency = 'Lacs'  # Default currency
-
-        converted_amount, final_currency = self._convert_currency_if_needed(requested_amount, currency)
-
-        logger.info(
-            f"Currency conversion in create_proposal: {requested_amount} {currency} → {converted_amount} {final_currency}",
-            extra={
-                'original_amount': str(requested_amount),
-                'original_currency': currency,
-                'final_amount': str(converted_amount),
-                'final_currency': final_currency,
-                'workspace_id': str(workspace_id)
-            }
-        )
-
-        # Use converted values
-        requested_amount = converted_amount
-        currency = final_currency
 
         # Filter out fields that don't exist in the entity or are passed explicitly
         invalid_fields = {

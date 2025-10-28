@@ -164,7 +164,6 @@ class CapExProposalMapper(BaseDisplayMapper):
 
         # Extract amounts for formatting
         amount = float(proposal.amount) if proposal.amount else 0.0
-        print(f"🔍 MAPPER DEBUG | proposal.amount (raw from DB): {proposal.amount} | converted to float: {amount}")
         capex_amount = float(enriched_data.get('capex_amount', amount))
         opex_amount = float(enriched_data.get('opex_amount', 0))
 
