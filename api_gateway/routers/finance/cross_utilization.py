@@ -120,6 +120,55 @@ async def get_request(
     )
 
 
+@router.get("/by-proposal/{proposal_id}", summary="Get cross-utilization request by proposal ID")
+async def get_request_by_proposal(
+    proposal_id: UUID,
+    _: bool = Depends(PermissionChecker("finance.cross_utilization.read")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get cross-utilization request by proposal ID.
+    
+    Returns the cross-util request where triggering_entity_id = proposal_id.
+    Returns 404 if no cross-util request exists for this proposal.
+
+    Requires permission: finance.cross_utilization.read
+    """
+    handler = ServiceHandler(session, current_user)
+
+    from core_platform.repositories.finance import CrossUtilizationRequestRepository
+    repo = CrossUtilizationRequestRepository(session)
+
+    # Find request where triggering_entity_type='CapExProposal' and triggering_entity_id=proposal_id
+    from sqlalchemy import select, and_
+    from core_platform.entities.finance.cross_utilization_request import CrossUtilizationRequest
+    
+    stmt = select(CrossUtilizationRequest).where(
+        and_(
+            CrossUtilizationRequest.triggering_entity_type == 'CapExProposal',
+            CrossUtilizationRequest.triggering_entity_id == proposal_id,
+            CrossUtilizationRequest.deleted_at.is_(None)
+        )
+    )
+    
+    result = await session.execute(stmt)
+    request_entity = result.scalar_one_or_none()
+    
+    if not request_entity:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No cross-utilization request found for proposal {proposal_id}"
+        )
+    
+    response = transform_request_to_response(request_entity)
+    
+    return handler.success_response(
+        data=response.model_dump(mode='json'),
+        message="Request retrieved successfully"
+    )
+
+
 @router.post("/{request_id}/allocate", summary="Allocate budgets to request")
 async def allocate_budgets(
     request_id: UUID,
