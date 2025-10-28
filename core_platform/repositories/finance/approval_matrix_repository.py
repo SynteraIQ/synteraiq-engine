@@ -78,7 +78,7 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         # Find first matrix where ALL conditions match
         import logging
         logger = logging.getLogger(__name__)
-        
+
         for matrix in matrices:
             logger.info(f"Checking matrix '{matrix.name}': conditions={matrix.conditions}, proposal={proposal_conditions}")
             if self._matches_conditions(matrix.conditions, proposal_conditions):
@@ -109,7 +109,7 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         """
         import logging
         logger = logging.getLogger(__name__)
-        
+
         for key, expected_value in matrix_conditions.items():
             # Handle range conditions
             if key == "amount_min":

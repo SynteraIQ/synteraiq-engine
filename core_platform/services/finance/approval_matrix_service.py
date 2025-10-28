@@ -269,12 +269,14 @@ class ApprovalMatrixService:
 
             matrix.updated_by = current_user_id
 
-            updated = await self.matrix_repo.update(matrix)
-            logger.info(f"✅ Matrix updated | name={updated.name}")
+            # Flush changes to database
+            await self.session.flush()
+            await self.session.refresh(matrix)
+            logger.info(f"✅ Matrix updated | name={matrix.name}")
 
             return ServiceResult.success_result(
-                data=updated,
-                message=f"Approval matrix '{updated.name}' updated successfully"
+                data=matrix,
+                message=f"Approval matrix '{matrix.name}' updated successfully"
             )
 
         except Exception as e:
