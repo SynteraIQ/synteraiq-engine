@@ -148,6 +148,16 @@ class CreateProposalRequest(BaseRequest):
         description="Workflow definition ID to use for this proposal (optional)"
     )
 
+    # Cross-Utilization
+    cross_util_type: Optional[str] = Field(
+        None,
+        description="Cross-utilization type: 'internal', 'external', or 'none'"
+    )
+    cross_util_initiator_selections: Optional[List[Dict[str, Any]]] = Field(
+        None,
+        description="Project selections for internal cross-utilization"
+    )
+
     @field_validator('name')
     @classmethod
     def validate_name(cls, v: str) -> str:
