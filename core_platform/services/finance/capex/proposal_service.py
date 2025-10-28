@@ -1472,7 +1472,7 @@ class CapExProposalService(BaseService):
                 proposal.approved_by = approved_by
                 proposal.approved_at = approved_at
                 proposal.approval_notes = approval_notes
-                proposal.is_locked = True  # Required by ck_capex_final_locked constraint
+                # Note: is_locked should already be True from submission
 
             # Update rejection fields if rejected
             if status == "rejected" and rejection_reason:
