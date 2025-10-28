@@ -8,7 +8,7 @@ import logging
 from typing import Dict, Any, List
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
@@ -179,26 +179,26 @@ async def allocate_from_projects(
 ) -> Dict[str, Any]:
     """
     HOD allocates budget from department's AOP projects.
-    
+
     Each allocation: { aop_project_id: UUID, allocated_amount: Decimal }
-    
+
     Creates CrossUtilizationAllocation records linking to projects.
     Updates CrossUtilizationRequest.total_allocated.
-    
+
     If total_allocated >= requested_amount: Triggers SPG auto-completion.
-    
+
     Requires permission: finance.cross_utilization.allocate
     """
     handler = ServiceHandler(session, current_user)
-    
+
     from core_platform.entities.finance.cross_utilization_request import CrossUtilizationRequest
     from core_platform.entities.finance.cross_utilization_allocation import CrossUtilizationAllocation
     from core_platform.repositories.finance import CrossUtilizationRequestRepository
     from decimal import Decimal
     from uuid import uuid4
-    
+
     repo = CrossUtilizationRequestRepository(session)
-    
+
     # Get the request
     request_entity = await repo.get_by_id(request_id)
     if not request_entity:
@@ -206,28 +206,28 @@ async def allocate_from_projects(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Cross-utilization request not found"
         )
-    
+
     # Validate allocations
     if not allocations or len(allocations) == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="At least one allocation is required"
         )
-    
+
     # Create allocation records
     total_allocated = Decimal("0.00")
     created_allocations = []
-    
+
     for alloc_data in allocations:
         aop_project_id = alloc_data.get('aop_project_id')
         allocated_amount = Decimal(str(alloc_data.get('allocated_amount', 0)))
-        
+
         if not aop_project_id or allocated_amount <= 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid allocation data"
             )
-        
+
         # For demo: Use aop_project_id as donor_budget_id
         # In production, you'd lookup the actual BudgetAllocation entity
         allocation = CrossUtilizationAllocation(
@@ -241,20 +241,20 @@ async def allocate_from_projects(
             donor_name=f"AOP Project",  # Could fetch actual name
             donor_code=str(aop_project_id)[:8]
         )
-        
+
         session.add(allocation)
         created_allocations.append(allocation)
         total_allocated += allocated_amount
-    
+
     # Update request total
     request_entity.total_allocated = total_allocated
-    
+
     await session.flush()
     await session.commit()
-    
+
     # Check if SPG should auto-complete
     should_auto_complete_spg = total_allocated >= request_entity.requested_amount
-    
+
     return handler.success_response(
         data={
             "request_id": str(request_id),
