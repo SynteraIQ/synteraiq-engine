@@ -325,13 +325,17 @@ class WorkflowResolutionService:
         if needs_cross_util and proposal.cross_util_type == 'external':
             logger.info(f"🔄 Adding external cross-utilization approval steps before standard approval steps")
 
+            # TODO: Make cross-util roles configurable via ApprovalMatrix.cross_util_approval_levels
+            # For now, hardcoded as HOD → SPG (default flow for external cross-util)
+            # Future: Read from matrix.cross_util_approval_levels like standard approval_levels
+
             # Step 1: HOD (Head of Department) - Approves budget source selection
             steps.append({
                 "id": "cross_util_hod",
                 "name": "HOD: Cross-Utilization Budget Selection",
                 "type": "approval",  # It's an approval step
                 "level_order": 0,  # Before standard approval levels (which start at 1)
-                "business_role_code": "HOD",
+                "business_role_code": "HOD",  # Hardcoded for demo
                 "business_role_name": "Head of Department",
                 "is_cross_util_step": True,  # Flag to differentiate from standard approval
                 "cross_util_action": "select_budget_sources",
@@ -346,7 +350,7 @@ class WorkflowResolutionService:
                 "name": "SPG: Approve Cross-Utilization",
                 "type": "approval",  # It's an approval step
                 "level_order": 0,  # Before standard approval levels
-                "business_role_code": "SPG",
+                "business_role_code": "SPG",  # Hardcoded for demo
                 "business_role_name": "Strategic Planning Group",
                 "is_cross_util_step": True,  # Flag to differentiate from standard approval
                 "cross_util_action": "approve_cross_util",

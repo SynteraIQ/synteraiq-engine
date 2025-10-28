@@ -179,16 +179,16 @@ async def allocate_from_projects(
 ) -> Dict[str, Any]:
     """
     HOD allocates budget from department's AOP projects.
-    
+
     Each allocation: { aop_project_id: UUID, allocated_amount: Decimal }
-    
+
     Allows partial or full allocation.
     If total >= requested: should_auto_complete_spg = True
-    
+
     Requires permission: finance.cross_utilization.allocate
     """
     handler = ServiceHandler(session, current_user)
-    
+
     # Use service layer for business logic
     service_result = await handler.execute_service(
         service_class=CrossUtilizationService,
@@ -198,17 +198,17 @@ async def allocate_from_projects(
         project_allocations=allocations,
         allocated_by=current_user.id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "ALLOCATE_ERROR"
         )
-    
+
     result_data = service_result.data
     total_allocated = result_data['total_allocated']
     count = result_data['allocations_count']
-    
+
     return handler.success_response(
         data=result_data,
         message=f"Allocated ₹{total_allocated:,.2f} from {count} project(s)"
