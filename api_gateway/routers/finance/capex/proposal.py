@@ -1024,34 +1024,34 @@ async def submit_proposal(
                 # Create the cross-util request entity
                 # workspace_id can be None for account-level requests
                 workspace_id_value = proposal.workspace_id or current_user.workspace_id
-                
+
                 cross_util_request = CrossUtilizationRequest(
                     id=uuid4(),
                     account_id=current_user.account_id,
                     workspace_id=workspace_id_value,  # Can be None
                     playbook_id=proposal.playbook_id,
-                    
+
                     # Link to proposal (triggering entity)
                     triggering_entity_type='CapExProposal',
                     triggering_entity_id=proposal.id,
-                    
+
                     # Link to department (requesting entity)
                     requesting_entity_type='Department',
                     requesting_entity_id=proposal.department_id,
-                    
+
                     # Type and amounts
                     type='external',
                     requested_amount=proposal.amount,
                     total_allocated=Decimal('0.00'),
-                    
+
                     # Status
                     status='draft',  # Initial status
-                    
+
                     # Metadata
                     justification=f"External cross-utilization for proposal: {proposal.name}",
                     initiated_by=current_user.id
                 )
-                
+
                 session.add(cross_util_request)
                 await session.flush()
                 logger.info(f"✅ Created CrossUtilizationRequest: {cross_util_request.id}")
