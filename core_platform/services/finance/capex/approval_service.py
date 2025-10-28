@@ -69,7 +69,7 @@ class ApprovalService:
         """DEPRECATED: Use list_user_approvals instead."""
         logger.warning("get_approval_requests is deprecated. Use list_user_approvals instead.")
         return []
-    
+
     async def list_user_approvals(
         self,
         user_id: UUID,
@@ -99,13 +99,13 @@ class ApprovalService:
             # Get user roles and permissions using RBAC service
             # Check user permissions
             has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
-            
+
             # Get user roles using service (maintains proper abstraction)
             roles_result = await self.user_role_service.get_user_roles(
                 user_id=user_id,
                 account_id=account_id
             )
-            
+
             # Extract role slugs from the result
             user_roles = []
             if roles_result and hasattr(roles_result, 'data'):
@@ -114,7 +114,7 @@ class ApprovalService:
             elif isinstance(roles_result, list):
                 # If it returns a list of role objects directly
                 user_roles = [role.slug if hasattr(role, 'slug') else str(role) for role in roles_result]
-            
+
             # Convert role slugs to simplified role names for approval logic
             simplified_roles = []
             for role_slug in user_roles:
@@ -126,16 +126,16 @@ class ApprovalService:
                     simplified_roles.append('admin')
                 else:
                     simplified_roles.append(role_slug)
-            
+
             user_roles = simplified_roles
             user_permissions = ["approval.approve"] if has_permission else []
-            
+
             # Get proposals using proposal service
             filters = {
                 'workspace_id': workspace_id,
                 'category': category
             }
-            
+
             # Use lightweight internal method instead of heavy list_proposals
             if status == "pending":
                 # Get proposals that need approval using lightweight method
@@ -144,56 +144,56 @@ class ApprovalService:
                     category=category
                 )
             else:
-                # Get proposals by specific status using lightweight method  
+                # Get proposals by specific status using lightweight method
                 all_proposals = await self.proposal_service._get_proposals_by_status_internal(
                     workspace_id=workspace_id,
                     statuses=[status] if status else [],  # Empty list instead of None
                     limit=DEFAULT_APPROVAL_LIMIT  # Use configuration constant
                 )
-            
-            # Filter proposals based on user permissions  
+
+            # Filter proposals based on user permissions
             visible_proposals = []
             logger.info(f"Filtering {len(all_proposals)} proposals for user {user_id} with roles: {user_roles}")
-            
+
             for proposal in all_proposals:
                 # all_proposals now contains CapExProposal entities directly (lightweight)
-                
+
                 # Determine current step (simplified logic)
                 current_step = "Pending Approval"
                 if proposal.status == "approved":
                     current_step = "Completed"
                 elif proposal.status == "rejected":
                     current_step = "Rejected"
-                
+
                 logger.info(f"Checking proposal {proposal.id} (status: {proposal.status}, step: {current_step})")
-                
+
                 # Check if user should see this approval
                 should_see = await self.should_user_see_approval(
                     proposal, user_roles, user_permissions, current_step, user_id
                 )
-                
+
                 logger.info(f"Proposal {proposal.id} visibility: {should_see}")
-                
+
                 if should_see:
                     visible_proposals.append(proposal)  # Now just append the proposal entity directly
-            
+
             # Apply pagination to visible proposals
             total_count = len(visible_proposals)
             paginated_proposals = visible_proposals[offset:offset + limit]
-            
+
             # Format response - now working with lightweight proposal entities
             formatted_approvals = []
             for proposal in paginated_proposals:
                 # Get basic workflow and user information (lightweight)
                 workflow_info = await self._get_workflow_info(proposal)
                 user_info = await self._get_user_info(proposal.created_by if hasattr(proposal, 'created_by') else None)
-                
+
                 # Get department information (lightweight)
                 department_info = await self._get_department_info(
                     proposal.department_id if hasattr(proposal, 'department_id') else None,
                     proposal.account_id if hasattr(proposal, 'account_id') else account_id
                 )
-                
+
                 approval_data = {
                     "id": str(proposal.id),
                     "proposal_name": proposal.name,
@@ -219,7 +219,7 @@ class ApprovalService:
                     "tat_metrics": self._calculate_tat_metrics(proposal)
                 }
                 formatted_approvals.append(approval_data)
-            
+
             return ServiceResult.success_result(
                 message=f"Retrieved {len(formatted_approvals)} approval requests",
                 data={
@@ -229,7 +229,7 @@ class ApprovalService:
                     "has_prev": offset > 0
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error listing user approvals: {e}")
             return ServiceResult.error_result(
@@ -272,7 +272,7 @@ class ApprovalService:
         """
         try:
             logger.info(f"approve_step called with step_id: {step_id}, user_id: {user_id}")
-            
+
             # Extract account_id for validation
             account_id = None
             if step_id.startswith("STEP-"):
@@ -284,7 +284,7 @@ class ApprovalService:
                 step_run = await self.workflow_execution.get_step_run_by_id(UUID(step_id))
                 if step_run:
                     account_id = step_run.account_id
-            
+
             # Validate user has permission to approve
             if account_id and not await self._validate_user_can_approve(user_id, step_id, account_id):
                 # Log security event for unauthorized approval attempt
@@ -428,7 +428,7 @@ class ApprovalService:
                             approved_at=datetime.utcnow(),
                             approval_notes=comment
                         )
-                    
+
                     # Send approval decision signal to Temporal workflow
                     signal_sent = await self.workflow_execution.send_approval_decision(
                         workflow_run_id=workflow_run.id,
@@ -437,7 +437,7 @@ class ApprovalService:
                         decision="approved",
                         comment=comment
                     )
-                    
+
                     if not signal_sent:
                         logger.warning(
                             f"Approval signal not sent to Temporal for workflow {workflow_run.id}",
@@ -527,7 +527,7 @@ class ApprovalService:
         """
         try:
             logger.info(f"reject_step called with step_id: {step_id}, user_id: {user_id}")
-            
+
             # Extract account_id for validation
             account_id = None
             if step_id.startswith("STEP-"):
@@ -539,7 +539,7 @@ class ApprovalService:
                 step_run = await self.workflow_execution.get_step_run_by_id(UUID(step_id))
                 if step_run:
                     account_id = step_run.account_id
-            
+
             # Validate user has permission to reject
             if account_id and not await self._validate_user_can_reject(user_id, step_id, account_id):
                 # Log security event for unauthorized rejection attempt
@@ -560,7 +560,7 @@ class ApprovalService:
                     message="User not authorized to reject",
                     errors=["UNAUTHORIZED"]
                 )
-            
+
             # Parse step_id as UUID
             if step_id.startswith("STEP-"):
                 # Legacy format, extract proposal ID
@@ -680,7 +680,7 @@ class ApprovalService:
                         decision="rejected",
                         comment=reason
                     )
-                    
+
                     if not signal_sent:
                         # Log but don't fail the rejection
                         self.logger.warning(
@@ -729,7 +729,7 @@ class ApprovalService:
                 message="Failed to reject step",
                 errors=[f"Error rejecting step: {str(e)}"]
             )
-    
+
     async def should_user_see_approval(
         self,
         proposal: CapExProposal,
@@ -744,20 +744,20 @@ class ApprovalService:
         """
         try:
             logger.info(f"should_user_see_approval: proposal={proposal.id}, user={user_id}, roles={user_roles}, permissions={user_permissions}, step={current_step_name}")
-            
+
             # Admin users can see all approvals for audit purposes
             if any(role in ['super-admin', 'admin', 'spg_admin', 'it_admin'] for role in user_roles):
                 logger.info(f"User {user_id} has admin role, can see proposal {proposal.id}")
                 return True
-            
+
             # If user has capex approval permissions, they can see all
             if "capex.approve" in user_permissions:
                 logger.info(f"User {user_id} has capex.approve permission, can see proposal {proposal.id}")
                 return True
-            
+
             # Get proposal amount to determine approval level required
             proposal_amount = float(proposal.amount) * AMOUNT_CONVERSION_FACTOR  # Convert from Lacs to actual amount
-            
+
             # Map current step name to required permission level
             from core_platform.constants import (
                 APPROVAL_PERMISSION_LEVEL_3, APPROVAL_PERMISSION_LEVEL_4,
@@ -792,7 +792,7 @@ class ApprovalService:
                 else:
                     logger.debug(f"User {user_id} lacks permission {required_permission} to see proposal {proposal.id} at step '{current_step_name}'")
                     return False
-            
+
             # For proposals at stages we don't recognize, check general approval permissions
             from core_platform.constants import APPROVAL_PERMISSION_VIEW
             if APPROVAL_PERMISSION_VIEW in user_permissions:
@@ -800,20 +800,20 @@ class ApprovalService:
                 if proposal.status in ["submitted", "pending_approval"]:
                     logger.info(f"User {user_id} has permission to view proposal {proposal.id} - general approval authority")
                     return True
-            
+
             # For initiators, only show if they created the proposal (for tracking purposes)
             if "initiator" in user_roles and proposal.created_by == user_id:
                 logger.info(f"User {user_id} can see own proposal {proposal.id}")
                 return True
-            
+
             # Default deny
             logger.debug(f"User {user_id} ({user_roles}) cannot see proposal {proposal.id} - no matching authority")
             return False
-            
+
         except Exception as e:
             logger.error(f"Error checking approval visibility: {e}")
             return False
-    
+
     async def _get_workflow_info(self, proposal: CapExProposal) -> Dict[str, Any]:
         """Get workflow information for a proposal using workflow service."""
         try:
@@ -844,12 +844,12 @@ class ApprovalService:
                         "step_run_id": None,
                         "next_approver": None
                     }
-            
+
             # Use WorkflowExecutionService to get workflow details
             from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
-            
+
             workflow_service = WorkflowExecutionService(self.session)
-            
+
             # Get the workflow run and steps
             workflow_run = await workflow_service.get_workflow_run_by_id(proposal.workflow_run_id)
             if not workflow_run:
@@ -860,19 +860,19 @@ class ApprovalService:
                     "step_run_id": None,
                     "next_approver": None
                 }
-            
+
             # Get steps for the workflow
             steps = await workflow_service.get_steps_for_run(proposal.workflow_run_id)
-            
+
             # Return raw workflow data - mapping should be done in the router/mapper layer
             workflow_response = {
                 "workflow_run": workflow_run,
                 "steps": steps
             }
-            
+
             # Extract the fields we need for approval context
             current_step_name = workflow_response.get("current_step_name")
-            
+
             # Find the current step details
             current_step_id = None
             next_approver = None
@@ -884,7 +884,7 @@ class ApprovalService:
                         if hasattr(step, 'context') and step.context:
                             next_approver = step.context.get('assigned_to')
                         break
-            
+
             return {
                 "current_step": workflow_response.get("current_step", 0),
                 "total_steps": workflow_response.get("total_steps", 0),
@@ -892,7 +892,7 @@ class ApprovalService:
                 "step_run_id": current_step_id,
                 "next_approver": next_approver
             }
-            
+
         except Exception as e:
             logger.error(f"Error getting workflow info: {e}")
             # Return empty workflow info on error
@@ -903,43 +903,43 @@ class ApprovalService:
                 "step_run_id": None,
                 "next_approver": None
             }
-    
+
     async def _get_user_info(self, user_id: Optional[UUID]) -> Dict[str, str]:
         """Get user information using service."""
         if not user_id:
             return {"name": None, "email": None}
-        
+
         try:
             user = await self.user_service.get_user_by_id(user_id)
-            
+
             if user:
                 full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
                 return {
                     "name": full_name if full_name else None,
                     "email": user.email
                 }
-            
+
         except Exception as e:
             logger.error(f"Error getting user info for {user_id}: {e}")
-        
+
         return {"name": None, "email": None}
-    
+
     async def _get_department_info(self, department_id: Optional[UUID], account_id: UUID) -> Dict[str, str]:
         """Get department information using service."""
         if not department_id:
             return {"name": None}
-        
+
         try:
             department = await self.department_service.get_department(department_id, account_id)
-            
+
             if department:
                 return {"name": department.name}
-            
+
         except Exception as e:
             logger.error(f"Error getting department info for {department_id}: {e}")
-        
+
         return {"name": None}
-    
+
     def _get_status_display(self, status: str) -> str:
         """Get display name for status."""
         status_map = {
@@ -952,7 +952,7 @@ class ApprovalService:
             "cancelled": "Cancelled"
         }
         return status_map.get(status, status.title())
-    
+
     def _get_priority_display(self, priority: str) -> str:
         """Get display name for priority."""
         priority_map = {
@@ -962,18 +962,18 @@ class ApprovalService:
             "critical": "Critical"
         }
         return priority_map.get(priority, priority.title())
-    
+
     async def get_user_roles_and_permissions(self, user_id: UUID, account_id: UUID) -> Tuple[List[str], List[str]]:
         """
         Get user roles and permissions.
-        
+
         DEPRECATED: Use rbac_service.get_user_roles_and_permissions directly.
         Kept for backward compatibility.
-        
+
         Args:
             user_id: User UUID
             account_id: Account UUID
-            
+
         Returns:
             Tuple of (user_roles, user_permissions)
         """
@@ -1191,7 +1191,7 @@ class ApprovalService:
         except Exception as e:
             logger.error(f"Error validating approval permission: {e}")
             return False
-    
+
     async def _validate_user_can_reject(
         self,
         user_id: UUID,
@@ -1303,7 +1303,7 @@ class ApprovalService:
     # ========================================
     # Batch Operations for Performance
     # ========================================
-    
+
     async def _batch_check_visibility(
         self,
         proposals: List[CapExProposal],
@@ -1313,26 +1313,26 @@ class ApprovalService:
     ) -> Dict[UUID, bool]:
         """
         Batch check visibility for multiple proposals.
-        
+
         Args:
             proposals: List of proposals to check
             user_id: User ID
             user_roles: User's roles
             user_permissions: User's permissions
-            
+
         Returns:
             Dictionary mapping proposal ID to visibility boolean
         """
         visibility_map = {}
-        
+
         # Admin users can see all
         if any(role in ['super-admin', 'admin', 'spg_admin', 'it_admin'] for role in user_roles):
             return {p.id: True for p in proposals}
-        
+
         # If user has capex approval permissions, they can see all
         if "capex.approve" in user_permissions:
             return {p.id: True for p in proposals}
-        
+
         # Check each proposal
         for proposal in proposals:
             # For now, use existing method - could be optimized further
@@ -1343,13 +1343,13 @@ class ApprovalService:
                 "Pending Approval",  # Default step name
                 user_id
             )
-        
+
         return visibility_map
-    
+
     # ========================================
     # High-Level Approval Methods
     # ========================================
-    
+
     async def get_pending_approvals(
         self,
         account_id: UUID,
@@ -1360,24 +1360,24 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get pending approvals for a user (high-level wrapper).
-        
+
         Returns ServiceResult with paginated approval data.
         """
         try:
             # Use existing get_approval_requests method
             approvals = await self.get_approval_requests(
                 account_id=account_id,
-                user_id=user_id, 
+                user_id=user_id,
                 status=status or "pending",
                 limit=limit,
                 offset=offset
             )
-            
+
             # Calculate pagination
             total_count = len(approvals)  # For now, simple count
             has_next = len(approvals) == limit  # If we got full page, assume more exist
             has_prev = offset > 0
-            
+
             return ServiceResult.success_result(
                 message=f"Found {len(approvals)} pending approvals",
                 data={
@@ -1389,7 +1389,7 @@ class ApprovalService:
                     "offset": offset
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error getting pending approvals: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -1407,16 +1407,16 @@ class ApprovalService:
         try:
             # Get proposal (service-to-service call returns entity directly)
             proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
-            
+
             if not proposal:
                 return ServiceResult.error_result(
                     message="Proposal not found",
                     errors=["Proposal does not exist"]
                 )
-            
+
             # Get workflow info
             workflow_info = await self._get_workflow_info(proposal)
-            
+
             # Get user permissions (fix incorrect parameters)
             # Check user permissions
             has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
@@ -1427,7 +1427,7 @@ class ApprovalService:
                 workflow_info.get("current_step_name", ""),
                 user_id
             )
-            
+
             return ServiceResult.success_result(
                 message="Approval details retrieved",
                 data={
@@ -1441,7 +1441,7 @@ class ApprovalService:
                     }
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error getting approval details: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -1458,69 +1458,69 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Reject the current pending step in a workflow.
-        
+
         This method delegates to WorkflowExecutionService for the actual workflow operations.
         ApprovalService handles business logic like permissions and proposal-specific concerns.
-        
+
         Args:
             workflow_run_id: The workflow run ID
             user_id: User performing the rejection
             reason: Rejection reason
             metadata: Optional metadata
-            
+
         Returns:
             ServiceResult with step rejection details
         """
         try:
             logger.info(f"ApprovalService: Processing workflow rejection for {workflow_run_id}")
-            
+
             # Validate user has permission to reject
             # Get the proposal using service (maintains proper abstraction)
             proposal = await self.proposal_service.get_proposal_by_workflow_run_id(workflow_run_id)
-            
+
             if not proposal:
                 return ServiceResult.error_result(
                     message="No proposal found for this workflow",
                     errors=["PROPOSAL_NOT_FOUND"]
                 )
-            
+
             # Check user permissions (same as approve permission for now)
             account_id = proposal.account_id
             has_permission = await self.permission_service.check_permission(
                 user_id, "approval.approve", account_id
             )
-            
+
             if not has_permission:
                 logger.warning(f"User {user_id} lacks permission to reject")
                 return ServiceResult.error_result(
                     message="User not authorized to reject",
                     errors=["UNAUTHORIZED"]
                 )
-            
+
             # Delegate to WorkflowExecutionService for the actual rejection
             result = await self.workflow_execution.reject_workflow_step(
                 workflow_run_id=workflow_run_id,
                 user_id=user_id,
                 reason=reason or "Rejected"
             )
-            
+
             if not result.success:
                 return result
-            
+
             # Enrich the response with proposal information
             result.data["proposal_id"] = str(proposal.id)
             result.data["proposal_no"] = proposal.proposal_no
             result.data["proposal_name"] = proposal.name
-            
+
             return result
-            
+
         except Exception as e:
             logger.error(f"Error in reject_workflow_step: {e}")
             return ServiceResult.error_result(
                 message="Failed to reject workflow step",
                 errors=[str(e)]
             )
-    
+
     async def approve_workflow_step(
         self,
         workflow_run_id: UUID,
@@ -1530,69 +1530,87 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Approve the current pending step in a workflow.
-        
+
         This method delegates to WorkflowExecutionService for the actual workflow operations.
         ApprovalService handles business logic like permissions and proposal-specific concerns.
-        
+
         Args:
             workflow_run_id: The workflow run ID
             user_id: User performing the approval
             comment: Optional approval comment
             metadata: Optional metadata
-            
+
         Returns:
             ServiceResult with step approval details
         """
         try:
             logger.info(f"ApprovalService: Processing workflow approval for {workflow_run_id}")
-            
+
             # Validate user has permission to approve
             # Get the proposal using service (maintains proper abstraction)
             proposal = await self.proposal_service.get_proposal_by_workflow_run_id(workflow_run_id)
-            
+
             if not proposal:
-                return ServiceResult.error_result(
-                    message="No proposal found for this workflow",
-                    errors=["PROPOSAL_NOT_FOUND"]
-                )
-            
+                logger.error(f"No proposal found with workflow_run_id={workflow_run_id}")
+                logger.info("Attempting to find proposal by querying workflow_runs table...")
+
+                # Try alternative approach - query workflow_run to get entity_id
+                from core_platform.repositories.workflow import WorkflowRunRepository
+                workflow_repo = WorkflowRunRepository(self.session)
+                workflow_run = await workflow_repo.get_by_id(workflow_run_id)
+
+                if workflow_run and workflow_run.entity_type == "capex_proposal":
+                    logger.info(f"Found workflow_run: entity_id={workflow_run.entity_id}")
+                    proposal = await self.proposal_service.get_proposal_by_id(workflow_run.entity_id)
+
+                    if proposal:
+                        logger.info(f"Found proposal via workflow_run: {proposal.id}")
+                    else:
+                        logger.error(f"Proposal {workflow_run.entity_id} not found!")
+
+                if not proposal:
+                    return ServiceResult.error_result(
+                        message="No proposal found for this workflow",
+                        errors=["PROPOSAL_NOT_FOUND"]
+                    )
+
             # Check user permissions
             account_id = proposal.account_id
             has_permission = await self.permission_service.check_permission(
                 user_id, "approval.approve", account_id
             )
-            
+
             if not has_permission:
                 logger.warning(f"User {user_id} lacks permission to approve")
                 return ServiceResult.error_result(
                     message="User not authorized to approve",
                     errors=["UNAUTHORIZED"]
                 )
-            
+
             # Delegate to WorkflowExecutionService for the actual approval
             result = await self.workflow_execution.approve_workflow_step(
                 workflow_run_id=workflow_run_id,
                 user_id=user_id,
                 comment=comment
             )
-            
+
             if not result.success:
                 return result
-            
+
             # Enrich the response with proposal information
             result.data["proposal_id"] = str(proposal.id)
             result.data["proposal_no"] = proposal.proposal_no
             result.data["proposal_name"] = proposal.name
-            
+
             return result
-            
+
         except Exception as e:
             logger.error(f"Error in approve_workflow_step: {e}")
             return ServiceResult.error_result(
                 message="Failed to approve workflow step",
                 errors=[str(e)]
             )
-    
+
     async def approve_proposal(
         self,
         proposal_id: UUID,
@@ -1605,20 +1623,20 @@ class ApprovalService:
             # Convert proposal_id to step_id format for approve_step
             # The approve_step method handles both formats
             step_id = f"STEP-{proposal_id}"
-            
+
             # Use existing approve_step method
             result = await self.approve_step(
                 step_id=step_id,
                 user_id=user_id,
                 comment=reason or "Approved"
             )
-            
+
             if result.status != ServiceResultStatus.SUCCESS:
                 return result  # Return the error result from approve_step
-            
+
             # Extract data from the result
             result_data = result.data or {}
-            
+
             return ServiceResult.success_result(
                 message="Proposal approved successfully",
                 data={
@@ -1630,11 +1648,11 @@ class ApprovalService:
                     "is_complete": result_data.get("workflow_complete", False)
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error approving proposal: {e}", exc_info=True)
             return ServiceResult.error_result(
-                message="Failed to approve proposal", 
+                message="Failed to approve proposal",
                 errors=[str(e)]
             )
 
@@ -1650,20 +1668,20 @@ class ApprovalService:
         try:
             # Convert proposal_id to step_id format for reject_step
             step_id = f"STEP-{proposal_id}"
-            
+
             # Use existing reject_step method
             result = await self.reject_step(
                 step_id=step_id,
                 user_id=user_id,
                 reason=reason
             )
-            
+
             if result.status != ServiceResultStatus.SUCCESS:
                 return result  # Return the error result from reject_step
-            
+
             # Extract data from the result
             result_data = result.data or {}
-            
+
             return ServiceResult.success_result(
                 message="Proposal rejected successfully",
                 data={
@@ -1676,7 +1694,7 @@ class ApprovalService:
                     "workflow_status": result_data.get("workflow_status", "rejected")
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error rejecting proposal: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -1697,20 +1715,20 @@ class ApprovalService:
         try:
             # Convert proposal_id to step_id format
             step_id = f"STEP-{proposal_id}"
-            
+
             # For now, treat as rejection with return reason
             result = await self.reject_step(
                 step_id=step_id,
                 user_id=user_id,
                 reason=f"Returned for changes: {reason}"
             )
-            
+
             if result.status != ServiceResultStatus.SUCCESS:
                 return ServiceResult.error_result(
                     message="Failed to return proposal",
                     errors=["Return step failed"]
                 )
-            
+
             return ServiceResult.success_result(
                 message="Proposal returned for changes",
                 data={
@@ -1723,7 +1741,7 @@ class ApprovalService:
                     "workflow_status": "returned"
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error returning proposal: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -1745,7 +1763,7 @@ class ApprovalService:
             # This is a placeholder implementation
             # In a real system, this would update the workflow to assign approval to new user
             logger.info(f"Delegating approval for proposal {proposal_id} from {from_user_id} to {to_user_id}")
-            
+
             return ServiceResult.success_result(
                 message="Approval delegated successfully",
                 data={
@@ -1758,7 +1776,7 @@ class ApprovalService:
                     "status": "delegated"
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error delegating approval: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -1774,29 +1792,29 @@ class ApprovalService:
         try:
             # Get proposal first (service-to-service call returns entity directly)
             proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
-            
+
             if not proposal:
                 return ServiceResult.error_result(
                     message="Proposal not found",
                     errors=["Proposal does not exist"]
                 )
-            
+
             # Get workflow info which includes history
             workflow_info = await self._get_workflow_info(proposal)
             approval_history = workflow_info.get("approval_history", [])
-            
+
             return ServiceResult.success_result(
                 message=f"Found {len(approval_history)} approval history entries",
                 data=approval_history
             )
-            
+
         except Exception as e:
             logger.error(f"Error getting approval history: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to get approval history",
                 errors=[str(e)]
             )
-    
+
     @audit_event(
         event_type="proposal.held",
         entity_type="proposal",
@@ -1825,16 +1843,16 @@ class ApprovalService:
         """
         try:
             logger.info(f"ApprovalService: Processing workflow hold for {workflow_run_id}")
-            
+
             # Get the proposal using service (maintains proper abstraction)
             proposal = await self.proposal_service.get_proposal_by_workflow_run_id(workflow_run_id)
-            
+
             if not proposal:
                 return ServiceResult.error_result(
                     message="No proposal found for this workflow",
                     errors=["PROPOSAL_NOT_FOUND"]
                 )
-            
+
             # Check user permissions - user must be assigned to current approval step
             account_id = proposal.account_id
             can_hold = await self._validate_user_can_hold(
@@ -1850,24 +1868,24 @@ class ApprovalService:
                     message="User not authorized to hold workflow - must be assigned to current approval step and all previous steps must be completed",
                     errors=["UNAUTHORIZED"]
                 )
-            
+
             # Delegate to WorkflowExecutionService (returns boolean)
             success = await self.workflow_execution.pause_workflow(
                 workflow_run_id=workflow_run_id,
                 user_id=user_id,
                 reason=reason
             )
-            
+
             if not success:
                 return ServiceResult.error_result(
                     message="Failed to pause workflow",
                     errors=["PAUSE_FAILED"]
                 )
-            
+
             # Update proposal status to on_hold
             proposal.status = "on_hold"
             await self.session.flush()
-            
+
             return ServiceResult.success_result(
                 message="Workflow put on hold",
                 data={
@@ -1881,14 +1899,14 @@ class ApprovalService:
                     "account_id": str(account_id)  # For audit event extraction
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error in hold_workflow: {e}")
             return ServiceResult.error_result(
                 message="Failed to hold workflow",
                 errors=[str(e)]
             )
-    
+
     async def hold_proposal(
         self,
         proposal_id: UUID,
@@ -1905,7 +1923,7 @@ class ApprovalService:
                 errors=["PROPOSAL_NOT_FOUND"]
             )
         return await self.hold_workflow(proposal.workflow_run_id, user_id, reason)
-    
+
     @audit_event(
         event_type="proposal.released",
         entity_type="proposal",
@@ -1934,22 +1952,22 @@ class ApprovalService:
         """
         try:
             logger.info(f"ApprovalService: Processing workflow release for {workflow_run_id}")
-            
+
             # Get the proposal using service (maintains proper abstraction)
             proposal = await self.proposal_service.get_proposal_by_workflow_run_id(workflow_run_id)
-            
+
             if not proposal:
                 return ServiceResult.error_result(
                     message="No proposal found for this workflow",
                     errors=["PROPOSAL_NOT_FOUND"]
                 )
-            
+
             if proposal.status != "on_hold":
                 return ServiceResult.error_result(
                     message="Workflow is not on hold",
                     errors=["NOT_ON_HOLD"]
                 )
-            
+
             # Check user permissions - user must be assigned to current approval step
             account_id = proposal.account_id
             can_release = await self._validate_user_can_release(
@@ -1965,23 +1983,23 @@ class ApprovalService:
                     message="User not authorized to release workflow - must be assigned to current approval step and all previous steps must be completed",
                     errors=["UNAUTHORIZED"]
                 )
-            
+
             # Delegate to WorkflowExecutionService (returns boolean)
             success = await self.workflow_execution.resume_workflow(
                 workflow_run_id=workflow_run_id,
                 user_id=user_id
             )
-            
+
             if not success:
                 return ServiceResult.error_result(
                     message="Failed to resume workflow",
                     errors=["RESUME_FAILED"]
                 )
-            
+
             # Update proposal status back to pending_approval
             proposal.status = "pending_approval"
             await self.session.flush()
-            
+
             return ServiceResult.success_result(
                 message="Workflow released from hold",
                 data={
@@ -1995,14 +2013,14 @@ class ApprovalService:
                     "account_id": str(account_id)  # For audit event extraction
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error in release_workflow: {e}")
             return ServiceResult.error_result(
                 message="Failed to release workflow",
                 errors=[str(e)]
             )
-    
+
     async def release_proposal(
         self,
         proposal_id: UUID,
@@ -2019,7 +2037,7 @@ class ApprovalService:
                 errors=["PROPOSAL_NOT_FOUND"]
             )
         return await self.release_workflow(proposal.workflow_run_id, user_id, reason)
-    
+
     @transactional()
     async def escalate_approval(
         self,
@@ -2057,7 +2075,7 @@ class ApprovalService:
                 )
 
             escalation_permission = escalation_mapping[escalate_to_role.lower()]
-            
+
             # Get the proposal
             proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
             if not proposal:
@@ -2065,19 +2083,19 @@ class ApprovalService:
                     message="Proposal not found",
                     errors=["PROPOSAL_NOT_FOUND"]
                 )
-            
+
             # Implement escalation logic through workflow service
             # First, get the current workflow run
             workflow_run = None
             if proposal.workflow_run_id:
                 workflow_run = await self.workflow_query.get_workflow_run(proposal.workflow_run_id)
-            
+
             if not workflow_run:
                 return ServiceResult.error_result(
                     message="No active workflow found for this proposal",
                     errors=["NO_ACTIVE_WORKFLOW"]
                 )
-            
+
             # Create escalation notification
             escalation_data = {
                 "proposal_id": str(proposal_id),
@@ -2089,7 +2107,7 @@ class ApprovalService:
                 "original_approver": workflow_run.get("current_approver"),
                 "workflow_step": workflow_run.get("current_step_name")
             }
-            
+
             # Try to reassign the workflow step to the escalated role
             try:
                 # Get users with the escalated role
@@ -2098,11 +2116,11 @@ class ApprovalService:
                     role_name=escalate_to_role,
                     workspace_id=proposal.workspace_id
                 )
-                
+
                 if users_with_role:
                     # Assign to the first available user with the role
                     new_approver_id = users_with_role[0].id
-                    
+
                     # Update workflow step assignment
                     if workflow_run.get("current_step_run_id"):
                         await self.workflow_execution.reassign_step(
@@ -2110,17 +2128,17 @@ class ApprovalService:
                             new_assignee_id=new_approver_id,
                             reason=f"Escalation: {reason}"
                         )
-                        
+
                     escalation_data["new_approver_id"] = str(new_approver_id)
                     escalation_data["status"] = "escalated_and_reassigned"
                 else:
                     escalation_data["status"] = "escalated_pending_assignment"
                     logger.warning(f"No users found with role {escalate_to_role} for escalation")
-                    
+
             except Exception as reassign_error:
                 logger.warning(f"Could not reassign workflow step during escalation: {reassign_error}")
                 escalation_data["status"] = "escalated_notification_only"
-            
+
             # Log the escalation for audit trail
             logger.info(
                 f"Approval escalated for proposal {proposal_id}",
@@ -2132,7 +2150,7 @@ class ApprovalService:
                     "operation": "escalate_approval"
                 }
             )
-            
+
             return ServiceResult.success_result(
                 message="Approval escalated successfully",
                 data=escalation_data
@@ -2147,20 +2165,20 @@ class ApprovalService:
     def _calculate_tat_metrics(self, proposal) -> Optional[Dict[str, Any]]:
         """
         Calculate Turn Around Time (TAT) metrics for a proposal.
-        
+
         Args:
             proposal: CapEx proposal entity
-            
+
         Returns:
             Dictionary with TAT metrics or None
         """
         try:
             if not proposal:
                 return None
-                
+
             now = datetime.now(timezone.utc)
             metrics = {}
-            
+
             # Calculate time since creation
             if hasattr(proposal, 'created_at') and proposal.created_at:
                 created_at = proposal.created_at
@@ -2169,7 +2187,7 @@ class ApprovalService:
                 time_since_creation = now - created_at
                 metrics['days_since_creation'] = time_since_creation.days
                 metrics['hours_since_creation'] = int(time_since_creation.total_seconds() / 3600)
-            
+
             # Calculate time since submission
             if hasattr(proposal, 'submitted_at') and proposal.submitted_at:
                 submitted_at = proposal.submitted_at
@@ -2178,24 +2196,24 @@ class ApprovalService:
                 time_since_submission = now - submitted_at
                 metrics['days_since_submission'] = time_since_submission.days
                 metrics['hours_since_submission'] = int(time_since_submission.total_seconds() / 3600)
-                
+
                 # Calculate SLA status (default 72 hours)
                 sla_hours = getattr(proposal, 'sla_hours', DEFAULT_SLA_HOURS)
                 hours_remaining = sla_hours - metrics['hours_since_submission']
                 metrics['sla_hours'] = sla_hours
                 metrics['sla_hours_remaining'] = max(0, hours_remaining)
                 metrics['sla_status'] = 'on_time' if hours_remaining > 0 else 'overdue'
-                
+
                 # SLA percentage
                 if sla_hours > 0:
                     metrics['sla_percentage'] = min(100, int((metrics['hours_since_submission'] / sla_hours) * 100))
                 else:
                     metrics['sla_percentage'] = 100
-            
+
             # Add estimated completion time based on historical average (placeholder)
             # In production, this would query historical data
             metrics['estimated_hours_to_complete'] = 48  # Default estimate
-            
+
             # Add urgency level
             if metrics.get('sla_hours_remaining', float('inf')) <= 0:
                 metrics['urgency'] = 'critical'
@@ -2205,9 +2223,9 @@ class ApprovalService:
                 metrics['urgency'] = 'medium'
             else:
                 metrics['urgency'] = 'low'
-            
+
             return metrics
-            
+
         except Exception as e:
             logger.warning(f"Error calculating TAT metrics: {e}")
             return None
@@ -2219,18 +2237,18 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get comprehensive metadata for approval filtering and analytics.
-        
+
         This method encapsulates all business logic for calculating:
         - Approval statuses, categories, priorities
         - Unique departments and approvers
         - Amount ranges and totals
         - Summary statistics
         - Workflow levels and statuses
-        
+
         Args:
             workspace_id: Workspace UUID
             user_id: Optional user filter for personal approvals
-            
+
         Returns:
             ServiceResult containing metadata dictionary
         """
@@ -2243,14 +2261,14 @@ class ApprovalService:
                     'operation': 'get_approval_metadata'
                 }
             )
-            
+
             # Get all user approvals for metadata calculation
             approvals_result = await self.list_user_approvals(
                 user_id=user_id,
                 workspace_id=workspace_id,
                 limit=1000  # Get all for metadata
             )
-            
+
             if not approvals_result.success:
                 return ServiceResult(
                     success=False,
@@ -2258,36 +2276,36 @@ class ApprovalService:
                     message="Failed to retrieve approvals for metadata",
                     errors=approvals_result.errors
                 )
-            
+
             # Extract approvals from ServiceResult
             approvals_data = approvals_result.data.get("items", []) if approvals_result.data else []
-            
+
             # Calculate metadata components
             status_counts = self._calculate_approval_status_counts(approvals_data)
             statuses = self._format_approval_status_options(status_counts)
-            
+
             category_counts = self._calculate_category_counts(approvals_data)
             categories = self._format_count_options(category_counts, "category")
-            
+
             priority_counts = self._calculate_priority_counts(approvals_data)
             priorities = self._format_count_options(priority_counts, "priority")
-            
+
             departments = self._extract_unique_departments(approvals_data)
             approvers = await self._get_approver_information(approvals_data)
-            
+
             amount_range = self._calculate_amount_range(approvals_data)
             fiscal_years = self._extract_fiscal_years(approvals_data)
             time_ranges = self._get_approval_time_ranges()
-            
+
             approval_levels = self._get_approval_levels()
             workflow_statuses = self._calculate_workflow_status_counts(approvals_data)
-            
+
             # Calculate summary statistics
             summary = self._calculate_approval_summary(
                 approvals_data,
                 status_counts
             )
-            
+
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
@@ -2306,7 +2324,7 @@ class ApprovalService:
                     "summary": summary
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error calculating approval metadata: {e}", exc_info=True)
             return ServiceResult(
@@ -2317,7 +2335,7 @@ class ApprovalService:
             )
 
     # Private helper methods for metadata calculation
-    
+
     def _calculate_approval_status_counts(self, approvals: List[Dict]) -> Dict[str, int]:
         """Calculate counts by approval status."""
         counts = {}
@@ -2325,7 +2343,7 @@ class ApprovalService:
             status = approval.get('status', 'unknown')
             counts[status] = counts.get(status, 0) + 1
         return counts
-    
+
     def _format_approval_status_options(self, counts: Dict[str, int]) -> List[Dict[str, Any]]:
         """Format status counts into UI-friendly options."""
         status_labels = {
@@ -2346,7 +2364,7 @@ class ApprovalService:
             'completed': 'Completed',
             'failed': 'Failed'
         }
-        
+
         return [
             {
                 "value": status,
@@ -2355,7 +2373,7 @@ class ApprovalService:
             }
             for status, count in counts.items()
         ]
-    
+
     def _calculate_category_counts(self, approvals: List[Dict]) -> Dict[str, int]:
         """Calculate counts by proposal category."""
         counts = {}
@@ -2363,7 +2381,7 @@ class ApprovalService:
             category = approval.get('category', 'unknown')
             counts[category] = counts.get(category, 0) + 1
         return counts
-    
+
     def _calculate_priority_counts(self, approvals: List[Dict]) -> Dict[str, int]:
         """Calculate counts by proposal priority."""
         counts = {}
@@ -2371,7 +2389,7 @@ class ApprovalService:
             priority = approval.get('priority', 'medium')
             counts[priority] = counts.get(priority, 0) + 1
         return counts
-    
+
     def _format_count_options(self, counts: Dict[str, int], field_type: str) -> List[Dict[str, Any]]:
         """Format generic count data into UI options."""
         return [
@@ -2382,7 +2400,7 @@ class ApprovalService:
             }
             for value, count in counts.items()
         ]
-    
+
     def _extract_unique_departments(self, approvals: List[Dict]) -> List[str]:
         """Extract unique departments from approvals."""
         departments = set()
@@ -2391,7 +2409,7 @@ class ApprovalService:
             if dept:
                 departments.add(dept)
         return sorted(list(departments))
-    
+
     async def _get_approver_information(self, approvals: List[Dict]) -> List[Dict[str, Any]]:
         """Get unique approver information with roles."""
         approver_ids = set()
@@ -2399,7 +2417,7 @@ class ApprovalService:
             approver_id = approval.get('assigned_to_id')
             if approver_id:
                 approver_ids.add(approver_id)
-        
+
         approvers = []
         for approver_id in approver_ids:
             try:
@@ -2414,9 +2432,9 @@ class ApprovalService:
                     })
             except Exception as e:
                 logger.warning(f"Could not get user info for {approver_id}: {e}")
-                
+
         return approvers
-    
+
     def _calculate_amount_range(self, approvals: List[Dict]) -> Dict[str, float]:
         """Calculate min and max amounts from approvals."""
         amounts = []
@@ -2427,24 +2445,24 @@ class ApprovalService:
                     amounts.append(float(amount))
                 except (ValueError, TypeError):
                     continue
-        
+
         if not amounts:
             return {"min": 0, "max": 0}
-        
+
         return {
             "min": min(amounts),
             "max": max(amounts)
         }
-    
+
     def _extract_fiscal_years(self, approvals: List[Dict]) -> List[int]:
         """Extract unique fiscal years from approvals."""
         years = set()
         current_year = datetime.now().year
-        
+
         # Add current and next year as defaults
         years.add(current_year)
         years.add(current_year + 1)
-        
+
         # Extract from approval data if available
         for approval in approvals:
             submitted_at = approval.get('submitted_at')
@@ -2457,9 +2475,9 @@ class ApprovalService:
                     years.add(year)
                 except (ValueError, TypeError):
                     continue
-        
+
         return sorted(list(years))
-    
+
     def _get_approval_time_ranges(self) -> List[Dict[str, str]]:
         """Get predefined time range options."""
         return [
@@ -2470,7 +2488,7 @@ class ApprovalService:
             {"value": "year", "label": "This Year"},
             {"value": "custom", "label": "Custom Range"}
         ]
-    
+
     def _get_approval_levels(self) -> List[Dict[str, Any]]:
         """Get standard approval levels."""
         return [
@@ -2480,14 +2498,14 @@ class ApprovalService:
             {"level": 4, "label": "Level 4 - EVP", "role": "evp"},
             {"level": 5, "label": "Level 5 - CEO", "role": "ceo"}
         ]
-    
+
     def _calculate_workflow_status_counts(self, approvals: List[Dict]) -> List[Dict[str, Any]]:
         """Calculate workflow status counts."""
         counts = {}
         for approval in approvals:
             workflow_status = approval.get('workflow_status', 'unknown')
             counts[workflow_status] = counts.get(workflow_status, 0) + 1
-        
+
         return [
             {
                 "value": status,
@@ -2496,10 +2514,10 @@ class ApprovalService:
             }
             for status, count in counts.items()
         ]
-    
+
     def _calculate_approval_summary(
-        self, 
-        approvals: List[Dict], 
+        self,
+        approvals: List[Dict],
         status_counts: Dict[str, int]
     ) -> Dict[str, Any]:
         """Calculate summary statistics for approvals."""
@@ -2507,12 +2525,12 @@ class ApprovalService:
         pending = status_counts.get('pending', 0)
         approved = status_counts.get('approved', 0)
         rejected = status_counts.get('rejected', 0)
-        
+
         approval_rate = (approved / total * 100) if total > 0 else 0
-        
+
         # Calculate average approval time (mock for now)
         avg_approval_time = 48  # hours - could be calculated from actual data
-        
+
         return {
             "total_approvals": total,
             "pending_approvals": pending,
