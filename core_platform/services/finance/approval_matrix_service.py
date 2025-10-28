@@ -270,8 +270,8 @@ class ApprovalMatrixService:
             matrix.updated_by = current_user_id
 
             # Flush changes to database
-            await self.session.flush()
-            await self.session.refresh(matrix)
+            await self.matrix_repo.session.flush()
+            await self.matrix_repo.session.refresh(matrix)
             logger.info(f"✅ Matrix updated | name={matrix.name}")
 
             return ServiceResult.success_result(
