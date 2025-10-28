@@ -934,6 +934,7 @@ class WorkflowExecutionService:
                     proposal.status = "approved"
                     proposal.approved_by = user_id
                     proposal.approved_at = datetime.now()
+                    proposal.is_locked = True  # Required by ck_capex_final_locked constraint
                     await self.session.flush()
 
             return ServiceResult.success_result(
