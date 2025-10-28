@@ -179,92 +179,39 @@ async def allocate_from_projects(
 ) -> Dict[str, Any]:
     """
     HOD allocates budget from department's AOP projects.
-
+    
     Each allocation: { aop_project_id: UUID, allocated_amount: Decimal }
-
-    Creates CrossUtilizationAllocation records linking to projects.
-    Updates CrossUtilizationRequest.total_allocated.
-
-    If total_allocated >= requested_amount: Triggers SPG auto-completion.
-
+    
+    Allows partial or full allocation.
+    If total >= requested: should_auto_complete_spg = True
+    
     Requires permission: finance.cross_utilization.allocate
     """
     handler = ServiceHandler(session, current_user)
-
-    from core_platform.entities.finance.cross_utilization_request import CrossUtilizationRequest
-    from core_platform.entities.finance.cross_utilization_allocation import CrossUtilizationAllocation
-    from core_platform.repositories.finance import CrossUtilizationRequestRepository
-    from decimal import Decimal
-    from uuid import uuid4
-
-    repo = CrossUtilizationRequestRepository(session)
-
-    # Get the request
-    request_entity = await repo.get_by_id(request_id)
-    if not request_entity:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Cross-utilization request not found"
+    
+    # Use service layer for business logic
+    service_result = await handler.execute_service(
+        service_class=CrossUtilizationService,
+        method_name="allocate_from_projects",
+        request_id=request_id,
+        account_id=current_user.account_id,
+        project_allocations=allocations,
+        allocated_by=current_user.id
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "ALLOCATE_ERROR"
         )
-
-    # Validate allocations
-    if not allocations or len(allocations) == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="At least one allocation is required"
-        )
-
-    # Create allocation records
-    total_allocated = Decimal("0.00")
-    created_allocations = []
-
-    for alloc_data in allocations:
-        aop_project_id = alloc_data.get('aop_project_id')
-        allocated_amount = Decimal(str(alloc_data.get('allocated_amount', 0)))
-
-        if not aop_project_id or allocated_amount <= 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid allocation data"
-            )
-
-        # For demo: Use aop_project_id as donor_budget_id
-        # In production, you'd lookup the actual BudgetAllocation entity
-        allocation = CrossUtilizationAllocation(
-            id=uuid4(),
-            account_id=current_user.account_id,
-            request_id=request_id,
-            donor_budget_id=aop_project_id,  # Simplified for demo
-            allocated_amount=allocated_amount,
-            status='pending',
-            allocated_by=current_user.id,
-            donor_name=f"AOP Project",  # Could fetch actual name
-            donor_code=str(aop_project_id)[:8]
-        )
-
-        session.add(allocation)
-        created_allocations.append(allocation)
-        total_allocated += allocated_amount
-
-    # Update request total
-    request_entity.total_allocated = total_allocated
-
-    await session.flush()
-    await session.commit()
-
-    # Check if SPG should auto-complete
-    should_auto_complete_spg = total_allocated >= request_entity.requested_amount
-
+    
+    result_data = service_result.data
+    total_allocated = result_data['total_allocated']
+    count = result_data['allocations_count']
+    
     return handler.success_response(
-        data={
-            "request_id": str(request_id),
-            "total_allocated": float(total_allocated),
-            "requested_amount": float(request_entity.requested_amount),
-            "allocations_count": len(created_allocations),
-            "should_auto_complete_spg": should_auto_complete_spg,
-            "shortfall": float(max(Decimal("0"), request_entity.requested_amount - total_allocated))
-        },
-        message=f"Allocated ₹{total_allocated:,.2f} from {len(created_allocations)} project(s)"
+        data=result_data,
+        message=f"Allocated ₹{total_allocated:,.2f} from {count} project(s)"
     )
 
 
