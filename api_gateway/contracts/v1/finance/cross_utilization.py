@@ -131,7 +131,7 @@ class CrossUtilizationRequestResponse(BaseModel):
 
     id: UUID
     account_id: UUID
-    workspace_id: UUID
+    workspace_id: Optional[UUID] = None  # None for account-level (external) cross-utilization
     playbook_id: UUID
     triggering_entity_type: str
     triggering_entity_id: UUID
