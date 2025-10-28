@@ -57,7 +57,8 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     # Fields that can be modified even when locked (by system/workflow)
     __allowed_when_locked__ = [
         'status', 'workflow_state', 'workflow_run_id',
-        'approved_by', 'approved_at', 'approval_notes', 'rejection_reason'
+        'approved_by', 'approved_at', 'approval_notes', 'rejection_reason',
+        'is_locked', 'locked_by', 'locked_at', 'lock_reason'  # Allow updating lock fields
     ]
 
     __tablename__ = "capex_proposals"
