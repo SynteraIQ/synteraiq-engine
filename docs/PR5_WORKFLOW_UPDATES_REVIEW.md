@@ -1,6 +1,6 @@
 # PR #5: Workflow Resolution Updates - Review
 
-**Date:** October 29, 2024  
+**Date:** October 29, 2024
 **Status:** Ready for Review
 
 ---
@@ -94,7 +94,7 @@ steps.append({
 }
 ```
 
-**Why:** 
+**Why:**
 - Dry run / preview functionality
 - Users know what's coming
 - Clear expectation setting
@@ -114,7 +114,7 @@ steps.append({
 
 **New Method:** `get_cross_util_senior_approval_levels()`
 
-**Purpose:** 
+**Purpose:**
 - Called AFTER SPG allocates (during dynamic injection)
 - Returns senior approval levels based on shortfall amount
 - Filters by `applies_to` field
@@ -128,23 +128,23 @@ async def get_cross_util_senior_approval_levels(
 ) -> List[Dict[str, Any]]:
     # Get approval matrix for proposal
     matrix = await self._match_approval_matrix(proposal)
-    
+
     cross_util_levels = []
     for level in matrix.approval_levels:
         # Filter by applies_to
         applies_to = level.get('applies_to', 'both')
         if applies_to == 'proposal_only':
             continue  # Skip for cross-util
-        
+
         # Use cross-util thresholds if specified
         min_amount = level.get('cross_util_min_amount') or level.get('amount_min', 0)
         max_amount = level.get('cross_util_max_amount') or level.get('amount_max')
-        
+
         # Check if shortfall falls in range
         if shortfall_amount >= min_amount:
             if max_amount is None or shortfall_amount <= max_amount:
                 cross_util_levels.append(level)
-    
+
     return cross_util_levels
 ```
 
@@ -194,7 +194,7 @@ Proposal: New Server - ₹200L (₹50L shortfall)
 Workflow Steps:
 ✅ Step 0: Initiator Submit (Completed)
 ⏳ Step 1: Initiator HOD - Approve Cross-Util
-⏸️  Step 2: SPG - Allocate Budget Sources  
+⏸️  Step 2: SPG - Allocate Budget Sources
 ⏸️  Step 3: [Pending: Donor Department Approvals]
          ℹ️  2-8 steps will be added after SPG allocates
 ⏸️  Step 4-8: Main Approval Chain (HOD, VP, EVP, DyCEO, CEO)
@@ -258,7 +258,7 @@ Workflow Steps (Updated):
 # 4. Create donor HOD steps
 # 5. Get cross-util senior levels:
 senior_levels = await workflow_service.get_cross_util_senior_approval_levels(
-    proposal, 
+    proposal,
     cross_util_request.requested_amount
 )
 # 6. Create senior approval steps
