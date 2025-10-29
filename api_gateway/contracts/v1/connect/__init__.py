@@ -16,6 +16,18 @@ from .oauth_contracts import (
     OAuthCallbackResponse,
     OAuthState
 )
+from .microsoft_contracts import (
+    EmailAddress,
+    EmailRecipient,
+    EmailMessageSummary,
+    SendEmailRequest,
+    ListMessagesRequest,
+    FileItem,
+    TeamsMessage,
+    SendTeamsMessageRequest,
+    CalendarEvent,
+    CreateEventRequest
+)
 
 __all__ = [
     "IntegrationProviderResponse",
@@ -26,5 +38,15 @@ __all__ = [
     "OAuthURLResponse",
     "OAuthCallbackResponse",
     "OAuthState",
+    "EmailAddress",
+    "EmailRecipient",
+    "EmailMessageSummary",
+    "SendEmailRequest",
+    "ListMessagesRequest",
+    "FileItem",
+    "TeamsMessage",
+    "SendTeamsMessageRequest",
+    "CalendarEvent",
+    "CreateEventRequest",
 ]
 

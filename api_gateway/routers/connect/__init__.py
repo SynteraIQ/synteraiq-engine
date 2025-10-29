@@ -8,8 +8,10 @@ API endpoints for Connect IQ integration platform:
 """
 
 from .integrations import router as integrations_router
+from .microsoft import router as microsoft_router
 
 __all__ = [
     "integrations_router",
+    "microsoft_router",
 ]
 

@@ -1,0 +1,604 @@
+"""
+Connect IQ - Microsoft 365 Router
+
+API endpoints for Microsoft 365 integration (Outlook, OneDrive, Teams, Calendar).
+"""
+
+from typing import List, Dict, Any, Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from api_gateway.contracts.v1.connect.microsoft_contracts import (
+    EmailMessageSummary,
+    SendEmailRequest,
+    ListMessagesRequest,
+)
+from api_gateway.contracts.v1.connect.oauth_contracts import OAuthCallbackResponse
+from api_gateway.dependencies.auth import get_current_user
+from api_gateway.dependencies.database import get_async_session
+from api_gateway.dependencies.request_id import get_request_id
+from api_gateway.middleware.rate_limit import limiter
+
+from core_platform.services.connect_iq.core.integration_manager import IntegrationManager
+from core_platform.services.connect_iq.core.token_manager import TokenManager
+from core_platform.services.connect_iq.mcp.mcp_wrapper import MCPWrapper
+from core_platform.services.connect_iq.mcp.oauth_handler import (
+    MicrosoftOAuthHandler,
+    OAuthStateError,
+    OAuthTokenError
+)
+from core_platform.services.redis.base_redis_client import get_redis_client
+from core_platform.entities.core.user import User
+from core_platform.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+router = APIRouter(
+    prefix="/connect/microsoft",
+    tags=["Connect IQ - Microsoft 365"]
+)
+
+
+# ============================================================================
+# OAuth Callback
+# ============================================================================
+
+@router.get(
+    "/callback",
+    response_model=OAuthCallbackResponse,
+    summary="Microsoft OAuth callback",
+    description="Handle OAuth callback from Microsoft and complete integration setup"
+)
+@limiter.limit("10 per minute")
+async def microsoft_oauth_callback(
+    request: Request,
+    code: str = Query(..., description="Authorization code from Microsoft"),
+    state: str = Query(..., description="State parameter for validation"),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> OAuthCallbackResponse:
+    """
+    Handle OAuth callback from Microsoft.
+    
+    This endpoint is called by Microsoft after user grants consent.
+    It exchanges the authorization code for access/refresh tokens and
+    creates the user integration record.
+    """
+    try:
+        oauth_handler = MicrosoftOAuthHandler()
+        
+        # Exchange authorization code for tokens
+        token_response = await oauth_handler.handle_callback(code, state)
+        
+        # Extract state data
+        state_data = token_response["state_data"]
+        user_id = UUID(state_data["user_id"])
+        provider_id = UUID(state_data["provider_id"])
+        
+        # Get user's account_id
+        from core_platform.repositories import UserRepository
+        user_repo = UserRepository(session)
+        user = await user_repo.get_by_id(user_id)
+        
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found"
+            )
+        
+        account_id = user.account_id
+        
+        # Create or update user integration
+        integration_manager = IntegrationManager(session)
+        
+        # Parse scopes from token response
+        scopes = token_response.get("scope", "").split() if token_response.get("scope") else []
+        
+        # Create integration
+        integration = await integration_manager.create_integration(
+            user_id=user_id,
+            account_id=account_id,
+            provider_id=provider_id,
+            scopes=scopes,
+            metadata={
+                "token_type": token_response.get("token_type", "Bearer"),
+                "scope": token_response.get("scope", ""),
+                "id_token_present": bool(token_response.get("id_token"))
+            }
+        )
+        
+        # Store tokens
+        redis_client = await get_redis_client()
+        token_manager = TokenManager(session, redis_client)
+        
+        await token_manager.store_tokens(
+            user_integration_id=integration.id,
+            account_id=account_id,
+            access_token=token_response["access_token"],
+            refresh_token=token_response.get("refresh_token"),
+            expires_in=token_response.get("expires_in", 3600),
+            scopes=scopes
+        )
+        
+        # Commit transaction
+        await session.commit()
+        
+        logger.info(
+            f"Microsoft integration completed for user {user_id}",
+            extra={"request_id": request_id}
+        )
+        
+        return OAuthCallbackResponse(
+            success=True,
+            integration_id=integration.id,
+            provider_name="microsoft_365",
+            scopes=scopes,
+            message="Microsoft 365 integration connected successfully"
+        )
+        
+    except OAuthStateError as e:
+        logger.error(f"OAuth state validation failed: {e}", extra={"request_id": request_id})
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid OAuth state: {str(e)}"
+        )
+    except OAuthTokenError as e:
+        logger.error(f"OAuth token exchange failed: {e}", extra={"request_id": request_id})
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"OAuth token exchange failed: {str(e)}"
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Microsoft OAuth callback failed: {e}",
+            extra={"request_id": request_id},
+            exc_info=True
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to complete Microsoft integration"
+        )
+
+
+# ============================================================================
+# Outlook Endpoints
+# ============================================================================
+
+@router.get(
+    "/outlook/messages",
+    response_model=Dict[str, Any],
+    summary="List Outlook messages",
+    description="Get user's Outlook email messages"
+)
+@limiter.limit("60 per minute")
+async def list_outlook_messages(
+    request: Request,
+    folder: str = Query("inbox", description="Folder to list"),
+    filter_query: Optional[str] = Query(None, description="OData filter"),
+    top: int = Query(10, ge=1, le=100, description="Number of messages"),
+    skip: int = Query(0, ge=0, description="Skip messages for pagination"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    List user's Outlook email messages.
+    
+    Requires: Mail.Read scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # List messages
+        result = await mcp.outlook.list_messages(
+            user_integration_id=integration.id,
+            folder=folder,
+            filter_query=filter_query,
+            top=top,
+            skip=skip
+        )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to list Outlook messages: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to list Outlook messages"
+        )
+
+
+@router.post(
+    "/outlook/send",
+    summary="Send Outlook email",
+    description="Send email via user's Outlook account"
+)
+@limiter.limit("30 per minute")
+async def send_outlook_email(
+    request: Request,
+    email: SendEmailRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    Send email via user's Outlook account.
+    
+    Requires: Mail.Send scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # Send email
+        await mcp.outlook.send_message(
+            user_integration_id=integration.id,
+            to=email.to,
+            subject=email.subject,
+            body=email.body,
+            body_type=email.body_type,
+            cc=email.cc,
+            bcc=email.bcc,
+            importance=email.importance
+        )
+        
+        return {
+            "success": True,
+            "message": "Email sent successfully",
+            "to": email.to,
+            "subject": email.subject
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to send Outlook email: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to send email"
+        )
+
+
+@router.get(
+    "/outlook/messages/{message_id}",
+    summary="Get Outlook message",
+    description="Get details of a specific email message"
+)
+@limiter.limit("60 per minute")
+async def get_outlook_message(
+    request: Request,
+    message_id: str,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    Get details of a specific email message.
+    
+    Requires: Mail.Read scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # Get message
+        message = await mcp.outlook.get_message(
+            user_integration_id=integration.id,
+            message_id=message_id
+        )
+        
+        return message
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to get Outlook message: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to get message"
+        )
+
+
+@router.delete(
+    "/outlook/messages/{message_id}",
+    summary="Delete Outlook message",
+    description="Delete an email message"
+)
+@limiter.limit("30 per minute")
+async def delete_outlook_message(
+    request: Request,
+    message_id: str,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    Delete an email message.
+    
+    Requires: Mail.ReadWrite scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # Delete message
+        await mcp.outlook.delete_message(
+            user_integration_id=integration.id,
+            message_id=message_id
+        )
+        
+        return {
+            "success": True,
+            "message": "Email deleted successfully",
+            "message_id": message_id
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to delete Outlook message: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to delete message"
+        )
+
+
+@router.get(
+    "/outlook/folders",
+    summary="List Outlook folders",
+    description="Get user's mail folders"
+)
+@limiter.limit("60 per minute")
+async def list_outlook_folders(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    List user's Outlook mail folders.
+    
+    Requires: Mail.Read scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # Get folders
+        folders = await mcp.outlook.get_folders(
+            user_integration_id=integration.id
+        )
+        
+        return {
+            "success": True,
+            "folders": folders
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to list Outlook folders: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to list folders"
+        )
+
+
+@router.post(
+    "/outlook/messages/{message_id}/mark-read",
+    summary="Mark message as read",
+    description="Mark an email message as read or unread"
+)
+@limiter.limit("60 per minute")
+async def mark_message_read(
+    request: Request,
+    message_id: str,
+    is_read: bool = Query(True, description="True for read, False for unread"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    Mark email message as read or unread.
+    
+    Requires: Mail.ReadWrite scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # Mark as read/unread
+        await mcp.outlook.mark_as_read(
+            user_integration_id=integration.id,
+            message_id=message_id,
+            is_read=is_read
+        )
+        
+        return {
+            "success": True,
+            "message": f"Message marked as {'read' if is_read else 'unread'}",
+            "message_id": message_id,
+            "is_read": is_read
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to mark message as read: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update message"
+        )
+
+
+# ============================================================================
+# OneDrive Endpoints (Stubs for STEP 11)
+# ============================================================================
+
+@router.get(
+    "/onedrive/files",
+    summary="List OneDrive files",
+    description="List files from user's OneDrive (to be implemented)"
+)
+@limiter.limit("60 per minute")
+async def list_onedrive_files(
+    request: Request,
+    current_user: User = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """List OneDrive files - to be implemented in STEP 11"""
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="OneDrive integration will be implemented in STEP 11"
+    )
+
+
+# ============================================================================
+# Teams Endpoints (Stubs for STEP 12)
+# ============================================================================
+
+@router.get(
+    "/teams/messages",
+    summary="List Teams messages",
+    description="List messages from Teams channels (to be implemented)"
+)
+@limiter.limit("60 per minute")
+async def list_teams_messages(
+    request: Request,
+    current_user: User = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """List Teams messages - to be implemented in STEP 12"""
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Teams integration will be implemented in STEP 12"
+    )
+
+
+# ============================================================================
+# Calendar Endpoints (Stubs for STEP 12)
+# ============================================================================
+
+@router.get(
+    "/calendar/events",
+    summary="List calendar events",
+    description="List user's calendar events (to be implemented)"
+)
+@limiter.limit("60 per minute")
+async def list_calendar_events(
+    request: Request,
+    current_user: User = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """List calendar events - to be implemented in STEP 12"""
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Calendar integration will be implemented in STEP 12"
+    )
+
