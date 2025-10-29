@@ -14,15 +14,15 @@ from uuid import UUID
 
 class WorkflowMapper:
     """Maps workflow entities to response dictionaries"""
-    
+
     @staticmethod
     def to_definition_dict(definition: Any) -> Dict[str, Any]:
         """
         Transform workflow definition to response dictionary.
-        
+
         Args:
             definition: WorkflowDefinition entity or dict
-            
+
         Returns:
             Dictionary formatted for API response
         """
@@ -58,15 +58,15 @@ class WorkflowMapper:
                 "updated_at": WorkflowMapper._format_datetime(definition.updated_at if hasattr(definition, 'updated_at') else None),
                 "created_by": str(definition.created_by) if hasattr(definition, 'created_by') and definition.created_by else None
             }
-    
+
     @staticmethod
     def to_run_dict(run: Any) -> Dict[str, Any]:
         """
         Transform workflow run to response dictionary.
-        
+
         Args:
             run: WorkflowRun entity or dict
-            
+
         Returns:
             Dictionary formatted for API response
         """
@@ -105,19 +105,23 @@ class WorkflowMapper:
                 "account_id": str(run.account_id) if hasattr(run, 'account_id') and run.account_id else None,
                 "error_message": run.error_message if hasattr(run, 'error_message') else None
             }
-    
+
     @staticmethod
     def to_step_dict(step: Any) -> Dict[str, Any]:
         """
         Transform workflow step to response dictionary.
-        
+
         Args:
             step: StepRun entity or dict
-            
+
         Returns:
             Dictionary formatted for API response
         """
         if isinstance(step, dict):
+            context = step.get("context", {})
+            # Extract metadata from context.metadata if exists
+            metadata = context.get("metadata", {}) if isinstance(context, dict) else {}
+
             return {
                 "id": str(step.get("id")) if step.get("id") else None,
                 "workflow_run_id": str(step.get("workflow_run_id")) if step.get("workflow_run_id") else None,
@@ -125,7 +129,8 @@ class WorkflowMapper:
                 "step_name": step.get("step_name"),
                 "step_type": step.get("step_type"),
                 "status": step.get("status"),
-                "context": step.get("context", {}),
+                "context": context,
+                "metadata": metadata,  # Expose context.metadata at root level for frontend
                 "result": step.get("result", {}),
                 "started_at": WorkflowMapper._format_datetime(step.get("started_at")),
                 "completed_at": WorkflowMapper._format_datetime(step.get("completed_at")),
@@ -135,6 +140,10 @@ class WorkflowMapper:
                 "retry_count": step.get("retry_count", 0)
             }
         else:
+            context = step.context if hasattr(step, 'context') else {}
+            # Extract metadata from context.metadata if exists
+            metadata = context.get("metadata", {}) if isinstance(context, dict) else {}
+
             return {
                 "id": str(step.id) if hasattr(step, 'id') else None,
                 "workflow_run_id": str(step.workflow_run_id) if hasattr(step, 'workflow_run_id') and step.workflow_run_id else None,
@@ -142,7 +151,8 @@ class WorkflowMapper:
                 "step_name": step.step_name if hasattr(step, 'step_name') else None,
                 "step_type": step.step_type if hasattr(step, 'step_type') else None,
                 "status": step.status if hasattr(step, 'status') else None,
-                "context": step.context if hasattr(step, 'context') else {},
+                "context": context,
+                "metadata": metadata,  # Expose context.metadata at root level for frontend
                 "result": step.result if hasattr(step, 'result') else {},
                 "started_at": WorkflowMapper._format_datetime(step.started_at if hasattr(step, 'started_at') else None),
                 "completed_at": WorkflowMapper._format_datetime(step.completed_at if hasattr(step, 'completed_at') else None),
@@ -151,43 +161,43 @@ class WorkflowMapper:
                 "error_message": step.error_message if hasattr(step, 'error_message') else None,
                 "retry_count": step.retry_count if hasattr(step, 'retry_count') else 0
             }
-    
+
     @staticmethod
     def to_run_detail_dict(run_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform workflow run with steps to detailed response.
-        
+
         Args:
             run_data: Dict[str, Any]ionary with run and steps data
-            
+
         Returns:
             Dictionary formatted for detailed response
         """
         run_dict = WorkflowMapper.to_run_dict(run_data.get("workflow_run", run_data))
-        
+
         # Add steps if available
         if "steps" in run_data:
             run_dict["steps"] = [WorkflowMapper.to_step_dict(step) for step in run_data["steps"]]
-        
+
         # Add definition if available
         if "definition" in run_data:
             run_dict["definition"] = WorkflowMapper.to_definition_dict(run_data["definition"])
-        
+
         # Add entity details if available
         if "entity" in run_data:
             run_dict["entity"] = run_data["entity"]
-        
+
         return run_dict
-    
+
     @staticmethod
     def to_list_response_dict(runs: List[Any], total: int = 0) -> Dict[str, Any]:
         """
         Transform list of workflow runs to list response dictionary.
-        
+
         Args:
             runs: List of workflow run entities or dicts
             total: Total count for pagination
-            
+
         Returns:
             Dictionary with runs list and metadata
         """
@@ -196,15 +206,15 @@ class WorkflowMapper:
             "total": total,
             "count": len(runs)
         }
-    
+
     @staticmethod
     def to_start_response_dict(result: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform workflow start result to response dictionary.
-        
+
         Args:
             result: Dict[str, Any]ionary with workflow start result
-            
+
         Returns:
             Dictionary formatted for start response
         """
@@ -217,17 +227,17 @@ class WorkflowMapper:
             "next_step": result.get("next_step"),
             "metadata": result.get("metadata", {})
         }
-    
+
     @staticmethod
     def to_execution_response_dict(run: Any, steps: Optional[List[Any]] = None, current_user_id: Optional[UUID] = None) -> Dict[str, Any]:
         """
         Transform workflow run to execution response with calculated fields.
-        
+
         Args:
             run: WorkflowRun entity
             steps: Optional list of StepRun entities
             current_user_id: Current user ID for permission checks
-            
+
         Returns:
             Dictionary formatted for execution response
         """
@@ -239,12 +249,12 @@ class WorkflowMapper:
             started = run.started_at if run.started_at.tzinfo else run.started_at.replace(tzinfo=timezone.utc)
             elapsed = now_utc - started
             elapsed_hours = round(elapsed.total_seconds() / 3600, 2)
-        
+
         # Get current step info if available
         current_step_name = None
         current_step = 0
         total_steps = 0
-        
+
         if steps:
             total_steps = len(steps)
             # Find the first pending/running step as current
@@ -256,7 +266,7 @@ class WorkflowMapper:
             # If no pending/running, we're at the end
             if current_step == 0 and total_steps > 0:
                 current_step = total_steps
-        
+
         base_dict = WorkflowMapper.to_run_dict(run)
         base_dict.update({
             "current_step": current_step,
@@ -264,44 +274,44 @@ class WorkflowMapper:
             "current_step_name": current_step_name,
             "elapsed_hours": elapsed_hours
         })
-        
+
         return base_dict
-    
+
     @staticmethod
     def to_step_response_dict(step: Any, current_user_id: Optional[UUID] = None) -> Dict[str, Any]:
         """
         Transform step run to response with user-specific metadata.
-        
+
         Args:
             step: StepRun entity
             current_user_id: Current user ID for permission checks
-            
+
         Returns:
             Dictionary formatted for step response
         """
         # Check if step is active
         is_active = hasattr(step, 'status') and step.status in ["pending", "in_progress"]
-        
+
         # Check if current user can approve (get from context)
         assigned_to = []
         approvals_received = []
         if hasattr(step, 'context') and step.context:
             assigned_to = step.context.get('assigned_to', [])
             approvals_received = step.context.get('approvals_received', [])
-        
+
         can_approve = (
-            is_active and 
+            is_active and
             current_user_id and
             str(current_user_id) in assigned_to and
             str(current_user_id) not in approvals_received
         )
-        
+
         base_dict = WorkflowMapper.to_step_dict(step)
-        
+
         # Merge additional data into context instead of separate metadata
         if 'context' not in base_dict:
             base_dict['context'] = {}
-        
+
         # Add step-specific data to context
         base_dict['context'].update({
             "assigned_to": assigned_to,
@@ -309,54 +319,54 @@ class WorkflowMapper:
             "is_active": is_active,
             "can_approve": can_approve
         })
-        
+
         # Add timestamps at root level (but not input/output data - those are in context/result)
         base_dict.update({
             "created_at": WorkflowMapper._format_datetime(step.created_at if hasattr(step, 'created_at') else None),
             "updated_at": WorkflowMapper._format_datetime(step.updated_at if hasattr(step, 'updated_at') else None)
         })
-        
+
         return base_dict
-    
+
     @staticmethod
     def to_execution_detail_dict(run_data: Dict[str, Any], current_user_id: Optional[UUID] = None) -> Dict[str, Any]:
         """
         Transform workflow run to detailed execution response.
-        
+
         Args:
             run_data: Dict[str, Any]ionary with run and steps data
             current_user_id: Current user ID for permission checks
-            
+
         Returns:
             Dictionary formatted for detailed execution response
         """
         run = run_data.get("workflow_run", run_data)
         steps = run_data.get("steps", [])
-        
+
         # Get execution response with calculated fields
         run_dict = WorkflowMapper.to_execution_response_dict(run, steps, current_user_id)
-        
+
         # Add detailed steps
         if steps:
             run_dict["steps"] = [
-                WorkflowMapper.to_step_response_dict(step, current_user_id) 
+                WorkflowMapper.to_step_response_dict(step, current_user_id)
                 for step in steps
             ]
             # Sort steps by creation time
             run_dict["steps"].sort(key=lambda x: x.get("created_at") or "")
         else:
             run_dict["steps"] = []
-        
+
         return run_dict
-    
+
     @staticmethod
     def to_start_execution_response_dict(result: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform workflow execution start result to response dictionary.
-        
+
         Args:
             result: Dict[str, Any]ionary with execution start result
-            
+
         Returns:
             Dictionary formatted for start execution response
         """
@@ -366,29 +376,29 @@ class WorkflowMapper:
             "temporal_workflow_id": result.get("temporal_workflow_id"),
             "message": result.get("message", "Workflow run started successfully")
         }
-    
+
     @staticmethod
     def to_execution_list_response_dict(
-        runs: List[Any], 
-        total: int, 
-        page: int = 1, 
+        runs: List[Any],
+        total: int,
+        page: int = 1,
         page_size: int = 10
     ) -> Dict[str, Any]:
         """
         Transform list of workflow runs to execution list response.
-        
+
         Args:
             runs: List of workflow run entities
             total: Total count for pagination
             page: Current page number
             page_size: Items per page
-            
+
         Returns:
             Dictionary with runs list and pagination metadata
         """
         items = [WorkflowMapper.to_execution_response_dict(run) for run in runs]
         has_more = (page * page_size) < total
-        
+
         return {
             "items": items,
             "total": total,
@@ -396,37 +406,37 @@ class WorkflowMapper:
             "page_size": page_size,
             "has_more": has_more
         }
-    
+
     @staticmethod
     def to_definition_response_dict(definition: Any, current_user: Optional[Any] = None) -> Dict[str, Any]:
         """
         Transform workflow definition to response with user-specific fields.
-        
+
         Args:
             definition: WorkflowDefinition entity
             current_user: Current user for permission checks
-            
+
         Returns:
             Dictionary formatted for definition response
         """
         # Calculate user-specific permissions
         is_editable = False
         can_publish = False
-        
+
         if current_user and hasattr(definition, 'status'):
             from api_gateway.contracts.v1.workflow.definition import WorkflowDefinitionStatus
-            
+
             is_editable = (
                 definition.status == WorkflowDefinitionStatus.DRAFT and
-                (str(definition.created_by) == str(current_user.id) if hasattr(definition, 'created_by') else False or 
+                (str(definition.created_by) == str(current_user.id) if hasattr(definition, 'created_by') else False or
                  getattr(current_user, 'role', None) in ["Admin", "SPG"])
             )
-            
+
             can_publish = (
                 definition.status == WorkflowDefinitionStatus.DRAFT and
                 getattr(current_user, 'role', None) in ["Admin", "SPG"]
             )
-        
+
         base_dict = WorkflowMapper.to_definition_dict(definition)
         base_dict.update({
             "slug": definition.slug if hasattr(definition, 'slug') else None,
@@ -443,26 +453,26 @@ class WorkflowMapper:
             "can_publish": can_publish,
             "validation_status": None
         })
-        
+
         return base_dict
-    
+
     @staticmethod
     def to_definition_detail_dict(definition_data: Dict[str, Any], current_user: Optional[Any] = None) -> Dict[str, Any]:
         """
         Transform workflow definition to detailed response.
-        
+
         Args:
             definition_data: Dict[str, Any]ionary with definition and optional stats
             current_user: Current user for permission checks
-            
+
         Returns:
             Dictionary formatted for detailed definition response
         """
         definition = definition_data.get("definition", definition_data)
-        
+
         # Get base response
         base_dict = WorkflowMapper.to_definition_response_dict(definition, current_user)
-        
+
         # Add detailed fields if available
         if "validation_result" in definition_data:
             validation = definition_data["validation_result"]
@@ -471,39 +481,39 @@ class WorkflowMapper:
                 "errors": validation.get("errors", []),
                 "warnings": validation.get("warnings", [])
             }
-        
+
         if "run_count" in definition_data:
             base_dict["run_count"] = definition_data["run_count"]
-        
+
         if "last_run_at" in definition_data:
             base_dict["last_run_at"] = WorkflowMapper._format_datetime(definition_data["last_run_at"])
-        
+
         return base_dict
-    
+
     @staticmethod
     def to_definition_list_response_dict(
-        definitions: List[Any], 
-        total: int, 
-        page: int = 1, 
+        definitions: List[Any],
+        total: int,
+        page: int = 1,
         page_size: int = 20,
         current_user: Any = None
     ) -> Dict[str, Any]:
         """
         Transform list of workflow definitions to list response.
-        
+
         Args:
             definitions: List of workflow definition entities
             total: Total count for pagination
             page: Current page number
             page_size: Items per page
             current_user: Current user for permission checks
-            
+
         Returns:
             Dictionary with definitions list and pagination metadata
         """
         items = [WorkflowMapper.to_definition_response_dict(definition, current_user) for definition in definitions]
         has_more = (page * page_size) < total
-        
+
         return {
             "items": items,
             "total": total,
@@ -511,15 +521,15 @@ class WorkflowMapper:
             "page_size": page_size,
             "has_more": has_more
         }
-    
+
     @staticmethod
     def to_validation_result_dict(result: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform validation result to response dictionary.
-        
+
         Args:
             result: Dict[str, Any]ionary with validation result
-            
+
         Returns:
             Dictionary formatted for validation response
         """
@@ -528,7 +538,7 @@ class WorkflowMapper:
             "errors": result.get("errors", []),
             "warnings": result.get("warnings", [])
         }
-    
+
     @staticmethod
     def _format_datetime(dt: Any) -> Optional[str]:
         """Format datetime to ISO string"""
