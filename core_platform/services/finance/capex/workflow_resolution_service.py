@@ -329,34 +329,32 @@ class WorkflowResolutionService:
             # For now, hardcoded as HOD → SPG (default flow for external cross-util)
             # Future: Read from matrix.cross_util_approval_levels like standard approval_levels
 
-            # Step 1: HOD (Head of Department) - Approves budget source selection
+            # Step 1: HOD (Head of Department) - Regular approval (no allocation)
             steps.append({
                 "id": "cross_util_hod",
-                "name": "HOD: Cross-Utilization Budget Selection",
-                "type": "approval",  # It's an approval step
+                "name": "HOD: Approve Cross-Utilization Request",
+                "type": "approval",
                 "level_order": 0,  # Before standard approval levels (which start at 1)
                 "business_role_code": "HOD",  # Hardcoded for demo
                 "business_role_name": "Head of Department",
                 "is_cross_util_step": True,  # Flag to differentiate from standard approval
-                "cross_util_action": "select_budget_sources",
-                "shortfall_amount": float(budget_shortfall),
-                "required_amount": float(proposal.amount),
-                "description": "HOD selects and approves budget sources from other departments"
+                # NO cross_util_action - just regular approval
+                "description": "HOD approves the cross-utilization request"
             })
 
-            # Step 2: SPG (Strategic Planning Group) - Approves cross-util request
+            # Step 2: SPG (Strategic Planning Group) - Allocates budget from AOP projects
             steps.append({
                 "id": "cross_util_spg",
-                "name": "SPG: Approve Cross-Utilization",
-                "type": "approval",  # It's an approval step
+                "name": "SPG: Allocate Budget Sources",
+                "type": "approval",
                 "level_order": 0,  # Before standard approval levels
                 "business_role_code": "SPG",  # Hardcoded for demo
                 "business_role_name": "Strategic Planning Group",
                 "is_cross_util_step": True,  # Flag to differentiate from standard approval
-                "cross_util_action": "approve_cross_util",
+                "cross_util_action": "allocate_budget_sources",  # SPG allocates for external
                 "shortfall_amount": float(budget_shortfall),
                 "required_amount": float(proposal.amount),
-                "description": "SPG approves the cross-department budget reallocation"
+                "description": "SPG selects AOP projects and allocates budget for cross-utilization"
             })
 
         # Add standard approval steps with proper IDs for UniversalWorkflowService
