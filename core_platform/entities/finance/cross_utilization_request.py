@@ -8,7 +8,9 @@ This is a workflow activity entity - approvals are tracked via workflow system.
 from typing import Optional
 from uuid import UUID
 from decimal import Decimal
+from datetime import datetime
 from sqlalchemy import String, Numeric, ForeignKey, Text, Index
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from core_platform.entities.base import BaseEntity
@@ -91,7 +93,7 @@ class CrossUtilizationRequest(BaseEntity, StandardEntityMixin):
     requested_amount: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
         nullable=False,
-        doc="Total amount requested"
+        doc="Total amount requested (shortfall amount)"
     )
 
     total_allocated: Mapped[Decimal] = mapped_column(
@@ -99,6 +101,13 @@ class CrossUtilizationRequest(BaseEntity, StandardEntityMixin):
         nullable=False,
         default=Decimal("0.00"),
         doc="Sum of allocations from CrossUtilizationAllocation"
+    )
+
+    total_reserved: Mapped[Decimal] = mapped_column(
+        Numeric(20, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        doc="Amount reserved (pending donor HOD approval)"
     )
 
     # Justification
@@ -122,12 +131,47 @@ class CrossUtilizationRequest(BaseEntity, StandardEntityMixin):
         doc="User who created the request"
     )
 
+    # Initiator HOD Approval (for external cross-util)
+    approved_by_initiator_hod: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        doc="User who approved the cross-util request (typically initiator's HOD)"
+    )
+
+    approved_by_initiator_hod_role: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        nullable=True,
+        doc="Business role of approver at time of approval: 'HOD', 'ACTING_HOD', 'DELEGATED'"
+    )
+
+    approved_by_initiator_hod_at: Mapped[Optional[datetime]] = mapped_column(
+        nullable=True,
+        doc="When initiator HOD approved"
+    )
+
+    initiator_hod_notes: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+        doc="Notes from initiator HOD"
+    )
+    
+    initiator_hod_context: Mapped[Optional[dict]] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="Additional approval context (delegation, conditions, metadata)"
+    )
+
     # Relationships
     playbook: Mapped["Playbook"] = relationship("Playbook", lazy="selectin")
     workspace: Mapped["Workspace"] = relationship("Workspace", lazy="selectin")
     initiator: Mapped["User"] = relationship(
         "User",
         foreign_keys=[initiated_by],
+        lazy="selectin"
+    )
+    initiator_hod: Mapped[Optional["User"]] = relationship(
+        "User",
+        foreign_keys=[approved_by_initiator_hod],
         lazy="selectin"
     )
 

@@ -56,8 +56,28 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
 
     # Fields that can be modified even when locked (by system/workflow)
     __allowed_when_locked__ = [
-        'status', 'workflow_state', 'workflow_run_id',
-        'approved_by', 'approved_at', 'approval_notes', 'rejection_reason'
+        # Workflow Status Fields (System Updates)
+        'status',
+        'workflow_state',
+        'workflow_run_id',
+        'workflow_definition_id',
+
+        # Submission Fields (System Updates)
+        'submitted_by',
+        'submitted_at',
+        'submission_count',
+
+        # Approval Fields (System Updates)
+        'approved_by',
+        'approved_at',
+        'approval_notes',
+        'rejection_reason',
+
+        # Lock Management (System Updates)
+        'is_locked',
+        'locked_at',
+        'locked_by',
+        'lock_reason',
     ]
 
     __tablename__ = "capex_proposals"
@@ -346,6 +366,16 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         order_by="CapExAttachment.uploaded_at"
     )
 
+    # Cross-utilization request relationship (viewonly)
+    cross_util_request = relationship(
+        "CrossUtilizationRequest",
+        primaryjoin="and_(foreign(CapExProposal.id)==CrossUtilizationRequest.triggering_entity_id, "
+                    "CrossUtilizationRequest.triggering_entity_type=='CapExProposal')",
+        uselist=False,
+        viewonly=True,
+        lazy="selectin"
+    )
+
     # ========== Validations ==========
     @validates('amount')
     def validate_amount(self, key, value) -> Any:
@@ -415,6 +445,11 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     def is_editable(self) -> bool:
         """Check if proposal can be edited (only DRAFT and not locked)"""
         return bool(self.status == PROPOSAL_STATUS_DRAFT and self.is_locked is False)
+
+    @property
+    def needs_cross_util(self) -> bool:
+        """Check if this proposal needs cross-utilization"""
+        return bool(self.cross_util_type in ['internal', 'external'])
 
 
     @property

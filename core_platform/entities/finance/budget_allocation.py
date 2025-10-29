@@ -26,6 +26,14 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
     - Category
     - Cost center
     - Project
+
+    Budget States:
+    - Total: Budget from AOP or other source
+    - Allocated: Used by approved proposals
+    - Reserved: Locked by pending proposals/cross-util
+    - Available: Total - Allocated - Reserved (free to use)
+    - Committed: Contracts signed
+    - Spent: Actually spent
     """
 
     __tablename__ = "budget_allocations"
@@ -58,6 +66,13 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
         doc="ID of the entity this budget is for"
     )
 
+    # AOP Project Link (for budget allocations from AOP)
+    aop_project_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("aop_projects.id", ondelete="SET NULL"),
+        nullable=True,
+        comment="Link to AOP project if this budget comes from AOP"
+    )
+
     # Legacy fields (keep for backward compatibility)
     project_id: Mapped[Optional[UUID]] = mapped_column(
         PGUUID(as_uuid=True),
@@ -68,19 +83,29 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
     total_budget: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
         nullable=False,
-        default=Decimal("0.00")
+        default=Decimal("0.00"),
+        comment="Total budget allocated from AOP or other source"
     )
     allocated_amount: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
-        default=Decimal("0.00")
+        default=Decimal("0.00"),
+        comment="Amount confirmed allocated (approved proposals)"
+    )
+    reserved: Mapped[Decimal] = mapped_column(
+        Numeric(20, 2),
+        default=Decimal("0.00"),
+        nullable=False,
+        comment="Amount reserved by pending proposals/cross-util requests"
     )
     committed_amount: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
-        default=Decimal("0.00")
+        default=Decimal("0.00"),
+        comment="Amount committed (contracts signed)"
     )
     spent_amount: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
-        default=Decimal("0.00")
+        default=Decimal("0.00"),
+        comment="Amount actually spent"
     )
 
     # Currency
@@ -100,6 +125,10 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
     # Relationships
     workspace: Mapped["Workspace"] = relationship()
     department: Mapped[Optional["Department"]] = relationship()
+    aop_project: Mapped[Optional["AOPProject"]] = relationship(
+        foreign_keys=[aop_project_id],
+        viewonly=True
+    )
 
     # Indexes for performance
     __table_args__ = (
@@ -121,8 +150,17 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
 
     @property
     def available_budget(self) -> Decimal:
-        """Calculate available budget."""
-        return self.total_budget - self.allocated_amount
+        """
+        Calculate available budget.
+
+        Formula: Available = Total - Allocated - Reserved
+
+        - Total: Budget from AOP or other source
+        - Allocated: Used by approved proposals
+        - Reserved: Locked by pending proposals/cross-util
+        - Available: Free to use
+        """
+        return self.total_budget - self.allocated_amount - self.reserved
 
     @property
     def uncommitted_budget(self) -> Decimal:
