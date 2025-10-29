@@ -1,7 +1,7 @@
 # CapEx Audit Trail Design - Complete Budget Visibility
 
-**Date:** October 29, 2024  
-**Purpose:** Comprehensive audit trail for CapEx tracking entire AOP budget lifecycle  
+**Date:** October 29, 2024
+**Purpose:** Comprehensive audit trail for CapEx tracking entire AOP budget lifecycle
 **Compliance:** SOX, Financial Audits, Budget Governance
 
 ---
@@ -52,16 +52,16 @@ class CapExAuditLog(BaseEntity):
     Comprehensive audit log for all CapEx proposal changes
     Immutable records - NEVER update/delete
     """
-    
+
     __tablename__ = "capex_audit_logs"
-    
+
     # What was changed
     proposal_id: Mapped[UUID] = mapped_column(
         ForeignKey("capex_proposals.id"),
         nullable=False,
         index=True
     )
-    
+
     # Event Classification
     event_type: Mapped[str] = mapped_column(
         String(50),
@@ -86,7 +86,7 @@ class CapExAuditLog(BaseEntity):
     # - "unlocked": Proposal unlocked
     # - "attachment_added": File attached
     # - "attachment_removed": File removed
-    
+
     event_category: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
@@ -94,46 +94,46 @@ class CapExAuditLog(BaseEntity):
         comment="Category for grouping"
     )
     # Values: "lifecycle", "budget", "approval", "cross_util", "compliance"
-    
+
     # Who did it
     performed_by: Mapped[UUID] = mapped_column(
         ForeignKey("users.id"),
         nullable=False,
         index=True
     )
-    
+
     performed_by_role: Mapped[Optional[str]] = mapped_column(
         String(50),
         nullable=True,
         comment="Role at time of action: initiator, hod, spg, finance, ceo"
     )
-    
+
     # When
     performed_at: Mapped[datetime] = mapped_column(
         default=datetime.now,
         nullable=False,
         index=True
     )
-    
+
     # What changed (if field change)
     field_name: Mapped[Optional[str]] = mapped_column(
         String(100),
         nullable=True,
         comment="Name of field that changed"
     )
-    
+
     old_value: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
         comment="Previous value (JSON for complex types)"
     )
-    
+
     new_value: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
         comment="New value (JSON for complex types)"
     )
-    
+
     # Context & Metadata
     context: Mapped[dict] = mapped_column(
         JSONB,
@@ -149,7 +149,7 @@ class CapExAuditLog(BaseEntity):
     #   "ip_address": "192.168.1.1",
     #   "user_agent": "Mozilla/5.0..."
     # }
-    
+
     # Human-readable description
     description: Mapped[str] = mapped_column(
         Text,
@@ -157,25 +157,25 @@ class CapExAuditLog(BaseEntity):
         comment="Human-readable description of what happened"
     )
     # Example: "Amount changed from ₹100L to ₹150L by John Doe (HOD)"
-    
+
     # Notes/Reason
     notes: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
         comment="Notes or reason provided by user"
     )
-    
+
     # Relationships
     proposal: Mapped["CapExProposal"] = relationship(viewonly=True)
     user: Mapped["User"] = relationship(viewonly=True)
-    
+
     __table_args__ = (
         # Performance indexes
         Index("ix_capex_audit_proposal_time", "proposal_id", "performed_at"),
         Index("ix_capex_audit_event_type", "event_type", "performed_at"),
         Index("ix_capex_audit_category", "event_category", "performed_at"),
         Index("ix_capex_audit_user", "performed_by", "performed_at"),
-        
+
         # Compliance indexes
         Index("ix_capex_audit_budget_events", "proposal_id", "event_category",
               postgresql_where=text("event_category = 'budget'")),
@@ -192,16 +192,16 @@ class CapExBudgetMovement(BaseEntity):
     Detailed tracking of budget movements for AOP visibility
     Links proposals, AOP projects, and budget allocations
     """
-    
+
     __tablename__ = "capex_budget_movements"
-    
+
     # What
     proposal_id: Mapped[UUID] = mapped_column(
         ForeignKey("capex_proposals.id"),
         nullable=False,
         index=True
     )
-    
+
     # Movement Type
     movement_type: Mapped[str] = mapped_column(
         String(50),
@@ -216,30 +216,30 @@ class CapExBudgetMovement(BaseEntity):
     # - "transfer_in": Budget transferred in (recipient)
     # - "adjust": Manual adjustment
     # - "spend": Actual spending recorded
-    
+
     # From/To
     from_entity_type: Mapped[Optional[str]] = mapped_column(String(50))
     from_entity_id: Mapped[Optional[UUID]]
     from_entity_name: Mapped[Optional[str]] = mapped_column(String(255))
-    
+
     to_entity_type: Mapped[Optional[str]] = mapped_column(String(50))
     to_entity_id: Mapped[Optional[UUID]]
     to_entity_name: Mapped[Optional[str]] = mapped_column(String(255))
-    
+
     # Amount
     amount: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
         nullable=False
     )
-    
+
     currency: Mapped[str] = mapped_column(String(10), default="Lacs")
-    
+
     # Budget Allocation Link
     budget_allocation_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("budget_allocations.id"),
         nullable=True
     )
-    
+
     # Before/After State
     before_allocated: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 2))
     after_allocated: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 2))
@@ -247,33 +247,33 @@ class CapExBudgetMovement(BaseEntity):
     after_reserved: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 2))
     before_available: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 2))
     after_available: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 2))
-    
+
     # Cross-Util Context
     cross_util_request_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("cross_utilization_requests.id"),
         nullable=True
     )
-    
+
     cross_util_allocation_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("cross_utilization_allocations.id"),
         nullable=True
     )
-    
+
     # Fiscal Year
     fiscal_year: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
-    
+
     # Who & When
     performed_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     performed_at: Mapped[datetime] = mapped_column(default=datetime.now, index=True)
-    
+
     # Reason & Context
     reason: Mapped[Optional[str]] = mapped_column(Text)
     context: Mapped[dict] = mapped_column(JSONB, default=dict)
-    
+
     # Relationships
     proposal: Mapped["CapExProposal"] = relationship(viewonly=True)
     budget_allocation: Mapped[Optional["BudgetAllocation"]] = relationship(viewonly=True)
-    
+
     __table_args__ = (
         # AOP-level tracking indexes
         Index("ix_capex_budget_fiscal", "fiscal_year", "performed_at"),
@@ -290,59 +290,59 @@ class CapExApprovalHistory(BaseEntity):
     """
     Detailed approval decision tracking
     """
-    
+
     __tablename__ = "capex_approval_history"
-    
+
     # What
     proposal_id: Mapped[UUID] = mapped_column(
         ForeignKey("capex_proposals.id"),
         nullable=False,
         index=True
     )
-    
+
     # Workflow Context
     workflow_step_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("workflow_steps.id"),
         nullable=True
     )
-    
+
     step_name: Mapped[str] = mapped_column(String(255))
     approval_level: Mapped[int] = mapped_column(Integer, comment="1, 2, 3...")
-    
+
     # Decision
     decision: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
         comment="approved, rejected, returned, escalated"
     )
-    
+
     # Who
     decided_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     decided_by_role: Mapped[str] = mapped_column(String(50), comment="HOD, VP, CEO, etc")
     decided_at: Mapped[datetime] = mapped_column(default=datetime.now, index=True)
-    
+
     # Time Metrics
     assigned_at: Mapped[Optional[datetime]]
     time_taken_minutes: Mapped[Optional[int]] = mapped_column(
         Integer,
         comment="Time taken to decide in minutes"
     )
-    
+
     # Decision Details
     notes: Mapped[Optional[str]] = mapped_column(Text)
     conditions: Mapped[Optional[str]] = mapped_column(
         Text,
         comment="Conditions attached to approval"
     )
-    
+
     # Amount Context (if amount-based approval)
     proposal_amount_at_time: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 2))
     threshold_min: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 2))
     threshold_max: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 2))
-    
+
     # Metadata
     context: Mapped[dict] = mapped_column(JSONB, default=dict)
-    
+
     __table_args__ = (
         Index("ix_capex_approval_proposal_time", "proposal_id", "decided_at"),
         Index("ix_capex_approval_decision", "decision", "decided_at"),
@@ -358,15 +358,15 @@ class CapExCrossUtilHistory(BaseEntity):
     Track complete cross-utilization history
     Links proposals, requests, allocations, approvals
     """
-    
+
     __tablename__ = "capex_cross_util_history"
-    
+
     # What
     proposal_id: Mapped[UUID] = mapped_column(ForeignKey("capex_proposals.id"))
     cross_util_request_id: Mapped[UUID] = mapped_column(
         ForeignKey("cross_utilization_requests.id")
     )
-    
+
     # Event
     event_type: Mapped[str] = mapped_column(
         String(50),
@@ -384,29 +384,29 @@ class CapExCrossUtilHistory(BaseEntity):
     # - "senior_rejected": Senior leadership rejected
     # - "budget_transferred": Budget actually transferred
     # - "completed": Cross-util completed
-    
+
     # Who
     performed_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     performed_by_role: Mapped[str] = mapped_column(String(50))
     performed_at: Mapped[datetime] = mapped_column(default=datetime.now, index=True)
-    
+
     # Details
     allocation_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("cross_utilization_allocations.id"),
         nullable=True
     )
-    
+
     donor_department_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("departments.id"),
         nullable=True
     )
-    
+
     amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 2))
-    
+
     # Context
     details: Mapped[dict] = mapped_column(JSONB, default=dict)
     notes: Mapped[Optional[str]] = mapped_column(Text)
-    
+
     __table_args__ = (
         Index("ix_capex_cross_util_hist_request", "cross_util_request_id", "performed_at"),
         Index("ix_capex_cross_util_hist_event", "event_type", "performed_at"),
@@ -421,17 +421,17 @@ class CapExCrossUtilHistory(BaseEntity):
 ```python
 class CapExAuditService:
     """Service for comprehensive CapEx audit logging"""
-    
+
     def __init__(self, session: AsyncSession):
         self.session = session
-    
+
     async def log_proposal_created(
         self,
         proposal: CapExProposal,
         created_by: UUID
     ):
         """Log proposal creation"""
-        
+
         audit = CapExAuditLog(
             id=uuid4(),
             proposal_id=proposal.id,
@@ -448,9 +448,9 @@ class CapExAuditService:
                 "cross_util_type": proposal.cross_util_type
             }
         )
-        
+
         self.session.add(audit)
-    
+
     async def log_field_change(
         self,
         proposal_id: UUID,
@@ -461,11 +461,11 @@ class CapExAuditService:
         reason: Optional[str] = None
     ):
         """Log field value change"""
-        
+
         # Convert complex objects to JSON
         old_str = json.dumps(old_value) if isinstance(old_value, (dict, list)) else str(old_value)
         new_str = json.dumps(new_value) if isinstance(new_value, (dict, list)) else str(new_value)
-        
+
         audit = CapExAuditLog(
             id=uuid4(),
             proposal_id=proposal_id,
@@ -479,9 +479,9 @@ class CapExAuditService:
             notes=reason,
             context={"field_type": type(new_value).__name__}
         )
-        
+
         self.session.add(audit)
-    
+
     async def log_budget_movement(
         self,
         proposal_id: UUID,
@@ -493,7 +493,7 @@ class CapExAuditService:
         **kwargs
     ):
         """Log budget movement"""
-        
+
         movement = CapExBudgetMovement(
             id=uuid4(),
             proposal_id=proposal_id,
@@ -509,9 +509,9 @@ class CapExAuditService:
             reason=reason,
             context=kwargs
         )
-        
+
         self.session.add(movement)
-        
+
         # Also log in main audit
         audit = CapExAuditLog(
             id=uuid4(),
@@ -527,11 +527,11 @@ class CapExAuditService:
             },
             notes=reason
         )
-        
+
         self.session.add(audit)
-        
+
         await self.session.flush()
-    
+
     async def log_cross_util_event(
         self,
         proposal_id: UUID,
@@ -542,7 +542,7 @@ class CapExAuditService:
         **kwargs
     ):
         """Log cross-utilization event"""
-        
+
         hist = CapExCrossUtilHistory(
             id=uuid4(),
             proposal_id=proposal_id,
@@ -552,9 +552,9 @@ class CapExAuditService:
             performed_by_role=performed_by_role,
             details=kwargs
         )
-        
+
         self.session.add(hist)
-        
+
         # Also log in main audit
         audit = CapExAuditLog(
             id=uuid4(),
@@ -569,24 +569,24 @@ class CapExAuditService:
                 **kwargs
             }
         )
-        
+
         self.session.add(audit)
-        
+
         await self.session.flush()
-    
+
     async def get_proposal_timeline(
         self,
         proposal_id: UUID
     ) -> List[dict]:
         """Get complete timeline for a proposal"""
-        
+
         stmt = select(CapExAuditLog).where(
             CapExAuditLog.proposal_id == proposal_id
         ).order_by(CapExAuditLog.performed_at)
-        
+
         result = await self.session.execute(stmt)
         logs = result.scalars().all()
-        
+
         return [
             {
                 "event_type": log.event_type,
@@ -604,20 +604,20 @@ class CapExAuditService:
             }
             for log in logs
         ]
-    
+
     async def get_budget_trail(
         self,
         proposal_id: UUID
     ) -> List[dict]:
         """Get complete budget movement trail"""
-        
+
         stmt = select(CapExBudgetMovement).where(
             CapExBudgetMovement.proposal_id == proposal_id
         ).order_by(CapExBudgetMovement.performed_at)
-        
+
         result = await self.session.execute(stmt)
         movements = result.scalars().all()
-        
+
         return [
             {
                 "movement_type": m.movement_type,
@@ -647,27 +647,27 @@ class CapExAuditService:
             }
             for m in movements
         ]
-    
+
     async def get_aop_budget_summary(
         self,
         fiscal_year: int,
         department_id: Optional[UUID] = None
     ) -> dict:
         """Get AOP-level budget summary from audit trail"""
-        
+
         # Query all budget movements for fiscal year
         stmt = select(CapExBudgetMovement).where(
             CapExBudgetMovement.fiscal_year == fiscal_year
         )
-        
+
         if department_id:
             stmt = stmt.join(CapExProposal).where(
                 CapExProposal.department_id == department_id
             )
-        
+
         result = await self.session.execute(stmt)
         movements = result.scalars().all()
-        
+
         # Aggregate statistics
         summary = {
             "fiscal_year": fiscal_year,
@@ -686,7 +686,7 @@ class CapExAuditService:
             "movement_count": len(movements),
             "by_month": {}  # Group by month
         }
-        
+
         return summary
 ```
 
@@ -696,7 +696,7 @@ class CapExAuditService:
 
 ### 1. Proposal Complete History:
 ```sql
-SELECT 
+SELECT
     cal.performed_at,
     cal.event_type,
     cal.event_category,
@@ -714,7 +714,7 @@ ORDER BY cal.performed_at;
 
 ### 2. AOP Budget Trail:
 ```sql
-SELECT 
+SELECT
     cbm.performed_at,
     cbm.movement_type,
     cbm.amount,
@@ -733,7 +733,7 @@ ORDER BY cbm.performed_at;
 
 ### 3. Cross-Util Complete Flow:
 ```sql
-SELECT 
+SELECT
     ccuh.performed_at,
     ccuh.event_type,
     u.name as performed_by_name,
@@ -761,7 +761,7 @@ ORDER BY ccuh.performed_at;
       <TabsTrigger value="approvals">Approval History</TabsTrigger>
       <TabsTrigger value="cross_util">Cross-Utilization</TabsTrigger>
     </TabsList>
-    
+
     <TabsContent value="timeline">
       <Timeline>
         {auditLogs.map(log => (
@@ -770,7 +770,7 @@ ORDER BY ccuh.performed_at;
             <Time>{log.performed_at}</Time>
             <User>{log.performed_by_name} ({log.performed_by_role})</User>
             <Description>{log.description}</Description>
-            
+
             {log.field_name && (
               <FieldChange>
                 <Label>{log.field_name}</Label>
@@ -781,7 +781,7 @@ ORDER BY ccuh.performed_at;
                 </ValueChange>
               </FieldChange>
             )}
-            
+
             {log.notes && (
               <Notes>{log.notes}</Notes>
             )}
@@ -789,7 +789,7 @@ ORDER BY ccuh.performed_at;
         ))}
       </Timeline>
     </TabsContent>
-    
+
     <TabsContent value="budget">
       <BudgetMovementTrail>
         {budgetMovements.map(movement => (
@@ -800,13 +800,13 @@ ORDER BY ccuh.performed_at;
               </Badge>
               <Amount>₹{movement.amount}L</Amount>
             </Header>
-            
+
             <Flow>
               <Source>{movement.from_entity_name}</Source>
               <Arrow>→</Arrow>
               <Target>{movement.to_entity_name}</Target>
             </Flow>
-            
+
             <StateComparison>
               <Before>
                 <Label>Before</Label>
@@ -816,7 +816,7 @@ ORDER BY ccuh.performed_at;
                   Available: {movement.before_available}L
                 </Values>
               </Before>
-              
+
               <After>
                 <Label>After</Label>
                 <Values>
@@ -826,7 +826,7 @@ ORDER BY ccuh.performed_at;
                 </Values>
               </After>
             </StateComparison>
-            
+
             {movement.reason && (
               <Reason>{movement.reason}</Reason>
             )}
@@ -845,7 +845,7 @@ ORDER BY ccuh.performed_at;
 ### PR #4: Audit Trail Entities (3 hours)
 - Create CapExAuditLog (enhanced)
 - Create CapExBudgetMovement
-- Create CapExCrossUtilHistory  
+- Create CapExCrossUtilHistory
 - Enhance CapExApprovalHistory
 
 ### PR #5: Audit Service (2 hours)
