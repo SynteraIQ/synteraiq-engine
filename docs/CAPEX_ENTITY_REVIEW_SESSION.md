@@ -1,7 +1,7 @@
 # CapEx Entity Review Session
 
-**Date:** October 29, 2024  
-**Purpose:** Review ALL entities one-by-one for complete CapEx functionality  
+**Date:** October 29, 2024
+**Purpose:** Review ALL entities one-by-one for complete CapEx functionality
 **Status:** 🔄 In Progress
 
 ---
@@ -29,7 +29,7 @@
 
 ## 1️⃣ CapExProposal
 
-**File:** `core_platform/entities/finance/capex/capex_proposal.py`  
+**File:** `core_platform/entities/finance/capex/capex_proposal.py`
 **Lines:** 476 total
 
 ### ✅ Current State:
@@ -39,47 +39,47 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     # Identification
     proposal_no: String(50)
     category: String(50) = "budgeted"  # or "unbudgeted"
-    
+
     # Cross-utilization (EXISTING)
     cross_util_type: String(20)  # "internal" | "external" | null
     cross_util_initiator_selections: JSONB  # For internal cross-util
-    
+
     # References
     playbook_id: UUID → playbooks
     aop_project_id: UUID → aop_projects (nullable)
     department_id: UUID → departments (nullable)
     fiscal_year: Integer
-    
+
     # Basic Info
     name: String(255)
     description: Text
     justification: Text
     payback_roi: Text
     notes_for_approval: Text
-    
+
     # Status & Workflow
     status: String(50) = 'draft'
     submitted_by: UUID → users
     submitted_at: DateTime
     submission_count: Integer = 0
-    
+
     # Budget
     amount: DECIMAL(15,2)
     currency: String(10) = "Lacs"
     cost_breakdown: JSON
-    
+
     # Approval
     approved_by: UUID → users
     approved_at: DateTime
     approval_notes: Text
     rejection_reason: Text
     priority: String(20) = "medium"
-    
+
     # Workflow Integration
     workflow_definition_id: UUID → workflow_definitions
     workflow_run_id: UUID
     workflow_state: JSON
-    
+
     # Relationships
     aop_project
     department

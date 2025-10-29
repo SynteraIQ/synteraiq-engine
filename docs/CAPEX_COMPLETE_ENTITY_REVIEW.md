@@ -1,6 +1,6 @@
 # CapEx Module: Complete Entity Review
 
-**Purpose:** Review all entities for complete CapEx functionality  
+**Purpose:** Review all entities for complete CapEx functionality
 **Approach:** One-by-one review with relationships and gaps
 
 ---
