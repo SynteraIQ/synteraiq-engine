@@ -71,13 +71,14 @@ class WorkflowResolutionService:
             f"cross_util_type={proposal.cross_util_type}"
         )
 
-        # Check if external cross-util - if yes, we can skip approval matrix for now
-        # (it will be checked AFTER cross-util is approved)
+        # Check if cross-util is needed (internal or external)
         is_external_cross_util = proposal.cross_util_type == 'external'
+        is_internal_cross_util = proposal.cross_util_type == 'internal'
+        needs_cross_util_steps = is_external_cross_util or is_internal_cross_util
 
         # Get cross_util_request_id if it exists
         cross_util_request_id = None
-        if is_external_cross_util:
+        if needs_cross_util_steps:
             from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
 
             cross_util_service = CrossUtilizationService(self.session)
@@ -87,7 +88,7 @@ class WorkflowResolutionService:
             )
 
             if cross_util_request_id:
-                logger.info(f"Found cross_util_request: {cross_util_request_id}")
+                logger.info(f"Found cross_util_request: {cross_util_request_id} (type={proposal.cross_util_type})")
             else:
                 logger.warning(f"No cross_util_request found for proposal {proposal.id}")
 
@@ -331,43 +332,102 @@ class WorkflowResolutionService:
         """
         steps = []
 
-        # Add cross-util approval steps if external cross-util is needed
-        if needs_cross_util and proposal.cross_util_type == 'external':
-            logger.info(f"🔄 Adding external cross-utilization approval steps before standard approval steps")
+        # Add cross-util approval steps if cross-util is needed
+        if needs_cross_util and proposal.cross_util_type in ['internal', 'external']:
+            logger.info(
+                f"┌─────────────────────────────────────────────────────────┐\n"
+                f"│ 🔄 ADDING CROSS-UTIL WORKFLOW STEPS                     │\n"
+                f"├─────────────────────────────────────────────────────────┤\n"
+                f"│ Type: {proposal.cross_util_type.upper():41s} │\n"
+                f"│ Request ID: {str(cross_util_request_id)[:36] if cross_util_request_id else 'None':36s}   │\n"
+                f"│ Shortfall: ₹{budget_shortfall:,.2f}                      │\n"
+                f"└─────────────────────────────────────────────────────────┘"
+            )
 
             # TODO: Make cross-util roles configurable via ApprovalMatrix.cross_util_approval_levels
-            # For now, hardcoded as HOD → SPG (default flow for external cross-util)
+            # For now, hardcoded as HOD → SPG (default flow)
             # Future: Read from matrix.cross_util_approval_levels like standard approval_levels
 
-            # Step 1: HOD (Head of Department) - Regular approval (no allocation)
-            steps.append({
-                "id": "cross_util_hod",
-                "name": "HOD: Approve Cross-Utilization Request",
-                "type": "approval",
-                "level_order": 0,  # Before standard approval levels (which start at 1)
-                "business_role_code": "HOD",  # Hardcoded for demo
-                "business_role_name": "Head of Department",
-                "is_cross_util_step": True,  # Flag to differentiate from standard approval
-                "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
-                # NO cross_util_action - just regular approval
-                "description": "HOD approves the cross-utilization request"
-            })
+            if proposal.cross_util_type == 'internal':
+                logger.info(f"  Creating INTERNAL cross-util workflow steps:")
 
-            # Step 2: SPG (Strategic Planning Group) - Allocates budget from AOP projects
-            steps.append({
-                "id": "cross_util_spg",
-                "name": "SPG: Allocate Budget Sources",
-                "type": "approval",
-                "level_order": 0,  # Before standard approval levels
-                "business_role_code": "SPG",  # Hardcoded for demo
-                "business_role_name": "Strategic Planning Group",
-                "is_cross_util_step": True,  # Flag to differentiate from standard approval
-                "cross_util_action": "allocate_budget_sources",  # SPG allocates for external
-                "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
-                "shortfall_amount": float(budget_shortfall),
-                "required_amount": float(proposal.amount),
-                "description": "SPG selects AOP projects and allocates budget for cross-utilization"
-            })
+                # INTERNAL: HOD reviews initiator's project selections
+                logger.info(f"    1. HOD Review Step (review_internal_allocations)")
+                steps.append({
+                    "id": "cross_util_hod_review",
+                    "name": "HOD: Review Budget Allocation",
+                    "type": "approval",
+                    "level_order": 0,
+                    "business_role_code": "HOD",
+                    "business_role_name": "Head of Department",
+                    "is_cross_util_step": True,
+                    "cross_util_type": "internal",
+                    "cross_util_action": "review_internal_allocations",
+                    "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
+                    "shortfall_amount": float(budget_shortfall),
+                    "required_amount": float(proposal.amount),
+                    "description": "HOD reviews and can edit initiator's budget source selections"
+                })
+
+                # SPG step (for internal) - In case HOD allocates less than required
+                # This step will be conditional - only executes if HOD's total < requested
+                logger.info(f"    2. SPG Step (allocate_remaining_sources) [CONDITIONAL]")
+                steps.append({
+                    "id": "cross_util_spg_internal",
+                    "name": "SPG: Allocate Remaining Budget",
+                    "type": "approval",
+                    "level_order": 1,
+                    "business_role_code": "SPG",
+                    "business_role_name": "Strategic Planning Group",
+                    "is_cross_util_step": True,
+                    "cross_util_type": "internal",
+                    "cross_util_action": "allocate_remaining_sources",
+                    "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
+                    "shortfall_amount": float(budget_shortfall),
+                    "required_amount": float(proposal.amount),
+                    "description": "SPG allocates remaining budget if HOD's allocation was insufficient",
+                    "conditional": True,  # Only runs if HOD allocated < requested
+                    "condition": "hod_allocated_partial"
+                })
+
+            elif proposal.cross_util_type == 'external':
+                logger.info(f"  Creating EXTERNAL cross-util workflow steps:")
+
+                # EXTERNAL: HOD approves concept, then SPG allocates
+
+                # Step 1: HOD (Head of Department) - Regular approval (no allocation)
+                logger.info(f"    1. HOD Approval Step (concept approval only)")
+                steps.append({
+                    "id": "cross_util_hod",
+                    "name": "HOD: Approve Cross-Utilization Request",
+                    "type": "approval",
+                    "level_order": 0,  # Before standard approval levels (which start at 1)
+                    "business_role_code": "HOD",  # Hardcoded for demo
+                    "business_role_name": "Head of Department",
+                    "is_cross_util_step": True,  # Flag to differentiate from standard approval
+                    "cross_util_type": "external",
+                    "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
+                    # NO cross_util_action - just regular approval
+                    "description": "HOD approves the cross-utilization request"
+                })
+
+                # Step 2: SPG (Strategic Planning Group) - Allocates budget from AOP projects
+                logger.info(f"    2. SPG Allocation Step (allocate_budget_sources)")
+                steps.append({
+                    "id": "cross_util_spg",
+                    "name": "SPG: Allocate Budget Sources",
+                    "type": "approval",
+                    "level_order": 0,  # Before standard approval levels
+                    "business_role_code": "SPG",  # Hardcoded for demo
+                    "business_role_name": "Strategic Planning Group",
+                    "is_cross_util_step": True,  # Flag to differentiate from standard approval
+                    "cross_util_type": "external",
+                    "cross_util_action": "allocate_budget_sources",  # SPG allocates for external
+                    "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
+                    "shortfall_amount": float(budget_shortfall),
+                    "required_amount": float(proposal.amount),
+                    "description": "SPG selects AOP projects and allocates budget for cross-utilization"
+                })
 
         # Add standard approval steps with proper IDs for UniversalWorkflowService
         for idx, step in enumerate(approval_steps, start=1):

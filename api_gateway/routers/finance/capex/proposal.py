@@ -869,9 +869,137 @@ async def submit_proposal(
 
         from core_platform.services.finance.capex.workflow_resolution_service import WorkflowResolutionService
 
-        # Create CrossUtilizationRequest FIRST if external cross-util (needed for workflow metadata)
+        # Create CrossUtilizationRequest FIRST if cross-util needed (internal or external)
         cross_util_request_id = None
-        if proposal.cross_util_type == 'external':
+
+        logger.info(
+            f"═══════════════════════════════════════════════════════════\n"
+            f"🔍 CROSS-UTIL CHECK\n"
+            f"═══════════════════════════════════════════════════════════\n"
+            f"Proposal ID: {proposal.id}\n"
+            f"Proposal Name: {proposal.name}\n"
+            f"Cross-Util Type: {proposal.cross_util_type}\n"
+            f"Department ID: {proposal.department_id}\n"
+            f"Amount: ₹{proposal.amount:,.2f}\n"
+            f"Submission Data Keys: {list(submission_data.keys())}\n"
+            f"═══════════════════════════════════════════════════════════"
+        )
+
+        if proposal.cross_util_type == 'internal':
+            logger.info(
+                f"┌─────────────────────────────────────────────────────────┐\n"
+                f"│ 🔄 INTERNAL CROSS-UTILIZATION REQUEST CREATION          │\n"
+                f"└─────────────────────────────────────────────────────────┘"
+            )
+
+            from core_platform.entities.finance.cross_utilization_request import CrossUtilizationRequest
+            from uuid import uuid4
+            from decimal import Decimal
+            from core_platform.services.finance.capex.helpers.budget_check_helper import BudgetCheckHelper
+            from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
+
+            # Calculate shortfall
+            logger.info(f"  Step 1: Calculating budget shortfall...")
+            budget_checker = BudgetCheckHelper(session)
+            budget_status = await budget_checker.check_proposal_budget(proposal.id)
+            logger.info(
+                f"  ✓ Budget Check Complete:\n"
+                f"    - Required: ₹{budget_status.required:,.2f}\n"
+                f"    - Available: ₹{budget_status.available:,.2f}\n"
+                f"    - Shortfall: ₹{budget_status.shortfall:,.2f}"
+            )
+
+            # Get initiator selections from submission
+            initiator_selections = submission_data.get('cross_util_initiator_selections', [])
+
+            logger.info(
+                f"  Step 2: Processing initiator selections\n"
+                f"    - Selections count: {len(initiator_selections)}\n"
+                f"    - Selections data: {initiator_selections}"
+            )
+
+            # Create cross-util request
+            logger.info(f"  Step 3: Creating CrossUtilizationRequest entity...")
+            cross_util_request = CrossUtilizationRequest(
+                id=uuid4(),
+                account_id=current_user.account_id,
+                workspace_id=proposal.workspace_id,
+                playbook_id=proposal.playbook_id,
+                triggering_entity_type='CapExProposal',
+                triggering_entity_id=proposal.id,
+                requesting_entity_type='Department',
+                requesting_entity_id=proposal.department_id,
+                type='internal',
+                requested_amount=budget_status.shortfall,
+                total_allocated=Decimal('0.00'),
+                status='draft',
+                justification=f"Internal cross-utilization for proposal: {proposal.name} (Shortfall: ₹{budget_status.shortfall:,.0f})",
+                initiated_by=current_user.id
+            )
+
+            session.add(cross_util_request)
+            await session.flush()
+            cross_util_request_id = cross_util_request.id
+
+            logger.info(
+                f"  ✓ CrossUtilizationRequest Created:\n"
+                f"    - Request ID: {cross_util_request_id}\n"
+                f"    - Type: internal\n"
+                f"    - Requested Amount: ₹{budget_status.shortfall:,.2f}\n"
+                f"    - Status: draft"
+            )
+
+            # Create allocations from initiator's selections
+            if initiator_selections and len(initiator_selections) > 0:
+                logger.info(f"  Step 4: Creating allocations from initiator selections...")
+
+                cross_util_service = CrossUtilizationService(session)
+
+                project_allocations = [
+                    {
+                        'aop_project_id': sel['project_id'],
+                        'allocated_amount': sel['amount']
+                    }
+                    for sel in initiator_selections
+                ]
+
+                logger.info(f"    - Converting {len(project_allocations)} selections to allocations")
+
+                alloc_result = await cross_util_service.allocate_from_projects(
+                    request_id=cross_util_request_id,
+                    account_id=current_user.account_id,
+                    project_allocations=project_allocations,
+                    allocated_by=current_user.id
+                )
+
+                cross_util_request.status = 'submitted'
+
+                logger.info(
+                    f"  ✓ Allocations Created:\n"
+                    f"    - Total Allocated: ₹{alloc_result.data.get('total_allocated', 0):,.2f}\n"
+                    f"    - Allocations Count: {alloc_result.data.get('allocations_count', 0)}\n"
+                    f"    - Request Status: submitted"
+                )
+
+                logger.info(
+                    f"┌─────────────────────────────────────────────────────────┐\n"
+                    f"│ ✅ INTERNAL CROSS-UTIL REQUEST CREATED SUCCESSFULLY     │\n"
+                    f"├─────────────────────────────────────────────────────────┤\n"
+                    f"│ Request ID: {cross_util_request_id}                     │\n"
+                    f"│ Shortfall: ₹{budget_status.shortfall:,.2f}              │\n"
+                    f"│ Selections: {len(initiator_selections)}                 │\n"
+                    f"│ Status: submitted                                        │\n"
+                    f"└─────────────────────────────────────────────────────────┘"
+                )
+            else:
+                logger.warning(
+                    f"  ⚠️  WARNING: No initiator selections provided\n"
+                    f"    - Expected: cross_util_initiator_selections in submission_data\n"
+                    f"    - Received: {submission_data.get('cross_util_initiator_selections')}\n"
+                    f"    - Cross-util request created but no allocations"
+                )
+
+        elif proposal.cross_util_type == 'external':
             logger.info(f"🔄 Creating CrossUtilizationRequest BEFORE workflow for external cross-util")
 
             from core_platform.entities.finance.cross_utilization_request import CrossUtilizationRequest
