@@ -559,7 +559,68 @@ class CrossUtilizationService:
         request.total_allocated = total_allocated
 
         await self.session.flush()
-
+        
+        # ========== PHASE 1: Dynamic Injection Preparation ==========
+        # Identify unique donor departments for dynamic workflow injection
+        logger.info(
+            f"\n┌─────────────────────────────────────────────────────────┐\n"
+            f"│ 🔄 PREPARING DYNAMIC WORKFLOW INJECTION                 │\n"
+            f"└─────────────────────────────────────────────────────────┘"
+        )
+        
+        # Group allocations by donor department
+        donor_depts = {}
+        for alloc in created_allocations:
+            dept_id = alloc.donor_department_id
+            
+            if dept_id not in donor_depts:
+                donor_depts[dept_id] = {
+                    'department_id': dept_id,
+                    'allocations': [],
+                    'total_amount': Decimal('0')
+                }
+            
+            donor_depts[dept_id]['allocations'].append(alloc)
+            donor_depts[dept_id]['total_amount'] += alloc.allocated_amount
+        
+        logger.info(
+            f"  📊 Donor Department Analysis:\n"
+            f"    - Unique Departments: {len(donor_depts)}\n"
+            f"    - Total Allocations: {len(created_allocations)}"
+        )
+        
+        # Log injection plan (what WILL be injected in Phase 2)
+        for idx, (dept_id, dept_data) in enumerate(donor_depts.items(), 1):
+            logger.info(
+                f"    [{idx}] Department {dept_id}:\n"
+                f"        - Allocations: {len(dept_data['allocations'])}\n"
+                f"        - Total Amount: ₹{dept_data['total_amount']:,.2f}\n"
+                f"        - Will Create: Donor HOD approval step"
+            )
+        
+        # Estimate senior approvals needed
+        logger.info(
+            f"\n  📋 Injection Plan:\n"
+            f"    - Donor HOD Steps: {len(donor_depts)}\n"
+            f"    - Senior Approval Steps: ~1-4 (based on ₹{request.requested_amount:,.2f} threshold)\n"
+            f"    - Total Steps to Inject: ~{len(donor_depts) + 2}\n"
+            f"    - Placeholder Will Be: Replaced\n"
+            f"    - Subsequent Steps Will Be: Renumbered"
+        )
+        
+        logger.info(
+            f"\n  ⚠️  NOTE: Phase 1 - Dynamic injection logged but not executed\n"
+            f"    Full injection will be implemented in Phase 2"
+        )
+        
+        # TODO: Phase 2 - Implement actual injection
+        # 1. Get workflow
+        # 2. Remove placeholder
+        # 3. Create donor HOD steps
+        # 4. Create senior approval steps  
+        # 5. Renumber subsequent steps
+        # 6. Activate first donor HOD
+        
         # Calculate shortfall and auto-complete flag
         shortfall = max(Decimal("0"), request.requested_amount - total_allocated)
         should_auto_complete_spg = total_allocated >= request.requested_amount
@@ -612,9 +673,17 @@ class CrossUtilizationService:
                 "should_auto_complete_spg": should_auto_complete_spg,
                 "shortfall": float(shortfall),
                 "step_completed": step_completed,
-                "status": request.status
+                "status": request.status,
+                "dynamic_injection": {
+                    "donor_departments_count": len(donor_depts),
+                    "estimated_donor_hod_steps": len(donor_depts),
+                    "estimated_senior_steps": "1-4",
+                    "phase": "logged_only",
+                    "will_inject_in_phase_2": True
+                }
             },
             message=f"Allocated ₹{total_allocated:,.2f} from {len(created_allocations)} projects" +
-                   (" - SPG step completed" if step_completed else "")
+                   (" - SPG step completed" if step_completed else "") +
+                   f" | {len(donor_depts)} donor dept(s) identified for injection"
         )
 
