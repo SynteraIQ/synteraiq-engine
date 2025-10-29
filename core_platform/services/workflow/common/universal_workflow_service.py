@@ -643,6 +643,22 @@ class UniversalWorkflowService:
                 # Parallel: all steps are pending (ready to run)
                 status = STEP_STATUS_PENDING
 
+            # Build metadata from step definition
+            metadata = {
+                'is_cross_util_step': step_def.get('is_cross_util_step'),
+                'cross_util_action': step_def.get('cross_util_action'),
+                'cross_util_request_id': step_def.get('cross_util_request_id'),
+                'business_role_code': step_def.get('business_role_code'),
+                'business_role_name': step_def.get('business_role_name'),
+                'description': step_def.get('description'),
+                'timeout_hours': step_def.get('timeout_hours') or step_def.get('sla_hours'),
+                'level_order': step_def.get('level_order'),
+                'shortfall_amount': step_def.get('shortfall_amount'),
+                'required_amount': step_def.get('required_amount'),
+            }
+            # Remove None values
+            metadata = {k: v for k, v in metadata.items() if v is not None}
+
             step_run = StepRun(
                 id=uuid4(),
                 workflow_run_id=workflow_run_id,
@@ -653,7 +669,8 @@ class UniversalWorkflowService:
                 sequence=idx,  # Set sequence number for proper ordering
                 context={
                     'inputs': step_def.get('inputs', {}),
-                    'agent_type': step_def.get('agent_type')
+                    'agent_type': step_def.get('agent_type'),
+                    'metadata': metadata,  # Store all metadata in a nested object
                 },
                 account_id=workflow_run.account_id,
                 workspace_id=workflow_run.workspace_id

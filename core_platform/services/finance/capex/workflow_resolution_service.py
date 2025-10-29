@@ -75,34 +75,42 @@ class WorkflowResolutionService:
         # (it will be checked AFTER cross-util is approved)
         is_external_cross_util = proposal.cross_util_type == 'external'
 
+        # Get cross_util_request_id if it exists
+        cross_util_request_id = None
+        if is_external_cross_util:
+            from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
+            
+            cross_util_service = CrossUtilizationService(self.session)
+            cross_util_request_id = await cross_util_service.get_request_id_by_triggering_entity(
+                triggering_entity_type='CapExProposal',
+                triggering_entity_id=proposal.id
+            )
+            
+            if cross_util_request_id:
+                logger.info(f"Found cross_util_request: {cross_util_request_id}")
+            else:
+                logger.warning(f"No cross_util_request found for proposal {proposal.id}")
+
         # Step 1: Match approval matrix (optional for external cross-util)
         matrix = await self._match_approval_matrix(proposal)
         approval_steps = []
 
         if not matrix:
-            if is_external_cross_util:
-                # For external cross-util, no approval matrix is OK
-                # We'll just run HOD + SPG steps, then require matrix setup later
-                logger.info(
-                    f"⚠️ No approval matrix found, but external cross-util selected | "
-                    f"Will run cross-util steps only (HOD + SPG)"
-                )
-                approval_steps = []  # No standard approval steps yet
-            else:
-                # For standard approval, matrix is required
-                logger.error(
-                    f"No approval matrix configured for proposal | "
-                    f"amount={proposal.amount} | "
-                    f"category={proposal.category} | "
-                    f"workspace={proposal.workspace_id}"
-                )
-                raise BusinessException(
-                    message=(
-                        f"No approval matrix configured for proposals with amount ₹{proposal.amount:,.2f} "
-                        f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
-                    ),
-                    code="NO_APPROVAL_MATRIX"
-                )
+            # For ANY proposal (external cross-util or not), approval matrix is required
+            logger.error(
+                f"No approval matrix configured for proposal | "
+                f"amount={proposal.amount} | "
+                f"category={proposal.category} | "
+                f"is_budgeted={proposal.category == 'budgeted'} | "
+                f"workspace={proposal.workspace_id}"
+            )
+            raise BusinessException(
+                message=(
+                    f"No approval matrix configured for proposals with amount ₹{proposal.amount:,.2f} "
+                    f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
+                ),
+                code="NO_APPROVAL_MATRIX"
+            )
         else:
             logger.info(f"Matched matrix: {matrix.name} (priority={matrix.priority})")
 
@@ -325,34 +333,38 @@ class WorkflowResolutionService:
         if needs_cross_util and proposal.cross_util_type == 'external':
             logger.info(f"🔄 Adding external cross-utilization approval steps before standard approval steps")
 
-            # Step 1: HOD (Head of Department) - Approves budget source selection
+            # TODO: Make cross-util roles configurable via ApprovalMatrix.cross_util_approval_levels
+            # For now, hardcoded as HOD → SPG (default flow for external cross-util)
+            # Future: Read from matrix.cross_util_approval_levels like standard approval_levels
+
+            # Step 1: HOD (Head of Department) - Regular approval (no allocation)
             steps.append({
                 "id": "cross_util_hod",
-                "name": "HOD: Cross-Utilization Budget Selection",
-                "type": "approval",  # It's an approval step
+                "name": "HOD: Approve Cross-Utilization Request",
+                "type": "approval",
                 "level_order": 0,  # Before standard approval levels (which start at 1)
-                "business_role_code": "HOD",
+                "business_role_code": "HOD",  # Hardcoded for demo
                 "business_role_name": "Head of Department",
                 "is_cross_util_step": True,  # Flag to differentiate from standard approval
-                "cross_util_action": "select_budget_sources",
-                "shortfall_amount": float(budget_shortfall),
-                "required_amount": float(proposal.amount),
-                "description": "HOD selects and approves budget sources from other departments"
+                "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
+                # NO cross_util_action - just regular approval
+                "description": "HOD approves the cross-utilization request"
             })
 
-            # Step 2: SPG (Strategic Planning Group) - Approves cross-util request
+            # Step 2: SPG (Strategic Planning Group) - Allocates budget from AOP projects
             steps.append({
                 "id": "cross_util_spg",
-                "name": "SPG: Approve Cross-Utilization",
-                "type": "approval",  # It's an approval step
+                "name": "SPG: Allocate Budget Sources",
+                "type": "approval",
                 "level_order": 0,  # Before standard approval levels
-                "business_role_code": "SPG",
+                "business_role_code": "SPG",  # Hardcoded for demo
                 "business_role_name": "Strategic Planning Group",
                 "is_cross_util_step": True,  # Flag to differentiate from standard approval
-                "cross_util_action": "approve_cross_util",
+                "cross_util_action": "allocate_budget_sources",  # SPG allocates for external
+                "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
                 "shortfall_amount": float(budget_shortfall),
                 "required_amount": float(proposal.amount),
-                "description": "SPG approves the cross-department budget reallocation"
+                "description": "SPG selects AOP projects and allocates budget for cross-utilization"
             })
 
         # Add standard approval steps with proper IDs for UniversalWorkflowService

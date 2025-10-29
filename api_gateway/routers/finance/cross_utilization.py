@@ -8,7 +8,7 @@ import logging
 from typing import Dict, Any, List
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
@@ -98,25 +98,125 @@ async def get_request(
     """
     handler = ServiceHandler(session, current_user)
 
-    service_result = await handler.execute_service(
-        service_class=CrossUtilizationService,
-        method_name="get_request_with_allocations",
-        request_id=request_id
+    # Call service directly (returns tuple, not ServiceResult)
+    from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
+    service = CrossUtilizationService(session)
+    request_entity, allocations = await service.get_request_with_allocations(request_id)
+
+    response = transform_request_to_response(request_entity)
+
+    # Include allocations in response
+    response_data = response.model_dump(mode='json')
+    response_data['allocations'] = [
+        {
+            'id': str(alloc.id),
+            'donor_budget_id': str(alloc.donor_budget_id),
+            'allocated_amount': float(alloc.allocated_amount),
+            'donor_name': alloc.donor_name,
+            'donor_code': alloc.donor_code,
+            'status': alloc.status,
+        }
+        for alloc in allocations
+    ]
+
+    return handler.success_response(
+        data=response_data,
+        message="Request retrieved successfully"
     )
 
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "GET_ERROR"
+
+@router.get("/by-proposal/{proposal_id}", summary="Get cross-utilization request by proposal ID")
+async def get_request_by_proposal(
+    proposal_id: UUID,
+    _: bool = Depends(PermissionChecker("finance.cross_utilization.read")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get cross-utilization request by proposal ID.
+
+    Returns the cross-util request where triggering_entity_id = proposal_id.
+    Returns 404 if no cross-util request exists for this proposal.
+
+    Requires permission: finance.cross_utilization.read
+    """
+    handler = ServiceHandler(session, current_user)
+
+    from core_platform.repositories.finance import CrossUtilizationRequestRepository
+    repo = CrossUtilizationRequestRepository(session)
+
+    # Find request where triggering_entity_type='CapExProposal' and triggering_entity_id=proposal_id
+    from sqlalchemy import select, and_
+    from core_platform.entities.finance.cross_utilization_request import CrossUtilizationRequest
+
+    stmt = select(CrossUtilizationRequest).where(
+        and_(
+            CrossUtilizationRequest.triggering_entity_type == 'CapExProposal',
+            CrossUtilizationRequest.triggering_entity_id == proposal_id,
+            CrossUtilizationRequest.deleted_at.is_(None)
+        )
+    )
+
+    result = await session.execute(stmt)
+    request_entity = result.scalar_one_or_none()
+
+    if not request_entity:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No cross-utilization request found for proposal {proposal_id}"
         )
 
-    # service_result.data is a tuple (request, allocations)
-    request_entity, _ = service_result.data
     response = transform_request_to_response(request_entity)
 
     return handler.success_response(
         data=response.model_dump(mode='json'),
         message="Request retrieved successfully"
+    )
+
+
+@router.post("/{request_id}/allocate-from-projects", summary="HOD: Allocate from AOP projects")
+async def allocate_from_projects(
+    request_id: UUID,
+    allocations: List[Dict[str, Any]] = Body(..., description="List of {aop_project_id, allocated_amount}"),
+    _: bool = Depends(PermissionChecker("finance.cross_utilization.allocate")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    HOD allocates budget from department's AOP projects.
+
+    Each allocation: { aop_project_id: UUID, allocated_amount: Decimal }
+
+    Allows partial or full allocation.
+    If total >= requested: should_auto_complete_spg = True
+
+    Requires permission: finance.cross_utilization.allocate
+    """
+    handler = ServiceHandler(session, current_user)
+
+    # Use service layer for business logic
+    service_result = await handler.execute_service(
+        service_class=CrossUtilizationService,
+        method_name="allocate_from_projects",
+        request_id=request_id,
+        account_id=current_user.account_id,
+        project_allocations=allocations,
+        allocated_by=current_user.id
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "ALLOCATE_ERROR"
+        )
+
+    result_data = service_result.data
+    total_allocated = result_data['total_allocated']
+    count = result_data['allocations_count']
+
+    return handler.success_response(
+        data=result_data,
+        message=f"Allocated ₹{total_allocated:,.2f} from {count} project(s)"
     )
 
 
@@ -233,24 +333,25 @@ async def list_requests(
     repo = CrossUtilizationRequestRepository(session)
 
     # Apply filters
+    # Note: workspace_id can be None for account-level cross-utilization requests
     workspace_id = filters.workspace_id or current_user.workspace_id
 
     if filters.playbook_id:
         requests = await repo.list_by_playbook(
             playbook_id=filters.playbook_id,
             status=filters.status,
-            workspace_id=workspace_id
+            workspace_id=None  # Don't filter by workspace to include account-level requests
         )
     elif filters.status:
         requests = await repo.list_by_status(
             account_id=current_user.account_id,
             status=filters.status,
-            workspace_id=workspace_id
+            workspace_id=None  # Don't filter by workspace to include account-level requests
         )
     else:
-        # Get all for workspace
+        # Get all for account (not filtered by workspace to include account-level requests)
         requests = await repo.find_many(
-            filters={"workspace_id": workspace_id},
+            filters={"account_id": current_user.account_id},
             limit=filters.page_size,
             offset=(filters.page - 1) * filters.page_size
         )

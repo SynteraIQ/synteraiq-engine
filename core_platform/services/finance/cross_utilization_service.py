@@ -55,6 +55,31 @@ class CrossUtilizationService:
         self.budget_repo = BudgetAllocationRepository(session)
         self.playbook_repo = PlaybookRepository(session)
 
+    async def get_request_id_by_triggering_entity(
+        self,
+        triggering_entity_type: str,
+        triggering_entity_id: UUID
+    ) -> Optional[UUID]:
+        """
+        Get cross-utilization request ID by triggering entity.
+
+        Args:
+            triggering_entity_type: Entity type (e.g., "CapExProposal")
+            triggering_entity_id: Entity ID
+
+        Returns:
+            CrossUtilizationRequest ID or None if not found
+        """
+        from sqlalchemy import select
+
+        result = await self.session.execute(
+            select(CrossUtilizationRequest.id).where(
+                CrossUtilizationRequest.triggering_entity_type == triggering_entity_type,
+                CrossUtilizationRequest.triggering_entity_id == triggering_entity_id
+            )
+        )
+        return result.scalar_one_or_none()
+
     async def create_request(
         self,
         account_id: UUID,
@@ -316,4 +341,97 @@ class CrossUtilizationService:
             return False, f"Excess allocation: ₹{excess:,.0f}"
 
         return True, None
+
+    async def allocate_from_projects(
+        self,
+        request_id: UUID,
+        account_id: UUID,
+        project_allocations: List[Dict[str, Any]],
+        allocated_by: UUID
+    ) -> Dict[str, Any]:
+        """
+        HOD allocates budget from department's AOP projects.
+
+        Allows partial or full allocation.
+        If total >= requested: should_auto_complete_spg = True
+
+        Args:
+            request_id: CrossUtilizationRequest ID
+            account_id: Account ID for validation
+            project_allocations: List of {aop_project_id: UUID, allocated_amount: Decimal}
+            allocated_by: User making the allocation (HOD)
+
+        Returns:
+            Dict with total_allocated, should_auto_complete_spg, shortfall
+
+        Raises:
+            ResourceNotFoundException: If request not found
+            ValidationException: If invalid data
+        """
+        from uuid import uuid4
+
+        # Get request
+        request = await self.request_repo.get_by_id(request_id)
+        if not request:
+            raise ResourceNotFoundException(f"Request not found: {request_id}")
+
+        # Validate
+        if not project_allocations or len(project_allocations) == 0:
+            raise ValidationException("At least one allocation is required")
+
+        # Create allocation records
+        total_allocated = Decimal("0.00")
+        created_allocations = []
+
+        for alloc_data in project_allocations:
+            aop_project_id = alloc_data.get('aop_project_id')
+            allocated_amount = Decimal(str(alloc_data.get('allocated_amount', 0)))
+
+            if not aop_project_id:
+                raise ValidationException("aop_project_id is required")
+
+            if allocated_amount <= 0:
+                raise ValidationException("allocated_amount must be greater than 0")
+
+            # Create allocation (simplified for demo - using project_id as donor_budget_id)
+            allocation = CrossUtilizationAllocation(
+                id=uuid4(),
+                account_id=account_id,
+                request_id=request_id,
+                donor_budget_id=aop_project_id,  # Simplified
+                allocated_amount=allocated_amount,
+                status='pending',
+                allocated_by=allocated_by,
+                donor_name=f"AOP Project",
+                donor_code=str(aop_project_id)[:8]
+            )
+
+            self.session.add(allocation)
+            created_allocations.append(allocation)
+            total_allocated += allocated_amount
+
+        # Update request total
+        request.total_allocated = total_allocated
+
+        await self.session.flush()
+
+        # Calculate shortfall and auto-complete flag
+        shortfall = max(Decimal("0"), request.requested_amount - total_allocated)
+        should_auto_complete_spg = total_allocated >= request.requested_amount
+
+        logger.info(
+            f"HOD allocated ₹{total_allocated:,.2f} from {len(created_allocations)} projects | "
+            f"Requested: ₹{request.requested_amount:,.2f} | "
+            f"Shortfall: ₹{shortfall:,.2f} | "
+            f"Auto-complete SPG: {should_auto_complete_spg}"
+        )
+
+        return {
+            "request_id": str(request_id),
+            "total_allocated": float(total_allocated),
+            "requested_amount": float(request.requested_amount),
+            "allocations_count": len(created_allocations),
+            "should_auto_complete_spg": should_auto_complete_spg,
+            "shortfall": float(shortfall)
+        }
 
