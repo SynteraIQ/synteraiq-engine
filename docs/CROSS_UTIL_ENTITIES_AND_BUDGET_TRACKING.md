@@ -1,7 +1,7 @@
 # Cross-Utilization: Entity Design & Budget Tracking
 
-**Date:** October 29, 2024  
-**Purpose:** Finalize all entities, relationships, and budget tracking logic  
+**Date:** October 29, 2024
+**Purpose:** Finalize all entities, relationships, and budget tracking logic
 **Approach:** Clean implementation, proper architecture, small PRs
 
 ---
@@ -185,32 +185,32 @@ Formula: Available = Total - Allocated - Reserved
 ```python
 class CrossUtilizationRequest(BaseEntity):
     """Cross-utilization request with budget tracking"""
-    
+
     __tablename__ = "cross_utilization_requests"
-    
+
     # Identifiers
     id: Mapped[UUID] = mapped_column(primary_key=True)
     account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
     workspace_id: Mapped[Optional[UUID]] = mapped_column(
-        ForeignKey("workspaces.id"), 
+        ForeignKey("workspaces.id"),
         nullable=True
     )
     playbook_id: Mapped[Optional[UUID]] = mapped_column(
-        ForeignKey("playbooks.id"), 
+        ForeignKey("playbooks.id"),
         nullable=True
     )
-    
+
     # Triggering Entity (What triggered this request)
     triggering_entity_type: Mapped[str] = mapped_column(String(50))  # "CapExProposal"
     triggering_entity_id: Mapped[UUID]
-    
+
     # Requesting Entity (Who needs the budget)
     requesting_entity_type: Mapped[str] = mapped_column(String(50))  # "Department"
     requesting_entity_id: Mapped[UUID]  # Department ID
-    
+
     # Type
     type: Mapped[str] = mapped_column(String(20))  # "internal" or "external"
-    
+
     # Amounts
     requested_amount: Mapped[Decimal] = mapped_column(
         Numeric(15, 2),
@@ -227,7 +227,7 @@ class CrossUtilizationRequest(BaseEntity):
         default=Decimal("0.00"),
         comment="Total amount reserved (pending donor HOD approval)"
     )
-    
+
     # Status
     status: Mapped[str] = mapped_column(String(50))
     # Values:
@@ -239,7 +239,7 @@ class CrossUtilizationRequest(BaseEntity):
     # - "allocated": All approvals done, budget transferred
     # - "rejected": Rejected at any stage
     # - "completed": Workflow complete
-    
+
     # Initiator HOD Approval (NEW)
     approved_by_initiator_hod: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("users.id"),
@@ -248,10 +248,10 @@ class CrossUtilizationRequest(BaseEntity):
     )
     approved_by_initiator_hod_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     initiator_hod_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    
+
     # Justification
     justification: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    
+
     # Audit
     initiated_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
@@ -259,7 +259,7 @@ class CrossUtilizationRequest(BaseEntity):
         default=datetime.now,
         onupdate=datetime.now
     )
-    
+
     # Relationships
     allocations: Mapped[List["CrossUtilizationAllocation"]] = relationship(
         back_populates="request",
@@ -272,9 +272,9 @@ class CrossUtilizationRequest(BaseEntity):
 ```python
 class CrossUtilizationAllocation(BaseEntity):
     """Allocation from a donor project with tracking"""
-    
+
     __tablename__ = "cross_utilization_allocations"
-    
+
     # Identifiers
     id: Mapped[UUID] = mapped_column(primary_key=True)
     account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
@@ -282,7 +282,7 @@ class CrossUtilizationAllocation(BaseEntity):
         ForeignKey("cross_utilization_requests.id"),
         nullable=False
     )
-    
+
     # Donor Information
     donor_budget_id: Mapped[UUID] = mapped_column(
         ForeignKey("budget_allocations.id"),
@@ -301,20 +301,20 @@ class CrossUtilizationAllocation(BaseEntity):
     )
     donor_name: Mapped[str] = mapped_column(String(255))
     donor_code: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
-    
+
     # Amount
     allocated_amount: Mapped[Decimal] = mapped_column(
         Numeric(15, 2),
         nullable=False
     )
-    
+
     # SPG Allocation
     allocated_by: Mapped[UUID] = mapped_column(
         ForeignKey("users.id"),
         comment="SPG user who made this allocation"
     )
     allocated_at: Mapped[datetime] = mapped_column(default=datetime.now)
-    
+
     # Donor HOD Approval (NEW)
     approved_by_donor_hod: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("users.id"),
@@ -323,7 +323,7 @@ class CrossUtilizationAllocation(BaseEntity):
     )
     approved_by_donor_hod_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     donor_hod_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    
+
     # Status
     status: Mapped[str] = mapped_column(String(50), default="pending")
     # Values:
@@ -331,14 +331,14 @@ class CrossUtilizationAllocation(BaseEntity):
     # - "approved": Donor HOD approved, budget reserved
     # - "rejected": Donor HOD rejected
     # - "transferred": Budget actually transferred (after all approvals)
-    
+
     # Audit
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(
         default=datetime.now,
         onupdate=datetime.now
     )
-    
+
     # Relationships
     request: Mapped["CrossUtilizationRequest"] = relationship(
         back_populates="allocations"
@@ -352,11 +352,11 @@ class CrossUtilizationAllocation(BaseEntity):
 ```python
 class BudgetAllocation(BaseEntity):
     """Budget allocation with reservation tracking"""
-    
+
     __tablename__ = "budget_allocations"
-    
+
     # ... existing fields ...
-    
+
     # Budget Tracking
     total_budget: Mapped[Decimal] = mapped_column(
         Numeric(15, 2),
@@ -373,13 +373,13 @@ class BudgetAllocation(BaseEntity):
         default=Decimal("0.00"),
         comment="Amount reserved (proposals in approval, pending cross-util)"
     )
-    
+
     # Computed property
     @property
     def available(self) -> Decimal:
         """Calculate available budget"""
         return self.total_budget - self.allocated - self.reserved
-    
+
     # AOP Project Link
     aop_project_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("aop_projects.id"),
@@ -393,38 +393,38 @@ class BudgetAllocation(BaseEntity):
 ```python
 class BudgetReservation(BaseEntity):
     """Track budget reservations for pending proposals/requests"""
-    
+
     __tablename__ = "budget_reservations"
-    
+
     # Identifiers
     id: Mapped[UUID] = mapped_column(primary_key=True)
     budget_allocation_id: Mapped[UUID] = mapped_column(
         ForeignKey("budget_allocations.id"),
         nullable=False
     )
-    
+
     # What is reserving this budget
     reservation_type: Mapped[str] = mapped_column(String(50))
     # Values: "proposal", "cross_util_allocation"
-    
+
     entity_type: Mapped[str] = mapped_column(String(50))
     # Values: "CapExProposal", "CrossUtilizationAllocation"
-    
+
     entity_id: Mapped[UUID] = mapped_column(nullable=False)
-    
+
     # Amount
     amount: Mapped[Decimal] = mapped_column(
         Numeric(15, 2),
         nullable=False
     )
-    
+
     # Status
     status: Mapped[str] = mapped_column(String(50), default="active")
     # Values:
     # - "active": Currently reserved
     # - "released": Reservation released (proposal rejected)
     # - "converted": Converted to allocation (proposal approved)
-    
+
     # Timestamps
     reserved_at: Mapped[datetime] = mapped_column(default=datetime.now)
     released_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
@@ -432,11 +432,11 @@ class BudgetReservation(BaseEntity):
         nullable=True,
         comment="Auto-release after this time (if proposal stalled)"
     )
-    
+
     # Audit
     reserved_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    
+
     # Relationships
     budget_allocation: Mapped["BudgetAllocation"] = relationship()
 ```
@@ -446,16 +446,16 @@ class BudgetReservation(BaseEntity):
 ```python
 class BudgetTransaction(BaseEntity):
     """Immutable audit trail for all budget changes"""
-    
+
     __tablename__ = "budget_transactions"
-    
+
     # Identifiers
     id: Mapped[UUID] = mapped_column(primary_key=True)
     budget_allocation_id: Mapped[UUID] = mapped_column(
         ForeignKey("budget_allocations.id"),
         nullable=False
     )
-    
+
     # Transaction Type
     transaction_type: Mapped[str] = mapped_column(String(50), nullable=False)
     # Values:
@@ -465,13 +465,13 @@ class BudgetTransaction(BaseEntity):
     # - "transfer_out": Transfer budget to another dept (cross-util donor)
     # - "transfer_in": Receive budget from another dept (cross-util recipient)
     # - "adjustment": Manual adjustment
-    
+
     # Amount
     amount: Mapped[Decimal] = mapped_column(
         Numeric(15, 2),
         nullable=False
     )
-    
+
     # Before/After State (for audit)
     before_allocated: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     after_allocated: Mapped[Decimal] = mapped_column(Numeric(15, 2))
@@ -479,16 +479,16 @@ class BudgetTransaction(BaseEntity):
     after_reserved: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     before_available: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     after_available: Mapped[Decimal] = mapped_column(Numeric(15, 2))
-    
+
     # Related Entity
     entity_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     entity_id: Mapped[Optional[UUID]] = mapped_column(nullable=True)
-    
+
     # Audit
     performed_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     performed_at: Mapped[datetime] = mapped_column(default=datetime.now)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    
+
     # Relationships
     budget_allocation: Mapped["BudgetAllocation"] = relationship()
 ```
@@ -502,7 +502,7 @@ class BudgetTransaction(BaseEntity):
 ```python
 class BudgetTrackingService:
     """Service for all budget operations with proper tracking"""
-    
+
     async def reserve_budget(
         self,
         budget_allocation_id: UUID,
@@ -514,26 +514,26 @@ class BudgetTrackingService:
     ) -> BudgetReservation:
         """
         Reserve budget for a pending proposal or cross-util
-        
+
         Steps:
         1. Check if enough available budget
         2. Create BudgetReservation record
         3. Update BudgetAllocation.reserved
         4. Create BudgetTransaction for audit
         """
-        
+
         budget = await self.budget_repo.get_by_id(budget_allocation_id)
-        
+
         # Check availability
         if budget.available < amount:
             raise InsufficientBudgetError(
                 f"Insufficient budget. Available: {budget.available}, Requested: {amount}"
             )
-        
+
         # Record state before
         before_reserved = budget.reserved
         before_available = budget.available
-        
+
         # Create reservation
         reservation = BudgetReservation(
             id=uuid4(),
@@ -546,12 +546,12 @@ class BudgetTrackingService:
             reserved_by=reserved_by,
             notes=notes
         )
-        
+
         self.session.add(reservation)
-        
+
         # Update budget allocation
         budget.reserved += amount
-        
+
         # Create audit transaction
         transaction = BudgetTransaction(
             id=uuid4(),
@@ -569,17 +569,17 @@ class BudgetTrackingService:
             performed_by=reserved_by,
             notes=f"Reserved {amount} for {entity_type}"
         )
-        
+
         self.session.add(transaction)
         await self.session.flush()
-        
+
         logger.info(
             f"✅ Reserved {amount} from budget {budget_allocation_id}\n"
             f"   Available: {before_available} → {budget.available}"
         )
-        
+
         return reservation
-    
+
     async def release_reservation(
         self,
         reservation_id: UUID,
@@ -587,22 +587,22 @@ class BudgetTrackingService:
         reason: str
     ):
         """Release a budget reservation (proposal rejected)"""
-        
+
         reservation = await self.reservation_repo.get_by_id(reservation_id)
         budget = reservation.budget_allocation
-        
+
         # Record state before
         before_reserved = budget.reserved
         before_available = budget.available
-        
+
         # Update reservation
         reservation.status = "released"
         reservation.released_at = datetime.now()
         reservation.notes = f"{reservation.notes}\nReleased: {reason}"
-        
+
         # Update budget
         budget.reserved -= reservation.amount
-        
+
         # Create audit transaction
         transaction = BudgetTransaction(
             id=uuid4(),
@@ -620,38 +620,38 @@ class BudgetTrackingService:
             performed_by=released_by,
             notes=f"Released reservation: {reason}"
         )
-        
+
         self.session.add(transaction)
         await self.session.flush()
-        
+
         logger.info(
             f"✅ Released {reservation.amount} back to budget {budget.id}\n"
             f"   Available: {before_available} → {budget.available}"
         )
-    
+
     async def convert_reservation_to_allocation(
         self,
         reservation_id: UUID,
         approved_by: UUID
     ):
         """Convert reservation to actual allocation (proposal approved)"""
-        
+
         reservation = await self.reservation_repo.get_by_id(reservation_id)
         budget = reservation.budget_allocation
-        
+
         # Record state before
         before_allocated = budget.allocated
         before_reserved = budget.reserved
         before_available = budget.available
-        
+
         # Update reservation
         reservation.status = "converted"
         reservation.released_at = datetime.now()
-        
+
         # Update budget: reserved → allocated
         budget.reserved -= reservation.amount
         budget.allocated += reservation.amount
-        
+
         # Create audit transaction
         transaction = BudgetTransaction(
             id=uuid4(),
@@ -669,16 +669,16 @@ class BudgetTrackingService:
             performed_by=approved_by,
             notes="Converted reservation to allocation (proposal approved)"
         )
-        
+
         self.session.add(transaction)
         await self.session.flush()
-        
+
         logger.info(
             f"✅ Converted {reservation.amount} from reserved to allocated\n"
             f"   Allocated: {before_allocated} → {budget.allocated}\n"
             f"   Reserved: {before_reserved} → {budget.reserved}"
         )
-    
+
     async def transfer_budget(
         self,
         from_budget_id: UUID,
@@ -688,20 +688,20 @@ class BudgetTrackingService:
         performed_by: UUID
     ):
         """Transfer budget between departments (cross-util)"""
-        
+
         from_budget = await self.budget_repo.get_by_id(from_budget_id)
         to_budget = await self.budget_repo.get_by_id(to_budget_id)
-        
+
         # From budget: allocated → reduced
         from_budget.allocated -= amount
-        
+
         # To budget: allocated → increased (or total if needed)
         # Decision: Should we increase total_budget or allocated?
         # Option A: Increase total_budget (gives recipient more budget)
         # Option B: Increase allocated (tracks it was transferred)
         # Recommendation: Option A for flexibility
         to_budget.total_budget += amount
-        
+
         # Create donor transaction
         donor_txn = BudgetTransaction(
             id=uuid4(),
@@ -719,7 +719,7 @@ class BudgetTrackingService:
             performed_by=performed_by,
             notes=f"Transferred {amount} to another department"
         )
-        
+
         # Create recipient transaction
         recipient_txn = BudgetTransaction(
             id=uuid4(),
@@ -737,11 +737,11 @@ class BudgetTrackingService:
             performed_by=performed_by,
             notes=f"Received {amount} from another department"
         )
-        
+
         self.session.add(donor_txn)
         self.session.add(recipient_txn)
         await self.session.flush()
-        
+
         logger.info(
             f"✅ Transferred {amount}\n"
             f"   From: Budget {from_budget_id} (Available: {from_budget.available})\n"
@@ -756,21 +756,21 @@ class BudgetTrackingService:
 ### PR #1: Core Entities
 ```sql
 -- Add to cross_utilization_requests
-ALTER TABLE cross_utilization_requests 
+ALTER TABLE cross_utilization_requests
   ADD COLUMN total_reserved NUMERIC(15,2) DEFAULT 0.00,
   ADD COLUMN approved_by_initiator_hod UUID REFERENCES users(id),
   ADD COLUMN approved_by_initiator_hod_at TIMESTAMP,
   ADD COLUMN initiator_hod_notes TEXT;
 
 -- Add to cross_utilization_allocations
-ALTER TABLE cross_utilization_allocations 
+ALTER TABLE cross_utilization_allocations
   ADD COLUMN donor_department_id UUID REFERENCES departments(id),
   ADD COLUMN approved_by_donor_hod UUID REFERENCES users(id),
   ADD COLUMN approved_by_donor_hod_at TIMESTAMP,
   ADD COLUMN donor_hod_notes TEXT;
 
 -- Add to budget_allocations
-ALTER TABLE budget_allocations 
+ALTER TABLE budget_allocations
   ADD COLUMN reserved NUMERIC(15,2) DEFAULT 0.00;
 ```
 
