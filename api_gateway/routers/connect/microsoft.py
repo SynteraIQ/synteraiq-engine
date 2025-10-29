@@ -541,24 +541,245 @@ async def mark_message_read(
 
 
 # ============================================================================
-# OneDrive Endpoints (Stubs for STEP 11)
+# OneDrive Endpoints
 # ============================================================================
 
 @router.get(
     "/onedrive/files",
     summary="List OneDrive files",
-    description="List files from user's OneDrive (to be implemented)"
+    description="List files from user's OneDrive"
 )
 @limiter.limit("60 per minute")
 async def list_onedrive_files(
     request: Request,
-    current_user: User = Depends(get_current_user)
+    path: str = Query("root", description="Folder path to list"),
+    top: int = Query(100, ge=1, le=1000, description="Number of items"),
+    skip: int = Query(0, ge=0, description="Skip items for pagination"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
 ) -> Dict[str, Any]:
-    """List OneDrive files - to be implemented in STEP 11"""
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="OneDrive integration will be implemented in STEP 11"
-    )
+    """
+    List files and folders from user's OneDrive.
+    
+    Requires: Files.Read scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # List files
+        result = await mcp.onedrive.list_files(
+            user_integration_id=integration.id,
+            path=path,
+            top=top,
+            skip=skip
+        )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to list OneDrive files: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to list OneDrive files"
+        )
+
+
+@router.post(
+    "/onedrive/folders",
+    summary="Create OneDrive folder",
+    description="Create a new folder in OneDrive"
+)
+@limiter.limit("30 per minute")
+async def create_onedrive_folder(
+    request: Request,
+    folder_name: str = Query(..., description="Folder name"),
+    parent_path: str = Query("root", description="Parent folder path"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    Create a new folder in OneDrive.
+    
+    Requires: Files.ReadWrite scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # Create folder
+        result = await mcp.onedrive.create_folder(
+            user_integration_id=integration.id,
+            folder_name=folder_name,
+            parent_path=parent_path
+        )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to create OneDrive folder: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create folder"
+        )
+
+
+@router.delete(
+    "/onedrive/items/{item_id}",
+    summary="Delete OneDrive item",
+    description="Delete a file or folder from OneDrive"
+)
+@limiter.limit("30 per minute")
+async def delete_onedrive_item(
+    request: Request,
+    item_id: str,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    Delete a file or folder from OneDrive.
+    
+    Requires: Files.ReadWrite scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # Delete item
+        await mcp.onedrive.delete_file(
+            user_integration_id=integration.id,
+            item_id=item_id
+        )
+        
+        return {
+            "success": True,
+            "message": "Item deleted successfully",
+            "item_id": item_id
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to delete OneDrive item: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to delete item"
+        )
+
+
+@router.get(
+    "/onedrive/items/{item_id}/download",
+    summary="Get OneDrive file download URL",
+    description="Get download URL for a OneDrive file"
+)
+@limiter.limit("60 per minute")
+async def get_onedrive_download_url(
+    request: Request,
+    item_id: str,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    Get download URL for a OneDrive file.
+    
+    Requires: Files.Read scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # Get download URL
+        result = await mcp.onedrive.download_file(
+            user_integration_id=integration.id,
+            item_id=item_id
+        )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to get OneDrive download URL: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to get download URL"
+        )
 
 
 # ============================================================================

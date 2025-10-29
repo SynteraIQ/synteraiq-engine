@@ -103,8 +103,8 @@ class MCPWrapper:
     def onedrive(self):
         """Get OneDrive service (lazy initialization)"""
         if self._onedrive is None:
-            # Will be implemented in STEP 11
-            raise NotImplementedError("OneDrive service not yet implemented")
+            from core_platform.services.connect_iq.mcp.services.onedrive_service import OneDriveService
+            self._onedrive = OneDriveService(self)
         return self._onedrive
     
     @property

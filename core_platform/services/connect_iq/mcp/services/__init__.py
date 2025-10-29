@@ -9,8 +9,10 @@ Service facades for Microsoft 365 integrations:
 """
 
 from .outlook_service import OutlookService
+from .onedrive_service import OneDriveService
 
 __all__ = [
     "OutlookService",
+    "OneDriveService",
 ]
 
