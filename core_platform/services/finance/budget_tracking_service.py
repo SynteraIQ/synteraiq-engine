@@ -30,25 +30,25 @@ logger = logging.getLogger(__name__)
 class BudgetTrackingService:
     """
     Service for comprehensive budget tracking with reservations.
-    
+
     Core Operations:
     1. reserve_budget() - Lock budget for pending proposal
     2. release_reservation() - Free budget when proposal rejected
     3. convert_reservation_to_allocation() - Confirm budget when approved
     4. transfer_budget() - Move budget between departments (cross-util)
     5. get_budget_status() - Get current budget state
-    
+
     Features:
     - Atomic operations with locking
     - Complete before/after audit trail
     - Concurrent operation safety
     - Auto-expiry for stalled proposals
     """
-    
+
     def __init__(self, session: AsyncSession):
         self.session = session
         self.budget_repo = BudgetAllocationRepository(session)
-    
+
     async def reserve_budget(
         self,
         budget_allocation_id: UUID,
@@ -61,13 +61,13 @@ class BudgetTrackingService:
     ) -> ServiceResult:
         """
         Reserve budget for a pending proposal or cross-util allocation.
-        
+
         Steps:
         1. Check if enough available budget
         2. Create BudgetReservation record
         3. Update BudgetAllocation.reserved
         4. Create CapExBudgetMovement for audit
-        
+
         Args:
             budget_allocation_id: Which budget to reserve from
             amount: Amount to reserve
@@ -76,16 +76,16 @@ class BudgetTrackingService:
             reserved_by: User reserving the budget
             notes: Optional reason
             expires_in_days: Auto-release after N days (default 30)
-        
+
         Returns:
             ServiceResult with reservation details
-        
+
         Raises:
             ResourceNotFoundException: Budget allocation not found
             InsufficientBudgetException: Not enough available budget
             ValidationException: Invalid parameters
         """
-        
+
         logger.info(
             f"═══════════════════════════════════════════════════════════\n"
             f"💰 RESERVE BUDGET\n"
@@ -96,20 +96,20 @@ class BudgetTrackingService:
             f"By: {reserved_by}\n"
             f"═══════════════════════════════════════════════════════════"
         )
-        
+
         # Validate
         if amount <= 0:
             raise ValidationException("Reservation amount must be positive")
-        
+
         # Get budget allocation
         budget = await self.budget_repo.get_by_id(budget_allocation_id)
         if not budget:
             raise ResourceNotFoundException(f"Budget allocation {budget_allocation_id} not found")
-        
+
         # Record state before
         before_reserved = budget.reserved
         before_available = budget.available_budget
-        
+
         logger.info(
             f"  Current Budget State:\n"
             f"    Total: ₹{budget.total_budget:,.2f}\n"
@@ -117,7 +117,7 @@ class BudgetTrackingService:
             f"    Reserved: ₹{before_reserved:,.2f}\n"
             f"    Available: ₹{before_available:,.2f}"
         )
-        
+
         # Check availability
         if budget.available_budget < amount:
             raise InsufficientBudgetException(
@@ -125,12 +125,12 @@ class BudgetTrackingService:
                 f"Requested: ₹{amount}, "
                 f"Shortfall: ₹{amount - budget.available_budget}"
             )
-        
+
         # Calculate expiry
         expires_at = None
         if expires_in_days:
             expires_at = datetime.now() + timedelta(days=expires_in_days)
-        
+
         # Create reservation
         reservation = BudgetReservation(
             id=uuid4(),
@@ -147,16 +147,16 @@ class BudgetTrackingService:
             created_by=reserved_by,
             updated_by=reserved_by
         )
-        
+
         self.session.add(reservation)
-        
+
         # Update budget allocation
         budget.reserved += amount
-        
+
         # Record state after
         after_reserved = budget.reserved
         after_available = budget.available_budget
-        
+
         # Create audit trail (if entity is a proposal)
         if entity_type == "CapExProposal":
             movement = CapExBudgetMovement(
@@ -182,11 +182,11 @@ class BudgetTrackingService:
                     "expires_at": expires_at.isoformat() if expires_at else None
                 }
             )
-            
+
             self.session.add(movement)
-        
+
         await self.session.flush()
-        
+
         logger.info(
             f"  ✅ Reservation Created:\n"
             f"    Reservation ID: {reservation.id}\n"
@@ -194,9 +194,9 @@ class BudgetTrackingService:
             f"    Available: ₹{before_available:,.2f} → ₹{after_available:,.2f} (-₹{amount:,.2f})\n"
             f"    Expires: {expires_at.strftime('%Y-%m-%d') if expires_at else 'Never'}"
         )
-        
+
         logger.info("═══════════════════════════════════════════════════════════")
-        
+
         return ServiceResult.success_result({
             "reservation_id": str(reservation.id),
             "amount_reserved": float(amount),
@@ -204,7 +204,7 @@ class BudgetTrackingService:
             "after_available": float(after_available),
             "expires_at": expires_at.isoformat() if expires_at else None
         })
-    
+
     async def release_reservation(
         self,
         reservation_id: UUID,
@@ -213,22 +213,22 @@ class BudgetTrackingService:
     ) -> ServiceResult:
         """
         Release a budget reservation (proposal rejected or cancelled).
-        
+
         Steps:
         1. Get reservation and validate it's active
         2. Update BudgetAllocation.reserved (decrease)
         3. Mark reservation as released
         4. Create audit trail
-        
+
         Args:
             reservation_id: Reservation to release
             released_by: User releasing the reservation
             reason: Why it's being released
-        
+
         Returns:
             ServiceResult with release details
         """
-        
+
         logger.info(
             f"═══════════════════════════════════════════════════════════\n"
             f"🔓 RELEASE BUDGET RESERVATION\n"
@@ -238,41 +238,41 @@ class BudgetTrackingService:
             f"Reason: {reason}\n"
             f"═══════════════════════════════════════════════════════════"
         )
-        
+
         # Get reservation
         stmt = select(BudgetReservation).where(BudgetReservation.id == reservation_id)
         result = await self.session.execute(stmt)
         reservation = result.scalar_one_or_none()
-        
+
         if not reservation:
             raise ResourceNotFoundException(f"Reservation {reservation_id} not found")
-        
+
         if reservation.status != "active":
             raise ValidationException(f"Reservation is not active (status: {reservation.status})")
-        
+
         # Get budget allocation
         budget = await self.budget_repo.get_by_id(reservation.budget_allocation_id)
         if not budget:
             raise ResourceNotFoundException(f"Budget allocation not found")
-        
+
         # Record state before
         before_reserved = budget.reserved
         before_available = budget.available_budget
-        
+
         # Update reservation
         reservation.status = "released"
         reservation.released_at = datetime.now()
         reservation.notes = f"{reservation.notes or ''}\nReleased: {reason}".strip()
         reservation.updated_by = released_by
-        
+
         # Update budget
         budget.reserved -= reservation.amount
         budget.updated_by = released_by
-        
+
         # Record state after
         after_reserved = budget.reserved
         after_available = budget.available_budget
-        
+
         # Create audit trail (if entity is a proposal)
         if reservation.entity_type == "CapExProposal":
             movement = CapExBudgetMovement(
@@ -298,26 +298,26 @@ class BudgetTrackingService:
                     "original_reserved_at": reservation.reserved_at.isoformat()
                 }
             )
-            
+
             self.session.add(movement)
-        
+
         await self.session.flush()
-        
+
         logger.info(
             f"  ✅ Reservation Released:\n"
             f"    Reserved: ₹{before_reserved:,.2f} → ₹{after_reserved:,.2f} (-₹{reservation.amount:,.2f})\n"
             f"    Available: ₹{before_available:,.2f} → ₹{after_available:,.2f} (+₹{reservation.amount:,.2f})"
         )
-        
+
         logger.info("═══════════════════════════════════════════════════════════")
-        
+
         return ServiceResult.success_result({
             "reservation_id": str(reservation_id),
             "amount_released": float(reservation.amount),
             "before_available": float(before_available),
             "after_available": float(after_available)
         })
-    
+
     async def convert_reservation_to_allocation(
         self,
         reservation_id: UUID,
@@ -325,21 +325,21 @@ class BudgetTrackingService:
     ) -> ServiceResult:
         """
         Convert reservation to actual allocation (proposal approved).
-        
+
         Steps:
         1. Get reservation and validate
         2. Update BudgetAllocation: reserved → allocated
         3. Mark reservation as converted
         4. Create audit trail
-        
+
         Args:
             reservation_id: Reservation to convert
             approved_by: User who approved (triggering the conversion)
-        
+
         Returns:
             ServiceResult with conversion details
         """
-        
+
         logger.info(
             f"═══════════════════════════════════════════════════════════\n"
             f"✅ CONVERT RESERVATION TO ALLOCATION\n"
@@ -348,43 +348,43 @@ class BudgetTrackingService:
             f"Approved By: {approved_by}\n"
             f"═══════════════════════════════════════════════════════════"
         )
-        
+
         # Get reservation
         stmt = select(BudgetReservation).where(BudgetReservation.id == reservation_id)
         result = await self.session.execute(stmt)
         reservation = result.scalar_one_or_none()
-        
+
         if not reservation:
             raise ResourceNotFoundException(f"Reservation {reservation_id} not found")
-        
+
         if reservation.status != "active":
             raise ValidationException(f"Can only convert active reservations (status: {reservation.status})")
-        
+
         # Get budget allocation
         budget = await self.budget_repo.get_by_id(reservation.budget_allocation_id)
         if not budget:
             raise ResourceNotFoundException(f"Budget allocation not found")
-        
+
         # Record state before
         before_allocated = budget.allocated_amount
         before_reserved = budget.reserved
         before_available = budget.available_budget
-        
+
         # Update reservation
         reservation.status = "converted"
         reservation.released_at = datetime.now()
         reservation.updated_by = approved_by
-        
+
         # Update budget: move from reserved to allocated
         budget.reserved -= reservation.amount
         budget.allocated_amount += reservation.amount
         budget.updated_by = approved_by
-        
+
         # Record state after
         after_allocated = budget.allocated_amount
         after_reserved = budget.reserved
         after_available = budget.available_budget
-        
+
         # Create audit trail (if entity is a proposal)
         if reservation.entity_type == "CapExProposal":
             movement = CapExBudgetMovement(
@@ -410,20 +410,20 @@ class BudgetTrackingService:
                     "reserved_at": reservation.reserved_at.isoformat()
                 }
             )
-            
+
             self.session.add(movement)
-        
+
         await self.session.flush()
-        
+
         logger.info(
             f"  ✅ Conversion Complete:\n"
             f"    Reserved: ₹{before_reserved:,.2f} → ₹{after_reserved:,.2f} (-₹{reservation.amount:,.2f})\n"
             f"    Allocated: ₹{before_allocated:,.2f} → ₹{after_allocated:,.2f} (+₹{reservation.amount:,.2f})\n"
             f"    Available: ₹{before_available:,.2f} → ₹{after_available:,.2f} (no change)"
         )
-        
+
         logger.info("═══════════════════════════════════════════════════════════")
-        
+
         return ServiceResult.success_result({
             "reservation_id": str(reservation_id),
             "amount_allocated": float(reservation.amount),
@@ -440,7 +440,7 @@ class BudgetTrackingService:
                 }
             }
         })
-    
+
     async def transfer_budget(
         self,
         from_budget_id: UUID,
@@ -453,13 +453,13 @@ class BudgetTrackingService:
     ) -> ServiceResult:
         """
         Transfer budget between departments (cross-utilization).
-        
+
         Steps:
         1. Get both budget allocations
         2. Decrease donor's allocated amount
         3. Increase recipient's total_budget
         4. Create audit trails for both sides
-        
+
         Args:
             from_budget_id: Donor budget allocation
             to_budget_id: Recipient budget allocation
@@ -468,11 +468,11 @@ class BudgetTrackingService:
             cross_util_request_id: Cross-util request
             performed_by: User performing transfer
             reason: Transfer reason
-        
+
         Returns:
             ServiceResult with transfer details
         """
-        
+
         logger.info(
             f"═══════════════════════════════════════════════════════════\n"
             f"🔄 TRANSFER BUDGET (Cross-Utilization)\n"
@@ -483,43 +483,43 @@ class BudgetTrackingService:
             f"Cross-Util Request: {cross_util_request_id}\n"
             f"═══════════════════════════════════════════════════════════"
         )
-        
+
         # Get both budgets
         from_budget = await self.budget_repo.get_by_id(from_budget_id)
         to_budget = await self.budget_repo.get_by_id(to_budget_id)
-        
+
         if not from_budget:
             raise ResourceNotFoundException(f"Donor budget {from_budget_id} not found")
         if not to_budget:
             raise ResourceNotFoundException(f"Recipient budget {to_budget_id} not found")
-        
+
         # Validate donor has enough allocated budget
         if from_budget.allocated_amount < amount:
             raise ValidationException(
                 f"Donor budget has insufficient allocated amount. "
                 f"Allocated: ₹{from_budget.allocated_amount}, Required: ₹{amount}"
             )
-        
+
         # Record donor state before
         from_before_allocated = from_budget.allocated_amount
         from_before_available = from_budget.available_budget
-        
+
         # Record recipient state before
         to_before_total = to_budget.total_budget
         to_before_available = to_budget.available_budget
-        
+
         # Transfer: Donor gives, Recipient receives
         from_budget.allocated_amount -= amount
         to_budget.total_budget += amount
         from_budget.updated_by = performed_by
         to_budget.updated_by = performed_by
-        
+
         # Record states after
         from_after_allocated = from_budget.allocated_amount
         from_after_available = from_budget.available_budget
         to_after_total = to_budget.total_budget
         to_after_available = to_budget.available_budget
-        
+
         # Create donor movement audit
         donor_movement = CapExBudgetMovement(
             id=uuid4(),
@@ -550,7 +550,7 @@ class BudgetTrackingService:
                 "recipient_budget_id": str(to_budget_id)
             }
         )
-        
+
         # Create recipient movement audit
         recipient_movement = CapExBudgetMovement(
             id=uuid4(),
@@ -581,12 +581,12 @@ class BudgetTrackingService:
                 "donor_budget_id": str(from_budget_id)
             }
         )
-        
+
         self.session.add(donor_movement)
         self.session.add(recipient_movement)
-        
+
         await self.session.flush()
-        
+
         logger.info(
             f"  ✅ Transfer Complete:\n"
             f"    Donor:\n"
@@ -596,9 +596,9 @@ class BudgetTrackingService:
             f"      Total: ₹{to_before_total:,.2f} → ₹{to_after_total:,.2f} (+₹{amount:,.2f})\n"
             f"      Available: ₹{to_before_available:,.2f} → ₹{to_after_available:,.2f} (+₹{amount:,.2f})"
         )
-        
+
         logger.info("═══════════════════════════════════════════════════════════")
-        
+
         return ServiceResult.success_result({
             "amount_transferred": float(amount),
             "donor": {
@@ -614,22 +614,22 @@ class BudgetTrackingService:
                 "available": float(to_after_available)
             }
         })
-    
+
     async def get_budget_status(
         self,
         budget_allocation_id: UUID
     ) -> ServiceResult:
         """
         Get current budget status with all reservations.
-        
+
         Returns:
             ServiceResult with complete budget status
         """
-        
+
         budget = await self.budget_repo.get_by_id(budget_allocation_id)
         if not budget:
             raise ResourceNotFoundException(f"Budget allocation {budget_allocation_id} not found")
-        
+
         # Get active reservations
         stmt = select(BudgetReservation).where(
             and_(
@@ -639,7 +639,7 @@ class BudgetTrackingService:
         )
         result = await self.session.execute(stmt)
         active_reservations = result.scalars().all()
-        
+
         return ServiceResult.success_result({
             "budget_allocation_id": str(budget_allocation_id),
             "total_budget": float(budget.total_budget),
