@@ -869,6 +869,47 @@ async def submit_proposal(
 
         from core_platform.services.finance.capex.workflow_resolution_service import WorkflowResolutionService
 
+        # Create CrossUtilizationRequest FIRST if external cross-util (needed for workflow metadata)
+        cross_util_request_id = None
+        if proposal.cross_util_type == 'external':
+            logger.info(f"🔄 Creating CrossUtilizationRequest BEFORE workflow for external cross-util")
+
+            from core_platform.entities.finance.cross_utilization_request import CrossUtilizationRequest
+            from uuid import uuid4
+            from decimal import Decimal
+
+            cross_util_request = CrossUtilizationRequest(
+                id=uuid4(),
+                account_id=current_user.account_id,
+                workspace_id=None,  # External cross-util is account-level
+                playbook_id=proposal.playbook_id,
+
+                # Link to proposal
+                triggering_entity_type='CapExProposal',
+                triggering_entity_id=proposal.id,
+
+                # Link to department
+                requesting_entity_type='Department',
+                requesting_entity_id=proposal.department_id,
+
+                # Type and amounts
+                type='external',
+                requested_amount=proposal.amount,
+                total_allocated=Decimal('0.00'),
+
+                # Status
+                status='draft',
+
+                # Metadata
+                justification=f"External cross-utilization for proposal: {proposal.name}",
+                initiated_by=current_user.id
+            )
+
+            session.add(cross_util_request)
+            await session.flush()
+            cross_util_request_id = cross_util_request.id
+            logger.info(f"✅ Created CrossUtilizationRequest: {cross_util_request_id}")
+
         resolution_service = WorkflowResolutionService(session)
 
         try:
@@ -1013,46 +1054,7 @@ async def submit_proposal(
             proposal.workflow_run_id = workflow_run_id
             await session.flush()
 
-            # Create CrossUtilizationRequest if external cross-util is detected
-            if proposal.cross_util_type == 'external':
-                logger.info(f"🔄 Creating CrossUtilizationRequest for external cross-util proposal")
-
-                from core_platform.entities.finance.cross_utilization_request import CrossUtilizationRequest
-                from uuid import uuid4
-                from decimal import Decimal
-
-                # Create the cross-util request entity
-                # For external cross-util, workspace_id should be None (account-level)
-                cross_util_request = CrossUtilizationRequest(
-                    id=uuid4(),
-                    account_id=current_user.account_id,
-                    workspace_id=None,  # External cross-util is account-level, not workspace-level
-                    playbook_id=proposal.playbook_id,
-
-                    # Link to proposal (triggering entity)
-                    triggering_entity_type='CapExProposal',
-                    triggering_entity_id=proposal.id,
-
-                    # Link to department (requesting entity)
-                    requesting_entity_type='Department',
-                    requesting_entity_id=proposal.department_id,
-
-                    # Type and amounts
-                    type='external',
-                    requested_amount=proposal.amount,
-                    total_allocated=Decimal('0.00'),
-
-                    # Status
-                    status='draft',  # Initial status
-
-                    # Metadata
-                    justification=f"External cross-utilization for proposal: {proposal.name}",
-                    initiated_by=current_user.id
-                )
-
-                session.add(cross_util_request)
-                await session.flush()
-                logger.info(f"✅ Created CrossUtilizationRequest: {cross_util_request.id}")
+            # CrossUtilizationRequest already created above before workflow resolution
 
             await session.commit()
             logger.info(f"✅ Saved workflow_run_id to proposal: {proposal_id}")
