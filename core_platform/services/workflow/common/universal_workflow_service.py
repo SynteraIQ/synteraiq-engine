@@ -653,7 +653,13 @@ class UniversalWorkflowService:
                 sequence=idx,  # Set sequence number for proper ordering
                 context={
                     'inputs': step_def.get('inputs', {}),
-                    'agent_type': step_def.get('agent_type')
+                    'agent_type': step_def.get('agent_type'),
+                    # Include all step metadata for cross-util and other custom steps
+                    'is_cross_util_step': step_def.get('is_cross_util_step'),
+                    'cross_util_action': step_def.get('cross_util_action'),
+                    'business_role_code': step_def.get('business_role_code'),
+                    'business_role_name': step_def.get('business_role_name'),
+                    'description': step_def.get('description'),
                 },
                 account_id=workflow_run.account_id,
                 workspace_id=workflow_run.workspace_id
