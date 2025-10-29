@@ -289,6 +289,9 @@ class WorkflowDetailMapper(BaseDisplayMapper):
             # Delegate permission could be based on role/level
             can_delegate = step_config.get('allow_delegation', False)
         
+        # Extract metadata from context.metadata
+        step_metadata = step_context.get('metadata', {})
+        
         return WorkflowStepDetail(
             # Core identification
             id=str(step.get('id', '')),
@@ -342,6 +345,10 @@ class WorkflowDetailMapper(BaseDisplayMapper):
             # Business context
             amount_threshold=float(step_context.get('amount', 0)) if step_context.get('amount') else None,
             amount_threshold_display=WorkflowDetailMapper.format_currency(float(step_context.get('amount', 0))) if step_context.get('amount') else None,
+            
+            # Cross-utilization metadata
+            is_cross_util_step=step_metadata.get('is_cross_util_step'),
+            cross_util_action=step_metadata.get('cross_util_action'),
             
             # Permissions
             can_approve=can_approve,

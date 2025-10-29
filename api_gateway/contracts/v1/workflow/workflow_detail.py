@@ -73,6 +73,10 @@ class WorkflowStepDetail(BaseModel):
     amount_threshold: Optional[float] = Field(None, description="Amount threshold for this step")
     amount_threshold_display: Optional[str] = Field(None, description="Formatted amount threshold")
     
+    # Cross-utilization metadata (for external cross-util steps)
+    is_cross_util_step: Optional[bool] = Field(None, description="Whether this is a cross-util step")
+    cross_util_action: Optional[str] = Field(None, description="Cross-util action type (allocate_budget_sources, etc)")
+    
     # User permissions
     can_approve: bool = Field(False, description="Can current user approve")
     can_reject: bool = Field(False, description="Can current user reject")
