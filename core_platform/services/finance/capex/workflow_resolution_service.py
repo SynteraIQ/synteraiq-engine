@@ -79,13 +79,13 @@ class WorkflowResolutionService:
         cross_util_request_id = None
         if is_external_cross_util:
             from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
-            
+
             cross_util_service = CrossUtilizationService(self.session)
             cross_util_request_id = await cross_util_service.get_request_id_by_triggering_entity(
                 triggering_entity_type='CapExProposal',
                 triggering_entity_id=proposal.id
             )
-            
+
             if cross_util_request_id:
                 logger.info(f"Found cross_util_request: {cross_util_request_id}")
             else:
@@ -159,7 +159,8 @@ class WorkflowResolutionService:
             matrix=matrix,
             approval_steps=approval_steps,
             needs_cross_util=needs_cross_util,
-            budget_shortfall=budget_shortfall
+            budget_shortfall=budget_shortfall,
+            cross_util_request_id=cross_util_request_id
         )
 
         logger.info(f"✅ Workflow resolved | steps={len(approval_steps)} | cross_util={needs_cross_util}")
@@ -319,7 +320,8 @@ class WorkflowResolutionService:
         matrix: ApprovalMatrix,
         approval_steps: List[Dict[str, Any]],
         needs_cross_util: bool = False,
-        budget_shortfall: Decimal = Decimal('0')
+        budget_shortfall: Decimal = Decimal('0'),
+        cross_util_request_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
         """
         Generate complete workflow definition for Temporal execution (SIMPLIFIED).
