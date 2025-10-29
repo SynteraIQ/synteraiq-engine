@@ -33,6 +33,7 @@ class PlaybookMapper:
         return PlaybookResponse(
             id=playbook.id,
             code=playbook.code,
+            slug=playbook.slug,
             name=playbook.name,
             version=playbook.version,
             domain=playbook.domain,
@@ -62,6 +63,7 @@ class PlaybookMapper:
         return PlaybookListItem(
             id=playbook.id,
             code=playbook.code,
+            slug=playbook.slug,
             name=playbook.name,
             version=playbook.version,
             domain=playbook.domain,

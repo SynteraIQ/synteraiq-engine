@@ -78,6 +78,42 @@ async def list_playbooks(
         raise HTTPException(status_code=500, detail="Failed to list playbooks")
 
 
+@router.get("/by-slug/{slug}", response_model=PlaybookDetailResponse, dependencies=[Depends(PermissionChecker("playbook.read"))])
+async def get_playbook_by_slug(
+    slug: str,
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> PlaybookDetailResponse:
+    """
+    Get playbook details by slug
+
+    Permissions: playbook.read
+    """
+    try:
+        logger.info(f"Getting playbook with slug '{slug}' for account {current_user.account_id}")
+
+        service = PlaybookService(session)
+        result = await service.get_playbook_by_slug(
+            slug=slug,
+            account_id=current_user.account_id
+        )
+
+        if not result.success:
+            status_code = 404 if result.status.value == "not_found" else 500
+            raise HTTPException(status_code=status_code, detail=result.message)
+
+        # Use mapper to transform entity to response
+        playbook_response = PlaybookMapper.to_response(result.data)
+
+        return PlaybookDetailResponse(success=True, data=playbook_response)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting playbook by slug '{slug}': {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to get playbook")
+
+
 @router.get("/{playbook_id}", response_model=PlaybookDetailResponse, dependencies=[Depends(PermissionChecker("playbook.read"))])
 async def get_playbook(
     playbook_id: UUID,

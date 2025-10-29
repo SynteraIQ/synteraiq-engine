@@ -145,6 +145,43 @@ class PlaybookService:
                 errors=["GET_ERROR"]
             )
 
+    async def get_playbook_by_slug(
+        self,
+        slug: str,
+        account_id: UUID
+    ) -> ServiceResult[Optional[Playbook]]:
+        """
+        Get playbook by slug
+
+        Args:
+            slug: Playbook slug (e.g., 'capex', 'capex-general', 'capex-realestate')
+            account_id: Account ID
+
+        Returns:
+            ServiceResult with playbook or None
+        """
+        try:
+            playbook = await self._repo.get_by_slug(slug, account_id)
+
+            if not playbook:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.NOT_FOUND,
+                    message=f"Playbook with slug '{slug}' not found",
+                    data=None
+                )
+
+            return ServiceResult.success_result(
+                message="Playbook retrieved successfully",
+                data=playbook
+            )
+        except Exception as e:
+            self.logger.error(f"Error getting playbook by slug '{slug}': {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to get playbook: {str(e)}",
+                errors=["GET_ERROR"]
+            )
+
     @audit_event(
         event_type="playbook.created",
         entity_type="playbook",
@@ -209,12 +246,18 @@ class PlaybookService:
                     errors=["DUPLICATE_CODE"]
                 )
 
+            # Generate slug from code (default behavior)
+            # For custom playbooks or multi-instance support, users can append suffixes
+            # e.g., 'capex' -> 'capex', 'capex-general', 'capex-realestate'
+            slug = code
+
             # Create playbook
             playbook = Playbook(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 department_id=department_id,
                 code=code,
+                slug=slug,
                 name=name,
                 version=version,
                 domain=domain,

@@ -89,6 +89,7 @@ class PlaybookResponse(BaseModel):
     """Response model for a single playbook (detailed view)"""
     id: UUID
     code: str
+    slug: str
     name: str
     version: str
     domain: Optional[str]
@@ -111,6 +112,7 @@ class PlaybookListItem(BaseModel):
     """Response model for playbook in list view"""
     id: UUID
     code: str
+    slug: str
     name: str
     version: str
     domain: Optional[str]

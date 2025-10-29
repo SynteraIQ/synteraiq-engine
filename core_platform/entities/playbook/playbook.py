@@ -34,6 +34,7 @@ class Playbook(BaseEntity, StandardEntityMixin):
 
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     code: Mapped[str] = mapped_column(String(50), nullable=False, unique=True)
+    slug: Mapped[str] = mapped_column(String(100), nullable=False, unique=True, index=True)
     version: Mapped[str] = mapped_column(String(20), nullable=False, default='1.0.0')
     domain: Mapped[str | None] = mapped_column(String(50))   # finance, operations, procurement, hr, etc.
     description: Mapped[str | None] = mapped_column(Text)

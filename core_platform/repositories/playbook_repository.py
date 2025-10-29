@@ -58,6 +58,42 @@ class PlaybookRepository(BaseRepository[Playbook]):
             self.logger.error(f"Error getting playbook by code '{code}': {e}", exc_info=True)
             raise
 
+    async def get_by_slug(
+        self,
+        slug: str,
+        account_id: UUID
+    ) -> Optional[Playbook]:
+        """
+        Get playbook by slug for a specific account
+
+        Args:
+            slug: Playbook slug (e.g., 'capex', 'capex-general', 'capex-realestate')
+            account_id: Account ID
+
+        Returns:
+            Playbook if found, None otherwise
+        """
+        try:
+            stmt = select(Playbook).where(
+                and_(
+                    Playbook.slug == slug,
+                    Playbook.account_id == account_id,
+                    Playbook.deleted_at.is_(None)
+                )
+            )
+            result = await self.session.execute(stmt)
+            playbook = result.scalar_one_or_none()
+
+            if playbook:
+                self.logger.debug(f"Found playbook with slug '{slug}' for account {account_id}")
+            else:
+                self.logger.debug(f"No playbook found with slug '{slug}' for account {account_id}")
+
+            return playbook
+        except Exception as e:
+            self.logger.error(f"Error getting playbook by slug '{slug}': {e}", exc_info=True)
+            raise
+
     async def list_by_account(
         self,
         account_id: UUID,
