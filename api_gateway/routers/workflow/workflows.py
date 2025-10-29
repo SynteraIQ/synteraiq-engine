@@ -105,6 +105,137 @@ async def create_workflow_from_builder(
 
 
 # ============================================================================
+# Save Draft Workflow
+# ============================================================================
+@router.post(
+    "/draft",
+    summary="Save workflow as draft",
+    description="Save workflow as draft (not published/active)"
+)
+async def save_workflow_draft(
+    request: CreateWorkflowFromBuilderRequest = Body(...),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Save workflow as draft (not active/published).
+
+    - Saves to database but sets is_active=False
+    - Allows incomplete/invalid workflows
+    - Can be edited and published later
+    - Persists across sessions
+    """
+    # workspace_id is optional - use account_id as fallback
+    context_id = current_user.workspace_id or current_user.account_id
+
+    service = ReactFlowWorkflowService(session)
+
+    # Save as draft (is_active=False, skip validation)
+    result = await service.create_visual_workflow(
+        name=request.name,
+        react_flow_data=request.react_flow_data,
+        workspace_id=context_id,
+        account_id=current_user.account_id,
+        workflow_type=request.workflow_type,
+        description=request.description,
+        created_by=current_user.id,
+        is_draft=True  # Mark as draft
+    )
+
+    if not result.success:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": result.message,
+                "errors": result.errors,
+            }
+        )
+
+    workflow = result.data
+    assert workflow is not None
+    return {
+        "success": True,
+        "message": "Draft saved successfully",
+        "data": {
+            "id": str(workflow.id),
+            "name": workflow.name,
+            "description": workflow.description,
+            "workflow_type": workflow.workflow_type,
+            "workflow_flavor": workflow.workflow_flavor,
+            "is_active": workflow.is_active,
+            "definition": workflow.definition,
+            "settings": workflow.settings,
+            "node_count": workflow.settings.get("node_count", 0),
+            "step_groups": len(workflow.definition.get("step_groups", [])),
+            "created_at": workflow.created_at.isoformat() if workflow.created_at else None,
+            "updated_at": workflow.updated_at.isoformat() if workflow.updated_at else None
+        }
+    }
+
+
+# ============================================================================
+# Update Draft Workflow
+# ============================================================================
+@router.put(
+    "/draft/{workflow_id}",
+    summary="Update draft workflow",
+    description="Update an existing draft workflow"
+)
+async def update_workflow_draft(
+    workflow_id: UUID = Path(..., description="Workflow ID"),
+    request: UpdateWorkflowRequest = Body(...),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Update an existing draft workflow.
+
+    - Updates draft workflow (is_active=False)
+    - Allows incomplete/invalid workflows
+    - Does not publish/activate workflow
+    """
+    service = ReactFlowWorkflowService(session)
+
+    result = await service.update_visual_workflow(
+        workflow_id=workflow_id,
+        react_flow_data=request.react_flow_data,
+        updated_by=current_user.id,
+        is_draft=True  # Keep as draft
+    )
+
+    if not result.success:
+        status_code = 404 if "not found" in result.message.lower() else 422
+        raise HTTPException(
+            status_code=status_code,
+            detail={
+                "message": result.message,
+                "errors": result.errors,
+            }
+        )
+
+    workflow = result.data
+    assert workflow is not None
+    return {
+        "success": True,
+        "message": "Draft updated successfully",
+        "data": {
+            "id": str(workflow.id),
+            "name": workflow.name,
+            "description": workflow.description,
+            "workflow_type": workflow.workflow_type,
+            "workflow_flavor": workflow.workflow_flavor,
+            "is_active": workflow.is_active,
+            "definition": workflow.definition,
+            "settings": workflow.settings,
+            "node_count": workflow.settings.get("node_count", 0),
+            "step_groups": len(workflow.definition.get("step_groups", [])),
+            "created_at": workflow.created_at.isoformat() if workflow.created_at else None,
+            "updated_at": workflow.updated_at.isoformat() if workflow.updated_at else None
+        }
+    }
+
+
+# ============================================================================
 # List Workflows
 # ============================================================================
 @router.get(
