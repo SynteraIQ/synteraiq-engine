@@ -36,6 +36,7 @@ from core_platform.exceptions import (
     ValidationException,
     BusinessException
 )
+from core_platform.services.interfaces.service_protocols import ServiceResult
 
 
 logger = logging.getLogger(__name__)
@@ -342,6 +343,48 @@ class CrossUtilizationService:
 
         return True, None
 
+    async def _complete_spg_workflow_step(
+        self,
+        request_id: UUID,
+        completed_by: UUID
+    ) -> None:
+        """
+        Complete the SPG workflow step after allocations are saved.
+
+        Finds the workflow step by cross_util_request_id in metadata
+        and marks it as completed.
+        """
+        from sqlalchemy import select, and_
+        from core_platform.entities.workflow.workflow_step import WorkflowStep
+
+        # Find SPG step for this cross-util request
+        # The step has: step_id='cross_util_spg' AND context.metadata.cross_util_request_id=request_id
+        stmt = select(WorkflowStep).where(
+            and_(
+                WorkflowStep.step_id == 'cross_util_spg',
+                WorkflowStep.context['metadata']['cross_util_request_id'].astext == str(request_id)
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        spg_step = result.scalar_one_or_none()
+
+        if not spg_step:
+            logger.warning(f"SPG workflow step not found for request {request_id}")
+            return
+
+        # Complete the step
+        spg_step.status = 'completed'
+        spg_step.completed_by = completed_by
+        spg_step.completed_at = datetime.utcnow()
+        spg_step.result = {
+            'action': 'allocated_budget_sources',
+            'auto_completed': True
+        }
+
+        await self.session.flush()
+        logger.info(f"✅ Completed SPG workflow step {spg_step.id}")
+
     async def allocate_from_projects(
         self,
         request_id: UUID,
@@ -369,11 +412,15 @@ class CrossUtilizationService:
             ValidationException: If invalid data
         """
         from uuid import uuid4
+        from datetime import datetime
 
         # Get request
         request = await self.request_repo.get_by_id(request_id)
         if not request:
             raise ResourceNotFoundException(f"Request not found: {request_id}")
+
+        # Determine fiscal year (from current year or request context)
+        fiscal_year = datetime.now().year
 
         # Validate
         if not project_allocations or len(project_allocations) == 0:
@@ -384,26 +431,86 @@ class CrossUtilizationService:
         created_allocations = []
 
         for alloc_data in project_allocations:
-            aop_project_id = alloc_data.get('aop_project_id')
+            aop_project_id_str = alloc_data.get('aop_project_id')
             allocated_amount = Decimal(str(alloc_data.get('allocated_amount', 0)))
 
-            if not aop_project_id:
+            if not aop_project_id_str:
                 raise ValidationException("aop_project_id is required")
 
             if allocated_amount <= 0:
                 raise ValidationException("allocated_amount must be greater than 0")
 
-            # Create allocation (simplified for demo - using project_id as donor_budget_id)
+            # Parse UUID
+            try:
+                aop_project_id = UUID(aop_project_id_str)
+            except (ValueError, AttributeError):
+                raise ValidationException(f"Invalid aop_project_id format: {aop_project_id_str}")
+
+            # Get AOP project to get its details
+            from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+            aop_repo = AOPProjectRepository(self.session)
+            aop_project = await aop_repo.get_by_id(aop_project_id)
+
+            if not aop_project:
+                raise ResourceNotFoundException(f"AOP Project not found: {aop_project_id}")
+
+            # TEMPORARY FIX FOR DEMO: Find or create budget allocation on-the-fly
+            # TODO: Remove this after implementing proper budget allocation initialization
+            # See: docs/CROSS_UTIL_BUDGET_ALLOCATION_LONG_TERM_SOLUTION.md
+            # Long-term: Budget allocations should be auto-created when AOP projects are uploaded
+
+            from core_platform.entities.finance.budget_allocation import BudgetAllocation
+            from sqlalchemy import select, and_
+
+            # Try to find existing budget allocation for this AOP project
+            stmt = select(BudgetAllocation).where(
+                and_(
+                    BudgetAllocation.entity_type == 'Project',
+                    BudgetAllocation.entity_id == aop_project_id,
+                    BudgetAllocation.fiscal_year == fiscal_year
+                )
+            )
+            result = await self.session.execute(stmt)
+            budget_alloc = result.scalar_one_or_none()
+
+            # If no budget allocation exists, create one (TEMPORARY)
+            if not budget_alloc:
+                logger.warning(
+                    f"⚠️  TEMPORARY: Creating budget allocation for AOP project {aop_project.name}. "
+                    f"This should be auto-created during AOP upload in production."
+                )
+                budget_alloc = BudgetAllocation(
+                    id=uuid4(),
+                    account_id=account_id,
+                    workspace_id=aop_project.workspace_id,
+                    department_id=aop_project.department_id,
+                    entity_type='Project',
+                    entity_id=aop_project_id,
+                    budget_type='capex',
+                    fiscal_year=fiscal_year,
+                    category='project_budget',
+                    total_budget=Decimal(0),  # FIXME: Should be from AOP year.planned
+                    allocated_amount=Decimal(0),
+                    spent_amount=Decimal(0),
+                    is_active=True,
+                    description=f"Budget for AOP Project: {aop_project.name}",
+                    created_by=allocated_by,
+                    updated_by=allocated_by
+                )
+                self.session.add(budget_alloc)
+                await self.session.flush()
+
+            # Create allocation
             allocation = CrossUtilizationAllocation(
                 id=uuid4(),
                 account_id=account_id,
                 request_id=request_id,
-                donor_budget_id=aop_project_id,  # Simplified
+                donor_budget_id=budget_alloc.id,  # Use the budget allocation ID
                 allocated_amount=allocated_amount,
                 status='pending',
                 allocated_by=allocated_by,
-                donor_name=f"AOP Project",
-                donor_code=str(aop_project_id)[:8]
+                donor_name=aop_project.name,
+                donor_code=aop_project.project_no
             )
 
             self.session.add(allocation)
@@ -420,18 +527,37 @@ class CrossUtilizationService:
         should_auto_complete_spg = total_allocated >= request.requested_amount
 
         logger.info(
-            f"HOD allocated ₹{total_allocated:,.2f} from {len(created_allocations)} projects | "
+            f"SPG allocated ₹{total_allocated:,.2f} from {len(created_allocations)} projects | "
             f"Requested: ₹{request.requested_amount:,.2f} | "
             f"Shortfall: ₹{shortfall:,.2f} | "
             f"Auto-complete SPG: {should_auto_complete_spg}"
         )
 
-        return {
-            "request_id": str(request_id),
-            "total_allocated": float(total_allocated),
-            "requested_amount": float(request.requested_amount),
-            "allocations_count": len(created_allocations),
-            "should_auto_complete_spg": should_auto_complete_spg,
-            "shortfall": float(shortfall)
-        }
+        # PHASE 1: Auto-complete SPG workflow step if fully allocated
+        # See: docs/CROSS_UTIL_SPG_ALLOCATION_INTEGRATION.md
+        step_completed = False
+        if should_auto_complete_spg:
+            try:
+                await self._complete_spg_workflow_step(request_id, allocated_by)
+                request.status = 'allocated'
+                step_completed = True
+                logger.info(f"✅ SPG step auto-completed for request {request_id}")
+            except Exception as e:
+                logger.warning(f"Could not auto-complete SPG step: {e}")
+                # Continue anyway - allocation is saved
+
+        return ServiceResult.success_result(
+            data={
+                "request_id": str(request_id),
+                "total_allocated": float(total_allocated),
+                "requested_amount": float(request.requested_amount),
+                "allocations_count": len(created_allocations),
+                "should_auto_complete_spg": should_auto_complete_spg,
+                "shortfall": float(shortfall),
+                "step_completed": step_completed,
+                "status": request.status
+            },
+            message=f"Allocated ₹{total_allocated:,.2f} from {len(created_allocations)} projects" +
+                   (" - SPG step completed" if step_completed else "")
+        )
 

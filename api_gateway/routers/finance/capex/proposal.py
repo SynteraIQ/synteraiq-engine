@@ -877,6 +877,18 @@ async def submit_proposal(
             from core_platform.entities.finance.cross_utilization_request import CrossUtilizationRequest
             from uuid import uuid4
             from decimal import Decimal
+            from core_platform.services.finance.capex.helpers.budget_check_helper import BudgetCheckHelper
+
+            # Calculate the actual shortfall (what's needed beyond available budget)
+            budget_checker = BudgetCheckHelper(session)
+            budget_status = await budget_checker.check_proposal_budget(proposal.id)
+
+            logger.info(
+                f"💰 Budget check for cross-util: "
+                f"Required={budget_status.required}, "
+                f"Available={budget_status.available}, "
+                f"Shortfall={budget_status.shortfall}"
+            )
 
             cross_util_request = CrossUtilizationRequest(
                 id=uuid4(),
@@ -892,23 +904,23 @@ async def submit_proposal(
                 requesting_entity_type='Department',
                 requesting_entity_id=proposal.department_id,
 
-                # Type and amounts
+                # Type and amounts - Use the calculated SHORTFALL, not full amount
                 type='external',
-                requested_amount=proposal.amount,
+                requested_amount=budget_status.shortfall,  # Only request what's not available
                 total_allocated=Decimal('0.00'),
 
                 # Status
                 status='draft',
 
                 # Metadata
-                justification=f"External cross-utilization for proposal: {proposal.name}",
+                justification=f"External cross-utilization for proposal: {proposal.name} (Shortfall: ₹{budget_status.shortfall:,.0f})",
                 initiated_by=current_user.id
             )
 
             session.add(cross_util_request)
             await session.flush()
             cross_util_request_id = cross_util_request.id
-            logger.info(f"✅ Created CrossUtilizationRequest: {cross_util_request_id}")
+            logger.info(f"✅ Created CrossUtilizationRequest: {cross_util_request_id} for shortfall amount: ₹{budget_status.shortfall:,.0f}")
 
         resolution_service = WorkflowResolutionService(session)
 

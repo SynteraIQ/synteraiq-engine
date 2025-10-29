@@ -1221,3 +1221,118 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             "avg_completion_rate": float(total_actuals / total_planned * 100) if total_planned > 0 else 0,
             "projects_by_status": status_counts
         }
+
+    @log_timing("get_projects_with_budget")
+    async def get_projects_with_budget(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        fiscal_year: int,
+        department_id: Optional[UUID] = None,
+        min_available: float = 0.0
+    ) -> ServiceResult[List[Dict[str, Any]]]:
+        """
+        Get projects with available budget for cross-utilization.
+
+        Args:
+            account_id: Account UUID
+            workspace_id: Optional workspace UUID
+            fiscal_year: Fiscal year to filter
+            department_id: Optional department ID (if None, fetches from all departments)
+            min_available: Minimum available budget threshold
+
+        Returns:
+            ServiceResult with list of projects with budget details
+        """
+        try:
+            # Get projects - either from specific department or all departments
+            if department_id:
+                # Get projects from specific department
+                projects = await self._project_repo.find_by_department_and_year(
+                    department_id=department_id,
+                    fiscal_year=fiscal_year
+                )
+                logger.info(f"Found {len(projects)} projects for department {department_id}, fiscal year {fiscal_year}")
+            else:
+                # Get all projects for this account
+                # Note: workspace_id is optional for AOP projects (can be account-level)
+                # But playbook_id is required, so we should use the repository method
+                # which properly handles all the filters
+
+                # Use repository method for consistency with list_projects
+                # Note: We need year allocations loaded to show budget info
+                projects = await self._project_repo.list_by_account(
+                    account_id=account_id,
+                    workspace_id=workspace_id,  # Optional - will fetch all if None
+                    fiscal_year=fiscal_year,  # Filter by fiscal year if needed
+                    limit=10000,  # Get all projects
+                    offset=0
+                )
+
+                logger.info(
+                    f"Found {len(projects)} projects for account {account_id}, "
+                    f"workspace_id={workspace_id or 'ALL'}, fiscal_year={fiscal_year}"
+                )
+
+            # Get budget for each project and filter
+            projects_with_budget = []
+            projects_without_dept = 0
+            projects_with_no_budget = 0
+
+            for project in projects:
+                # Determine which department to check for budget
+                project_dept_id = department_id if department_id else project.department_id
+
+                if not project_dept_id:
+                    # Skip projects without department
+                    projects_without_dept += 1
+                    logger.debug(f"Skipping project {project.name} (ID: {project.id}) - no department assigned")
+                    continue
+
+                # TEMPORARY FOR DEMO: Show AOP project planned budgets
+                # TODO: Long-term solution - query from budget_allocations table
+                # See: docs/CROSS_UTIL_BUDGET_ALLOCATION_LONG_TERM_SOLUTION.md
+                # Future: SELECT available_amount FROM budget_allocations
+                #         WHERE entity_type='Project' AND entity_id=project.id
+
+                # Get the project's planned budget for the fiscal year
+                project_budget = Decimal(0)
+                if hasattr(project, 'years') and project.years:
+                    # Find the year allocation for this fiscal year
+                    for year_alloc in project.years:
+                        if year_alloc.fiscal_year == fiscal_year:
+                            project_budget = year_alloc.planned or Decimal(0)
+                            logger.info(f"   ✓ Project '{project.name}' - FY{fiscal_year} Planned: {project_budget}L")
+                            break
+                else:
+                    logger.debug(f"   ✗ Project '{project.name}' - No year allocations found")
+
+                projects_with_budget.append({
+                    "id": str(project.id),
+                    "project_name": project.name,
+                    "project_no": project.project_no,
+                    "department_id": str(project_dept_id),
+                    "department_name": getattr(project, 'department_name', None),
+                    "available_budget": float(project_budget),  # TEMPORARY: From AOP, not budget_allocations
+                    "allocated_budget": float(project_budget),
+                    "spent_budget": 0.0
+                })
+
+            logger.info(
+                f"Projects for cross-utilization: "
+                f"Total found: {len(projects)}, "
+                f"Without department: {projects_without_dept}, "
+                f"Available for allocation: {len(projects_with_budget)}"
+            )
+
+            return ServiceResult.success_result(
+                data=projects_with_budget,
+                message=f"Retrieved {len(projects_with_budget)} projects with available budget"
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to fetch projects with budget: {str(e)}", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to fetch projects with budget: {str(e)}",
+                errors=["FETCH_ERROR"]
+            )

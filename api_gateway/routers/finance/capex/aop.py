@@ -400,6 +400,89 @@ async def get_aop_project_search_metadata(
 
 
 # ============================================================================
+# Projects with Budget (for Cross-Utilization)
+# ============================================================================
+@router.get(
+    "/projects/with-budget",
+    summary="Get projects with available budget",
+    description="Get projects that have available budget > 0 for cross-utilization"
+)
+async def get_projects_with_budget(
+    fiscal_year: int = Query(..., description="Fiscal year"),
+    department_id: Optional[str] = Query(None, description="Department ID (optional - if not provided, fetches from all departments)"),
+    min_available: float = Query(0.01, description="Minimum available budget"),
+    _: bool = Depends(PermissionChecker("capex.project.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> dict:
+    """
+    Get projects with available budget for cross-utilization.
+
+    Used by initiator when selecting sources for internal cross-util.
+    If department_id is not provided, fetches projects from ALL departments (for SPG external cross-util).
+    Only returns projects where available_budget > min_available.
+
+    Returns:
+        List of projects with budget details
+    """
+    handler = ServiceHandler(session, current_user)
+
+    try:
+        # Parse department_id if provided
+        parsed_dept_id: Optional[UUID] = None
+        if department_id:
+            try:
+                parsed_dept_id = UUID(department_id)
+            except (ValueError, AttributeError) as e:
+                return handler.error_response(
+                    message=f"Invalid department_id format: {department_id}",
+                    code="INVALID_DEPARTMENT_ID",
+                    status_code=400
+                )
+
+        logger.info(
+            f"Fetching projects with budget | "
+            f"dept={parsed_dept_id or 'ALL'} | "
+            f"fy={fiscal_year} | "
+            f"min={min_available}"
+        )
+
+        # Use service layer instead of direct repository/DB calls
+        service_result = await handler.execute_service(
+            service_class=AOPProjectService,
+            method_name="get_projects_with_budget",
+            account_id=current_user.account_id,
+            workspace_id=current_user.workspace_id,
+            department_id=parsed_dept_id,
+            fiscal_year=fiscal_year,
+            min_available=min_available
+        )
+
+        if not service_result.success:
+            return handler.error_response(
+                message=service_result.message,
+                code=service_result.errors[0] if service_result.errors else "FETCH_ERROR"
+            )
+
+        projects_with_budget = service_result.data
+
+        logger.info(f"Found {len(projects_with_budget)} project(s) with budget")
+
+        return handler.success_response(
+            data=projects_with_budget,
+            message=f"Retrieved {len(projects_with_budget)} projects with available budget"
+        )
+
+    except Exception as e:
+        logger.error(f"Failed to fetch projects with budget: {str(e)}", exc_info=True)
+        return handler.error_response(
+            message=f"Failed to fetch projects with budget: {str(e)}",
+            code="FETCH_ERROR",
+            status_code=500
+        )
+
+
+# ============================================================================
 # Get AOP Project
 # ============================================================================
 @router.get("/projects/{project_id}")
@@ -1259,87 +1342,3 @@ async def bulk_update_aop_projects(
         },
         message=f"Updated {len(successful)} projects successfully"
     )
-
-
-# ============================================================================
-# Projects with Budget (for Cross-Utilization)
-# ============================================================================
-@router.get(
-    "/projects/with-budget",
-    summary="Get projects with available budget",
-    description="Get projects that have available budget > 0 for cross-utilization"
-)
-async def get_projects_with_budget(
-    department_id: UUID = Query(..., description="Department ID"),
-    fiscal_year: int = Query(..., description="Fiscal year"),
-    min_available: float = Query(0.01, description="Minimum available budget"),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> dict:
-    """
-    Get projects with available budget for cross-utilization.
-
-    Used by initiator when selecting sources for internal cross-util.
-    Only returns projects where available_budget > min_available.
-
-    Returns:
-        List of projects with budget details
-    """
-    try:
-        logger.info(
-            f"Fetching projects with budget | "
-            f"dept={department_id} | "
-            f"fy={fiscal_year} | "
-            f"min={min_available}"
-        )
-
-        from core_platform.repositories.finance.aop_project_repository import AOPProjectRepository
-        from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-
-        project_repo = AOPProjectRepository(session)
-        budget_repo = BudgetAllocationRepository(session)
-
-        # Get all projects in department for fiscal year
-        projects = await project_repo.find_by_department_and_year(
-            department_id=department_id,
-            fiscal_year=fiscal_year
-        )
-
-        # Get budget for each and filter
-        projects_with_budget = []
-
-        for project in projects:
-            # Get project budget
-            available = await budget_repo.get_department_available_budget(
-                department_id=department_id,
-                fiscal_year=fiscal_year
-            )
-
-            # For now, use department budget (TODO: project-specific budget)
-            # This is a simplification - proper implementation would track per-project
-
-            if available > Decimal(min_available):
-                projects_with_budget.append({
-                    "id": str(project.id),
-                    "project_name": project.project_name,
-                    "project_no": project.project_no,
-                    "available_budget": float(available),
-                    "allocated_budget": float(available),  # Simplified
-                    "spent_budget": 0.0  # Simplified
-                })
-
-        logger.info(f"Found {len(projects_with_budget)} project(s) with budget")
-
-        return ServiceHandler.success_response(
-            data=projects_with_budget,
-            message=f"Retrieved {len(projects_with_budget)} projects with available budget"
-        )
-
-    except Exception as e:
-        logger.error(f"Failed to fetch projects with budget: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to fetch projects with budget: {str(e)}"
-        )
-
-

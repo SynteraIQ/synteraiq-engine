@@ -129,22 +129,21 @@ class BudgetCheckHelper:
     ) -> Decimal:
         """
         Calculate available budget from AOP projects for a department.
-        
+
         Budget Available = SUM(aop_project_years.planned)
         WHERE project.department_id = department_id
         AND year.fiscal_year = fiscal_year
-        
+
         Args:
             department_id: Department UUID
             fiscal_year: Fiscal year
-            
+
         Returns:
             Total planned budget from AOP projects
         """
-        from sqlalchemy import select, func
-        from core_platform.entities.finance.capex.aop_project import AOPProject
-        from core_platform.entities.finance.capex.aop_project_year import AOPProjectYear
-        
+        from sqlalchemy import select, func, and_
+        from core_platform.entities.finance.capex.aop_project import AOPProject, AOPProjectYear
+
         # Query: SUM planned amounts from AOP project years
         # Join with projects to filter by department
         stmt = (
@@ -159,17 +158,17 @@ class BudgetCheckHelper:
                 )
             )
         )
-        
+
         result = await self.session.execute(stmt)
         total_budget = result.scalar_one()
-        
+
         logger.info(
             f"Calculated budget from AOP projects | "
             f"dept={department_id} | "
             f"fy={fiscal_year} | "
             f"total=₹{total_budget}"
         )
-        
+
         return Decimal(str(total_budget))
 
     async def validate_budget_sufficient(self, proposal_id: UUID) -> bool:
