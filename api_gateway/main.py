@@ -318,6 +318,7 @@ approvals, budgets, and workflows.
         {"name": "Workflows", "description": "Workflow definition and execution"},
         {"name": "Departments", "description": "Department management"},
         {"name": "Users", "description": "User management and roles"},
+        {"name": "Connect IQ", "description": "External integration management (Microsoft 365, SAP, AODB)"},
         {"name": "Health", "description": "System health and monitoring"}
     ]
 )
@@ -604,6 +605,10 @@ app.include_router(workflows_router,           prefix=API_V1_STR, tags=["Workflo
 app.include_router(workflow_builder_router,    prefix=API_V1_STR, tags=["Workflow Builder"])
 app.include_router(workflow_approvals_router,  prefix=API_V1_STR, tags=["Workflow Approvals"])
 app.include_router(workflow_signals_router,    prefix=API_V1_STR, tags=["Workflow Signals"])
+
+# Connect IQ routers
+from api_gateway.routers.connect import integrations_router
+app.include_router(integrations_router, prefix=API_V1_STR, tags=["Connect IQ"])
 
 # Other routers
 # Analytics router removed - will implement insights properly later
