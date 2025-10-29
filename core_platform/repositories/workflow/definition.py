@@ -88,34 +88,39 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
     ) -> Optional[WorkflowDefinition]:
         """
         Update a workflow definition.
-        
+
+        Note: This is a thin data access layer method. Business rules
+        (like whether active workflows can be updated) should be enforced
+        in the service layer, not here.
+
         Args:
             definition_id: ID of the definition to update
             definition_data: Updated definition (optional)
             updated_by: User making the update
-            **kwargs: Other fields to update
-        
+            **kwargs: Other fields to update (including is_active)
+
         Returns:
             Updated WorkflowDefinition or None if not found
         """
         definition = await self.get(definition_id)
         if not definition:
             return None
-        
-        # Only inactive workflows can be updated
-        if definition.is_active:
-            raise ValueError("Cannot update active workflow. Deactivate it first.")
-        
-        # Update fields
+
+        # Update definition data
         if definition_data is not None:
             definition.definition = definition_data
-        
+
+        # Update other fields
         for key, value in kwargs.items():
             if hasattr(definition, key):
                 setattr(definition, key, value)
-        
-        # Update timestamp handled by BaseEntity
-        
+
+        # Update audit fields
+        if updated_by is not None:
+            definition.updated_by = updated_by
+
+        # Update timestamp handled by BaseEntity onupdate
+
         await self.session.flush()
         return definition
     

@@ -55,11 +55,12 @@ class ReactFlowWorkflowService:
         account_id: UUID,
         workflow_type: str = "visual_approval",
         description: Optional[str] = None,
-        created_by: Optional[UUID] = None
+        created_by: Optional[UUID] = None,
+        is_draft: bool = False
     ) -> ServiceResult[WorkflowDefinition]:
         """
         Create a new visual workflow from React Flow JSON.
-        
+
         Args:
             name: Workflow name
             react_flow_data: Complete React Flow JSON (nodes, edges, viewport)
@@ -68,17 +69,19 @@ class ReactFlowWorkflowService:
             workflow_type: Type of workflow
             description: Optional description
             created_by: User who created the workflow
-            
+            is_draft: If True, creates as inactive draft (default: False)
+
         Returns:
             ServiceResult with created WorkflowDefinition
         """
         try:
             logger.info(
-                f"Creating visual workflow",
+                f"Creating visual workflow {'(draft)' if is_draft else '(published)'}",
                 extra={
                     "workflow_name": name,
                     "workspace_id": str(workspace_id),
-                    "account_id": str(account_id)
+                    "account_id": str(account_id),
+                    "is_draft": is_draft
                 }
             )
             
@@ -117,9 +120,10 @@ class ReactFlowWorkflowService:
                 settings={
                     "created_from": "react_flow",
                     "node_count": len(react_flow_data.get("react_flow", {}).get("nodes", [])),
-                    "edge_count": len(react_flow_data.get("react_flow", {}).get("edges", []))
+                    "edge_count": len(react_flow_data.get("react_flow", {}).get("edges", [])),
+                    "is_draft": is_draft  # Track draft status in settings
                 },
-                is_active=True,
+                is_active=not is_draft,  # Drafts are inactive, published workflows are active
                 created_by=created_by,
                 updated_by=created_by
             )
@@ -219,29 +223,57 @@ class ReactFlowWorkflowService:
         self,
         workflow_id: UUID,
         react_flow_data: Dict[str, Any],
-        updated_by: Optional[UUID] = None
+        updated_by: Optional[UUID] = None,
+        is_draft: bool = False
     ) -> ServiceResult[WorkflowDefinition]:
         """
         Update visual workflow with new React Flow JSON.
-        
+
         Args:
             workflow_id: Workflow definition ID
             react_flow_data: Updated React Flow JSON
             updated_by: User who updated the workflow
-            
+            is_draft: If True, keeps workflow as inactive draft (default: False)
+
         Returns:
             ServiceResult with updated WorkflowDefinition
         """
         try:
             # Get existing workflow
             workflow = await self.definition_repository.get_by_id(workflow_id)
-            
+
             if not workflow:
                 return ServiceResult.error_result(
                     message=f"Workflow not found: {workflow_id}",
                     errors=["Workflow does not exist"]
                 )
-            
+
+            # Business Rule: Check if workflow can be updated
+            # Active workflows can only be updated if we're keeping them as drafts
+            # or explicitly making them inactive
+            if workflow.is_active and not is_draft:
+                logger.warning(
+                    f"Attempt to update active workflow blocked",
+                    extra={
+                        "workflow_id": str(workflow_id),
+                        "workflow_name": workflow.name,
+                        "is_active": True,
+                        "is_draft": is_draft
+                    }
+                )
+                return ServiceResult.error_result(
+                    message="Cannot update active workflow",
+                    errors=[
+                        "Active workflows cannot be modified directly",
+                        "Either save as draft or deactivate the workflow first"
+                    ],
+                    metadata={
+                        "workflow_id": str(workflow_id),
+                        "is_active": True,
+                        "workflow_name": workflow.name
+                    }
+                )
+
             # Validate new React Flow structure
             validation_result = self._validate_react_flow(react_flow_data)
             if not validation_result["is_valid"]:
@@ -267,18 +299,23 @@ class ReactFlowWorkflowService:
             current_settings["node_count"] = len(react_flow_data.get("react_flow", {}).get("nodes", []))
             current_settings["edge_count"] = len(react_flow_data.get("react_flow", {}).get("edges", []))
             current_settings["last_updated"] = datetime.utcnow().isoformat()
-            
+            current_settings["is_draft"] = is_draft  # Track draft status
+
             updated_workflow = await self.definition_repository.update_definition(
                 definition_id=workflow_id,
                 definition_data=executable_definition,
                 updated_by=updated_by,
                 ui_definition=react_flow_data.get("react_flow", react_flow_data),
-                settings=current_settings
+                settings=current_settings,
+                is_active=not is_draft  # Drafts are inactive, published workflows are active
             )
             
             logger.info(
-                f"Visual workflow updated successfully",
-                extra={"workflow_id": str(workflow_id)}
+                f"Visual workflow updated successfully {'(draft)' if is_draft else '(published)'}",
+                extra={
+                    "workflow_id": str(workflow_id),
+                    "is_draft": is_draft
+                }
             )
             
             return ServiceResult.success_result(
