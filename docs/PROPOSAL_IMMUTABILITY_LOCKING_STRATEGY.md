@@ -1,6 +1,6 @@
 # Proposal Immutability & Locking Strategy
 
-**Date:** October 29, 2024  
+**Date:** October 29, 2024
 **Purpose:** Complete locking strategy for CapEx proposals with cross-utilization
 
 ---
@@ -15,15 +15,15 @@
 class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     # Fields that CAN be modified even when locked (by system/workflow)
     __allowed_when_locked__ = [
-        'status', 
-        'workflow_state', 
+        'status',
+        'workflow_state',
         'workflow_run_id',
-        'approved_by', 
-        'approved_at', 
-        'approval_notes', 
+        'approved_by',
+        'approved_at',
+        'approval_notes',
         'rejection_reason'
     ]
-    
+
     # From LockedMixin:
     is_locked: Boolean = False
     locked_at: DateTime
@@ -34,11 +34,11 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
 ### Current Check Constraints:
 ```sql
 -- Draft proposals cannot be locked
-CHECK (status = 'draft' AND is_locked = false) 
+CHECK (status = 'draft' AND is_locked = false)
   OR (status != 'draft')
 
 -- Approved/Cancelled proposals must be locked
-CHECK (status IN ('approved', 'cancelled') AND is_locked = true) 
+CHECK (status IN ('approved', 'cancelled') AND is_locked = true)
   OR (status NOT IN ('approved', 'cancelled'))
 ```
 
@@ -111,31 +111,31 @@ CHECK (status IN ('approved', 'cancelled') AND is_locked = true)
 
 ```python
 class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
-    
+
     # Fields that can be modified even when locked (by system/workflow)
     __allowed_when_locked__ = [
         # Workflow Status Fields (System Updates)
-        'status', 
-        'workflow_state', 
+        'status',
+        'workflow_state',
         'workflow_run_id',
         'workflow_definition_id',  # ← Add this
-        
+
         # Approval Fields (System Updates)
-        'approved_by', 
-        'approved_at', 
-        'approval_notes', 
+        'approved_by',
+        'approved_at',
+        'approval_notes',
         'rejection_reason',
         'submitted_by',  # ← Add this (if not set)
         'submitted_at',  # ← Add this
         'submission_count',  # ← Add this
-        
+
         # Lock Management (System Updates)
         'is_locked',
         'locked_at',
         'locked_by',
         'lock_reason',
     ]
-    
+
     # ❌ NEVER ALLOWED WHEN LOCKED:
     # - name
     # - description
@@ -153,7 +153,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
 
 ```python
 class ProposalService:
-    
+
     async def submit_proposal(
         self,
         proposal_id: UUID,
@@ -161,28 +161,28 @@ class ProposalService:
         notes: Optional[str] = None
     ) -> ServiceResult:
         """Submit proposal for approval"""
-        
+
         proposal = await self.proposal_repo.get_by_id(proposal_id)
-        
+
         # Validate can submit
         if proposal.status != 'draft':
             raise ValidationError("Can only submit draft proposals")
-        
+
         if proposal.is_locked:
             raise ValidationError("Proposal is already locked")
-        
+
         # LOCK THE PROPOSAL
         proposal.lock(
             user_id=submitted_by,
             reason="Submitted for approval - proposal is now immutable"
         )
-        
+
         # Update submission fields (allowed when locked)
         proposal.status = 'submitted'
         proposal.submitted_by = submitted_by
         proposal.submitted_at = datetime.now()
         proposal.submission_count += 1
-        
+
         # Freeze cross-util selections (already immutable via lock)
         logger.info(
             f"Proposal {proposal.proposal_no} locked and submitted\n"
@@ -190,9 +190,9 @@ class ProposalService:
             f"  Initiator selections: {len(proposal.cross_util_initiator_selections or [])}\n"
             f"  ⚠️  These selections are now IMMUTABLE"
         )
-        
+
         await self.session.flush()
-        
+
         return ServiceResult.success_result({
             'proposal_id': str(proposal_id),
             'is_locked': True,
@@ -204,7 +204,7 @@ class ProposalService:
 
 ```python
 class ProposalService:
-    
+
     async def reject_proposal(
         self,
         proposal_id: UUID,
@@ -213,23 +213,23 @@ class ProposalService:
         allow_revision: bool = True  # ← Configurable
     ) -> ServiceResult:
         """Reject proposal"""
-        
+
         proposal = await self.proposal_repo.get_by_id(proposal_id)
-        
+
         # Update status (allowed when locked)
         proposal.status = 'rejected'
         proposal.rejection_reason = reason
-        
+
         # Option: Unlock for revision
         if allow_revision:
             proposal.unlock(
                 user_id=rejected_by,
                 force=True  # Admin/approver can force unlock
             )
-            
+
             # Reset to draft for re-editing
             proposal.status = 'draft'
-            
+
             logger.info(
                 f"Proposal {proposal.proposal_no} rejected and UNLOCKED\n"
                 f"  User can now revise and resubmit\n"
@@ -241,9 +241,9 @@ class ProposalService:
                 f"Proposal {proposal.proposal_no} rejected and LOCKED\n"
                 f"  User must create new proposal"
             )
-        
+
         await self.session.flush()
-        
+
         return ServiceResult.success_result({
             'proposal_id': str(proposal_id),
             'is_locked': not allow_revision,
@@ -262,11 +262,11 @@ class ProposalService:
 
 const FormProposal = ({ proposalId }) => {
   const { data: proposal } = useFetchProposal(proposalId);
-  
+
   // Check if proposal is locked
   const isLocked = proposal?.is_locked ?? false;
   const isEditable = proposal?.status === 'draft' && !isLocked;
-  
+
   return (
     <Form>
       {/* Show lock indicator */}
@@ -275,7 +275,7 @@ const FormProposal = ({ proposalId }) => {
           <LockIcon className="h-4 w-4" />
           <AlertTitle>Proposal Locked</AlertTitle>
           <AlertDescription>
-            This proposal was submitted on {formatDate(proposal.submitted_at)} 
+            This proposal was submitted on {formatDate(proposal.submitted_at)}
             and is now immutable. No edits can be made while in approval workflow.
           </AlertDescription>
           {proposal.lock_reason && (
@@ -285,22 +285,22 @@ const FormProposal = ({ proposalId }) => {
           )}
         </Alert>
       )}
-      
+
       {/* Disable all inputs if locked */}
-      <Input 
+      <Input
         name="name"
         value={formData.name}
         onChange={handleChange}
         disabled={isLocked}  // ← Disabled when locked
       />
-      
-      <Input 
+
+      <Input
         name="amount"
         value={formData.amount}
         onChange={handleChange}
         disabled={isLocked}  // ← Disabled when locked
       />
-      
+
       {/* Cross-util selections - especially important to disable */}
       <div className={isLocked ? 'opacity-50 cursor-not-allowed' : ''}>
         <Label>Cross-Utilization Type</Label>
@@ -312,7 +312,7 @@ const FormProposal = ({ proposalId }) => {
           <RadioGroupItem value="internal">Internal</RadioGroupItem>
           <RadioGroupItem value="external">External</RadioGroupItem>
         </RadioGroup>
-        
+
         {formData.cross_util_type === 'internal' && (
           <>
             <Button
@@ -321,7 +321,7 @@ const FormProposal = ({ proposalId }) => {
             >
               {isLocked ? 'View Selections (Locked)' : 'Select Projects'}
             </Button>
-            
+
             {formData.cross_util_initiator_selections?.length > 0 && (
               <div className="mt-2 p-3 bg-blue-50 rounded border">
                 <div className="flex items-center gap-2 mb-2">
@@ -330,14 +330,14 @@ const FormProposal = ({ proposalId }) => {
                     Initiator's Selections {isLocked && '(Immutable)'}
                   </span>
                 </div>
-                
+
                 {formData.cross_util_initiator_selections.map(sel => (
                   <div key={sel.project_id} className="flex justify-between text-sm">
                     <span>{sel.project_name}</span>
                     <span>₹{sel.amount}L</span>
                   </div>
                 ))}
-                
+
                 {isLocked && (
                   <p className="text-xs text-gray-500 mt-2">
                     These selections were locked when the proposal was submitted.
@@ -349,7 +349,7 @@ const FormProposal = ({ proposalId }) => {
           </>
         )}
       </div>
-      
+
       {/* Show why user can't edit */}
       {isLocked && (
         <div className="mt-4 p-3 bg-gray-50 rounded text-sm text-gray-600">
@@ -362,7 +362,7 @@ const FormProposal = ({ proposalId }) => {
           </ul>
         </div>
       )}
-      
+
       {/* Only show submit button if editable */}
       {isEditable && (
         <Button type="submit">
@@ -381,22 +381,22 @@ const FormProposal = ({ proposalId }) => {
 ### Current Constraints (Good!):
 ```sql
 -- Enforces: Draft cannot be locked
-CHECK (status = 'draft' AND is_locked = false) 
+CHECK (status = 'draft' AND is_locked = false)
   OR (status != 'draft')
 
 -- Enforces: Approved/Cancelled must be locked
-CHECK (status IN ('approved', 'cancelled') AND is_locked = true) 
+CHECK (status IN ('approved', 'cancelled') AND is_locked = true)
   OR (status NOT IN ('approved', 'cancelled'))
 ```
 
 ### Recommended Additional Constraint:
 ```sql
 -- Enforce: Submitted proposals must be locked
-ALTER TABLE capex_proposals 
+ALTER TABLE capex_proposals
   ADD CONSTRAINT ck_capex_submitted_locked
   CHECK (
-    (status IN ('submitted', 'pending_approval') AND is_locked = true) 
-    OR 
+    (status IN ('submitted', 'pending_approval') AND is_locked = true)
+    OR
     (status NOT IN ('submitted', 'pending_approval'))
   );
 ```
