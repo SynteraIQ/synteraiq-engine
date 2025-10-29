@@ -11,11 +11,23 @@ Core services for integration management:
 from .token_manager import TokenManager
 from .scope_validator import ScopeValidator, ScopeValidationError
 from .audit_logger import AuditLogger
+from .integration_manager import (
+    IntegrationManager,
+    IntegrationManagerError,
+    IntegrationNotFoundError,
+    ProviderNotFoundError,
+    IntegrationAlreadyExistsError
+)
 
 __all__ = [
     "TokenManager",
     "ScopeValidator",
     "ScopeValidationError",
     "AuditLogger",
+    "IntegrationManager",
+    "IntegrationManagerError",
+    "IntegrationNotFoundError",
+    "ProviderNotFoundError",
+    "IntegrationAlreadyExistsError",
 ]
 

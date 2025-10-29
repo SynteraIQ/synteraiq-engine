@@ -9,10 +9,22 @@ Provides centralized integration hub for external services:
 """
 
 from .core.token_manager import TokenManager
-from .core.integration_manager import IntegrationManager
+from .core.integration_manager import (
+    IntegrationManager,
+    IntegrationManagerError,
+    IntegrationNotFoundError,
+    ProviderNotFoundError,
+    IntegrationAlreadyExistsError
+)
+from .mcp.mcp_wrapper import MCPWrapper
 
 __all__ = [
     "TokenManager",
     "IntegrationManager",
+    "IntegrationManagerError",
+    "IntegrationNotFoundError",
+    "ProviderNotFoundError",
+    "IntegrationAlreadyExistsError",
+    "MCPWrapper",
 ]
 
