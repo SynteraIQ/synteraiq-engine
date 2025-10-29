@@ -16,13 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.entities.finance.budget_reservation import BudgetReservation
 from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-from core_platform.repositories.finance.capex.budget_allocation import BudgetAllocationRepository
+from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.exceptions import (
     ResourceNotFoundException,
-    ValidationException,
-    InsufficientBudgetException
+    ValidationException
 )
-from core_platform.services.service_result import ServiceResult
+from core_platform.services.interfaces.service_protocols import ServiceResult
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +119,7 @@ class BudgetTrackingService:
 
         # Check availability
         if budget.available_budget < amount:
-            raise InsufficientBudgetException(
+            raise ValidationException(
                 f"Insufficient budget. Available: ₹{budget.available_budget}, "
                 f"Requested: ₹{amount}, "
                 f"Shortfall: ₹{amount - budget.available_budget}"
