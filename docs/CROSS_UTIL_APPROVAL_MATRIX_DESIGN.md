@@ -1,6 +1,6 @@
 # Cross-Utilization: Approval Matrix Integration
 
-**Purpose:** Define how Approval Matrix governs cross-utilization approvals  
+**Purpose:** Define how Approval Matrix governs cross-utilization approvals
 **Key Concept:** Two separate approval chains from ONE approval matrix
 
 ---
@@ -11,7 +11,7 @@ Cross-utilization has **TWO approval needs:**
 
 1. **Cross-Util Approval Chain** (based on shortfall amount)
    - Who approves the budget reallocation?
-   
+
 2. **Proposal Approval Chain** (based on total proposal amount)
    - Who approves the actual expenditure?
 
@@ -26,9 +26,9 @@ Cross-utilization has **TWO approval needs:**
 ```python
 class ApprovalMatrix(BaseEntity):
     """Approval matrix configuration per department"""
-    
+
     __tablename__ = "approval_matrices"
-    
+
     id: Mapped[UUID]
     account_id: Mapped[UUID]
     workspace_id: Mapped[UUID]
@@ -36,7 +36,7 @@ class ApprovalMatrix(BaseEntity):
     playbook_id: Mapped[UUID]
     name: Mapped[str]
     is_active: Mapped[bool]
-    
+
     # Relationships
     levels: Mapped[List["ApprovalMatrixLevel"]] = relationship(
         back_populates="matrix",
@@ -47,25 +47,25 @@ class ApprovalMatrix(BaseEntity):
 
 class ApprovalMatrixLevel(BaseEntity):
     """Individual approval level in the matrix"""
-    
+
     __tablename__ = "approval_matrix_levels"
-    
+
     id: Mapped[UUID]
     matrix_id: Mapped[UUID] = mapped_column(ForeignKey("approval_matrices.id"))
-    
+
     level_order: Mapped[int]  # 1, 2, 3, 4...
     business_role_code: Mapped[str]  # "HOD", "VP", "EVP", "DEPUTY_CEO", "CEO"
-    
+
     # Amount thresholds
     min_amount: Mapped[Optional[Decimal]]  # Minimum amount for this level
     max_amount: Mapped[Optional[Decimal]]  # Maximum amount for this level
-    
+
     # If NULL/NULL → Always required regardless of amount
     # If 0/10L → Required for proposals 0-10L
     # If 10L/NULL → Required for proposals > 10L
-    
+
     is_required: Mapped[bool] = mapped_column(default=True)
-    
+
     # Relationships
     matrix: Mapped["ApprovalMatrix"] = relationship(back_populates="levels")
 ```
@@ -79,9 +79,9 @@ class ApprovalMatrixLevel(BaseEntity):
 ```python
 class ApprovalMatrixLevel(BaseEntity):
     """Enhanced with cross-util configuration"""
-    
+
     # ... existing fields ...
-    
+
     # NEW: Apply to which approval type
     applies_to: Mapped[str] = mapped_column(
         String(50),
@@ -92,7 +92,7 @@ class ApprovalMatrixLevel(BaseEntity):
     # - "both": Apply to both proposal and cross-util (default)
     # - "proposal_only": Only for proposal approvals
     # - "cross_util_only": Only for cross-util approvals
-    
+
     # NEW: Different thresholds for cross-util (optional)
     cross_util_min_amount: Mapped[Optional[Decimal]] = mapped_column(nullable=True)
     cross_util_max_amount: Mapped[Optional[Decimal]] = mapped_column(nullable=True)
@@ -146,7 +146,7 @@ Level 5: CEO
 
 ```python
 class ApprovalMatrixService:
-    
+
     async def get_approval_chain_for_amount(
         self,
         department_id: UUID,
@@ -155,35 +155,35 @@ class ApprovalMatrixService:
     ) -> List[ApprovalMatrixLevel]:
         """
         Get approval chain for given amount and type
-        
+
         Args:
             department_id: Department ID
             amount: Amount to check
             approval_type: "proposal" or "cross_util"
-        
+
         Returns:
             List of approval levels required, in order
         """
-        
+
         # Get active approval matrix for department
         matrix = await self._get_active_matrix(department_id)
-        
+
         if not matrix:
             raise ApprovalMatrixNotFoundException(
                 f"No active approval matrix for department {department_id}"
             )
-        
+
         # Filter levels based on amount and type
         required_levels = []
-        
+
         for level in matrix.levels:
             # Check if this level applies to the approval type
             if level.applies_to == "proposal_only" and approval_type == "cross_util":
                 continue  # Skip this level for cross-util
-            
+
             if level.applies_to == "cross_util_only" and approval_type == "proposal":
                 continue  # Skip this level for proposals
-            
+
             # Determine which thresholds to use
             if approval_type == "cross_util" and level.cross_util_min_amount is not None:
                 # Use cross-util specific thresholds
@@ -193,20 +193,20 @@ class ApprovalMatrixService:
                 # Use standard thresholds
                 min_amt = level.min_amount or Decimal("0")
                 max_amt = level.max_amount
-            
+
             # Check if amount falls in this level's range
             if min_amt <= amount:
                 if max_amt is None or amount <= max_amt:
                     required_levels.append(level)
-        
+
         # Sort by level_order
         required_levels.sort(key=lambda l: l.level_order)
-        
+
         logger.info(
             f"Approval chain for {approval_type} amount {amount}L:\n"
             f"  Required levels: {[l.business_role_code for l in required_levels]}"
         )
-        
+
         return required_levels
 ```
 
@@ -364,7 +364,7 @@ Note: HOD, VP, EVP, Deputy CEO, CEO all appear TWICE
   <CardHeader>
     <CardTitle>Approval Matrix: Sales Department</CardTitle>
   </CardHeader>
-  
+
   <CardContent>
     <Table>
       <TableHeader>
@@ -378,7 +378,7 @@ Note: HOD, VP, EVP, Deputy CEO, CEO all appear TWICE
           <TableHead>Actions</TableHead>
         </TableRow>
       </TableHeader>
-      
+
       <TableBody>
         <TableRow>
           <TableCell>1</TableCell>
@@ -393,7 +393,7 @@ Note: HOD, VP, EVP, Deputy CEO, CEO all appear TWICE
             <Button size="sm" variant="ghost">Edit</Button>
           </TableCell>
         </TableRow>
-        
+
         <TableRow>
           <TableCell>2</TableCell>
           <TableCell>Finance</TableCell>
@@ -407,7 +407,7 @@ Note: HOD, VP, EVP, Deputy CEO, CEO all appear TWICE
             <Button size="sm" variant="ghost">Edit</Button>
           </TableCell>
         </TableRow>
-        
+
         <TableRow>
           <TableCell>3</TableCell>
           <TableCell>VP</TableCell>
@@ -421,7 +421,7 @@ Note: HOD, VP, EVP, Deputy CEO, CEO all appear TWICE
             <Button size="sm" variant="ghost">Edit</Button>
           </TableCell>
         </TableRow>
-        
+
         <TableRow className="bg-amber-50">
           <TableCell>4</TableCell>
           <TableCell>EVP</TableCell>
@@ -431,9 +431,9 @@ Note: HOD, VP, EVP, Deputy CEO, CEO all appear TWICE
             <Badge>Both</Badge>
           </TableCell>
           <TableCell>
-            <Input 
-              type="number" 
-              defaultValue="8" 
+            <Input
+              type="number"
+              defaultValue="8"
               className="w-20"
             />
             <span className="text-xs text-gray-500 ml-2">
@@ -446,7 +446,7 @@ Note: HOD, VP, EVP, Deputy CEO, CEO all appear TWICE
         </TableRow>
       </TableBody>
     </Table>
-    
+
     <div className="mt-4 p-4 bg-blue-50 rounded">
       <h4 className="font-semibold text-sm mb-2">Preview:</h4>
       <div className="grid grid-cols-2 gap-4 text-sm">
@@ -473,21 +473,21 @@ Note: HOD, VP, EVP, Deputy CEO, CEO all appear TWICE
 
 ```python
 class WorkflowResolutionService:
-    
+
     def __init__(self, session: AsyncSession):
         self.session = session
         self.approval_matrix_service = ApprovalMatrixService(session)
-    
+
     async def generate_workflow_for_proposal(
         self,
         proposal: Proposal,
         cross_util_request_id: Optional[UUID] = None
     ):
         """Generate complete workflow with dual approval chains"""
-        
+
         steps = []
         sequence = 1
-        
+
         # Step 0: Initiator submits (auto-complete)
         steps.append({
             "id": "initiator_submit",
@@ -500,9 +500,9 @@ class WorkflowResolutionService:
             "completed_at": datetime.now()
         })
         sequence += 1
-        
+
         if proposal.needs_cross_util and proposal.cross_util_type == "external":
-            
+
             # Step 1: Initiator HOD approves cross-util request
             steps.append({
                 "id": "initiator_hod_cross_util",
@@ -518,7 +518,7 @@ class WorkflowResolutionService:
                 }
             })
             sequence += 1
-            
+
             # Step 2: SPG allocates
             steps.append({
                 "id": "cross_util_spg",
@@ -531,7 +531,7 @@ class WorkflowResolutionService:
                 "is_cross_util_step": True
             })
             sequence += 1
-            
+
             # Step 3: Placeholder for donor HODs + cross-util senior
             steps.append({
                 "id": "cross_util_dynamic_placeholder",
@@ -543,17 +543,17 @@ class WorkflowResolutionService:
                 "is_placeholder": True
             })
             sequence += 1
-            
+
             # After placeholder, add main proposal approval chain
             # Use approval_type="proposal" to get proposal-specific chain
-            
+
         # Get main approval chain from approval matrix
         proposal_chain = await self.approval_matrix_service.get_approval_chain_for_amount(
             department_id=proposal.department_id,
             amount=proposal.amount,
             approval_type="proposal"
         )
-        
+
         for level in proposal_chain:
             steps.append({
                 "id": f"approval_{level.level_order}",
@@ -568,9 +568,9 @@ class WorkflowResolutionService:
                 "is_cross_util_step": False
             })
             sequence += 1
-        
+
         return {"steps": steps}
-    
+
     async def inject_dynamic_cross_util_steps(
         self,
         workflow_id: UUID,
@@ -581,37 +581,37 @@ class WorkflowResolutionService:
         Replace placeholder with real steps after SPG allocation
         Called by CrossUtilizationService after SPG completes
         """
-        
+
         workflow = await self._get_workflow(workflow_id)
         placeholder = self._find_placeholder(workflow)
-        
+
         if not placeholder:
             logger.warning("No placeholder found")
             return
-        
+
         start_sequence = placeholder.sequence
         await self.session.delete(placeholder)
-        
+
         dynamic_steps = []
         sequence = start_sequence
-        
+
         # 1. Add donor HOD steps
         for dept_id in donor_departments:
             # ... create donor HOD step ...
             sequence += 1
-        
+
         # 2. Add cross-util senior approval steps from approval matrix
         cross_util_chain = await self.approval_matrix_service.get_approval_chain_for_amount(
             department_id=cross_util_request.requesting_entity_id,
             amount=cross_util_request.requested_amount,
             approval_type="cross_util"  # ← Key: Use cross_util type!
         )
-        
+
         logger.info(
             f"Cross-util senior approvals ({cross_util_request.requested_amount}L):\n"
             f"  Required: {[l.business_role_code for l in cross_util_chain]}"
         )
-        
+
         for level in cross_util_chain:
             step = WorkflowStep(
                 id=uuid4(),
@@ -631,19 +631,19 @@ class WorkflowResolutionService:
                     }
                 }
             )
-            
+
             dynamic_steps.append(step)
             self.session.add(step)
             sequence += 1
-        
+
         # 3. Renumber subsequent steps
         offset = len(dynamic_steps)
         subsequent = [s for s in workflow.steps if s.sequence > start_sequence]
         for step in subsequent:
             step.sequence += offset
-        
+
         await self.session.flush()
-        
+
         logger.info(f"✅ Injected {len(dynamic_steps)} dynamic steps")
 ```
 
@@ -655,18 +655,18 @@ class WorkflowResolutionService:
 
 ```sql
 -- Add to approval_matrix_levels
-ALTER TABLE approval_matrix_levels 
+ALTER TABLE approval_matrix_levels
   ADD COLUMN applies_to VARCHAR(50) DEFAULT 'both',
   ADD COLUMN cross_util_min_amount NUMERIC(15,2),
   ADD COLUMN cross_util_max_amount NUMERIC(15,2);
 
 -- Add check constraint
-ALTER TABLE approval_matrix_levels 
-  ADD CONSTRAINT chk_applies_to 
+ALTER TABLE approval_matrix_levels
+  ADD CONSTRAINT chk_applies_to
   CHECK (applies_to IN ('both', 'proposal_only', 'cross_util_only'));
 
 -- Add index
-CREATE INDEX idx_approval_matrix_levels_applies_to 
+CREATE INDEX idx_approval_matrix_levels_applies_to
   ON approval_matrix_levels(applies_to);
 ```
 
@@ -707,13 +707,13 @@ Easy to explain to auditors
 
 ### With Approval Matrix Integration:
 
-**PR #1:** Entity updates (cross-util + budget tracking)  
-**PR #2:** Approval Matrix enhancements ← NEW!  
-**PR #3:** Budget Tracking Service  
-**PR #4:** Workflow Resolution updates  
-**PR #5:** Cross-Util Service updates  
-**PR #6:** API endpoints  
-**PR #7:** Frontend UI  
+**PR #1:** Entity updates (cross-util + budget tracking)
+**PR #2:** Approval Matrix enhancements ← NEW!
+**PR #3:** Budget Tracking Service
+**PR #4:** Workflow Resolution updates
+**PR #5:** Cross-Util Service updates
+**PR #6:** API endpoints
+**PR #7:** Frontend UI
 
 ---
 
