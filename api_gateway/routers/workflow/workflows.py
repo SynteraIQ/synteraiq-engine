@@ -6,7 +6,7 @@ API endpoints for managing workflows created from React Flow visual builder.
 
 from typing import Dict, Any
 from uuid import UUID
-from fastapi import APIRouter, Body, Depends, Path, Query
+from fastapi import APIRouter, Body, Depends, Path, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
@@ -50,40 +50,38 @@ async def create_workflow_from_builder(
 ) -> Dict[str, Any]:
     """
     Create a new workflow from React Flow JSON.
-    
+
     - Validates React Flow structure
     - Transforms to executable format
     - Stores both UI and executable definitions
     - Returns workflow with metadata
+    - Workspace is optional - if not provided, workflow is created at account level
     """
-    if not current_user.workspace_id:
-        return {
-            "success": False,
-            "message": "User must belong to a workspace",
-            "errors": ["Missing workspace_id"],
-            "data": None
-        }
-    
+    # workspace_id is optional - use account_id as fallback for account-level workflows
+    context_id = current_user.workspace_id or current_user.account_id
+
     service = ReactFlowWorkflowService(session)
-    
+
     result = await service.create_visual_workflow(
         name=request.name,
         react_flow_data=request.react_flow_data,
-        workspace_id=current_user.workspace_id,
+        workspace_id=context_id,
         account_id=current_user.account_id,
         workflow_type=request.workflow_type,
         description=request.description,
         created_by=current_user.id
     )
-    
+
     if not result.success:
-        return {
-            "success": False,
-            "message": result.message,
-            "errors": result.errors,
-            "data": None
-        }
-    
+        # Return proper HTTP error status for validation failures
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": result.message,
+                "errors": result.errors,
+            }
+        )
+
     workflow = result.data
     assert workflow is not None
     return {
@@ -186,12 +184,15 @@ async def get_workflow(
     )
 
     if not result.success:
-        return {
-            "success": False,
-            "message": result.message,
-            "errors": result.errors,
-            "data": None
-        }
+        # Determine appropriate HTTP status code
+        status_code = 404 if "not found" in result.message.lower() else 422
+        raise HTTPException(
+            status_code=status_code,
+            detail={
+                "message": result.message,
+                "errors": result.errors,
+            }
+        )
 
     return {
         "success": True,
@@ -230,12 +231,15 @@ async def update_workflow(
     )
 
     if not result.success:
-        return {
-            "success": False,
-            "message": result.message,
-            "errors": result.errors,
-            "data": None
-        }
+        # Determine appropriate HTTP status code
+        status_code = 404 if "not found" in result.message.lower() else 422
+        raise HTTPException(
+            status_code=status_code,
+            detail={
+                "message": result.message,
+                "errors": result.errors,
+            }
+        )
 
     workflow = result.data
     assert workflow is not None
