@@ -647,6 +647,7 @@ class UniversalWorkflowService:
             metadata = {
                 'is_cross_util_step': step_def.get('is_cross_util_step'),
                 'cross_util_action': step_def.get('cross_util_action'),
+                'cross_util_request_id': step_def.get('cross_util_request_id'),
                 'business_role_code': step_def.get('business_role_code'),
                 'business_role_name': step_def.get('business_role_name'),
                 'description': step_def.get('description'),

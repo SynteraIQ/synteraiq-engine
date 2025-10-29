@@ -75,6 +75,22 @@ class WorkflowResolutionService:
         # (it will be checked AFTER cross-util is approved)
         is_external_cross_util = proposal.cross_util_type == 'external'
 
+        # Get cross_util_request_id if it exists
+        cross_util_request_id = None
+        if is_external_cross_util:
+            from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
+            
+            cross_util_service = CrossUtilizationService(self.session)
+            cross_util_request_id = await cross_util_service.get_request_id_by_triggering_entity(
+                triggering_entity_type='CapExProposal',
+                triggering_entity_id=proposal.id
+            )
+            
+            if cross_util_request_id:
+                logger.info(f"Found cross_util_request: {cross_util_request_id}")
+            else:
+                logger.warning(f"No cross_util_request found for proposal {proposal.id}")
+
         # Step 1: Match approval matrix (optional for external cross-util)
         matrix = await self._match_approval_matrix(proposal)
         approval_steps = []
@@ -330,6 +346,7 @@ class WorkflowResolutionService:
                 "business_role_code": "HOD",  # Hardcoded for demo
                 "business_role_name": "Head of Department",
                 "is_cross_util_step": True,  # Flag to differentiate from standard approval
+                "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
                 # NO cross_util_action - just regular approval
                 "description": "HOD approves the cross-utilization request"
             })
@@ -344,6 +361,7 @@ class WorkflowResolutionService:
                 "business_role_name": "Strategic Planning Group",
                 "is_cross_util_step": True,  # Flag to differentiate from standard approval
                 "cross_util_action": "allocate_budget_sources",  # SPG allocates for external
+                "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
                 "shortfall_amount": float(budget_shortfall),
                 "required_amount": float(proposal.amount),
                 "description": "SPG selects AOP projects and allocates budget for cross-utilization"

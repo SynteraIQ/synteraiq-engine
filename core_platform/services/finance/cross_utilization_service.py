@@ -55,6 +55,31 @@ class CrossUtilizationService:
         self.budget_repo = BudgetAllocationRepository(session)
         self.playbook_repo = PlaybookRepository(session)
 
+    async def get_request_id_by_triggering_entity(
+        self,
+        triggering_entity_type: str,
+        triggering_entity_id: UUID
+    ) -> Optional[UUID]:
+        """
+        Get cross-utilization request ID by triggering entity.
+
+        Args:
+            triggering_entity_type: Entity type (e.g., "CapExProposal")
+            triggering_entity_id: Entity ID
+
+        Returns:
+            CrossUtilizationRequest ID or None if not found
+        """
+        from sqlalchemy import select
+
+        result = await self.session.execute(
+            select(CrossUtilizationRequest.id).where(
+                CrossUtilizationRequest.triggering_entity_type == triggering_entity_type,
+                CrossUtilizationRequest.triggering_entity_id == triggering_entity_id
+            )
+        )
+        return result.scalar_one_or_none()
+
     async def create_request(
         self,
         account_id: UUID,
