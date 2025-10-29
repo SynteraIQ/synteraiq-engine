@@ -91,11 +91,28 @@ class ApprovalMatrix(BaseEntity, StandardEntityMixin):
         comment="""
         Store approval sequence directly as JSON array:
         [
-          {level: 1, business_role_code: "GM", sla_hours: 24, can_delegate: false},
-          {level: 2, business_role_code: "VP", sla_hours: 48, can_delegate: true}
+          {
+            level: 1, 
+            business_role_code: "GM", 
+            sla_hours: 24, 
+            can_delegate: false,
+            applies_to: "both",  # "both", "proposal_only", "cross_util_only"
+            cross_util_min_amount: null,  # Optional: different threshold for cross-util
+            cross_util_max_amount: null
+          },
+          {
+            level: 2, 
+            business_role_code: "VP", 
+            sla_hours: 48, 
+            can_delegate: true,
+            applies_to: "proposal_only"  # VP only for proposals, not cross-util
+          }
         ]
 
-        Simple and flexible - no separate tables needed!
+        New fields for cross-utilization:
+        - applies_to: Which approvals this level applies to
+        - cross_util_min_amount: Optional different threshold for cross-util
+        - cross_util_max_amount: Optional different threshold for cross-util
         """
     )
 
