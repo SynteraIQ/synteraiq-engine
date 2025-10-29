@@ -325,12 +325,35 @@ class WorkflowResolutionService:
         cross_util_request_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
         """
-        Generate complete workflow definition for Temporal execution (SIMPLIFIED).
+        Generate complete workflow definition for Temporal execution.
+
+        For cross-util proposals, generates:
+        1. Initiator submit step (auto-complete)
+        2. Cross-util approval steps (internal/external specific)
+        3. Placeholder for dynamic donor HOD steps (external only)
+        4. Main proposal approval chain
 
         Returns:
             Workflow definition dict ready for Temporal
         """
         steps = []
+
+        # Step 0: Initiator Submit (auto-complete system step)
+        # This is always first to show complete journey
+        steps.append({
+            "id": "initiator_submit",
+            "name": "Initiator: Submit Proposal",
+            "type": "system",
+            "level_order": -1,  # Before all approvals
+            "status": "completed",  # Auto-completed
+            "is_cross_util_step": False,
+            "description": f"Proposal submitted by {proposal.submitted_by or 'initiator'}",
+            "metadata": {
+                "auto_completed": True,
+                "proposal_no": proposal.proposal_no,
+                "amount": float(proposal.amount)
+            }
+        })
 
         # Add cross-util approval steps if cross-util is needed
         if needs_cross_util and proposal.cross_util_type in ['internal', 'external']:
@@ -393,40 +416,77 @@ class WorkflowResolutionService:
             elif proposal.cross_util_type == 'external':
                 logger.info(f"  Creating EXTERNAL cross-util workflow steps:")
 
-                # EXTERNAL: HOD approves concept, then SPG allocates
+                # EXTERNAL FLOW:
+                # 1. Initiator HOD approves cross-util request
+                # 2. SPG allocates from donor departments
+                # 3. [PLACEHOLDER] Donor HODs + Senior approvals (dynamic)
+                # 4. Main proposal approval chain
 
-                # Step 1: HOD (Head of Department) - Regular approval (no allocation)
-                logger.info(f"    1. HOD Approval Step (concept approval only)")
+                # Step 1: Initiator HOD - Approve Cross-Util Request
+                logger.info(f"    1. Initiator HOD Approval (approve cross-util request)")
                 steps.append({
-                    "id": "cross_util_hod",
-                    "name": "HOD: Approve Cross-Utilization Request",
+                    "id": "cross_util_initiator_hod",
+                    "name": "Initiator HOD: Approve Cross-Utilization Request",
                     "type": "approval",
-                    "level_order": 0,  # Before standard approval levels (which start at 1)
-                    "business_role_code": "HOD",  # Hardcoded for demo
-                    "business_role_name": "Head of Department",
-                    "is_cross_util_step": True,  # Flag to differentiate from standard approval
+                    "level_order": 0,
+                    "business_role_code": "HOD",
+                    "business_role_name": "Head of Department (Initiator's)",
+                    "is_cross_util_step": True,
                     "cross_util_type": "external",
+                    "cross_util_action": "approve_cross_util_initiation",
                     "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
-                    # NO cross_util_action - just regular approval
-                    "description": "HOD approves the cross-utilization request"
+                    "shortfall_amount": float(budget_shortfall),
+                    "required_amount": float(proposal.amount),
+                    "description": "Initiator's HOD approves requesting budget from other departments",
+                    "metadata": {
+                        "approval_type": "cross_util_initiation",
+                        "department_id": str(proposal.department_id) if proposal.department_id else None
+                    }
                 })
 
-                # Step 2: SPG (Strategic Planning Group) - Allocates budget from AOP projects
+                # Step 2: SPG - Allocate Budget Sources
                 logger.info(f"    2. SPG Allocation Step (allocate_budget_sources)")
                 steps.append({
                     "id": "cross_util_spg",
                     "name": "SPG: Allocate Budget Sources",
                     "type": "approval",
-                    "level_order": 0,  # Before standard approval levels
-                    "business_role_code": "SPG",  # Hardcoded for demo
+                    "level_order": 1,
+                    "business_role_code": "SPG",
                     "business_role_name": "Strategic Planning Group",
-                    "is_cross_util_step": True,  # Flag to differentiate from standard approval
+                    "is_cross_util_step": True,
                     "cross_util_type": "external",
-                    "cross_util_action": "allocate_budget_sources",  # SPG allocates for external
+                    "cross_util_action": "allocate_budget_sources",
                     "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
                     "shortfall_amount": float(budget_shortfall),
                     "required_amount": float(proposal.amount),
-                    "description": "SPG selects AOP projects and allocates budget for cross-utilization"
+                    "description": "SPG selects AOP projects from donor departments to cover shortfall",
+                    "metadata": {
+                        "triggers_dynamic_injection": True  # This step triggers donor HOD injection
+                    }
+                })
+
+                # Step 3: PLACEHOLDER for Dynamic Donor HOD + Senior Approvals
+                logger.info(f"    3. Placeholder for dynamic approvals (donor HODs + seniors)")
+                steps.append({
+                    "id": "cross_util_dynamic_placeholder",
+                    "name": "Pending: Donor Department Approvals",
+                    "type": "placeholder",
+                    "level_order": 2,
+                    "is_placeholder": True,
+                    "is_cross_util_step": True,
+                    "cross_util_type": "external",
+                    "description": (
+                        "After SPG allocates budget, donor department HODs must approve "
+                        "the budget transfer. Senior leadership approval may also be required "
+                        "based on the cross-utilization amount. These approval steps will be "
+                        "added automatically after SPG completes allocation."
+                    ),
+                    "metadata": {
+                        "will_be_replaced": True,
+                        "estimated_steps": "2-8 steps (depends on SPG allocation)",
+                        "depends_on": "cross_util_spg",
+                        "replacement_trigger": "spg_allocation_complete"
+                    }
                 })
 
         # Add standard approval steps with proper IDs for UniversalWorkflowService
@@ -469,4 +529,64 @@ class WorkflowResolutionService:
         }
 
         return workflow_def
+
+    async def get_cross_util_senior_approval_levels(
+        self,
+        proposal: CapExProposal,
+        shortfall_amount: Decimal
+    ) -> List[Dict[str, Any]]:
+        """
+        Get senior approval levels needed for cross-utilization based on shortfall amount.
+
+        This is called AFTER SPG allocates to inject senior approval steps.
+        Uses the same approval matrix but checks against shortfall amount.
+
+        Args:
+            proposal: CapEx proposal
+            shortfall_amount: Cross-util shortfall amount
+
+        Returns:
+            List of approval levels needed for cross-util senior approvals
+        """
+
+        logger.info(
+            f"Getting cross-util senior approvals for shortfall: ₹{shortfall_amount:,.2f}"
+        )
+
+        # Get the approval matrix for this proposal
+        matrix = await self._match_approval_matrix(proposal)
+
+        if not matrix or not matrix.approval_levels:
+            logger.warning("No approval matrix found for cross-util senior approvals")
+            return []
+
+        # Filter approval levels based on shortfall amount and applies_to
+        cross_util_levels = []
+
+        for level in matrix.approval_levels:
+            # Check if this level applies to cross-util
+            applies_to = level.get('applies_to', 'both')
+            if applies_to == 'proposal_only':
+                continue  # Skip this level for cross-util
+
+            # Get amount thresholds (use cross-util specific if available)
+            min_amount = level.get('cross_util_min_amount')
+            if min_amount is None:
+                min_amount = level.get('amount_min', 0)
+
+            max_amount = level.get('cross_util_max_amount')
+            if max_amount is None:
+                max_amount = level.get('amount_max')
+
+            # Check if shortfall amount falls in this level's range
+            if shortfall_amount >= Decimal(str(min_amount or 0)):
+                if max_amount is None or shortfall_amount <= Decimal(str(max_amount)):
+                    cross_util_levels.append(level)
+
+        logger.info(
+            f"  Found {len(cross_util_levels)} cross-util senior approval levels:\n"
+            f"    {[l.get('business_role_code') for l in cross_util_levels]}"
+        )
+
+        return cross_util_levels
 
