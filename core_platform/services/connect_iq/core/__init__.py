@@ -18,6 +18,10 @@ from .integration_manager import (
     ProviderNotFoundError,
     IntegrationAlreadyExistsError
 )
+from .system_integration_manager import (
+    SystemIntegrationManager,
+    SystemIntegrationNotFoundError
+)
 
 __all__ = [
     "TokenManager",
@@ -29,5 +33,7 @@ __all__ = [
     "IntegrationNotFoundError",
     "ProviderNotFoundError",
     "IntegrationAlreadyExistsError",
+    "SystemIntegrationManager",
+    "SystemIntegrationNotFoundError",
 ]
 

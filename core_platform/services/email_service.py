@@ -48,25 +48,35 @@ class EmailService(BaseService):
     def __init__(self, session=None):
         super().__init__(session=session)
         
-        # Initialize SendGrid client
-        self.api_key = getattr(settings, 'SENDGRID_API_KEY', None)
-        self.from_email = getattr(settings, 'FROM_EMAIL', 'no-reply@synteraiq.com')
-        self.from_name = getattr(settings, 'FROM_NAME', 'SynteraIQ')
+        # Check if Azure email is enabled
+        self.azure_email_enabled = getattr(settings, 'AZURE_EMAIL_ENABLED', False)
         
-        if self.api_key:
-            try:
-                self.sg = sendgrid.SendGridAPIClient(api_key=self.api_key)
-                self.enabled = True
-                logger.info("SendGrid email service initialized successfully")
-            except Exception as e:
-                logger.error(f"Failed to initialize SendGrid: {str(e)}")
+        # Azure email settings
+        if self.azure_email_enabled:
+            self.from_email = getattr(settings, 'AZURE_EMAIL_FROM_ADDRESS', 'no-reply@synteraiq.com')
+            self.from_name = getattr(settings, 'FROM_NAME', 'SynteraIQ')
+            logger.info("Azure email service enabled (via Microsoft Graph API)")
+            self.enabled = True
+        else:
+            # Initialize SendGrid client
+            self.api_key = getattr(settings, 'SENDGRID_API_KEY', None)
+            self.from_email = getattr(settings, 'FROM_EMAIL', 'no-reply@synteraiq.com')
+            self.from_name = getattr(settings, 'FROM_NAME', 'SynteraIQ')
+            
+            if self.api_key:
+                try:
+                    self.sg = sendgrid.SendGridAPIClient(api_key=self.api_key)
+                    self.enabled = True
+                    logger.info("SendGrid email service initialized successfully")
+                except Exception as e:
+                    logger.error(f"Failed to initialize SendGrid: {str(e)}")
+                    self.sg = None
+                    self.enabled = False
+                    logger.warning("Falling back to development mode (email logging)")
+            else:
                 self.sg = None
                 self.enabled = False
-                logger.warning("Falling back to development mode (email logging)")
-        else:
-            self.sg = None
-            self.enabled = False
-            logger.warning("SendGrid API key not configured - email service disabled")
+                logger.warning("SendGrid API key not configured - email service disabled")
     
     def get_service_name(self) -> str:
         return "EmailService"
@@ -277,7 +287,7 @@ class EmailService(BaseService):
         attachments: List[Dict[str, Any]]
     ) -> Dict[str, Any]:
         """
-        Send email using SendGrid.
+        Send email using Azure Graph API or SendGrid.
         
         Args:
             to_email: Recipient email address
@@ -290,6 +300,17 @@ class EmailService(BaseService):
         Returns:
             Dictionary with send result
         """
+        # Use Azure email if enabled
+        if self.azure_email_enabled:
+            return await self._send_via_azure(
+                to_email=to_email,
+                subject=subject,
+                html_content=html_content,
+                text_content=text_content,
+                template_type=template_type
+            )
+        
+        # Otherwise use SendGrid
         if not self.enabled:
             if settings.DEBUG:
                 # Development mode - log email instead of sending
@@ -425,6 +446,135 @@ class EmailService(BaseService):
             
             raise ExternalServiceException(f"Email delivery failed: {str(e)}")
     
+    async def _send_via_azure(
+        self,
+        to_email: str,
+        subject: str,
+        html_content: str,
+        text_content: str,
+        template_type: str
+    ) -> Dict[str, Any]:
+        """
+        Send email via Microsoft Graph API (Azure email).
+        
+        Uses system service account's Outlook integration.
+        
+        Args:
+            to_email: Recipient email address
+            subject: Email subject
+            html_content: HTML email content
+            text_content: Plain text email content (fallback)
+            template_type: Email template type for tracking
+            
+        Returns:
+            Dictionary with send result
+        """
+        try:
+            # Validate inputs
+            if not to_email or not subject:
+                raise ValidationException("Email address and subject are required")
+            
+            if not html_content and not text_content:
+                raise ValidationException("Either HTML or text content is required")
+            
+            # Get user's account ID from session context
+            # For system emails, we use the account from current context or default account
+            from core_platform.repositories import AccountRepository
+            account_repo = AccountRepository(self.session)
+            
+            # For now, use first active account (in production, this would be configurable)
+            from sqlalchemy import select
+            from core_platform.entities.core.account import Account
+            stmt = select(Account).where(Account.status == "active").limit(1)
+            result = await self.session.execute(stmt)
+            account = result.scalar_one_or_none()
+            
+            if not account:
+                logger.error("No active account found for system email")
+                raise ExternalServiceException("System account not configured for Azure email")
+            
+            # Get system integration
+            from core_platform.services.connect_iq.core.system_integration_manager import (
+                SystemIntegrationManager,
+                SystemIntegrationNotFoundError
+            )
+            from core_platform.services.connect_iq.mcp.mcp_wrapper import MCPWrapper
+            from core_platform.services.redis.base_redis_client import get_redis_client
+            
+            system_integration_manager = SystemIntegrationManager(self.session)
+            
+            try:
+                system_integration = await system_integration_manager.get_system_outlook_integration(
+                    account_id=account.id
+                )
+            except SystemIntegrationNotFoundError as e:
+                logger.error(f"System Outlook integration not configured: {e}")
+                
+                # Fallback to development mode logging
+                if settings.DEBUG:
+                    logger.warning("Azure email not configured - logging email in development mode")
+                    logger.info(f"[AZURE EMAIL] Would send to: {to_email}")
+                    logger.info(f"[AZURE EMAIL] Subject: {subject}")
+                    return {
+                        "success": True,
+                        "message": f"Email logged (Azure not configured) - {to_email}",
+                        "message_id": f"azure-fallback-{hash(to_email + subject)}"
+                    }
+                
+                raise ExternalServiceException(
+                    "Azure email not configured. Please set up system service account integration."
+                )
+            
+            # Initialize MCP wrapper
+            redis_client = await get_redis_client()
+            mcp = MCPWrapper(self.session, redis_client)
+            
+            # Send email via Outlook service
+            # Use HTML content if available, otherwise text
+            body_content = html_content if html_content else text_content
+            body_type = "HTML" if html_content else "Text"
+            
+            await mcp.outlook.send_message(
+                user_integration_id=system_integration.id,
+                to=[to_email],
+                subject=subject,
+                body=body_content,
+                body_type=body_type
+            )
+            
+            logger.info(
+                f"Email sent via Azure Graph API to {to_email} (template: {template_type})"
+            )
+            
+            return {
+                "success": True,
+                "message": "Email sent successfully via Azure",
+                "message_id": f"azure-{template_type}-{hash(to_email + subject)}",
+                "provider": "microsoft_graph"
+            }
+            
+        except ValidationException:
+            raise
+        except ExternalServiceException:
+            raise
+        except Exception as e:
+            logger.error(f"Failed to send email via Azure: {e}")
+            
+            # In development, fall back to logging
+            if settings.DEBUG:
+                logger.warning("Azure email failed - logging in development mode")
+                logger.info(f"[AZURE EMAIL FALLBACK] To: {to_email}")
+                logger.info(f"[AZURE EMAIL FALLBACK] Subject: {subject}")
+                return {
+                    "success": True,
+                    "message": f"Email logged (Azure failed) - {to_email}",
+                    "message_id": f"azure-error-fallback-{hash(to_email + subject)}"
+                }
+            
+            raise ExternalServiceException(f"Azure email delivery failed: {str(e)}")
+    
     def is_configured(self) -> bool:
         """Check if email service is properly configured."""
+        if self.azure_email_enabled:
+            return True  # Azure email configuration validated at runtime
         return self.enabled and bool(self.api_key)
