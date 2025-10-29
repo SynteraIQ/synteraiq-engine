@@ -1,16 +1,16 @@
 # CapEx Entity Review - Summary & Action Plan
 
-**Date:** October 29, 2024  
-**Status:** Ready for Review  
+**Date:** October 29, 2024
+**Status:** Ready for Review
 **Purpose:** Complete entity review with specific change recommendations
 
 ---
 
 ## 🎯 Executive Summary
 
-**Total Entities Reviewed:** 11  
-**Changes Needed:** 6 entities  
-**New Entities Required:** 3  
+**Total Entities Reviewed:** 11
+**Changes Needed:** 6 entities
+**New Entities Required:** 3
 **Estimated Effort:** 2-3 PRs, ~6-8 hours total
 
 ---
@@ -42,7 +42,7 @@
 
 ### 1. CapExProposal ✅
 
-**Status:** Mostly Complete  
+**Status:** Mostly Complete
 **File:** `core_platform/entities/finance/capex/capex_proposal.py`
 
 #### Current State:
@@ -75,7 +75,7 @@ def needs_cross_util(self) -> bool:
 
 ### 2. BudgetAllocation ⚠️
 
-**Status:** Missing Critical Field  
+**Status:** Missing Critical Field
 **File:** `core_platform/entities/finance/budget_allocation.py`
 
 #### Current State:
@@ -97,7 +97,7 @@ def available_budget(self) -> Decimal:
 ```python
 class BudgetAllocation(BaseEntity, StandardEntityMixin):
     # ... existing fields ...
-    
+
     # NEW: Track reserved budget
     reserved: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
@@ -105,7 +105,7 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
         nullable=False,
         comment="Amount reserved by pending proposals/cross-util"
     )
-    
+
     # Fix computed property
     @property
     def available_budget(self) -> Decimal:
@@ -115,11 +115,11 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
 
 #### Migration:
 ```sql
-ALTER TABLE budget_allocations 
+ALTER TABLE budget_allocations
 ADD COLUMN reserved NUMERIC(20,2) DEFAULT 0.00 NOT NULL;
 
 -- Add comment
-COMMENT ON COLUMN budget_allocations.reserved IS 
+COMMENT ON COLUMN budget_allocations.reserved IS
   'Amount reserved by pending proposals/cross-util';
 
 -- Update existing records (set to 0)
@@ -132,7 +132,7 @@ UPDATE budget_allocations SET reserved = 0.00 WHERE reserved IS NULL;
 
 ### 3. CrossUtilizationRequest ⚠️
 
-**Status:** Missing Initiator HOD Approval Fields  
+**Status:** Missing Initiator HOD Approval Fields
 **File:** `core_platform/entities/finance/cross_utilization_request.py`
 
 #### Current State:
@@ -145,7 +145,7 @@ UPDATE budget_allocations SET reserved = 0.00 WHERE reserved IS NULL;
 ```python
 class CrossUtilizationRequest(BaseEntity, StandardEntityMixin):
     # ... existing fields ...
-    
+
     # NEW: Track reserved vs allocated
     total_reserved: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
@@ -153,25 +153,25 @@ class CrossUtilizationRequest(BaseEntity, StandardEntityMixin):
         nullable=False,
         comment="Amount reserved (pending donor HOD approval)"
     )
-    
+
     # NEW: Initiator HOD approval
     approved_by_initiator_hod: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("users.id"),
         nullable=True,
         comment="Initiator's HOD who approved the cross-util request"
     )
-    
+
     approved_by_initiator_hod_at: Mapped[Optional[datetime]] = mapped_column(
         nullable=True,
         comment="When initiator HOD approved"
     )
-    
+
     initiator_hod_notes: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
         comment="Notes from initiator HOD"
     )
-    
+
     # Update status values
     # OLD: 'draft', 'submitted', 'allocated', 'approved', 'rejected', 'transferred'
     # NEW: Add more granular statuses:
@@ -187,14 +187,14 @@ class CrossUtilizationRequest(BaseEntity, StandardEntityMixin):
 
 #### Migration:
 ```sql
-ALTER TABLE cross_utilization_requests 
+ALTER TABLE cross_utilization_requests
   ADD COLUMN total_reserved NUMERIC(20,2) DEFAULT 0.00 NOT NULL,
   ADD COLUMN approved_by_initiator_hod UUID REFERENCES users(id),
   ADD COLUMN approved_by_initiator_hod_at TIMESTAMP,
   ADD COLUMN initiator_hod_notes TEXT;
 
 -- Add indexes
-CREATE INDEX ix_cross_util_initiator_hod 
+CREATE INDEX ix_cross_util_initiator_hod
   ON cross_utilization_requests(approved_by_initiator_hod);
 ```
 
@@ -204,39 +204,39 @@ CREATE INDEX ix_cross_util_initiator_hod
 
 ### 4. CrossUtilizationAllocation ⚠️
 
-**Status:** Missing Donor HOD Approval Fields  
+**Status:** Missing Donor HOD Approval Fields
 **File:** `core_platform/entities/finance/cross_utilization_allocation.py`
 
 #### Recommended Changes:
 ```python
 class CrossUtilizationAllocation(BaseEntity, StandardEntityMixin):
     # ... existing fields ...
-    
+
     # NEW: Explicit donor department (for easy querying)
     donor_department_id: Mapped[UUID] = mapped_column(
         ForeignKey("departments.id"),
         nullable=False,
         comment="Donor department (explicit for querying)"
     )
-    
+
     # NEW: Donor HOD approval
     approved_by_donor_hod: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("users.id"),
         nullable=True,
         comment="Donor department HOD who approved this transfer"
     )
-    
+
     approved_by_donor_hod_at: Mapped[Optional[datetime]] = mapped_column(
         nullable=True,
         comment="When donor HOD approved"
     )
-    
+
     donor_hod_notes: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
         comment="Notes from donor HOD"
     )
-    
+
     # Update status values
     # OLD: Might not have clear statuses
     # NEW: 'pending', 'approved', 'rejected', 'transferred'
@@ -244,7 +244,7 @@ class CrossUtilizationAllocation(BaseEntity, StandardEntityMixin):
 
 #### Migration:
 ```sql
-ALTER TABLE cross_utilization_allocations 
+ALTER TABLE cross_utilization_allocations
   ADD COLUMN donor_department_id UUID REFERENCES departments(id),
   ADD COLUMN approved_by_donor_hod UUID REFERENCES users(id),
   ADD COLUMN approved_by_donor_hod_at TIMESTAMP,
@@ -257,13 +257,13 @@ FROM budget_allocations ba
 WHERE cua.donor_budget_id = ba.id;
 
 -- Make donor_department_id NOT NULL after backfill
-ALTER TABLE cross_utilization_allocations 
+ALTER TABLE cross_utilization_allocations
   ALTER COLUMN donor_department_id SET NOT NULL;
 
 -- Add indexes
-CREATE INDEX ix_cross_util_alloc_donor_dept 
+CREATE INDEX ix_cross_util_alloc_donor_dept
   ON cross_utilization_allocations(donor_department_id);
-CREATE INDEX ix_cross_util_alloc_donor_hod 
+CREATE INDEX ix_cross_util_alloc_donor_hod
   ON cross_utilization_allocations(approved_by_donor_hod);
 ```
 
@@ -273,14 +273,14 @@ CREATE INDEX ix_cross_util_alloc_donor_hod
 
 ### 5. ApprovalMatrixLevel ⚠️
 
-**Status:** Missing Cross-Util Configuration  
+**Status:** Missing Cross-Util Configuration
 **File:** `core_platform/entities/finance/capex/approval_matrix.py`
 
 #### Recommended Changes:
 ```python
 class ApprovalMatrixLevel(BaseEntity, StandardEntityMixin):
     # ... existing fields ...
-    
+
     # NEW: Apply to which approval type
     applies_to: Mapped[str] = mapped_column(
         String(50),
@@ -288,14 +288,14 @@ class ApprovalMatrixLevel(BaseEntity, StandardEntityMixin):
         nullable=False,
         comment="'both', 'proposal_only', or 'cross_util_only'"
     )
-    
+
     # NEW: Different thresholds for cross-util (optional)
     cross_util_min_amount: Mapped[Optional[Decimal]] = mapped_column(
         Numeric(20, 2),
         nullable=True,
         comment="Override min_amount for cross-util approvals"
     )
-    
+
     cross_util_max_amount: Mapped[Optional[Decimal]] = mapped_column(
         Numeric(20, 2),
         nullable=True,
@@ -305,18 +305,18 @@ class ApprovalMatrixLevel(BaseEntity, StandardEntityMixin):
 
 #### Migration:
 ```sql
-ALTER TABLE approval_matrix_levels 
+ALTER TABLE approval_matrix_levels
   ADD COLUMN applies_to VARCHAR(50) DEFAULT 'both' NOT NULL,
   ADD COLUMN cross_util_min_amount NUMERIC(20,2),
   ADD COLUMN cross_util_max_amount NUMERIC(20,2);
 
 -- Add check constraint
-ALTER TABLE approval_matrix_levels 
-  ADD CONSTRAINT chk_applies_to 
+ALTER TABLE approval_matrix_levels
+  ADD CONSTRAINT chk_applies_to
   CHECK (applies_to IN ('both', 'proposal_only', 'cross_util_only'));
 
 -- Add index
-CREATE INDEX ix_approval_matrix_level_applies_to 
+CREATE INDEX ix_approval_matrix_level_applies_to
   ON approval_matrix_levels(applies_to);
 ```
 
@@ -326,59 +326,59 @@ CREATE INDEX ix_approval_matrix_level_applies_to
 
 ### 6. BudgetReservation ❌ NEW
 
-**Status:** Must Create  
+**Status:** Must Create
 **Priority:** HIGH
 
 #### Entity Definition:
 ```python
 class BudgetReservation(BaseEntity, StandardEntityMixin):
     """Track budget reservations for pending proposals/requests"""
-    
+
     __tablename__ = "budget_reservations"
-    
+
     budget_allocation_id: Mapped[UUID] = mapped_column(
         ForeignKey("budget_allocations.id"),
         nullable=False
     )
-    
+
     reservation_type: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
         comment="'proposal' or 'cross_util_allocation'"
     )
-    
+
     entity_type: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
         comment="'CapExProposal' or 'CrossUtilizationAllocation'"
     )
-    
+
     entity_id: Mapped[UUID] = mapped_column(nullable=False)
-    
+
     amount: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
         nullable=False
     )
-    
+
     status: Mapped[str] = mapped_column(
         String(50),
         default="active",
         comment="'active', 'released', 'converted'"
     )
-    
+
     reserved_at: Mapped[datetime] = mapped_column(default=datetime.now)
     released_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     expires_at: Mapped[Optional[datetime]] = mapped_column(
         nullable=True,
         comment="Auto-release after this time"
     )
-    
+
     reserved_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    
+
     # Relationships
     budget_allocation: Mapped["BudgetAllocation"] = relationship()
-    
+
     __table_args__ = (
         Index("ix_budget_reservations_budget", "budget_allocation_id"),
         Index("ix_budget_reservations_entity", "entity_type", "entity_id"),
@@ -419,32 +419,32 @@ CREATE INDEX ix_budget_reservations_status ON budget_reservations(status);
 
 ### 7. BudgetTransaction ❌ NEW
 
-**Status:** Must Create  
+**Status:** Must Create
 **Priority:** HIGH (Audit Trail)
 
 #### Entity Definition:
 ```python
 class BudgetTransaction(BaseEntity):
     """Immutable audit trail for all budget changes"""
-    
+
     __tablename__ = "budget_transactions"
-    
+
     budget_allocation_id: Mapped[UUID] = mapped_column(
         ForeignKey("budget_allocations.id"),
         nullable=False
     )
-    
+
     transaction_type: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
         comment="'reserve', 'release', 'allocate', 'transfer_out', 'transfer_in', 'adjustment'"
     )
-    
+
     amount: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
         nullable=False
     )
-    
+
     # Before/After State (for audit)
     before_allocated: Mapped[Decimal] = mapped_column(Numeric(20, 2))
     after_allocated: Mapped[Decimal] = mapped_column(Numeric(20, 2))
@@ -452,19 +452,19 @@ class BudgetTransaction(BaseEntity):
     after_reserved: Mapped[Decimal] = mapped_column(Numeric(20, 2))
     before_available: Mapped[Decimal] = mapped_column(Numeric(20, 2))
     after_available: Mapped[Decimal] = mapped_column(Numeric(20, 2))
-    
+
     # Related Entity
     entity_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     entity_id: Mapped[Optional[UUID]] = mapped_column(nullable=True)
-    
+
     # Audit
     performed_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     performed_at: Mapped[datetime] = mapped_column(default=datetime.now)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    
+
     # Relationships
     budget_allocation: Mapped["BudgetAllocation"] = relationship()
-    
+
     __table_args__ = (
         Index("ix_budget_transactions_budget", "budget_allocation_id"),
         Index("ix_budget_transactions_type", "transaction_type"),
