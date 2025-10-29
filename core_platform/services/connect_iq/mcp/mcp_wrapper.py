@@ -111,8 +111,8 @@ class MCPWrapper:
     def teams(self):
         """Get Teams service (lazy initialization)"""
         if self._teams is None:
-            # Will be implemented in STEP 12
-            raise NotImplementedError("Teams service not yet implemented")
+            from core_platform.services.connect_iq.mcp.services.teams_service import TeamsService
+            self._teams = TeamsService(self)
         return self._teams
     
     @property

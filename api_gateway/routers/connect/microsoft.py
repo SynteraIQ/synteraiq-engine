@@ -783,43 +783,314 @@ async def get_onedrive_download_url(
 
 
 # ============================================================================
-# Teams Endpoints (Stubs for STEP 12)
+# Teams Endpoints
 # ============================================================================
 
 @router.get(
-    "/teams/messages",
-    summary="List Teams messages",
-    description="List messages from Teams channels (to be implemented)"
+    "/teams",
+    summary="List Teams",
+    description="Get list of teams user is a member of"
 )
 @limiter.limit("60 per minute")
-async def list_teams_messages(
+async def list_teams(
     request: Request,
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
 ) -> Dict[str, Any]:
-    """List Teams messages - to be implemented in STEP 12"""
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Teams integration will be implemented in STEP 12"
-    )
+    """
+    List teams user is a member of.
+    
+    Requires: Team.ReadBasic.All scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # List teams
+        teams_list = await mcp.teams.list_teams(
+            user_integration_id=integration.id
+        )
+        
+        return {
+            "success": True,
+            "teams": teams_list
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to list Teams: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to list Teams"
+        )
 
-
-# ============================================================================
-# Calendar Endpoints (Stubs for STEP 12)
-# ============================================================================
 
 @router.get(
-    "/calendar/events",
-    summary="List calendar events",
-    description="List user's calendar events (to be implemented)"
+    "/teams/{team_id}/channels",
+    summary="List Team channels",
+    description="Get channels in a team"
 )
 @limiter.limit("60 per minute")
-async def list_calendar_events(
+async def list_team_channels(
     request: Request,
-    current_user: User = Depends(get_current_user)
+    team_id: str,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
 ) -> Dict[str, Any]:
-    """List calendar events - to be implemented in STEP 12"""
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Calendar integration will be implemented in STEP 12"
-    )
+    """
+    List channels in a team.
+    
+    Requires: Team.ReadBasic.All scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # List channels
+        channels_list = await mcp.teams.list_channels(
+            user_integration_id=integration.id,
+            team_id=team_id
+        )
+        
+        return {
+            "success": True,
+            "channels": channels_list
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to list channels: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to list channels"
+        )
+
+
+@router.get(
+    "/teams/{team_id}/channels/{channel_id}/messages",
+    summary="List channel messages",
+    description="Get messages from a Teams channel"
+)
+@limiter.limit("60 per minute")
+async def list_channel_messages(
+    request: Request,
+    team_id: str,
+    channel_id: str,
+    top: int = Query(50, ge=1, le=50, description="Number of messages"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    List messages in a Teams channel.
+    
+    Requires: ChannelMessage.Read.All scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # List messages
+        messages_list = await mcp.teams.list_channel_messages(
+            user_integration_id=integration.id,
+            team_id=team_id,
+            channel_id=channel_id,
+            top=top
+        )
+        
+        return {
+            "success": True,
+            "messages": messages_list
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to list channel messages: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to list messages"
+        )
+
+
+@router.post(
+    "/teams/{team_id}/channels/{channel_id}/messages",
+    summary="Send channel message",
+    description="Send message to a Teams channel"
+)
+@limiter.limit("30 per minute")
+async def send_channel_message(
+    request: Request,
+    team_id: str,
+    channel_id: str,
+    message: str = Query(..., description="Message content"),
+    content_type: str = Query("text", description="Content type (text or html)"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    Send message to a Teams channel.
+    
+    Requires: ChannelMessage.Send scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # Send message
+        result = await mcp.teams.send_channel_message(
+            user_integration_id=integration.id,
+            team_id=team_id,
+            channel_id=channel_id,
+            message=message,
+            content_type=content_type
+        )
+        
+        return {
+            "success": True,
+            "message": "Message sent successfully",
+            "message_id": result.get("id")
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to send channel message: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to send message"
+        )
+
+
+@router.get(
+    "/teams/chats",
+    summary="List user's chats",
+    description="Get list of user's 1:1 and group chats"
+)
+@limiter.limit("60 per minute")
+async def list_chats(
+    request: Request,
+    top: int = Query(50, ge=1, le=50, description="Number of chats"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    request_id: str = Depends(get_request_id)
+) -> Dict[str, Any]:
+    """
+    List user's chats.
+    
+    Requires: Chat.Read scope
+    """
+    try:
+        # Get user's Microsoft integration
+        integration_manager = IntegrationManager(session)
+        integration = await integration_manager.get_user_integration(
+            current_user.id,
+            "microsoft_365"
+        )
+        
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Microsoft 365 not connected. Please connect first."
+            )
+        
+        # Initialize MCP wrapper
+        redis_client = await get_redis_client()
+        mcp = MCPWrapper(session, redis_client)
+        
+        # List chats
+        chats_list = await mcp.teams.list_chats(
+            user_integration_id=integration.id,
+            top=top
+        )
+        
+        return {
+            "success": True,
+            "chats": chats_list
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Failed to list chats: {e}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to list chats"
+        )
 

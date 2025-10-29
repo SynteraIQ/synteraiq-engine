@@ -20,8 +20,8 @@ MICROSOFT_SCOPE_PROFILES = {
         "offline": ["offline_access"]
     },
     "teams": {
-        "read": ["Chat.Read", "User.Read"],
-        "write": ["Chat.ReadWrite", "User.Read"],
+        "read": ["Team.ReadBasic.All", "ChannelMessage.Read.All", "Chat.Read", "User.Read"],
+        "write": ["Team.ReadBasic.All", "ChannelMessage.Send", "Chat.ReadWrite", "User.Read"],
         "offline": ["offline_access"]
     },
     "calendar": {
@@ -48,10 +48,16 @@ OPERATION_SCOPES = {
     "onedrive.create_folder": ["Files.ReadWrite"],
     
     # Teams operations
-    "teams.list_teams": ["Chat.Read"],
-    "teams.get_channel": ["Chat.Read"],
-    "teams.send_message": ["Chat.ReadWrite"],
-    "teams.list_messages": ["Chat.Read"],
+    "teams.list_teams": ["Team.ReadBasic.All"],
+    "teams.list_channels": ["Team.ReadBasic.All"],
+    "teams.get_channel": ["Team.ReadBasic.All"],
+    "teams.send_message": ["ChannelMessage.Send"],
+    "teams.list_messages": ["ChannelMessage.Read.All"],
+    "teams.reply_to_message": ["ChannelMessage.Send"],
+    "teams.get_members": ["TeamMember.Read.All"],
+    "teams.create_channel": ["Channel.Create"],
+    "teams.send_chat_message": ["Chat.ReadWrite"],
+    "teams.list_chats": ["Chat.Read"],
     
     # Calendar operations
     "calendar.list_events": ["Calendars.Read"],
