@@ -16,6 +16,7 @@ from .core.integration_manager import (
     ProviderNotFoundError,
     IntegrationAlreadyExistsError
 )
+from .core.base_connector import BaseConnector, AuthType, ConnectorStatus
 from .mcp.mcp_wrapper import MCPWrapper
 
 __all__ = [
@@ -25,6 +26,9 @@ __all__ = [
     "IntegrationNotFoundError",
     "ProviderNotFoundError",
     "IntegrationAlreadyExistsError",
+    "BaseConnector",
+    "AuthType",
+    "ConnectorStatus",
     "MCPWrapper",
 ]
 
