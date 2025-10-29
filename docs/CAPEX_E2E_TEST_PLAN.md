@@ -1,8 +1,8 @@
 # CapEx Proposal End-to-End Testing Plan
 
-**Date:** October 29, 2024  
-**Purpose:** Validate complete CapEx proposal workflow before Monday GO/NO-GO  
-**Tester:** ___________  
+**Date:** October 29, 2024
+**Purpose:** Validate complete CapEx proposal workflow before Monday GO/NO-GO
+**Tester:** ___________
 **Environment:** Development
 
 ---
@@ -49,7 +49,7 @@ npm run dev
 SELECT id, name, department_id FROM aop_projects LIMIT 5;
 
 -- Verify budget allocations exist
-SELECT id, aop_project_id, total_budget, allocated, available 
+SELECT id, aop_project_id, total_budget, allocated, available
 FROM budget_allocations LIMIT 5;
 ```
 
@@ -116,7 +116,7 @@ Cross-Util Type: None
 - [ ] Verify approval steps are shown (no cross-util steps)
 - [ ] Verify first step is "Pending" status
 
-**Test Result:** ☐ PASS  ☐ FAIL  
+**Test Result:** ☐ PASS  ☐ FAIL
 **Notes:** _________________________________
 
 ---
@@ -187,7 +187,7 @@ Shortfall: [Z]L
   ```
   Internal Cross-Utilization
   ✓ [N] project(s) selected
-  
+
   Selected Projects:
   • [Project 1]: [Amount]L
   • [Project 2]: [Amount]L
@@ -301,7 +301,7 @@ Step 4: Creating allocations from initiator selections...
   [Project 2]          | [Y]L    | Active
   ```
 
-**Test Result:** ☐ PASS  ☐ FAIL  
+**Test Result:** ☐ PASS  ☐ FAIL
 **Notes:** _________________________________
 
 ---
@@ -346,13 +346,13 @@ Creating EXTERNAL cross-util workflow steps:
   ```
   1. HOD: Approve Cross-Utilization Request ⏳
      - No allocation action, just approval
-  
+
   2. SPG: Allocate Budget Sources ⏳
      - Action: allocate_budget_sources
      - SPG will select from ALL departments
   ```
 
-**Test Result:** ☐ PASS  ☐ FAIL  
+**Test Result:** ☐ PASS  ☐ FAIL
 **Notes:** _________________________________
 
 ---
@@ -416,7 +416,7 @@ Check for:
 - [ ] Next approval step becomes active
 - [ ] Cross-util request status = "allocated"
 
-**Test Result:** ☐ PASS  ☐ FAIL  
+**Test Result:** ☐ PASS  ☐ FAIL
 **Notes:** _________________________________
 
 ---
@@ -461,7 +461,7 @@ Check for:
 | 5. SPG Allocation | ☐ Pass ☐ Fail | ___ min | _____________ |
 | E1-E5. Error Cases | ☐ Pass ☐ Fail | ___ min | _____________ |
 
-**Overall Result:** ☐ READY FOR GO  ☐ ISSUES FOUND  
+**Overall Result:** ☐ READY FOR GO  ☐ ISSUES FOUND
 
 ---
 
@@ -533,9 +533,9 @@ These can be fixed after:
 
 ---
 
-**Test Started:** ___________ (Time)  
-**Test Completed:** ___________ (Time)  
-**Tested By:** ___________  
+**Test Started:** ___________ (Time)
+**Test Completed:** ___________ (Time)
+**Tested By:** ___________
 **Overall Assessment:** ☐ GO  ☐ NO-GO  ☐ GO WITH CONDITIONS
 
 ---
