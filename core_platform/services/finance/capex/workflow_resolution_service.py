@@ -80,29 +80,21 @@ class WorkflowResolutionService:
         approval_steps = []
 
         if not matrix:
-            if is_external_cross_util:
-                # For external cross-util, no approval matrix is OK
-                # We'll just run HOD + SPG steps, then require matrix setup later
-                logger.info(
-                    f"⚠️ No approval matrix found, but external cross-util selected | "
-                    f"Will run cross-util steps only (HOD + SPG)"
-                )
-                approval_steps = []  # No standard approval steps yet
-            else:
-                # For standard approval, matrix is required
-                logger.error(
-                    f"No approval matrix configured for proposal | "
-                    f"amount={proposal.amount} | "
-                    f"category={proposal.category} | "
-                    f"workspace={proposal.workspace_id}"
-                )
-                raise BusinessException(
-                    message=(
-                        f"No approval matrix configured for proposals with amount ₹{proposal.amount:,.2f} "
-                        f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
-                    ),
-                    code="NO_APPROVAL_MATRIX"
-                )
+            # For ANY proposal (external cross-util or not), approval matrix is required
+            logger.error(
+                f"No approval matrix configured for proposal | "
+                f"amount={proposal.amount} | "
+                f"category={proposal.category} | "
+                f"is_budgeted={proposal.category == 'budgeted'} | "
+                f"workspace={proposal.workspace_id}"
+            )
+            raise BusinessException(
+                message=(
+                    f"No approval matrix configured for proposals with amount ₹{proposal.amount:,.2f} "
+                    f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
+                ),
+                code="NO_APPROVAL_MATRIX"
+            )
         else:
             logger.info(f"Matched matrix: {matrix.name} (priority={matrix.priority})")
 
