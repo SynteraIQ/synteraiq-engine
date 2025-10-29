@@ -14,7 +14,7 @@ Example:
     }
 """
 
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, TypedDict, Literal
 from uuid import UUID
 from sqlalchemy import String, Integer, Boolean, Text, ForeignKey, Index
 from sqlalchemy.orm import Mapped, mapped_column
@@ -22,6 +22,51 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import StandardEntityMixin
+
+
+# ========== Type Definitions ==========
+
+class ApprovalConditions(TypedDict, total=False):
+    """
+    Type definition for approval matrix conditions.
+
+    Only fields present are checked - flexible matching.
+    """
+    amount_min: float  # Minimum amount threshold
+    amount_max: Optional[float]  # Maximum amount (null = unlimited)
+    is_budgeted: bool  # Is proposal budgeted?
+    category: str  # Category filter
+    department_id: str  # Department filter (UUID as string)
+    priority: str  # Priority filter
+
+
+class ApprovalLevel(TypedDict, total=False):
+    """
+    Type definition for a single approval level.
+
+    Required fields:
+    - level: Sequence number (1, 2, 3...)
+    - business_role_code: Role code (HOD, VP, EVP, CEO, etc.)
+
+    Optional fields:
+    - sla_hours: SLA for this approval
+    - can_delegate: Can this approver delegate?
+    - applies_to: Which approvals this level applies to
+    - cross_util_min_amount: Different threshold for cross-util
+    - cross_util_max_amount: Different threshold for cross-util
+    """
+    # Required
+    level: int
+    business_role_code: str
+
+    # Optional
+    sla_hours: int
+    can_delegate: bool
+
+    # Cross-Utilization Support
+    applies_to: Literal["both", "proposal_only", "cross_util_only"]
+    cross_util_min_amount: Optional[float]
+    cross_util_max_amount: Optional[float]
 
 
 class ApprovalMatrix(BaseEntity, StandardEntityMixin):
@@ -72,48 +117,14 @@ class ApprovalMatrix(BaseEntity, StandardEntityMixin):
     conditions: Mapped[Dict[str, Any]] = mapped_column(
         JSONB,
         nullable=False,
-        comment="""
-        Flexible condition matching. Common fields:
-        - amount_min: Decimal
-        - amount_max: Decimal (null = unlimited)
-        - is_budgeted: bool
-        - category: str (optional)
-        - department_id: UUID (optional)
-
-        Only fields present in JSON are checked.
-        """
+        comment="Condition matching rules (see ApprovalConditions TypedDict for structure)"
     )
 
     # ========== Approval Sequence (JSON) ==========
     approval_levels: Mapped[List[Dict[str, Any]]] = mapped_column(
         JSONB,
         nullable=False,
-        comment="""
-        Store approval sequence directly as JSON array:
-        [
-          {
-            level: 1, 
-            business_role_code: "GM", 
-            sla_hours: 24, 
-            can_delegate: false,
-            applies_to: "both",  # "both", "proposal_only", "cross_util_only"
-            cross_util_min_amount: null,  # Optional: different threshold for cross-util
-            cross_util_max_amount: null
-          },
-          {
-            level: 2, 
-            business_role_code: "VP", 
-            sla_hours: 48, 
-            can_delegate: true,
-            applies_to: "proposal_only"  # VP only for proposals, not cross-util
-          }
-        ]
-
-        New fields for cross-utilization:
-        - applies_to: Which approvals this level applies to
-        - cross_util_min_amount: Optional different threshold for cross-util
-        - cross_util_max_amount: Optional different threshold for cross-util
-        """
+        comment="Array of approval levels (see ApprovalLevel TypedDict for structure)"
     )
 
     # ========== Priority ==========
