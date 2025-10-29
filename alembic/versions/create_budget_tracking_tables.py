@@ -27,28 +27,28 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     """
     PR #2: Create Budget Tracking Tables
-    
+
     Tables:
     1. budget_reservations - Track reserved budget
     2. capex_budget_movements - Budget movement audit trail
     """
-    
+
     print("\n" + "="*70)
     print("PR #2: Creating Budget Tracking Tables")
     print("="*70)
-    
+
     # ========== 1. Create budget_reservations table ==========
     print("\n1/2: Creating budget_reservations table...")
-    
+
     op.create_table(
         'budget_reservations',
-        
+
         # Primary Key
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
-        
+
         # Standard fields
         sa.Column('account_id', postgresql.UUID(as_uuid=True), nullable=False),
-        
+
         # Budget Allocation Reference
         sa.Column(
             'budget_allocation_id',
@@ -57,7 +57,7 @@ def upgrade() -> None:
             nullable=False,
             comment='Which budget allocation this reservation is from'
         ),
-        
+
         # Reservation Type
         sa.Column(
             'reservation_type',
@@ -65,7 +65,7 @@ def upgrade() -> None:
             nullable=False,
             comment="Type: 'proposal' or 'cross_util_allocation'"
         ),
-        
+
         # Entity Reference
         sa.Column(
             'entity_type',
@@ -79,7 +79,7 @@ def upgrade() -> None:
             nullable=False,
             comment='ID of the entity this reservation is for'
         ),
-        
+
         # Amount
         sa.Column(
             'amount',
@@ -87,7 +87,7 @@ def upgrade() -> None:
             nullable=False,
             comment='Amount reserved'
         ),
-        
+
         # Status
         sa.Column(
             'status',
@@ -96,7 +96,7 @@ def upgrade() -> None:
             server_default='active',
             comment="'active', 'released', 'converted'"
         ),
-        
+
         # Timestamps
         sa.Column(
             'reserved_at',
@@ -117,27 +117,57 @@ def upgrade() -> None:
             nullable=True,
             comment='Auto-release after this time'
         ),
-        
+
         # Audit
         sa.Column(
             'reserved_by',
             postgresql.UUID(as_uuid=True),
-            sa.ForeignKey('users.id', ondelete='SET NULL'),
             nullable=False,
             comment='User who created the reservation'
         ),
         sa.Column('notes', sa.Text(), nullable=True),
-        
+
         # Standard audit fields
         sa.Column('created_at', sa.DateTime(), server_default=sa.text('NOW()')),
         sa.Column('updated_at', sa.DateTime(), server_default=sa.text('NOW()')),
-        sa.Column('created_by', postgresql.UUID(as_uuid=True), sa.ForeignKey('users.id')),
-        sa.Column('updated_by', postgresql.UUID(as_uuid=True), sa.ForeignKey('users.id')),
+        sa.Column('created_by', postgresql.UUID(as_uuid=True)),
+        sa.Column('updated_by', postgresql.UUID(as_uuid=True)),
         sa.Column('is_deleted', sa.Boolean(), server_default='false'),
         sa.Column('deleted_at', sa.DateTime()),
-        sa.Column('deleted_by', postgresql.UUID(as_uuid=True), sa.ForeignKey('users.id')),
+        sa.Column('deleted_by', postgresql.UUID(as_uuid=True)),
     )
-    
+
+    # Add foreign keys separately with unique names
+    op.create_foreign_key(
+        'fk_budget_reservations_reserved_by',
+        'budget_reservations',
+        'users',
+        ['reserved_by'],
+        ['id'],
+        ondelete='SET NULL'
+    )
+    op.create_foreign_key(
+        'fk_budget_reservations_created_by',
+        'budget_reservations',
+        'users',
+        ['created_by'],
+        ['id']
+    )
+    op.create_foreign_key(
+        'fk_budget_reservations_updated_by',
+        'budget_reservations',
+        'users',
+        ['updated_by'],
+        ['id']
+    )
+    op.create_foreign_key(
+        'fk_budget_reservations_deleted_by',
+        'budget_reservations',
+        'users',
+        ['deleted_by'],
+        ['id']
+    )
+
     # Create indexes for budget_reservations
     op.create_index(
         'ix_budget_reservations_budget',
@@ -160,7 +190,7 @@ def upgrade() -> None:
         ['expires_at'],
         postgresql_where=sa.text('expires_at IS NOT NULL')
     )
-    
+
     # Create check constraints
     op.create_check_constraint(
         'chk_reservation_type',
@@ -177,30 +207,29 @@ def upgrade() -> None:
         'budget_reservations',
         'amount > 0'
     )
-    
+
     print("  ✓ budget_reservations table created with 4 indexes and 3 constraints")
-    
+
     # ========== 2. Create capex_budget_movements table ==========
     print("\n2/2: Creating capex_budget_movements table...")
-    
+
     op.create_table(
         'capex_budget_movements',
-        
+
         # Primary Key
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
-        
+
         # Standard fields
         sa.Column('account_id', postgresql.UUID(as_uuid=True), nullable=False),
-        
+
         # Core References
         sa.Column(
             'proposal_id',
             postgresql.UUID(as_uuid=True),
-            sa.ForeignKey('capex_proposals.id', ondelete='CASCADE'),
             nullable=False,
             comment='CapEx proposal this movement relates to'
         ),
-        
+
         # Movement Type
         sa.Column(
             'movement_type',
@@ -208,7 +237,7 @@ def upgrade() -> None:
             nullable=False,
             comment="'reserve', 'release', 'allocate', 'transfer_out', 'transfer_in', 'adjust', 'spend'"
         ),
-        
+
         # From/To Entities
         sa.Column('from_entity_type', sa.String(50), nullable=True),
         sa.Column('from_entity_id', postgresql.UUID(as_uuid=True), nullable=True),
@@ -216,20 +245,19 @@ def upgrade() -> None:
         sa.Column('to_entity_type', sa.String(50), nullable=True),
         sa.Column('to_entity_id', postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column('to_entity_name', sa.String(255), nullable=True),
-        
+
         # Amount
         sa.Column('amount', sa.Numeric(20, 2), nullable=False, comment='Amount moved'),
         sa.Column('currency', sa.String(10), nullable=False, server_default='Lacs'),
-        
+
         # Budget Allocation Context
         sa.Column(
             'budget_allocation_id',
             postgresql.UUID(as_uuid=True),
-            sa.ForeignKey('budget_allocations.id', ondelete='SET NULL'),
             nullable=True,
             comment='Budget allocation affected by this movement'
         ),
-        
+
         # Before/After State
         sa.Column('before_allocated', sa.Numeric(20, 2), nullable=True),
         sa.Column('after_allocated', sa.Numeric(20, 2), nullable=True),
@@ -237,23 +265,21 @@ def upgrade() -> None:
         sa.Column('after_reserved', sa.Numeric(20, 2), nullable=True),
         sa.Column('before_available', sa.Numeric(20, 2), nullable=True),
         sa.Column('after_available', sa.Numeric(20, 2), nullable=True),
-        
+
         # Cross-Utilization Context
         sa.Column(
             'cross_util_request_id',
             postgresql.UUID(as_uuid=True),
-            sa.ForeignKey('cross_utilization_requests.id', ondelete='SET NULL'),
             nullable=True,
             comment='Cross-util request if this is a cross-util movement'
         ),
         sa.Column(
             'cross_util_allocation_id',
             postgresql.UUID(as_uuid=True),
-            sa.ForeignKey('cross_utilization_allocations.id', ondelete='SET NULL'),
             nullable=True,
             comment='Specific allocation if this is a cross-util movement'
         ),
-        
+
         # Fiscal Year
         sa.Column(
             'fiscal_year',
@@ -261,12 +287,11 @@ def upgrade() -> None:
             nullable=False,
             comment='Fiscal year for this movement'
         ),
-        
+
         # Who & When
         sa.Column(
             'performed_by',
             postgresql.UUID(as_uuid=True),
-            sa.ForeignKey('users.id', ondelete='SET NULL'),
             nullable=False,
             comment='User who performed this budget movement'
         ),
@@ -277,7 +302,7 @@ def upgrade() -> None:
             server_default=sa.text('NOW()'),
             comment='When this movement occurred'
         ),
-        
+
         # Reason & Context
         sa.Column('reason', sa.Text(), nullable=True, comment='Reason for movement'),
         sa.Column(
@@ -287,10 +312,52 @@ def upgrade() -> None:
             server_default='{}',
             comment='Additional context and metadata'
         ),
-        
+
         # Standard audit fields
         sa.Column('created_at', sa.DateTime(), server_default=sa.text('NOW()')),
         sa.Column('updated_at', sa.DateTime(), server_default=sa.text('NOW()')),
+    )
+
+    # Add foreign keys for capex_budget_movements
+    op.create_foreign_key(
+        'fk_capex_budget_mov_proposal',
+        'capex_budget_movements',
+        'capex_proposals',
+        ['proposal_id'],
+        ['id'],
+        ondelete='CASCADE'
+    )
+    op.create_foreign_key(
+        'fk_capex_budget_mov_budget_alloc',
+        'capex_budget_movements',
+        'budget_allocations',
+        ['budget_allocation_id'],
+        ['id'],
+        ondelete='SET NULL'
+    )
+    op.create_foreign_key(
+        'fk_capex_budget_mov_cross_util_req',
+        'capex_budget_movements',
+        'cross_utilization_requests',
+        ['cross_util_request_id'],
+        ['id'],
+        ondelete='SET NULL'
+    )
+    op.create_foreign_key(
+        'fk_capex_budget_mov_cross_util_alloc',
+        'capex_budget_movements',
+        'cross_utilization_allocations',
+        ['cross_util_allocation_id'],
+        ['id'],
+        ondelete='SET NULL'
+    )
+    op.create_foreign_key(
+        'fk_capex_budget_mov_performer',
+        'capex_budget_movements',
+        'users',
+        ['performed_by'],
+        ['id'],
+        ondelete='SET NULL'
     )
     
     # Create indexes for capex_budget_movements
@@ -329,7 +396,7 @@ def upgrade() -> None:
         'capex_budget_movements',
         ['fiscal_year', 'movement_type', 'amount']
     )
-    
+
     # Create check constraints
     op.create_check_constraint(
         'chk_budget_movement_type',
@@ -341,9 +408,9 @@ def upgrade() -> None:
         'capex_budget_movements',
         'amount > 0'
     )
-    
+
     print("  ✓ capex_budget_movements table created with 7 indexes and 2 constraints")
-    
+
     # ========== 3. Summary ==========
     print("\n" + "="*70)
     print("✅ Budget Tracking Tables Created!")
@@ -369,16 +436,16 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Rollback: Drop budget tracking tables"""
-    
+
     print("\n⚠️  Rolling back PR #2 changes...")
-    
+
     # Drop capex_budget_movements
     print("  Dropping capex_budget_movements...")
     op.drop_table('capex_budget_movements')
-    
+
     # Drop budget_reservations
     print("  Dropping budget_reservations...")
     op.drop_table('budget_reservations')
-    
+
     print("✓ Rollback complete")
 
