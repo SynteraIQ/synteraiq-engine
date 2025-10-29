@@ -9,8 +9,13 @@ Core services for integration management:
 """
 
 from .token_manager import TokenManager
+from .scope_validator import ScopeValidator, ScopeValidationError
+from .audit_logger import AuditLogger
 
 __all__ = [
     "TokenManager",
+    "ScopeValidator",
+    "ScopeValidationError",
+    "AuditLogger",
 ]
 
