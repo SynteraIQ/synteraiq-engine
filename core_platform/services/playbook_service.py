@@ -475,15 +475,24 @@ class PlaybookService:
                     existing.manifest = pb_data["manifest"]  # Always update manifest
                     existing.updated_by = user_id
 
+                    # Update slug if not set (for migration support)
+                    if not existing.slug:
+                        existing.slug = pb_data.get("manifest", {}).get("navigation", {}).get("slug", code)
+                        self.logger.info(f"Added slug '{existing.slug}' to existing playbook '{code}'")
+
                     updated.append({"code": code, "version": pb_data["version"]})
                     self.logger.info(f"Updated native playbook '{code}' (version {pb_data['version']}, manifest refreshed)")
                 else:
                     # Create new
+                    # Generate slug from code (default to code, can be customized in manifest)
+                    slug = pb_data.get("manifest", {}).get("navigation", {}).get("slug", code)
+
                     playbook = Playbook(
                         account_id=account_id,
                         workspace_id=None,
                         department_id=None,
                         code=code,
+                        slug=slug,
                         name=pb_data["name"],
                         version=pb_data["version"],
                         domain=pb_data["domain"],
