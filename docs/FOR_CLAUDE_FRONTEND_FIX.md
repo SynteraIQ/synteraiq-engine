@@ -1,7 +1,7 @@
 # For Claude (Frontend) - Critical 30-Minute Fix 🎨
 
-**Date:** 2025-10-31  
-**Time Needed:** 30 minutes  
+**Date:** 2025-10-31
+**Time Needed:** 30 minutes
 **Impact:** Enables complete approval flow
 
 ---
@@ -19,11 +19,11 @@
 ```typescript
 export const useApprovalAction = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation({
-    mutationFn: async ({ 
-      approvalId, 
-      action, 
+    mutationFn: async ({
+      approvalId,
+      action,
       reason,
       comment,
     }) => {
@@ -35,7 +35,7 @@ export const useApprovalAction = () => {
           body: JSON.stringify({ reason }),
         }
       );
-      
+
       return response.json();
     },
   });
@@ -49,9 +49,9 @@ export const useApprovalAction = () => {
 ```typescript
 export const useApprovalAction = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation({
-    mutationFn: async ({ 
+    mutationFn: async ({
       approvalId,  // Keep for backward compatibility
       workflow_run_id,  // 🆕 NEW - From approval object
       step_id,          // 🆕 NEW - From approval object
@@ -66,7 +66,7 @@ export const useApprovalAction = () => {
       reason?: string;
       comment?: string;
     }) => {
-      
+
       // ✅ NEW: Use Temporal signal endpoint
       const response = await fetchClient(
         `/workflows/${workflow_run_id}/signal/approval`,
@@ -82,23 +82,23 @@ export const useApprovalAction = () => {
           }),
         }
       );
-      
+
       if (!response.ok) {
         const error = await parseErrorResponse(
-          response, 
+          response,
           `Failed to ${action} approval`
         );
         throw error;
       }
-      
+
       return response.json();
     },
-    
+
     onSuccess: (data, variables) => {
       // Invalidate queries
       queryClient.invalidateQueries({ queryKey: ['approvals'] });
-      queryClient.invalidateQueries({ 
-        queryKey: ['workflow', 'detail', variables.workflow_run_id] 
+      queryClient.invalidateQueries({
+        queryKey: ['workflow', 'detail', variables.workflow_run_id]
       });
     },
   });
@@ -146,11 +146,11 @@ export interface Approval {
   status: string;
   entity_type: string;
   entity_id: string;
-  
+
   // 🆕 ADD THESE:
   workflow_run_id: string;  // Backend now returns this
   step_id: string;           // Backend now returns this
-  
+
   // Existing fields...
   requested_at: string;
   requester_name: string;
@@ -169,7 +169,7 @@ export interface Approval {
    ```bash
    GET /api/v1/workflows/approvals/pending
    ```
-   
+
    **Verify response includes:**
    ```json
    {
@@ -193,7 +193,7 @@ export interface Approval {
    ```bash
    tail -f logs/temporal_worker.log
    ```
-   
+
    **Should see:**
    ```
    🎯 HANDLING APPROVAL DECISION
