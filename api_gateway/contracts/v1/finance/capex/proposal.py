@@ -148,6 +148,25 @@ class CreateProposalRequest(BaseRequest):
         description="Workflow definition ID to use for this proposal (optional)"
     )
 
+    # Project Management Fields
+    pm_name: Optional[str] = Field(
+        None,
+        max_length=255,
+        description="Project Manager name"
+    )
+    proposed_start_date: Optional[datetime] = Field(
+        None,
+        description="Proposed project start date"
+    )
+    proposed_end_date: Optional[datetime] = Field(
+        None,
+        description="Proposed project end date"
+    )
+    total_budget: Optional[Decimal] = Field(
+        None,
+        description="Total project budget (uses same currency as amount field)"
+    )
+
     # Cross-Utilization
     cross_util_type: Optional[str] = Field(
         None,
@@ -266,6 +285,25 @@ class CreateProposalRequest(BaseRequest):
         result = v if v and v.strip() else None
         logger.info(f"[VALIDATOR] proposal_no - PASSED: Result = '{result}'")
         return result
+
+    @field_validator('total_budget')
+    @classmethod
+    def validate_total_budget(cls, v: Optional[Decimal]) -> Optional[Decimal]:
+        """Validate total_budget field - allow None/0 or positive values"""
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.info(f"[VALIDATOR] total_budget - Input: {v} (type: {type(v).__name__ if v is not None else 'None'})")
+
+        if v is None:
+            logger.info(f"[VALIDATOR] total_budget - PASSED: None (field is optional)")
+            return None
+
+        if v < 0:
+            logger.error(f"[VALIDATOR] total_budget - FAILED: Cannot be negative, got {v}")
+            raise ValueError(f"Total budget cannot be negative, got {v}")
+
+        logger.info(f"[VALIDATOR] total_budget - PASSED: {v}")
+        return v
 
     @model_validator(mode='after')
     def validate_category_and_aop(self):
@@ -396,6 +434,25 @@ class UpdateProposalRequest(BaseRequest):
     expected_completion_date: Optional[datetime] = Field(
         None,
         description="Updated completion date"
+    )
+
+    # Project Management Fields
+    pm_name: Optional[str] = Field(
+        None,
+        max_length=255,
+        description="Updated Project Manager name"
+    )
+    proposed_start_date: Optional[datetime] = Field(
+        None,
+        description="Updated proposed start date"
+    )
+    proposed_end_date: Optional[datetime] = Field(
+        None,
+        description="Updated proposed end date"
+    )
+    total_budget: Optional[Decimal] = Field(
+        None,
+        description="Updated total project budget (uses same currency as amount field)"
     )
 
     # Cross-Utilization
@@ -724,6 +781,27 @@ class ProposalResponse(TimestampedContract):
     notes_for_approval: Optional[str] = Field(
         None,
         description="Special notes for approvers"
+    )
+
+    # Project Management Fields
+    pm_name: Optional[str] = Field(
+        None,
+        description="Project Manager name"
+    )
+
+    proposed_start_date: Optional[datetime] = Field(
+        None,
+        description="Proposed project start date"
+    )
+
+    proposed_end_date: Optional[datetime] = Field(
+        None,
+        description="Proposed project end date"
+    )
+
+    total_budget: Optional[Decimal] = Field(
+        None,
+        description="Total project budget (uses same currency as amount field)"
     )
 
     # Category and Status

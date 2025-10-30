@@ -224,6 +224,31 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         comment="Special notes or instructions for approvers"
     )
 
+    # ========== Project Management Fields ==========
+    pm_name = Column(
+        String(255),
+        nullable=True,
+        comment="Project Manager name"
+    )
+
+    proposed_start_date = Column(
+        DateTime,
+        nullable=True,
+        comment="Proposed project start date"
+    )
+
+    proposed_end_date = Column(
+        DateTime,
+        nullable=True,
+        comment="Proposed project end date"
+    )
+
+    total_budget = Column(
+        DECIMAL(15, 2),
+        nullable=True,
+        comment="Total project budget (uses same currency as amount field)"
+    )
+
     # ========== Workflow Status ==========
     status = Column(
         String(50),
