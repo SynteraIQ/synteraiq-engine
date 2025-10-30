@@ -512,7 +512,58 @@ class PlaybookService:
                     created.append({"code": code, "version": pb_data["version"]})
                     self.logger.info(f"Created native playbook '{code}' version {pb_data['version']}")
 
-            await self.session.flush()
+            try:
+                await self.session.flush()
+            except Exception as flush_error:
+                # Handle IntegrityError (duplicate key) gracefully
+                # This can happen if playbook was created outside of seeding or in a race condition
+                error_msg = str(flush_error)
+                if "UniqueViolationError" in error_msg or "duplicate key" in error_msg:
+                    self.logger.warning(
+                        f"Integrity error during playbook seeding for account {account_id}. "
+                        f"Playbooks may already exist. Rolling back and retrying with updates only. Error: {error_msg}"
+                    )
+                    await self.session.rollback()
+
+                    # Retry by only updating existing playbooks
+                    updated_retry = []
+                    for pb_data in native_playbooks:
+                        code = pb_data["code"]
+                        existing = await self._repo.get_by_code(code, account_id)
+                        if existing:
+                            existing.name = pb_data["name"]
+                            existing.version = pb_data["version"]
+                            existing.domain = pb_data["domain"]
+                            existing.description = pb_data["description"]
+                            existing.manifest = pb_data["manifest"]
+                            existing.updated_by = user_id
+                            if not existing.slug:
+                                existing.slug = pb_data.get("manifest", {}).get("navigation", {}).get("slug", code)
+                            updated_retry.append({"code": code, "version": pb_data["version"]})
+
+                    await self.session.flush()
+
+                    self.logger.info(
+                        f"Seeding recovered for account {account_id}: "
+                        f"0 created, {len(updated_retry)} updated (retry), 0 skipped"
+                    )
+
+                    return ServiceResult.success_result(
+                        message="Native playbooks updated (already existed)",
+                        data={
+                            "created": [],
+                            "updated": updated_retry,
+                            "skipped": [],
+                            "summary": {
+                                "created_count": 0,
+                                "updated_count": len(updated_retry),
+                                "skipped_count": 0,
+                                "total": len(native_playbooks)
+                            }
+                        }
+                    )
+                else:
+                    raise
 
             self.logger.info(
                 f"Seeding completed for account {account_id}: "
