@@ -40,6 +40,12 @@ from flow.temporal.activities.workflow_persistence import (
     update_workflow_state_activity
 )
 
+# Decision handler activities (post-approval business logic)
+from flow.temporal.activities.decision_handler import (
+    handle_approval_decision_activity,
+    handle_rejection_decision_activity
+)
+
 # Backward compatibility aliases
 track_event_activity = track_workflow_event_activity
 send_approval_notification_activity = send_approval_request_activity
@@ -59,23 +65,27 @@ __all__ = [
     "execute_step_activity",
     "validate_step_activity",
     "get_agent_info_activity",
-    
+
     # Notifications
     "send_notification_activity",
     "send_bulk_notifications_activity",
     "send_approval_request_activity",
     "send_workflow_status_activity",
-    
+
     # Entity Updates
     "update_entity_status_activity",
-    
+
     # Approval Persistence
     "update_approval_request_activity",
-    
+
     # Workflow Persistence
     "track_workflow_event_activity",
     "update_workflow_state_activity",
-    
+
+    # Decision Handlers
+    "handle_approval_decision_activity",
+    "handle_rejection_decision_activity",
+
     # Backward compatibility
     "track_event_activity",
     "send_approval_notification_activity",

@@ -344,6 +344,13 @@ class WorkflowResolutionService:
             "id": "initiator_submit",
             "name": "Initiator: Submit Proposal",
             "type": "system",
+            "agent_type": "entity",  # Use entity agent for validation
+            "inputs": {
+                "operation": "validate",
+                "entity_type": "CapExProposal",
+                "entity_id": str(proposal.id),
+                "auto_complete": True
+            },
             "level_order": -1,  # Before all approvals
             "status": "completed",  # Auto-completed
             "is_cross_util_step": False,
@@ -380,6 +387,16 @@ class WorkflowResolutionService:
                     "id": "cross_util_hod_review",
                     "name": "HOD: Review Budget Allocation",
                     "type": "approval",
+                    "agent_type": "approval",  # Use approval agent
+                    "inputs": {
+                        "operation": "approval",
+                        "entity_type": "CrossUtilizationRequest",
+                        "entity_id": str(cross_util_request_id) if cross_util_request_id else None,
+                        "business_role_code": "HOD",
+                        "department_id": str(proposal.department_id) if proposal.department_id else None,
+                        "action": "review_internal_allocations",
+                        "proposal_id": str(proposal.id)
+                    },
                     "level_order": 0,
                     "business_role_code": "HOD",
                     "business_role_name": "Head of Department",
@@ -399,6 +416,17 @@ class WorkflowResolutionService:
                     "id": "cross_util_spg_internal",
                     "name": "SPG: Allocate Remaining Budget",
                     "type": "approval",
+                    "agent_type": "approval",  # Use approval agent
+                    "inputs": {
+                        "operation": "approval",
+                        "entity_type": "CrossUtilizationRequest",
+                        "entity_id": str(cross_util_request_id) if cross_util_request_id else None,
+                        "business_role_code": "SPG",
+                        "action": "allocate_remaining_sources",
+                        "proposal_id": str(proposal.id),
+                        "conditional": True,
+                        "condition": "hod_allocated_partial"
+                    },
                     "level_order": 1,
                     "business_role_code": "SPG",
                     "business_role_name": "Strategic Planning Group",
@@ -428,6 +456,16 @@ class WorkflowResolutionService:
                     "id": "cross_util_initiator_hod",
                     "name": "Initiator HOD: Approve Cross-Utilization Request",
                     "type": "approval",
+                    "agent_type": "approval",  # Use approval agent
+                    "inputs": {
+                        "operation": "approval",
+                        "entity_type": "CrossUtilizationRequest",
+                        "entity_id": str(cross_util_request_id) if cross_util_request_id else None,
+                        "business_role_code": "HOD",
+                        "department_id": str(proposal.department_id) if proposal.department_id else None,
+                        "action": "approve_cross_util_initiation",
+                        "proposal_id": str(proposal.id)
+                    },
                     "level_order": 0,
                     "business_role_code": "HOD",
                     "business_role_name": "Head of Department (Initiator's)",
@@ -450,6 +488,16 @@ class WorkflowResolutionService:
                     "id": "cross_util_spg",
                     "name": "SPG: Allocate Budget Sources",
                     "type": "approval",
+                    "agent_type": "approval",  # Use approval agent
+                    "inputs": {
+                        "operation": "approval",
+                        "entity_type": "CrossUtilizationRequest",
+                        "entity_id": str(cross_util_request_id) if cross_util_request_id else None,
+                        "business_role_code": "SPG",
+                        "action": "allocate_budget_sources",
+                        "proposal_id": str(proposal.id),
+                        "triggers_dynamic_injection": True
+                    },
                     "level_order": 1,
                     "business_role_code": "SPG",
                     "business_role_name": "Strategic Planning Group",
@@ -471,6 +519,14 @@ class WorkflowResolutionService:
                     "id": "cross_util_dynamic_placeholder",
                     "name": "Pending: Donor Department Approvals",
                     "type": "placeholder",
+                    "agent_type": "workflow",  # Use workflow agent for step injection
+                    "inputs": {
+                        "operation": "dynamic_injection",
+                        "entity_type": "CrossUtilizationRequest",
+                        "entity_id": str(cross_util_request_id) if cross_util_request_id else None,
+                        "depends_on": "cross_util_spg",
+                        "replacement_trigger": "spg_allocation_complete"
+                    },
                     "level_order": 2,
                     "is_placeholder": True,
                     "is_cross_util_step": True,
@@ -495,6 +551,18 @@ class WorkflowResolutionService:
                 "id": f"approval_level_{step['level_order']}",  # Required by UniversalWorkflowService
                 "name": f"Level {step['level_order']}: {step['business_role_name']}",  # Required
                 "type": "approval",
+                "agent_type": "approval",  # Use approval agent for all main approval steps
+                "inputs": {
+                    "operation": "approval",
+                    "entity_type": "CapExProposal",
+                    "entity_id": str(proposal.id),
+                    "business_role_code": step.get('business_role_code'),
+                    "department_id": str(proposal.department_id) if proposal.department_id else None,
+                    "level_order": step.get('level_order'),
+                    "sla_hours": step.get('sla_hours', 24),
+                    "approver_user_ids": step.get('approver_user_ids', []),
+                    "approver_emails": step.get('approver_emails', [])
+                },
                 **step
             })
 
