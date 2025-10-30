@@ -1,6 +1,6 @@
 # What's Pending for Weekend Delivery ⏰
 
-**Date:** 2025-10-30  
+**Date:** 2025-10-30
 **Status:** Backend 100% Complete, 2 Setup Tasks Remaining
 
 ---
@@ -38,7 +38,7 @@ tail -f logs/temporal_worker.log | grep "Registered activity"
 
 ### 2. Create Approval Matrix [15 minutes]
 
-**Status:** Required for workflow resolution  
+**Status:** Required for workflow resolution
 **Guide:** `docs/APPROVAL_MATRIX_SETUP_GUIDE.md`
 
 **Quick SQL:**
@@ -117,7 +117,7 @@ python scripts/create_approval_matrix.py \
 
 ### 3. Initialize Budget Allocations [10 minutes] [OPTIONAL]
 
-**Status:** Optional - temporary fix works  
+**Status:** Optional - temporary fix works
 **Better:** Run initialization for proper budgets
 
 ```bash
@@ -158,7 +158,7 @@ WHERE u.email IN ('hod@company.com', 'vp@company.com');
 
 -- If missing, create:
 INSERT INTO user_business_roles (id, user_id, business_role_id, department_id, is_primary, created_at, updated_at)
-SELECT 
+SELECT
     gen_random_uuid(),
     u.id,
     br.id,
@@ -204,7 +204,7 @@ INSERT INTO budget_allocations (
     created_at,
     updated_at
 )
-SELECT 
+SELECT
     gen_random_uuid(),
     d.id,
     2025,
@@ -305,7 +305,7 @@ curl http://localhost:8000/health
 | Create dept budget | 5 min | 🟡 NICE |
 | Smoke test | 10 min | 🟢 GOOD |
 
-**Minimum (just must-do): 20 minutes**  
+**Minimum (just must-do): 20 minutes**
 **Recommended (with optional): 50 minutes**
 
 ---
