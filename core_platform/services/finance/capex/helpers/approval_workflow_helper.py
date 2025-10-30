@@ -216,9 +216,9 @@ class ApprovalWorkflowHelper:
         # Release budget reservation(s)
         logger.info(f"  💰 Releasing budget reservation(s)...")
         from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
-        
+
         budget_tracking = BudgetTrackingService(self.session)
-        
+
         # Release main proposal reservation (for non-cross-util)
         try:
             result = await budget_tracking.release_reservation(
@@ -227,7 +227,7 @@ class ApprovalWorkflowHelper:
                 released_by=rejector_id,
                 reason=f"Proposal rejected: {reason}"
             )
-            
+
             if result.success:
                 released_amount = result.data
                 logger.info(
@@ -239,16 +239,16 @@ class ApprovalWorkflowHelper:
                 f"  ℹ️  No main reservation to release: {e}\n"
                 f"    (May be cross-util with separate allocations)"
             )
-        
+
         # If cross-util, release all allocation reservations
         if proposal.cross_util_type:
             logger.info(f"  🔄 Releasing cross-util allocation reservations...")
-            
+
             # Get cross-util request
             from core_platform.repositories.finance import CrossUtilizationRequestRepository
             from sqlalchemy import select, and_
             from core_platform.entities.finance import CrossUtilizationRequest
-            
+
             stmt = select(CrossUtilizationRequest).where(
                 and_(
                     CrossUtilizationRequest.triggering_entity_type == 'CapExProposal',
@@ -257,13 +257,13 @@ class ApprovalWorkflowHelper:
             )
             result = await self.session.execute(stmt)
             cross_util_request = result.scalar_one_or_none()
-            
+
             if cross_util_request:
                 # Get all allocations
                 from core_platform.repositories.finance import CrossUtilizationAllocationRepository
                 alloc_repo = CrossUtilizationAllocationRepository(self.session)
                 allocations = await alloc_repo.find_by_request(cross_util_request.id)
-                
+
                 released_count = 0
                 for allocation in allocations:
                     if allocation.status == 'pending':
@@ -279,7 +279,7 @@ class ApprovalWorkflowHelper:
                                 logger.info(f"    ✓ Released: {allocation.donor_name}")
                         except Exception as e:
                             logger.warning(f"    ⚠️  Could not release {allocation.donor_name}: {e}")
-                
+
                 logger.info(f"  ✓ Released {released_count} cross-util reservation(s)")
 
         # Update proposal
@@ -346,9 +346,9 @@ class ApprovalWorkflowHelper:
         # Convert budget reservation to allocation
         logger.info(f"  💰 Converting budget reservation to allocation...")
         from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
-        
+
         budget_tracking = BudgetTrackingService(self.session)
-        
+
         try:
             result = await budget_tracking.convert_reservation_to_allocation(
                 entity_type='CapExProposal',
@@ -356,7 +356,7 @@ class ApprovalWorkflowHelper:
                 converted_by=final_approver_id,
                 reason=f"Proposal {proposal.proposal_no} approved"
             )
-            
+
             if result.success:
                 logger.info(
                     f"  ✓ Budget Reservation Converted:\n"

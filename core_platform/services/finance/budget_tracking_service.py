@@ -319,8 +319,12 @@ class BudgetTrackingService:
 
     async def convert_reservation_to_allocation(
         self,
-        reservation_id: UUID,
-        approved_by: UUID
+        entity_type: Optional[str] = None,
+        entity_id: Optional[UUID] = None,
+        converted_by: Optional[UUID] = None,
+        reason: Optional[str] = None,
+        reservation_id: Optional[UUID] = None,
+        approved_by: Optional[UUID] = None
     ) -> ServiceResult:
         """
         Convert reservation to actual allocation (proposal approved).
@@ -332,29 +336,68 @@ class BudgetTrackingService:
         4. Create audit trail
 
         Args:
-            reservation_id: Reservation to convert
-            approved_by: User who approved (triggering the conversion)
+            entity_type: Entity type ('CapExProposal' or 'CrossUtilizationAllocation')
+            entity_id: Entity ID
+            converted_by: User who approved (triggering the conversion)
+            reason: Conversion reason
+            reservation_id: (Legacy) Reservation ID directly
+            approved_by: (Legacy) User who approved
 
         Returns:
             ServiceResult with conversion details
         """
+        # Handle legacy call pattern
+        if reservation_id and approved_by:
+            entity_type = None
+            entity_id = None
+            converted_by = approved_by
 
-        logger.info(
-            f"═══════════════════════════════════════════════════════════\n"
-            f"✅ CONVERT RESERVATION TO ALLOCATION\n"
-            f"═══════════════════════════════════════════════════════════\n"
-            f"Reservation: {reservation_id}\n"
-            f"Approved By: {approved_by}\n"
-            f"═══════════════════════════════════════════════════════════"
-        )
+        # Handle new call pattern - find reservation by entity
+        if entity_type and entity_id:
+            logger.info(
+                f"═══════════════════════════════════════════════════════════\n"
+                f"✅ CONVERT RESERVATION TO ALLOCATION\n"
+                f"═══════════════════════════════════════════════════════════\n"
+                f"Entity: {entity_type} ({entity_id})\n"
+                f"Converted By: {converted_by}\n"
+                f"Reason: {reason or 'Approved'}\n"
+                f"═══════════════════════════════════════════════════════════"
+            )
 
-        # Get reservation
-        stmt = select(BudgetReservation).where(BudgetReservation.id == reservation_id)
-        result = await self.session.execute(stmt)
-        reservation = result.scalar_one_or_none()
+            # Find active reservation for this entity
+            stmt = select(BudgetReservation).where(
+                and_(
+                    BudgetReservation.entity_type == entity_type,
+                    BudgetReservation.entity_id == entity_id,
+                    BudgetReservation.status == 'active'
+                )
+            )
+            result = await self.session.execute(stmt)
+            reservation = result.scalar_one_or_none()
 
-        if not reservation:
-            raise ResourceNotFoundException(f"Reservation {reservation_id} not found")
+            if not reservation:
+                logger.warning(f"  ⚠️  No active reservation found for {entity_type} {entity_id}")
+                return ServiceResult.success_result({
+                    "message": "No reservation to convert",
+                    "amount_converted": 0
+                })
+        else:
+            # Legacy: Use reservation_id directly
+            logger.info(
+                f"═══════════════════════════════════════════════════════════\n"
+                f"✅ CONVERT RESERVATION TO ALLOCATION\n"
+                f"═══════════════════════════════════════════════════════════\n"
+                f"Reservation: {reservation_id}\n"
+                f"Approved By: {converted_by}\n"
+                f"═══════════════════════════════════════════════════════════"
+            )
+
+            stmt = select(BudgetReservation).where(BudgetReservation.id == reservation_id)
+            result = await self.session.execute(stmt)
+            reservation = result.scalar_one_or_none()
+
+            if not reservation:
+                raise ResourceNotFoundException(f"Reservation {reservation_id} not found")
 
         if reservation.status != "active":
             raise ValidationException(f"Can only convert active reservations (status: {reservation.status})")
