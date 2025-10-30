@@ -77,6 +77,12 @@ class CapExProposalMapper(BaseDisplayMapper):
             # ROI and payback (if exists)
             'payback_roi': proposal.payback_roi,
 
+            # Project Management Fields
+            'pm_name': proposal.pm_name if hasattr(proposal, 'pm_name') else None,
+            'proposed_start_date': proposal.proposed_start_date if hasattr(proposal, 'proposed_start_date') else None,
+            'proposed_end_date': proposal.proposed_end_date if hasattr(proposal, 'proposed_end_date') else None,
+            'total_budget': float(proposal.total_budget) if hasattr(proposal, 'total_budget') and proposal.total_budget else None,
+
             # Notes and submission info
             'notes_for_approval': proposal.notes_for_approval,
             'submitted_by': proposal.submitted_by,

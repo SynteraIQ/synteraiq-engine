@@ -28,6 +28,7 @@ from api_gateway.contracts.v1.common.pagination import (
 
 from core_platform.services.finance.capex.approval_service import ApprovalService
 from core_platform.services.finance.capex.approval_search_service import ApprovalSearchService
+from core_platform.services.base_search_service import SearchRequest
 
 router = APIRouter(prefix="/playbooks/{playbook_slug}/approvals", tags=["Approvals"])
 
@@ -271,18 +272,30 @@ async def search_approvals_get(
 
     handler = ServiceHandler(session, current_user)
 
-    # Use service to build search request - no business logic in router
-    search_req = ApprovalSearchService.build_search_request_from_params(
+    # Build SearchRequest from query params (simple approach like AOP projects)
+    filters = {}
+    if status:
+        filters["status"] = status
+    if level:
+        filters["level"] = level
+    if approver_id:
+        filters["approver_id"] = str(approver_id)
+    if entity_type:
+        filters["entity_type"] = entity_type
+    if entity_id:
+        filters["entity_id"] = str(entity_id)
+    if date_from or date_to:
+        filters["started_at"] = {}
+        if date_from:
+            filters["started_at"]["gte"] = date_from.isoformat()
+        if date_to:
+            filters["started_at"]["lte"] = date_to.isoformat()
+
+    search_req = SearchRequest(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        search=search,
-        status=status,
-        level=level,
-        approver_id=approver_id,
-        entity_type=entity_type,
-        entity_id=entity_id,
-        date_from=date_from,
-        date_to=date_to,
+        search_term=search or "",
+        filters=filters,
         sort_by=sort_by,
         sort_order=sort_order,
         page=page,
@@ -290,37 +303,36 @@ async def search_approvals_get(
     )
 
     # Execute search
-    search_service = ApprovalSearchService(session)
-    service_result = await search_service.search(search_req)
+    service_result = await handler.execute_service(
+        service_class=ApprovalSearchService,
+        method_name="search",
+        request=search_req
+    )
 
     if not service_result.success:
-        handler.error_response(
+        return handler.error_response(
             message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
+            code="SEARCH_ERROR"
         )
 
     # Transform results using common helper
-    items = transform_approval_entities_to_response(service_result.data.get("items", []))
+    items = service_result.data.get("items", [])
+    transformed_items = transform_approval_entities_to_response(items)
 
-    # Get total count properly
-    total = service_result.data.get("total_count", 0)
-    total_pages = service_result.data.get("total_pages", 1)
-
-    # Build response with metadata
     return handler.success_response(
-        data=items,
-        message=f"Found {len(items)} approvals matching search criteria",
+        data=transformed_items,
+        message=service_result.message,
         meta={
             "pagination": {
                 "page": service_result.data.get("page", 1),
                 "page_size": service_result.data.get("page_size", 20),
-                "total": total,
-                "total_pages": total_pages
+                "total": service_result.data.get("total_count", 0),
+                "total_pages": service_result.data.get("total_pages", 1),
+                "has_next": service_result.data.get("has_next", False),
+                "has_prev": service_result.data.get("has_prev", False)
             },
-            "search": {
-                "term": search,
-                "filters": search_req.filters
-            }
+            "applied_filters": service_result.data.get("applied_filters", {}),
+            "search_metadata": service_result.data.get("metadata", {})
         }
     )
 

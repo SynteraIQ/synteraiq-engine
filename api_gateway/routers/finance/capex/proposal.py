@@ -33,6 +33,7 @@ from api_gateway.contracts.v1.common.pagination import (
     PaginationMeta
 )
 from core_platform.services.finance.capex.proposal_search_service import ProposalSearchService
+from core_platform.services.base_search_service import SearchRequest
 
 from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.finance.capex.attachment_service import AttachmentService
@@ -301,52 +302,79 @@ async def search_proposals_get(
 
     handler = ServiceHandler(session, current_user)
 
-    # Use service to build search request - no business logic in router
-    search_req = ProposalSearchService.build_search_request_from_params(
+    # Log search context
+    logger.info(f"[SEARCH_PROPOSALS] Context - playbook_slug: {ctx.playbook_slug}, playbook_id: {ctx.playbook_id}, workspace_id: {ctx.workspace_id}")
+    logger.info(f"[SEARCH_PROPOSALS] Filters - status: {status}, priority: {priority}, page: {page}, page_size: {page_size}")
+
+    # Build SearchRequest from query params (simple approach like AOP projects)
+    filters = {}
+    if status:
+        filters["status"] = status
+    if priority:
+        filters["priority"] = priority
+    if department_id:
+        filters["department_id"] = str(department_id)
+    if amount_min or amount_max:
+        filters["amount"] = {}
+        if amount_min:
+            filters["amount"]["gte"] = amount_min
+        if amount_max:
+            filters["amount"]["lte"] = amount_max
+    if date_from or date_to:
+        filters["created_at"] = {}
+        if date_from:
+            filters["created_at"]["gte"] = date_from.isoformat()
+        if date_to:
+            filters["created_at"]["lte"] = date_to.isoformat()
+
+    search_req = SearchRequest(
         account_id=current_user.account_id,
         workspace_id=ctx.workspace_id,  # From resolved context
-        search=search,
-        status=status,
-        priority=priority,
-        department_id=department_id,
-        amount_min=amount_min,
-        amount_max=amount_max,
-        date_from=date_from,
-        date_to=date_to,
+        search_term=search or "",
+        filters=filters,
         sort_by=sort_by,
         sort_order=sort_order,
         page=page,
         page_size=page_size
     )
 
+    logger.info(f"[SEARCH_PROPOSALS] Built filters: {filters}")
+
     # Execute search
-    search_service = ProposalSearchService(session)
-    service_result = await search_service.search(search_req)
+    service_result = await handler.execute_service(
+        service_class=ProposalSearchService,
+        method_name="search",
+        request=search_req
+    )
+
+    logger.info(f"[SEARCH_PROPOSALS] Search result success: {service_result.success}")
 
     if not service_result.success:
-        handler.error_response(
+        return handler.error_response(
             message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
+            code="SEARCH_ERROR"
         )
 
     # Transform results using common helper
-    items = transform_proposal_entities_to_response(service_result.data.get("items", []))
+    items = service_result.data.get("items", [])
+    transformed_items = transform_proposal_entities_to_response(items)
 
-    # Build response with metadata
+    logger.info(f"[SEARCH_PROPOSALS] Found {len(transformed_items)} proposals")
+
     return handler.success_response(
-        data=items,
-        message=f"Found {len(items)} proposals matching search criteria",
+        data=transformed_items,
+        message=service_result.message,
         meta={
             "pagination": {
                 "page": service_result.data.get("page", 1),
                 "page_size": service_result.data.get("page_size", 20),
                 "total": service_result.data.get("total_count", 0),
-                "total_pages": service_result.data.get("total_pages", 1)
+                "total_pages": service_result.data.get("total_pages", 1),
+                "has_next": service_result.data.get("has_next", False),
+                "has_prev": service_result.data.get("has_prev", False)
             },
-            "search": {
-                "term": search,
-                "filters": search_req.filters
-            }
+            "applied_filters": service_result.data.get("applied_filters", {}),
+            "search_metadata": service_result.data.get("metadata", {})
         }
     )
 
@@ -356,6 +384,7 @@ async def search_proposals_get(
 # ============================================================================
 @router.post("/search", deprecated=True)
 async def search_proposals(
+    ctx: ResolvedContext = Depends(resolve_context),
     search_request: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
@@ -384,7 +413,7 @@ async def search_proposals(
     # Use service to build search request - no business logic in router
     search_req = ProposalSearchService.build_search_request_from_body(
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=ctx.workspace_id,  # Use resolved context
         search_body=search_request
     )
 
@@ -576,10 +605,21 @@ async def create_proposal(
     validated_data["account_id"] = current_user.account_id
     validated_data["playbook_id"] = ctx.playbook_id  # From resolved context
 
-    # Ensure amount is a Decimal
+    # Log context and validated data for debugging
+    logger.info(f"[CREATE_PROPOSAL] Context - playbook_slug: {ctx.playbook_slug}, playbook_id: {ctx.playbook_id}, workspace_id: {ctx.workspace_id}")
+    logger.info(f"[CREATE_PROPOSAL] User - id: {current_user.id}, account_id: {current_user.account_id}")
+    logger.info(f"[CREATE_PROPOSAL] Validated data keys: {list(validated_data.keys())}")
+    logger.info(f"[CREATE_PROPOSAL] Category: {validated_data.get('category')}, Amount: {validated_data.get('amount')}")
+    logger.info(f"[CREATE_PROPOSAL] Playbook ID in data: {validated_data.get('playbook_id')}")
+
+    # Ensure amount and total_budget are Decimals
     if "amount" in validated_data:
         from decimal import Decimal
         validated_data["amount"] = Decimal(str(validated_data["amount"]))
+
+    if "total_budget" in validated_data and validated_data["total_budget"] is not None:
+        from decimal import Decimal
+        validated_data["total_budget"] = Decimal(str(validated_data["total_budget"]))
 
     # Execute proposal creation with service
     service_result = await handler.execute_service(
@@ -596,6 +636,15 @@ async def create_proposal(
 
     # Get the created proposal ID
     proposal_id = service_result.data.get("proposal", {}).get("id")
+    proposal_data = service_result.data.get("proposal", {})
+
+    logger.info(f"[CREATE_PROPOSAL] Service result success: {service_result.success}")
+    logger.info(f"[CREATE_PROPOSAL] Created proposal ID: {proposal_id}")
+    logger.info(f"[CREATE_PROPOSAL] Created proposal data keys: {list(proposal_data.keys())}")
+    logger.info(f"[CREATE_PROPOSAL] Created proposal playbook_id: {proposal_data.get('playbook_id')}")
+    logger.info(f"[CREATE_PROPOSAL] Created proposal workspace_id: {proposal_data.get('workspace_id')}")
+    logger.info(f"[CREATE_PROPOSAL] Created proposal category: {proposal_data.get('category')}")
+
     if not proposal_id:
         handler.error_response(
             message="Failed to get created proposal ID",
@@ -604,7 +653,7 @@ async def create_proposal(
 
     # Note: Transaction is automatically managed by ServiceHandler
     # The proposal creation is already committed when service returns
-    logger.info(f"Proposal created with ID: {proposal_id}")
+    logger.info(f"[CREATE_PROPOSAL] SUCCESS - Proposal created with ID: {proposal_id}")
 
     # Handle file attachments if provided
     uploaded_attachments = []
@@ -731,6 +780,15 @@ async def update_proposal(
             code="PLAYBOOK_IMMUTABLE",
             status_code=400
         )
+
+    # Ensure amount and total_budget are Decimals if provided
+    if "amount" in validated_data and validated_data["amount"] is not None:
+        from decimal import Decimal
+        validated_data["amount"] = Decimal(str(validated_data["amount"]))
+
+    if "total_budget" in validated_data and validated_data["total_budget"] is not None:
+        from decimal import Decimal
+        validated_data["total_budget"] = Decimal(str(validated_data["total_budget"]))
 
     # Execute with service
     service_result = await handler.execute_service(
