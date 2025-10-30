@@ -1406,7 +1406,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     errors=["PROJECT_NOT_FOUND"]
                 )
 
-            # Build response
+            # Build response with ALL fields from Excel
             response = {
                 "id": str(project.id),
                 "project_no": project.project_no,
@@ -1418,6 +1418,15 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 "priority": project.priority,
                 "status": project.status,
                 "fiscal_year": project.fiscal_year,
+                # 🆕 Additional fields for complete display
+                "category": project.category,
+                "location": project.location,
+                "io_wbs_issued": project.io_wbs_issued,
+                "wbs_number": project.wbs_number,
+                "covered_in_mytp": project.covered_in_mytp,
+                "currency": project.currency,
+                "created_at": project.created_at.isoformat() if project.created_at else None,
+                "updated_at": project.updated_at.isoformat() if project.updated_at else None,
                 "years": []
             }
 
