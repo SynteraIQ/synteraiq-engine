@@ -375,7 +375,7 @@ def upgrade() -> None:
         ['updated_by'],
         ['id']
     )
-    
+
     # Create indexes for capex_budget_movements
     op.create_index(
         'ix_capex_budget_mov_proposal',
