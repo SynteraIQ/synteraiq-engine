@@ -956,6 +956,7 @@ async def get_upload_history(
 # ============================================================================
 @router.get("/uploads/search")
 async def search_upload_history_get(
+    ctx: ResolvedContext = Depends(resolve_context),
     # Text search
     search: Optional[str] = Query(None, description="Search in filename, notes"),
     # Date filters
@@ -988,11 +989,13 @@ async def search_upload_history_get(
         filters["date_from"] = uploaded_after.isoformat()
     if uploaded_before:
         filters["date_to"] = uploaded_before.isoformat()
-
+    # Add playbook filter
+    if ctx.playbook_id:
+        filters["playbook_id"] = str(ctx.playbook_id)
 
     search_req = SearchRequest(
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=ctx.workspace_id,  # Use resolved workspace_id from context
         search_term=search or "",
         filters=filters,
         sort_by=sort_by,
