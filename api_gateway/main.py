@@ -573,11 +573,11 @@ app.include_router(role_map_router,   prefix=f"{API_V1_STR}/core")
 # Finance routers
 app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
 app.include_router(aop_router,        prefix=API_V1_STR, tags=["AOP"])  # Path-based: /playbooks/{playbook_slug}/aop
+app.include_router(approval_matrix_router, prefix=API_V1_STR, tags=["Approval Matrices"])  # Path-based: /playbooks/{playbook_slug}/approval-matrices
 app.include_router(budget_router,     prefix=f"{API_V1_STR}/finance")
 app.include_router(budget_check_router, prefix=f"{API_V1_STR}/finance")
 app.include_router(cross_utilization_router, prefix=f"{API_V1_STR}/finance")
 app.include_router(approval_threshold_router, prefix=f"{API_V1_STR}/finance")
-app.include_router(approval_matrix_router, prefix=f"{API_V1_STR}/finance")
 
 # KnowledgeIQ routers
 app.include_router(knowledge_router,  prefix=API_V1_STR, tags=["KnowledgeIQ"])

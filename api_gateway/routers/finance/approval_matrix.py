@@ -2,6 +2,7 @@
 Approval Matrix API Router (Simplified)
 
 Endpoints for managing approval matrices with JSON levels.
+Uses path-based routing with playbook slugs.
 """
 
 from typing import Optional, Dict, Any
@@ -21,13 +22,14 @@ from api_gateway.contracts.v1.finance.approval_matrix import (
 from api_gateway.mappers.finance.approval_matrix import ApprovalMatrixMapper
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.dependencies.context import resolve_context, ResolvedContext
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.repositories.finance.approval_matrix_repository import ApprovalMatrixRepository
 from core_platform.repositories.core.business_role import BusinessRoleRepository
 from core_platform.services.finance.approval_matrix_service import ApprovalMatrixService
 
-router = APIRouter(prefix="/approval-matrices", tags=["Approval Matrices"])
+router = APIRouter(prefix="/playbooks/{playbook_slug}/approval-matrices", tags=["Approval Matrices"])
 
 
 # ========== Approval Matrix Endpoints ==========
@@ -35,12 +37,16 @@ router = APIRouter(prefix="/approval-matrices", tags=["Approval Matrices"])
 @router.post("", status_code=201)
 async def create_matrix(
     request: ApprovalMatrixCreateRequest,
+    ctx: ResolvedContext = Depends(resolve_context),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
     _: bool = Depends(PermissionChecker("finance.approval_matrix.create")),
 ) -> Dict[str, Any]:
     """
     Create a new approval matrix with JSON approval levels.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/approval-matrices
+    Playbook and workspace context automatically resolved from URL.
 
     Requires: finance.approval_matrix.create permission
 
@@ -73,8 +79,8 @@ async def create_matrix(
         conditions=request.conditions,
         approval_levels=levels_data,
         priority=request.priority,
-        workspace_id=request.workspace_id,
-        playbook_id=request.playbook_id,
+        workspace_id=ctx.workspace_id,  # From resolved context
+        playbook_id=ctx.playbook_id,    # From resolved context
         description=request.description,
         current_user_id=current_user.id
     )
@@ -94,8 +100,7 @@ async def create_matrix(
 
 @router.get("")
 async def list_matrices(
-    workspace_id: Optional[UUID] = Query(None),
-    playbook_id: Optional[UUID] = Query(None),
+    ctx: ResolvedContext = Depends(resolve_context),
     is_active: Optional[bool] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=1000),
@@ -106,11 +111,12 @@ async def list_matrices(
     """
     List all approval matrices for the account.
 
+    Uses path-based routing: /playbooks/{playbook_slug}/approval-matrices
+    Playbook and workspace context automatically resolved from URL.
+
     Requires: finance.approval_matrix.read permission
 
     Query params:
-    - workspace_id: Filter by workspace
-    - playbook_id: Filter by playbook
     - is_active: Filter by active status
     - page: Page number (default 1)
     - page_size: Items per page (default 100)
@@ -124,8 +130,8 @@ async def list_matrices(
 
     result = await service.list_matrices(
         account_id=current_user.account_id,
-        workspace_id=workspace_id,
-        playbook_id=playbook_id,
+        workspace_id=ctx.workspace_id,  # From resolved context
+        playbook_id=ctx.playbook_id,    # From resolved context
         active_only=is_active if is_active is not None else True
     )
 
@@ -276,12 +282,16 @@ async def delete_matrix(
 @router.post("/resolve")
 async def resolve_matrix(
     request: ResolveApprovalMatrixRequest,
+    ctx: ResolvedContext = Depends(resolve_context),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
     _: bool = Depends(PermissionChecker("finance.approval_matrix.read")),
 ) -> Dict[str, Any]:
     """
     Resolve which approval matrix matches the given proposal conditions.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/approval-matrices/resolve
+    Playbook and workspace context automatically resolved from URL.
 
     Requires: finance.approval_matrix.read permission
 
@@ -298,8 +308,8 @@ async def resolve_matrix(
         account_id=current_user.account_id,
         amount=float(request.amount),
         category=request.category or "general",
-        workspace_id=request.workspace_id,
-        playbook_id=request.playbook_id,
+        workspace_id=ctx.workspace_id,  # From resolved context
+        playbook_id=ctx.playbook_id,    # From resolved context
         is_budgeted=request.is_budgeted,
         department_id=request.department_id,
         urgency=request.urgency
