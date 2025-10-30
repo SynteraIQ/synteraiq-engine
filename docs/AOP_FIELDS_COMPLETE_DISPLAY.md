@@ -1,7 +1,7 @@
 # AOP Fields - Complete Display Design 📋
 
-**Date:** 2025-10-31  
-**Purpose:** Show ALL AOP Excel fields in UI for customer demo  
+**Date:** 2025-10-31
+**Purpose:** Show ALL AOP Excel fields in UI for customer demo
 **Status:** Design discussion
 
 ---
