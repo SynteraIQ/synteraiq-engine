@@ -60,7 +60,8 @@ from api_gateway.routers.finance.capex import (
     autofill_router,
     approval_router,
     attachment_router,
-    dashboard_router
+    dashboard_router,
+    capex_budget_router
 )
 from api_gateway.routers.finance.budget import router as budget_router  # Budget management
 from api_gateway.routers.finance.budget_check import router as budget_check_router  # Budget availability check
@@ -584,6 +585,7 @@ app.include_router(autofill_router,   prefix=API_V1_STR, tags=["Autofill"])  # /
 app.include_router(approval_router,   prefix=API_V1_STR, tags=["Approvals"])  # /playbooks/{playbook_slug}/approvals
 app.include_router(attachment_router, prefix=API_V1_STR, tags=["Attachments"])  # /playbooks/{playbook_slug}/attachments
 app.include_router(dashboard_router,  prefix=API_V1_STR, tags=["Dashboard"])  # /playbooks/{playbook_slug}/dashboard
+app.include_router(capex_budget_router, prefix=f"{API_V1_STR}/finance/capex", tags=["CapEx Budget"])  # /finance/capex/budget
 app.include_router(cross_utilization_router, prefix=API_V1_STR, tags=["Cross-Utilization"])  # /playbooks/{playbook_slug}/cross-utilization
 app.include_router(approval_matrix_router, prefix=API_V1_STR, tags=["Approval Matrices"])  # /playbooks/{playbook_slug}/approval-matrices
 # Legacy finance routers (not yet migrated)

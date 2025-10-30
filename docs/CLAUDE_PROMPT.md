@@ -70,6 +70,94 @@ Please read this comprehensive guide I've prepared for you:
 
 ---
 
+### Priority 3: Budget Movements (Audit Trail) (2 hours)
+**Location:** `app/[slug]/finance/capex/budget/movements`
+
+**IMPORTANT: Read-only audit trail!** Shows complete history of all budget operations.
+
+**API endpoint ready:**
+- GET `/api/v1/finance/capex/budget/movements?proposal_id={id}`
+- GET `/api/v1/finance/capex/budget/movements?project_id={id}`
+- GET `/api/v1/finance/capex/budget/movements?fiscal_year=2025`
+
+**Components needed:**
+1. Filter bar (Proposal, Project, Movement Type, Fiscal Year, Date Range)
+2. Timeline view (chronological list)
+3. Movement detail cards
+
+**Display for each movement:**
+- Movement type (badge: create, reserve, release, allocate, transfer_out, transfer_in)
+- From → To (entities)
+- Amount
+- Before/After state (allocated, reserved, available)
+- Performed by (user name)
+- Performed at (timestamp)
+- Reason
+- Context (expandable JSON)
+
+**Design like a timeline:**
+```tsx
+<div className="space-y-4">
+  {movements.map(movement => (
+    <Card key={movement.id} className="relative">
+      {/* Timeline dot */}
+      <div className="absolute -left-3 top-4 w-6 h-6 rounded-full bg-blue-500" />
+      
+      <CardContent className="pl-8">
+        {/* Movement header */}
+        <div className="flex items-center justify-between mb-2">
+          <Badge variant={getMovementVariant(movement.movement_type)}>
+            {movement.movement_type}
+          </Badge>
+          <span className="text-xs text-muted">
+            {movement.performed_at_display}
+          </span>
+        </div>
+        
+        {/* Movement details */}
+        <div className="space-y-1">
+          <p className="text-sm font-medium">{movement.reason}</p>
+          
+          {/* From → To */}
+          {movement.from_entity_name && movement.to_entity_name && (
+            <p className="text-xs text-muted">
+              {movement.from_entity_name} → {movement.to_entity_name}
+            </p>
+          )}
+          
+          {/* Amount */}
+          <p className="text-sm font-semibold text-green-600">
+            Amount: {movement.amount_display}
+          </p>
+          
+          {/* State change */}
+          {movement.before_available && movement.after_available && (
+            <p className="text-xs text-muted">
+              Available: {movement.before_available_display} → {movement.after_available_display}
+            </p>
+          )}
+          
+          {/* Performed by */}
+          <p className="text-xs text-muted">
+            By: {movement.performed_by_name}
+          </p>
+        </div>
+      </CardContent>
+    </Card>
+  ))}
+</div>
+```
+
+**Movement Type Colors:**
+- create: Blue
+- reserve: Amber
+- release: Gray
+- allocate: Green
+- transfer_out: Red
+- transfer_in: Green
+
+---
+
 ## 📚 Important Files to Reference
 
 **Existing patterns:**
@@ -105,6 +193,15 @@ Please read this comprehensive guide I've prepared for you:
 - [ ] Table displays all allocations
 - [ ] Progress bars show utilization
 - [ ] Available budget highlighted
+- [ ] No create/edit/delete buttons (read-only!)
+
+**Budget Movements (Read-only Audit Trail):**
+- [ ] Timeline view displays chronologically
+- [ ] Filters work (Proposal, Project, Type, Fiscal Year)
+- [ ] Movement type badges color-coded
+- [ ] Before/After states visible
+- [ ] Performed by user shown
+- [ ] Can expand to see context/JSON
 - [ ] No create/edit/delete buttons (read-only!)
 
 ---
@@ -143,8 +240,11 @@ Let me know when you start and if you need any clarification! 🚀
 
 ---
 
-**Estimated time:** 4-6 hours for both features
-**Priority:** Business Roles first (needed for testing setup)
+**Estimated time:** 6-8 hours for all 3 features  
+**Priority Order:**
+1. Business Roles (needed for testing setup) - 3 hours
+2. Budget Allocations (dashboard) - 2 hours
+3. Budget Movements (audit trail) - 2 hours
 
 ---
 

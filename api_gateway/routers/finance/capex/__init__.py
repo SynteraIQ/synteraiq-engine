@@ -19,6 +19,7 @@ from .autofill import router as autofill_router
 from .approval import router as approval_router
 from .attachment import router as attachment_router
 from .dashboard import router as dashboard_router
+from .budget import router as capex_budget_router
 
 # Export all routers for main.py registration
 __all__ = [
@@ -27,5 +28,6 @@ __all__ = [
     "autofill_router",
     "approval_router",
     "attachment_router",
-    "dashboard_router"
+    "dashboard_router",
+    "capex_budget_router"
 ]
