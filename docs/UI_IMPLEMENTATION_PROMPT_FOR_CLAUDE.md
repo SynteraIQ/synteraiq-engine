@@ -1,7 +1,7 @@
 # UI Implementation Prompt for Claude 🎨
 
-**Date:** 2025-10-30  
-**Purpose:** Complete UI implementation for CapEx testing scenarios  
+**Date:** 2025-10-30
+**Purpose:** Complete UI implementation for CapEx testing scenarios
 **For:** Claude AI (Frontend Engineer)
 
 ---
@@ -179,8 +179,8 @@ interface BudgetAllocation {
     { key: 'name', label: 'Project/Department' },
     { key: 'type', label: 'Type', render: (row) => <Badge>{row.type}</Badge> },
     { key: 'total', label: 'Total', render: (row) => row.total_display },
-    { 
-      key: 'allocated', 
+    {
+      key: 'allocated',
       label: 'Allocated',
       render: (row) => (
         <div>
@@ -192,8 +192,8 @@ interface BudgetAllocation {
       )
     },
     { key: 'reserved', label: 'Reserved' },
-    { 
-      key: 'available', 
+    {
+      key: 'available',
       label: 'Available',
       render: (row) => (
         <span className="font-semibold text-green-600">
@@ -211,12 +211,12 @@ interface BudgetAllocation {
           <div className="w-full">
             <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
               <div className="h-full flex">
-                <div 
-                  className="bg-green-500" 
+                <div
+                  className="bg-green-500"
                   style={{ width: `${allocatedPercent}%` }}
                 />
-                <div 
-                  className="bg-amber-500" 
+                <div
+                  className="bg-amber-500"
                   style={{ width: `${(reserved / total * 100)}%` }}
                 />
               </div>
@@ -251,7 +251,7 @@ export const useFetchBudgetAllocations = ({
       });
       if (departmentId) params.append('department_id', departmentId);
       if (budgetType) params.append('budget_type', budgetType);
-      
+
       const response = await fetchClient(
         `/finance/budget/allocations?${params.toString()}`
       );
@@ -267,7 +267,7 @@ export const useFetchBudgetAllocations = ({
 
 ## 3️⃣ AOP Projects Sidebar (DONE ✅)
 
-**Status:** Complete!  
+**Status:** Complete!
 **File:** `app/[slug]/finance/capex/projects/sidebars/ProjectDetailsSidebar.tsx`
 
 **Shows all 21 fields:**
@@ -475,7 +475,7 @@ const remaining = requiredAmount - totalAllocated;
 ```tsx
 // Show available budget for each selectable project
 {projects.map(project => (
-  <div 
+  <div
     key={project.id}
     className="border rounded p-3 cursor-pointer hover:border-primary"
     onClick={() => addAllocation(project)}
@@ -563,7 +563,7 @@ export const useFetch{Entity} = ({ param }: { param: string }) => {
 
 export const useCreate{Entity} = () => {
   const queryClient = useQueryClient();
-  
+
   return useMutation({
     mutationFn: async (data: CreateRequest) => {
       const response = await fetchClient('/api/path', {
@@ -590,7 +590,7 @@ export const useCreate{Entity} = () => {
 export default function EntityListPage() {
   const [filters, setFilters] = useState({});
   const { data, isLoading } = useFetch{Entities}(filters);
-  
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -598,10 +598,10 @@ export default function EntityListPage() {
         <h1>Entity Management</h1>
         <Button onClick={() => setDialogOpen(true)}>Create</Button>
       </div>
-      
+
       {/* Filters */}
       <FilterBar onFilterChange={setFilters} />
-      
+
       {/* Table */}
       <LinearTable
         columns={columns}
@@ -609,7 +609,7 @@ export default function EntityListPage() {
         isLoading={isLoading}
         onRowClick={handleRowClick}
       />
-      
+
       {/* Create/Edit Dialog */}
       <EntityDialog open={dialogOpen} onClose={() => setDialogOpen(false)} />
     </div>
@@ -650,7 +650,7 @@ return (
           </FormItem>
         )}
       />
-      
+
       {/* Submit */}
       <Button type="submit" disabled={isLoading}>
         {isLoading ? <Loading /> : 'Save'}
@@ -754,7 +754,7 @@ When done, testers should be able to:
 
 **READY TO BUILD!** 🎨
 
-Focus on clean, working code following existing patterns.  
+Focus on clean, working code following existing patterns.
 Backend APIs are 100% ready and tested!
 
 Let me know if you need clarification on any API or component! 🚀
