@@ -22,7 +22,7 @@ from api_gateway.contracts.v1.finance.approval_matrix import (
 from api_gateway.mappers.finance.approval_matrix import ApprovalMatrixMapper
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.dependencies.service_handler import ServiceHandler
-from api_gateway.dependencies.context import resolve_context, ResolvedContext
+from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.repositories.finance.approval_matrix_repository import ApprovalMatrixRepository
