@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.middleware.rbac_access_middleware import RBACAccessMiddleware
@@ -39,7 +40,7 @@ from core_platform.services.workflow.execution.submission_service import Workflo
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/proposals", tags=["Proposals"])
+router = APIRouter(prefix="/playbooks/{playbook_slug}/proposals", tags=["Proposals"])
 
 
 # ============================================================================
@@ -129,9 +130,9 @@ def ensure_json_serializable(obj):
 
 
 # ============================================================================
-# List Proposals
+# List Proposals (DEPRECATED - use GET /search instead)
 # ============================================================================
-@router.get("")
+@router.get("", deprecated=True)
 async def list_proposals(
     workspace_id: Optional[str] = Query(None, description="Filter by workspace (None = account-level, requires admin)"),
     playbook_id: Optional[UUID] = Query(None, description="Filter by playbook"),
@@ -263,10 +264,11 @@ async def list_proposals(
 
 
 # ============================================================================
-# Search Proposals (GET)
+# Search Proposals (GET) - Slug-based routing
 # ============================================================================
 @router.get("/search")
 async def search_proposals_get(
+    ctx: ResolvedContext = Depends(resolve_context),
     # Text search
     search: Optional[str] = Query(None, description="Search in proposal title, description"),
     # Filters
@@ -290,14 +292,19 @@ async def search_proposals_get(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Search proposals with query parameters."""
+    """
+    Search proposals with query parameters.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/proposals/search
+    Playbook and workspace context automatically resolved from URL.
+    """
 
     handler = ServiceHandler(session, current_user)
 
     # Use service to build search request - no business logic in router
     search_req = ProposalSearchService.build_search_request_from_params(
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=ctx.workspace_id,  # From resolved context
         search=search,
         status=status,
         priority=priority,
@@ -345,9 +352,9 @@ async def search_proposals_get(
 
 
 # ============================================================================
-# Search Proposals (POST)
+# Search Proposals (POST) - DEPRECATED - use GET /search instead
 # ============================================================================
-@router.post("/search")
+@router.post("/search", deprecated=True)
 async def search_proposals(
     search_request: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("capex.proposal.read")),
@@ -414,9 +421,9 @@ async def search_proposals(
 
 
 # ============================================================================
-# Get Search Metadata
+# Get Search Metadata - DEPRECATED - not used by frontend
 # ============================================================================
-@router.get("/search/metadata")
+@router.get("/search/metadata", deprecated=True)
 async def get_proposal_search_metadata(
     _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
@@ -455,16 +462,22 @@ async def get_proposal_search_metadata(
 
 
 # ============================================================================
-# Get Single Proposal
+# Get Single Proposal - Slug-based routing
 # ============================================================================
 @router.get("/{proposal_id}")
 async def get_proposal(
     proposal_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
     _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Get detailed proposal information."""
+    """
+    Get detailed proposal information.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/proposals/{proposal_id}
+    Playbook and workspace context automatically resolved from URL.
+    """
 
     handler = ServiceHandler(session, current_user)
 
@@ -472,7 +485,7 @@ async def get_proposal(
         service_class=CapExProposalService,
         method_name="get_proposal_with_result",
         proposal_id=proposal_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=ctx.workspace_id,  # From resolved context
         account_id=current_user.account_id
     )
 
@@ -499,14 +512,13 @@ async def get_proposal(
 
 
 # ============================================================================
-# Create Proposal (Multipart Form Data)
+# Create Proposal (Multipart Form Data) - Slug-based routing
 # ============================================================================
 @router.post("")
 async def create_proposal(
+    ctx: ResolvedContext = Depends(resolve_context),
     # Frontend sends data as JSON string in 'data' field
     data: Optional[str] = Form(default=None),
-    # Playbook ID - Required for traceability
-    playbook_id: Optional[str] = Form(None, description="Playbook ID - REQUIRED for traceability"),
     # File uploads - frontend sends as 'files'
     files: List[UploadFile] = File(default=[]),
     # Authorization and dependencies
@@ -517,42 +529,17 @@ async def create_proposal(
     """
     Create a new CapEx proposal with optional file attachments.
 
+    Uses path-based routing: /playbooks/{playbook_slug}/proposals
+    Playbook and workspace context automatically resolved from URL.
+
     This endpoint accepts multipart/form-data with:
     - 'data' field: JSON string containing proposal data
-    - 'playbook_id' field: Playbook UUID - REQUIRED
     - 'files' field: Optional file attachments (multiple files supported)
 
     Files are automatically processed and attached to the created proposal.
     """
 
     handler = ServiceHandler(session, current_user)
-
-    # Explicit validation for playbook_id with user-friendly error
-    if not playbook_id:
-        handler.error_response(
-            message="playbook_id is required. Please provide the Playbook ID (UUID) for this proposal.",
-            code="PLAYBOOK_ID_REQUIRED",
-            status_code=400
-        )
-
-    # Parse and validate UUID format
-    try:
-        parsed_playbook_id = UUID(playbook_id)
-    except (ValueError, AttributeError) as e:
-        handler.error_response(
-            message=f"Invalid playbook_id format. Expected UUID, got: {playbook_id}",
-            code="INVALID_PLAYBOOK_ID",
-            status_code=400
-        )
-
-    # Validate playbook exists and is active
-    from api_gateway.validators.playbook_validator import validate_playbook
-    playbook = await validate_playbook(
-        playbook_id=parsed_playbook_id,
-        account_id=current_user.account_id,
-        session=session,
-        require_active=True
-    )
 
     # Parse request data from JSON data field
     if not data:
@@ -584,10 +571,10 @@ async def create_proposal(
         )
 
     # Add required fields for service
-    validated_data["workspace_id"] = current_user.workspace_id
+    validated_data["workspace_id"] = ctx.workspace_id  # From resolved context
     validated_data["created_by"] = current_user.id
     validated_data["account_id"] = current_user.account_id
-    validated_data["playbook_id"] = parsed_playbook_id  # NEW: Add validated playbook_id
+    validated_data["playbook_id"] = ctx.playbook_id  # From resolved context
 
     # Ensure amount is a Decimal
     if "amount" in validated_data:
@@ -644,7 +631,7 @@ async def create_proposal(
                     proposal_id=proposal_id,
                     uploaded_by=current_user.id,
                     account_id=current_user.account_id,
-                    workspace_id=current_user.workspace_id,
+                    workspace_id=ctx.workspace_id,  # From resolved context
                     description=f"Proposal creation upload: {attachment.filename}",
                     attachment_type="other"
                 )
@@ -707,17 +694,23 @@ async def create_proposal(
 
 
 # ============================================================================
-# Update Proposal
+# Update Proposal - Slug-based routing
 # ============================================================================
 @router.patch("/{proposal_id}")
 async def update_proposal(
     proposal_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
     request_body: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("capex.proposal.update")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Update proposal details."""
+    """
+    Update proposal details.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/proposals/{proposal_id}
+    Playbook and workspace context automatically resolved from URL.
+    """
 
     handler = ServiceHandler(session, current_user)
 
@@ -772,16 +765,22 @@ async def update_proposal(
 
 
 # ============================================================================
-# Delete Proposal
+# Delete Proposal - Slug-based routing
 # ============================================================================
 @router.delete("/{proposal_id}")
 async def delete_proposal(
     proposal_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
     _: bool = Depends(PermissionChecker("capex.proposal.delete")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Soft delete a proposal."""
+    """
+    Soft delete a proposal.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/proposals/{proposal_id}
+    Playbook and workspace context automatically resolved from URL.
+    """
 
     handler = ServiceHandler(session, current_user)
 
@@ -812,11 +811,12 @@ async def delete_proposal(
 
 
 # ============================================================================
-# Submit Proposal for Approval
+# Submit Proposal for Approval - Slug-based routing
 # ============================================================================
 @router.post("/{proposal_id}/submit")
 async def submit_proposal(
     proposal_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
     submission_data: Dict[str, Any] = Body({}),
     _: bool = Depends(PermissionChecker("capex.proposal.submit")),
     session: AsyncSession = Depends(get_async_session),
@@ -824,6 +824,9 @@ async def submit_proposal(
 ) -> Dict[str, Any]:
     """
     Submit a proposal for approval workflow.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/proposals/{proposal_id}/submit
+    Playbook and workspace context automatically resolved from URL.
 
     This will:
     1. Update proposal status to 'pending_approval'
@@ -1214,9 +1217,9 @@ async def submit_proposal(
     )
 
 # ============================================================================
-# Upload Attachment
+# Upload Attachment - DEPRECATED - attachments uploaded via POST /proposals
 # ============================================================================
-@router.post("/{proposal_id}/attachments")
+@router.post("/{proposal_id}/attachments", deprecated=True)
 async def upload_attachment(
     proposal_id: UUID,
     file: UploadFile = File(...),
@@ -1350,12 +1353,16 @@ async def get_current_user_for_download(
 @router.get("/{proposal_id}/attachments/download")
 async def download_proposal_attachments(
     proposal_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
     token: Optional[str] = Query(None, description="Bearer token for authentication (optional)"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user_for_download)
 ):
     """
     Download all attachments for a proposal as a ZIP file.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/proposals/{proposal_id}/attachments/download
+    Playbook and workspace context automatically resolved from URL.
 
     Supports authentication via:
     - Authorization header (preferred)
@@ -1501,11 +1508,17 @@ async def download_proposal_attachments(
 @router.get("/{proposal_id}/attachments")
 async def get_proposal_attachments(
     proposal_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
     _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Get all attachments for a proposal."""
+    """
+    Get all attachments for a proposal.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/proposals/{proposal_id}/attachments
+    Playbook and workspace context automatically resolved from URL.
+    """
 
     handler = ServiceHandler(session, current_user)
 
@@ -1514,7 +1527,7 @@ async def get_proposal_attachments(
         method_name="list_attachments",
         proposal_id=proposal_id,
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id
+        workspace_id=ctx.workspace_id  # From resolved context
     )
 
     if not service_result.success:
@@ -1538,11 +1551,17 @@ async def get_proposal_attachments(
 @router.get("/{proposal_id}/workflow-status")
 async def get_workflow_status(
     proposal_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
     _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Get workflow status for a proposal."""
+    """
+    Get workflow status for a proposal.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/proposals/{proposal_id}/workflow-status
+    Playbook and workspace context automatically resolved from URL.
+    """
 
     handler = ServiceHandler(session, current_user)
 
@@ -1571,12 +1590,16 @@ async def get_workflow_status(
 @router.get("/{proposal_id}/timeline")
 async def get_proposal_timeline(
     proposal_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
     _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
     Get visual timeline of proposal lifecycle events.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/proposals/{proposal_id}/timeline
+    Playbook and workspace context automatically resolved from URL.
 
     Returns chronological list of all significant events in the proposal's history:
     - Creation
