@@ -540,8 +540,13 @@ export const useFetchBudgetMovements = ({
 
 **Location:** `app/[slug]/business-roles/`
 
+**IMPORTANT: Hide scope and category fields!**
+- Backend now auto-sets: scope='account', category='approval'
+- UI should NOT show these fields
+- Only show: code, name, description, can_approve
+
 **What to do:**
-1. Review existing code
+1. Remove scope and category from create/edit forms
 2. Remove any console.logs
 3. Verify CRUD operations work:
    - Create role

@@ -40,24 +40,29 @@
 
 **Create the following business roles:**
 
-| Code | Name | Description | Level | Can Approve |
-|------|------|-------------|-------|-------------|
-| EMPLOYEE | Employee | General Employee | 0 | No |
-| HOD | Head of Department | Department Head | 1 | Yes |
-| SPG | Strategic Planning Group | Strategic Planning Member | 2 | Yes |
-| GM | General Manager | General Manager | 3 | Yes |
-| VP | Vice President | Vice President | 4 | Yes |
-| CEO | Chief Executive Officer | CEO | 5 | Yes |
+| Code | Name | Description | Can Approve |
+|------|------|-------------|-------------|
+| EMPLOYEE | Employee | General Employee | No |
+| HOD | Head of Department | Department Head | Yes |
+| SPG | Strategic Planning Group | Strategic Planning Member | Yes |
+| GM | General Manager | General Manager | Yes |
+| VP | Vice President | Vice President | Yes |
+| CEO | Chief Executive Officer | CEO | Yes |
 
 **How to create:**
 1. Click "Create Business Role"
 2. Fill in:
    - **Code:** Uppercase code (e.g., HOD)
    - **Name:** Display name (e.g., Head of Department)
-   - **Description:** Role description
-   - **Level:** Hierarchical level (0-5)
+   - **Description:** Role description (optional)
    - **Can Approve:** Whether this role can approve proposals
 3. Save
+
+**Auto-filled by backend:**
+- **Scope:** Defaults to "account" (account-level role)
+- **Category:** Defaults to "approval" (used in workflows)
+
+**Note:** You don't need to enter scope or category - they're auto-set!
 
 **Important:**
 - **Codes must be unique** and match what approval matrix uses
@@ -67,8 +72,9 @@
 **✅ Verification:**
 - [ ] All 6 business roles created
 - [ ] Codes are uppercase (EMPLOYEE, HOD, SPG, GM, VP, CEO)
-- [ ] Levels are sequential (0, 1, 2, 3, 4, 5)
 - [ ] Can Approve is correct for each role
+- [ ] Scope auto-set to "account" (verify in backend)
+- [ ] Category auto-set to "approval" (verify in backend)
 - [ ] No duplicate codes
 
 ---

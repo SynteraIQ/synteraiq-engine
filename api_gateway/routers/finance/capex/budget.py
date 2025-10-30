@@ -46,7 +46,7 @@ async def check_budget_availability(
     Check if department has sufficient budget for a proposal amount.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=CapExBudgetService,
         method_name="check_budget_availability",
@@ -54,13 +54,13 @@ async def check_budget_availability(
         fiscal_year=fiscal_year,
         amount=Decimal(str(amount))
     )
-    
+
     if not service_result.success:
         return handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "CHECK_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message=service_result.message
@@ -83,7 +83,7 @@ async def list_budget_allocations(
     Returns allocations with summary totals.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=CapExBudgetService,
         method_name="list_budget_allocations",
@@ -92,13 +92,13 @@ async def list_budget_allocations(
         department_id=department_id,
         budget_type=budget_type or "capex"
     )
-    
+
     if not service_result.success:
         return handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "FETCH_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message=service_result.message
@@ -116,14 +116,14 @@ async def get_budget_allocation(
     Get detailed information about a specific budget allocation.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=CapExBudgetService,
         method_name="get_budget_allocation",
         allocation_id=allocation_id,
         account_id=current_user.account_id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             return handler.error_response(
@@ -135,7 +135,7 @@ async def get_budget_allocation(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "FETCH_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message=service_result.message
@@ -163,7 +163,7 @@ async def list_budget_movements(
     Get complete audit trail of budget movements.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=CapExBudgetService,
         method_name="list_budget_movements",
@@ -178,13 +178,13 @@ async def list_budget_movements(
         limit=limit,
         offset=offset
     )
-    
+
     if not service_result.success:
         return handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "FETCH_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message=service_result.message
@@ -202,14 +202,14 @@ async def get_budget_movement(
     Get detailed information about a specific budget movement.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=CapExBudgetService,
         method_name="get_budget_movement",
         movement_id=movement_id,
         account_id=current_user.account_id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             return handler.error_response(
@@ -221,7 +221,7 @@ async def get_budget_movement(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "FETCH_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message=service_result.message
