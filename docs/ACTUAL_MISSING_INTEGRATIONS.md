@@ -1,7 +1,7 @@
 # ACTUAL Missing Integrations - Final Accurate List 🎯
 
-**Date:** 2025-10-30 (Before Sleep)  
-**After Verification:** Most UI already exists!  
+**Date:** 2025-10-30 (Before Sleep)
+**After Verification:** Most UI already exists!
 **Actual Work Needed:** 45 minutes to 2 hours
 
 ---
@@ -64,9 +64,9 @@ POST /workflows/{workflow_run_id}/signal/approval
 1. **Backend: Add workflow_run_id to approval list** [15 min]
    ```
    File: api_gateway/routers/workflow/approvals.py
-   
+
    GET /workflow/approvals/pending
-   
+
    Response should include:
    {
        "id": "approval-id",
@@ -79,10 +79,10 @@ POST /workflows/{workflow_run_id}/signal/approval
 2. **Frontend: Update approval action hook** [30 min]
    ```
    File: src/features/approvals/api/useApprovalsApi.ts
-   
+
    Change useApprovalAction from:
    POST /finance/capex/approvals/{approvalId}/approve
-   
+
    To:
    POST /workflows/{workflow_run_id}/signal/approval
    ```
