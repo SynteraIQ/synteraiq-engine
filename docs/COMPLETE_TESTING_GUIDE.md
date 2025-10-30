@@ -245,7 +245,9 @@
 
 ### Step 3.3: Verify Budget Allocations
 
-**Navigate to:** `/{slug}/finance/budget/allocations`
+**API Endpoint:** `GET /api/v1/finance/budget/allocations?fiscal_year=2025`
+
+**Or in UI (if implemented):** `/{slug}/finance/budget/allocations`
 
 **Check:**
 - [ ] Budget allocations created for each project
