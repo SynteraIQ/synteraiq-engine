@@ -1,7 +1,7 @@
 # UI Testing Guide - CapEx Cross-Utilization
 
-**Date:** October 29, 2024  
-**Status:** Ready for UI Testing  
+**Date:** October 29, 2024
+**Status:** Ready for UI Testing
 **What We're Testing:** PRs #1-6 (Entity layer + Services)
 
 ---
@@ -67,22 +67,22 @@ npm run dev
    Status: Completed
    By: [Your name]
    At: [Timestamp]
-   
+
 ⏳ Step 2: Initiator HOD: Approve Cross-Utilization Request
    Status: In Progress
    Assigned to: [HOD name]
    Description: Initiator's HOD approves requesting budget from other departments
-   
+
 ⏸️ Step 3: SPG: Allocate Budget Sources
    Status: Pending
    Assigned to: SPG SPOC
    Description: SPG selects AOP projects from donor departments
-   
+
 ⏸️ Step 4: [Placeholder: Pending Donor Department Approvals]
    Status: Not Started
    Note: "After SPG allocates budget, donor department HODs must approve..."
    Estimated: 2-8 steps
-   
+
 ⏸️ Step 5-9: Main Approval Chain
    - Department HOD
    - VP
@@ -128,15 +128,15 @@ Creating EXTERNAL cross-util workflow steps:
 
 ```sql
 -- 1. Check proposal was created
-SELECT id, name, amount, cross_util_type, status 
-FROM capex_proposals 
+SELECT id, name, amount, cross_util_type, status
+FROM capex_proposals
 WHERE name LIKE 'Test - External%'
 ORDER BY created_at DESC LIMIT 1;
 
 -- 2. Check cross-util request was created
 SELECT id, type, requested_amount, total_allocated, status,
        approved_by_initiator_hod, approved_by_initiator_hod_role
-FROM cross_utilization_requests 
+FROM cross_utilization_requests
 WHERE triggering_entity_type = 'CapExProposal'
 ORDER BY created_at DESC LIMIT 1;
 
@@ -144,7 +144,7 @@ ORDER BY created_at DESC LIMIT 1;
 SELECT step_id, step_name, step_type, sequence, status, is_placeholder
 FROM workflow_steps
 WHERE workflow_id = (
-    SELECT id FROM workflows 
+    SELECT id FROM workflows
     WHERE proposal_id = [proposal_id_from_step_1]
 )
 ORDER BY sequence;
@@ -195,7 +195,7 @@ ORDER BY sequence;
 [1/2] Processing allocation: {...}
   - AOP Project: Project X (Dept: engineering-uuid)
   ✓ Allocation created
-  
+
 [2/2] Processing allocation: {...}
   - AOP Project: Project Y (Dept: it-uuid)
   ✓ Allocation created
@@ -207,12 +207,12 @@ ORDER BY sequence;
 📊 Donor Department Analysis:
   - Unique Departments: 2
   - Total Allocations: 2
-  
+
   [1] Department engineering-uuid:
       - Allocations: 1
       - Total Amount: ₹20.00
       - Will Create: Donor HOD approval step
-      
+
   [2] Department it-uuid:
       - Allocations: 1
       - Total Amount: ₹30.00
@@ -232,7 +232,7 @@ ORDER BY sequence;
 
 ```sql
 -- 1. Check allocations were created
-SELECT id, donor_department_id, donor_project_id, donor_name, 
+SELECT id, donor_department_id, donor_project_id, donor_name,
        allocated_amount, version, is_current, allocated_by_role
 FROM cross_utilization_allocations
 WHERE request_id = [cross_util_request_id]
@@ -327,7 +327,7 @@ WHERE entity_type = 'CapExProposal'
 
 ---
 
-**Ready to start testing?** 
+**Ready to start testing?**
 
 1. Start backend ✅
 2. Start frontend ✅

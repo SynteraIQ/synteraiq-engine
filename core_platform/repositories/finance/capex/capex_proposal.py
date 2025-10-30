@@ -11,7 +11,7 @@ from datetime import datetime
 
 from sqlalchemy import select, and_, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, joinedload
 
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.constants import PROPOSAL_STATUS_PENDING_APPROVAL
@@ -70,12 +70,12 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         Args:
             proposal_id: Proposal UUID
             update_data: Dictionary of fields to update
-            
+
         Returns:
             Updated proposal if found
         """
         return await super().update_by_id(proposal_id, **update_data)
-    
+
     async def delete(self, proposal_id: UUID) -> bool:
         """
         Soft delete a CapEx proposal.
@@ -87,7 +87,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             True if deleted, False if not found
         """
         return await super().delete_by_id(proposal_id, soft=True)
-    
+
     async def find_by_workflow_run_id(
         self,
         workflow_run_id: UUID
