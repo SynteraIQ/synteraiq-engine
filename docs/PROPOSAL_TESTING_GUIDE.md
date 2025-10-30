@@ -1,6 +1,6 @@
 # CapEx Proposal Testing Guide
 
-**Status:** Ready for end-to-end testing  
+**Status:** Ready for end-to-end testing
 **Goal:** Verify complete proposal flow (create → submit → approve)
 
 ---
@@ -63,12 +63,12 @@ curl -X POST http://localhost:8000/api/v1/finance/capex/proposals \
 **Verify:**
 ```sql
 -- Proposal created
-SELECT id, proposal_no, status, amount FROM capex_proposals 
+SELECT id, proposal_no, status, amount FROM capex_proposals
 WHERE id = 'PROPOSAL_ID';
 
 -- Audit trail created
-SELECT movement_type, reason, amount, context 
-FROM capex_budget_movements 
+SELECT movement_type, reason, amount, context
+FROM capex_budget_movements
 WHERE proposal_id = 'PROPOSAL_ID' AND movement_type = 'create';
 ```
 
@@ -96,21 +96,21 @@ curl -X POST http://localhost:8000/api/v1/finance/capex/proposals/PROPOSAL_ID/su
 **Verify:**
 ```sql
 -- Proposal submitted
-SELECT id, status, workflow_run_id, submitted_by, submitted_at 
-FROM capex_proposals 
+SELECT id, status, workflow_run_id, submitted_by, submitted_at
+FROM capex_proposals
 WHERE id = 'PROPOSAL_ID';
 
 -- Audit trail for submission
-SELECT movement_type, reason, context 
-FROM capex_budget_movements 
+SELECT movement_type, reason, context
+FROM capex_budget_movements
 WHERE proposal_id = 'PROPOSAL_ID' AND movement_type = 'submit';
 
 -- Workflow created
 SELECT id, status FROM workflow_runs WHERE id = 'WORKFLOW_RUN_ID';
 
 -- Workflow steps created
-SELECT id, step_name, status, step_type 
-FROM workflow_steps 
+SELECT id, step_name, status, step_type
+FROM workflow_steps
 WHERE workflow_run_id = 'WORKFLOW_RUN_ID'
 ORDER BY sequence;
 ```
@@ -164,24 +164,24 @@ curl -X POST http://localhost:8000/api/v1/finance/capex/proposals/PROPOSAL_ID/su
 **Verify:**
 ```sql
 -- Cross-util request created
-SELECT id, type, requested_amount, total_allocated, status 
-FROM cross_utilization_requests 
+SELECT id, type, requested_amount, total_allocated, status
+FROM cross_utilization_requests
 WHERE triggering_entity_id = 'PROPOSAL_ID';
 
 -- Allocations created
-SELECT id, donor_name, allocated_amount, status 
-FROM cross_utilization_allocations 
+SELECT id, donor_name, allocated_amount, status
+FROM cross_utilization_allocations
 WHERE request_id = 'CROSS_UTIL_REQUEST_ID';
 
 -- Budget reserved
-SELECT id, amount, status, entity_type, entity_id 
-FROM budget_reservations 
+SELECT id, amount, status, entity_type, entity_id
+FROM budget_reservations
 WHERE entity_type = 'CrossUtilizationAllocation';
 
 -- Workflow includes cross-util step
-SELECT id, step_name, step_type, context 
-FROM workflow_steps 
-WHERE workflow_run_id = 'WORKFLOW_RUN_ID' 
+SELECT id, step_name, step_type, context
+FROM workflow_steps
+WHERE workflow_run_id = 'WORKFLOW_RUN_ID'
   AND context::text LIKE '%cross_util%';
 ```
 
@@ -275,18 +275,18 @@ curl -X POST http://localhost:8000/api/v1/finance/cross-utilization/allocations/
 **Verify:**
 ```sql
 -- All allocations approved
-SELECT id, donor_name, status, approved_by_donor_hod, approved_by_donor_hod_at 
-FROM cross_utilization_allocations 
+SELECT id, donor_name, status, approved_by_donor_hod, approved_by_donor_hod_at
+FROM cross_utilization_allocations
 WHERE request_id = 'CROSS_UTIL_REQUEST_ID';
 
 -- Reservations converted
-SELECT id, status, converted_to_allocation_at 
-FROM budget_reservations 
+SELECT id, status, converted_to_allocation_at
+FROM budget_reservations
 WHERE entity_type = 'CrossUtilizationAllocation';
 
 -- Request ready for senior approvals
-SELECT id, status, total_allocated 
-FROM cross_utilization_requests 
+SELECT id, status, total_allocated
+FROM cross_utilization_requests
 WHERE id = 'CROSS_UTIL_REQUEST_ID';
 ```
 
@@ -310,7 +310,7 @@ grep "session.execute()" api_gateway/routers/finance/capex/proposal.py
 
 **Every operation should create CapExBudgetMovement:**
 ```sql
-SELECT 
+SELECT
     movement_type,
     COUNT(*) as count,
     SUM(amount) as total_amount
@@ -340,7 +340,7 @@ tail -100 server.log | grep "═══"
 **No partial commits:**
 ```sql
 -- All proposals should have audit trails
-SELECT 
+SELECT
     p.id,
     p.proposal_no,
     COUNT(bm.id) as audit_count
@@ -358,7 +358,7 @@ HAVING COUNT(bm.id) = 0;
 
 **1. Check proposal with all details:**
 ```sql
-SELECT 
+SELECT
     p.id,
     p.proposal_no,
     p.name,
@@ -372,8 +372,8 @@ SELECT
     COUNT(DISTINCT cur.id) as cross_util_count
 FROM capex_proposals p
 LEFT JOIN capex_budget_movements bm ON bm.proposal_id = p.id
-LEFT JOIN cross_utilization_requests cur 
-    ON cur.triggering_entity_id = p.id 
+LEFT JOIN cross_utilization_requests cur
+    ON cur.triggering_entity_id = p.id
     AND cur.triggering_entity_type = 'CapExProposal'
 WHERE p.id = 'PROPOSAL_ID'
 GROUP BY p.id;
@@ -381,7 +381,7 @@ GROUP BY p.id;
 
 **2. Check cross-util with allocations:**
 ```sql
-SELECT 
+SELECT
     cur.id as request_id,
     cur.type,
     cur.requested_amount,
@@ -392,8 +392,8 @@ SELECT
     COUNT(DISTINCT br.id) as reservation_count
 FROM cross_utilization_requests cur
 LEFT JOIN cross_utilization_allocations cua ON cua.request_id = cur.id
-LEFT JOIN budget_reservations br 
-    ON br.entity_type = 'CrossUtilizationAllocation' 
+LEFT JOIN budget_reservations br
+    ON br.entity_type = 'CrossUtilizationAllocation'
     AND br.entity_id = cua.id
 WHERE cur.triggering_entity_id = 'PROPOSAL_ID'
 GROUP BY cur.id;
@@ -401,7 +401,7 @@ GROUP BY cur.id;
 
 **3. Check workflow steps:**
 ```sql
-SELECT 
+SELECT
     ws.id,
     ws.step_name,
     ws.step_type,
@@ -418,7 +418,7 @@ ORDER BY ws.sequence;
 
 **4. Check complete audit trail:**
 ```sql
-SELECT 
+SELECT
     id,
     movement_type,
     amount,
