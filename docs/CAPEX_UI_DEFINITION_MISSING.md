@@ -1,8 +1,8 @@
 # CapEx UI Definition Missing - CRITICAL! 🚨
 
-**Date:** 2025-10-30  
-**Issue:** CapEx workflows don't have `ui_definition` (React Flow JSON)  
-**Impact:** Can't visualize CapEx workflows in form builder UI  
+**Date:** 2025-10-30
+**Issue:** CapEx workflows don't have `ui_definition` (React Flow JSON)
+**Impact:** Can't visualize CapEx workflows in form builder UI
 **Priority:** HIGH (but not blocking for weekend if UI doesn't need it)
 
 ---
@@ -19,7 +19,7 @@ class WorkflowDefinition(BaseEntity):
         nullable=False,
         comment="Complete workflow definition including steps, transitions, and rules"
     )
-    
+
     # UI format (for visual builder)
     ui_definition = Column(
         JSON,
@@ -39,13 +39,13 @@ workflow_entity = WorkflowDefinition(
     name=name,
     workflow_type=workflow_type,
     workflow_flavor="visual",  # Mark as visual
-    
+
     # Executable format
     definition=executable_definition,  # ✅ For Temporal
-    
+
     # UI format
     ui_definition=rf_json,  # ✅ For React Flow UI
-    
+
     settings={
         "created_from": "workflow_builder",
         "node_count": len(rf_json.get("nodes", [])),
@@ -65,13 +65,13 @@ workflow_definition = WorkflowDefinition(
     name=f"Approval: {proposal.proposal_no}",
     workflow_type='capex_approval',
     workflow_flavor='visual',  # ❓ Says visual but...
-    
+
     # Executable format
     definition=workflow_def,  # ✅ For Temporal
-    
+
     # UI format
     ui_definition=None,  # ❌ NOT SET!
-    
+
     # No settings for node_count, etc.
 )
 ```
@@ -157,21 +157,21 @@ def generate_react_flow_from_workflow_def(
 ) -> Dict[str, Any]:
     """
     Generate React Flow JSON from workflow definition.
-    
+
     Creates a simple vertical flow diagram with nodes and edges.
     """
     nodes = []
     edges = []
-    
+
     # Extract steps from step_groups
     all_steps = []
     for group in workflow_def.get("step_groups", []):
         all_steps.extend(group.get("steps", []))
-    
+
     # Generate nodes (vertical layout)
     y_position = 0
     x_position = 250  # Center horizontally
-    
+
     for idx, step in enumerate(all_steps):
         node = {
             "id": step["id"],
@@ -189,7 +189,7 @@ def generate_react_flow_from_workflow_def(
             }
         }
         nodes.append(node)
-        
+
         # Generate edge to next step
         if idx < len(all_steps) - 1:
             edge = {
@@ -200,10 +200,10 @@ def generate_react_flow_from_workflow_def(
                 "animated": True
             }
             edges.append(edge)
-        
+
         # Move down for next node
         y_position += 150
-    
+
     # Create React Flow JSON
     react_flow_json = {
         "nodes": nodes,
@@ -214,7 +214,7 @@ def generate_react_flow_from_workflow_def(
             "zoom": 1
         }
     }
-    
+
     return react_flow_json
 ```
 
@@ -250,7 +250,7 @@ workflow_definition = WorkflowDefinition(
 
 ---
 
-### Option B: Don't Generate (Programmatic Only) 
+### Option B: Don't Generate (Programmatic Only)
 
 **Leave ui_definition as None, mark as programmatic.**
 
@@ -287,22 +287,22 @@ workflow_definition = WorkflowDefinition(
 @router.get("/workflow/definitions/{workflow_id}/ui")
 async def get_workflow_ui_definition(workflow_id: UUID):
     """Generate UI definition on-the-fly if missing"""
-    
+
     workflow_def = await definition_repo.get_by_id(workflow_id)
-    
+
     # If ui_definition exists, return it
     if workflow_def.ui_definition:
         return workflow_def.ui_definition
-    
+
     # If not, generate from definition
     ui_def = generate_react_flow_from_workflow_def(
         workflow_def.definition
     )
-    
+
     # Optionally cache it
     workflow_def.ui_definition = ui_def
     await session.commit()
-    
+
     return ui_def
 ```
 
@@ -340,7 +340,7 @@ settings={
 
 ---
 
-### Post-Weekend: Option A (Generate React Flow) 
+### Post-Weekend: Option A (Generate React Flow)
 
 **After delivery, if users request visualization:**
 - Implement `generate_react_flow_from_workflow_def()`

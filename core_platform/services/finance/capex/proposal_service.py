@@ -1854,13 +1854,25 @@ class CapExProposalService(BaseService):
                 id=uuid4(),
                 name=f"Approval: {proposal.proposal_no} - {proposal.name}",
                 workflow_type='capex_approval',
+                workflow_flavor='programmatic',  # Programmatic workflow, not visual
                 domain='finance',
                 entity_type='capex_proposal',
                 definition=workflow_def,
+                ui_definition=None,  # No React Flow JSON (programmatic only)
                 is_active=True,
                 account_id=str(proposal.account_id),
                 workspace_id=str(workflow_workspace_id) if workflow_workspace_id else None,
-                created_by=submitted_by
+                created_by=submitted_by,
+                settings={
+                    'created_from': 'capex_workflow_resolution',
+                    'is_programmatic': True,
+                    'cannot_edit_ui': True,
+                    'generated_by': 'WorkflowResolutionService',
+                    'proposal_id': str(proposal.id),
+                    'matched_matrix_id': str(workflow_def.get('matched_matrix_id')) if workflow_def.get('matched_matrix_id') else None,
+                    'total_approval_levels': workflow_def.get('total_approval_levels', 0),
+                    'needs_cross_util': workflow_def.get('needs_cross_util', False)
+                }
             )
 
             self.session.add(workflow_definition)
