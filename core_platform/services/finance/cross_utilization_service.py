@@ -505,7 +505,7 @@ class CrossUtilizationService:
                     f"Budget allocations should be created automatically during AOP upload.\n"
                     f"Please re-upload the AOP or contact support."
                 )
-            
+
             logger.info(
                 f"    ✓ Found budget allocation:\n"
                 f"      ID: {budget_alloc.id}\n"

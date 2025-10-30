@@ -204,7 +204,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
                     # Accumulate total budget from planned amounts
                     total_project_budget += year_entity.planned
-                    
+
                     # 🆕 AUTO-CREATE BUDGET ALLOCATION FOR THIS PROJECT YEAR
                     # This is the PRODUCTION solution - no scripts needed!
                     if year_entity.planned > 0:
@@ -1292,10 +1292,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> None:
         """
         Create budget allocation for an AOP project year.
-        
+
         This is called automatically when AOP is uploaded.
         Creates project-level budget allocations that can be used for cross-utilization.
-        
+
         Args:
             project: The AOP project
             year_entity: The project year data with planned budget
@@ -1303,14 +1303,14 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         """
         from core_platform.entities.finance.budget_allocation import BudgetAllocation
         from sqlalchemy import select, and_
-        
+
         logger.info(
             f"  🆕 Auto-creating budget allocation for project year:\n"
             f"    Project: {project.name} ({project.project_no})\n"
             f"    Year: {year_entity.fiscal_year}\n"
             f"    Planned: ₹{year_entity.planned:,.2f}"
         )
-        
+
         # Check if budget allocation already exists for this project year
         stmt = select(BudgetAllocation).where(
             and_(
@@ -1321,17 +1321,17 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         )
         result = await self.session.execute(stmt)
         existing = result.scalar_one_or_none()
-        
+
         if existing:
             # Update existing allocation
             logger.info(f"    → Budget allocation already exists: {existing.id}")
             logger.info(f"      Current total: ₹{existing.total_budget:,.2f}")
             logger.info(f"      Updating to: ₹{year_entity.planned:,.2f}")
-            
+
             existing.total_budget = year_entity.planned
             existing.updated_by = user_id
             existing.updated_at = datetime.utcnow()
-            
+
             logger.info(f"    ✓ Updated existing budget allocation")
         else:
             # Create new budget allocation
@@ -1354,9 +1354,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 created_by=user_id,
                 updated_by=user_id
             )
-            
+
             self.session.add(budget_alloc)
-            
+
             logger.info(
                 f"    ✓ Created budget allocation:\n"
                 f"      ID: {budget_alloc.id}\n"

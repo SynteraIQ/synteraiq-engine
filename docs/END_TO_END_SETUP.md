@@ -1,17 +1,17 @@
 # End-to-End Setup Guide 🚀
 
-**Time:** 30 minutes  
+**Time:** 30 minutes
 **Goal:** Complete working system from database to approval
 
 ---
 
 ## 🎯 What You'll Have After This
 
-✅ Temporal worker running with new activities  
-✅ Approval matrix configured  
-✅ Test user with HOD role  
-✅ Department with budget  
-✅ Ready to submit & approve proposals  
+✅ Temporal worker running with new activities
+✅ Approval matrix configured
+✅ Test user with HOD role
+✅ Department with budget
+✅ Ready to submit & approve proposals
 
 ---
 
@@ -46,7 +46,7 @@ tail -f logs/temporal_worker.log | grep "Registered activity"
 
 ```sql
 -- Get account, workspace, user IDs
-SELECT 
+SELECT
     a.id as account_id,
     w.id as workspace_id,
     u.id as user_id,
@@ -144,7 +144,7 @@ INSERT INTO user_business_roles (
     created_at,
     updated_at
 )
-SELECT 
+SELECT
     gen_random_uuid(),
     'YOUR_USER_ID',              -- REPLACE
     'HOD_BUSINESS_ROLE_ID',      -- REPLACE with HOD id from above
@@ -153,8 +153,8 @@ SELECT
     NOW(),
     NOW()
 WHERE NOT EXISTS (
-    SELECT 1 FROM user_business_roles 
-    WHERE user_id = 'YOUR_USER_ID' 
+    SELECT 1 FROM user_business_roles
+    WHERE user_id = 'YOUR_USER_ID'
       AND business_role_id = 'HOD_BUSINESS_ROLE_ID'
 );
 
@@ -192,7 +192,7 @@ INSERT INTO budget_allocations (
     created_at,
     updated_at
 )
-SELECT 
+SELECT
     gen_random_uuid(),
     'YOUR_DEPARTMENT_ID',    -- REPLACE
     2025,
@@ -218,7 +218,7 @@ WHERE NOT EXISTS (
 );
 
 -- Verify
-SELECT 
+SELECT
     ba.id,
     d.name as department,
     ba.fiscal_year,
@@ -281,7 +281,7 @@ tail -f logs/temporal_worker.log
 
 ```sql
 -- 1. Check workflow created
-SELECT 
+SELECT
     wd.id,
     wd.name,
     wd.workflow_type,
@@ -293,7 +293,7 @@ ORDER BY wd.created_at DESC
 LIMIT 5;
 
 -- 2. Check workflow run
-SELECT 
+SELECT
     wr.id,
     wr.status,
     wr.current_step,
@@ -306,7 +306,7 @@ ORDER BY wr.started_at DESC
 LIMIT 5;
 
 -- 3. Check budget reservation
-SELECT 
+SELECT
     br.id,
     br.entity_type,
     br.amount,
@@ -320,7 +320,7 @@ ORDER BY br.created_at DESC
 LIMIT 5;
 
 -- 4. Check audit trail
-SELECT 
+SELECT
     cbm.movement_type,
     cbm.amount,
     cbm.before_allocated,
@@ -400,7 +400,7 @@ POST /api/v1/workflows/{workflow_run_id}/signal/approval
 **5. Verify in database**
 ```sql
 -- Check budget allocation
-SELECT 
+SELECT
     allocated_amount,
     reserved,
     available_budget
@@ -439,7 +439,7 @@ tail -f logs/temporal_worker.log
 SELECT * FROM approval_matrices WHERE is_active = true;
 
 -- Check JSON structure
-SELECT 
+SELECT
     name,
     jsonb_pretty(approval_levels)
 FROM approval_matrices
@@ -449,8 +449,8 @@ WHERE is_active = true;
 ### Budget Not Reserved?
 ```sql
 -- Check department budget exists
-SELECT * FROM budget_allocations 
-WHERE department_id = 'YOUR_DEPT_ID' 
+SELECT * FROM budget_allocations
+WHERE department_id = 'YOUR_DEPT_ID'
   AND fiscal_year = 2025;
 
 -- Check amount is less than available
@@ -520,7 +520,7 @@ INSERT INTO approval_matrices (
 INSERT INTO user_business_roles (
     id, user_id, business_role_id, department_id, is_primary, created_at, updated_at
 )
-SELECT 
+SELECT
     gen_random_uuid(),
     'YOUR_USER_ID',
     (SELECT id FROM business_roles WHERE code = 'HOD'),
@@ -535,7 +535,7 @@ INSERT INTO budget_allocations (
     entity_id, total_budget, allocated_amount, reserved, spent_amount,
     is_active, description, account_id, workspace_id, created_at, updated_at
 )
-SELECT 
+SELECT
     gen_random_uuid(),
     'YOUR_DEPARTMENT_ID',
     2025,
@@ -566,9 +566,9 @@ SELECT 'Department Budgets', COUNT(*)::text FROM budget_allocations WHERE fiscal
 
 ## 🎉 You're Done!
 
-**Backend:** 100% Ready  
-**Database:** Configured  
-**Worker:** Running  
+**Backend:** 100% Ready
+**Database:** Configured
+**Worker:** Running
 **Ready for:** UI testing & Demo
 
 **Next:** Work with Claude on frontend integration! 🚀
