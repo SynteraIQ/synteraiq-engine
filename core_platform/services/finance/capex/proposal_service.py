@@ -77,6 +77,16 @@ class CapExProposalService(BaseService):
     Handles creation, updates, approvals, and workflow integration
     for Capital Expenditure proposals.
     """
+    
+    # Proposal Status State Machine
+    VALID_STATUS_TRANSITIONS = {
+        'draft': ['pending_approval', 'cancelled'],
+        'pending_approval': ['approved', 'rejected', 'returned', 'cancelled'],
+        'returned': ['pending_approval', 'draft', 'cancelled'],
+        'approved': [],  # Terminal state
+        'rejected': [],  # Terminal state
+        'cancelled': []  # Terminal state
+    }
 
     def __init__(self, session: AsyncSession):
         super().__init__(session)
@@ -89,6 +99,41 @@ class CapExProposalService(BaseService):
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
         return "CapExProposalService"
+
+    def _validate_status_transition(
+        self,
+        from_status: str,
+        to_status: str,
+        proposal_id: Optional[UUID] = None
+    ):
+        """
+        Validate proposal status transition using state machine.
+        
+        Args:
+            from_status: Current status
+            to_status: Target status
+            proposal_id: Proposal ID for logging
+            
+        Raises:
+            BusinessException: If transition is invalid
+        """
+        valid_transitions = self.VALID_STATUS_TRANSITIONS.get(from_status, [])
+        
+        if to_status not in valid_transitions:
+            error_msg = (
+                f"Invalid status transition: {from_status} → {to_status}. "
+                f"Valid transitions from '{from_status}': {valid_transitions}"
+            )
+            logger.error(
+                f"❌ INVALID STATUS TRANSITION\n"
+                f"   Proposal: {proposal_id}\n"
+                f"   From: {from_status}\n"
+                f"   To: {to_status}\n"
+                f"   Valid: {valid_transitions}"
+            )
+            raise BusinessException(error_msg)
+        
+        logger.info(f"✅ Status transition validated: {from_status} → {to_status}")
 
     # ========================================
     # Budget Allocation Methods
@@ -1567,17 +1612,42 @@ class CapExProposalService(BaseService):
         proposal = await self._proposal_repo.get_by_id(proposal_id)
         if not proposal:
             raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
-
+        
         logger.info(
             f"Proposal ID: {proposal_id}\n"
             f"Proposal No: {proposal.proposal_no}\n"
             f"Amount: ₹{proposal.amount:,.2f}\n"
+            f"Current Status: {proposal.status}\n"
             f"Cross-Util: {proposal.cross_util_type or 'None'}\n"
             f"Department: {proposal.department_id}\n"
             f"Submitted By: {submitted_by}\n"
             f"═══════════════════════════════════════════════════════════"
         )
-
+        
+        # Idempotency check: If already submitted, return existing workflow
+        if proposal.status == 'pending_approval' and proposal.workflow_run_id:
+            logger.info(
+                f"ℹ️  IDEMPOTENCY: Proposal already submitted\n"
+                f"   Returning existing workflow: {proposal.workflow_run_id}\n"
+                f"   Submission count: {proposal.submission_count}"
+            )
+            return {
+                "proposal_id": str(proposal_id),
+                "workflow_run_id": proposal.workflow_run_id,
+                "cross_util_request_id": None,
+                "status": proposal.status,
+                "workflow_triggered": True,
+                "idempotent": True,
+                "message": "Proposal already submitted"
+            }
+        
+        # Validate status transition
+        self._validate_status_transition(
+            from_status=proposal.status,
+            to_status='pending_approval',
+            proposal_id=proposal_id
+        )
+        
         # Update status
         proposal.status = 'pending_approval'
         proposal.submitted_by = submitted_by

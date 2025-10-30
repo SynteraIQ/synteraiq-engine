@@ -266,7 +266,9 @@ class ApprovalWorkflowHelper:
 
                 released_count = 0
                 for allocation in allocations:
-                    if allocation.status == 'pending':
+                    # CRITICAL FIX: Release both 'pending' AND 'approved' allocations
+                    # If donor HODs already approved, we need to return their budget!
+                    if allocation.status in ['pending', 'approved']:
                         try:
                             alloc_result = await budget_tracking.release_reservation(
                                 entity_type='CrossUtilizationAllocation',
@@ -276,10 +278,14 @@ class ApprovalWorkflowHelper:
                             )
                             if alloc_result.success:
                                 released_count += 1
-                                logger.info(f"    ✓ Released: {allocation.donor_name}")
+                                logger.info(f"    ✓ Released: {allocation.donor_name} (was {allocation.status})")
                         except Exception as e:
                             logger.warning(f"    ⚠️  Could not release {allocation.donor_name}: {e}")
-
+                    elif allocation.status == 'rejected':
+                        logger.info(f"    ⏭️  Skipped: {allocation.donor_name} (already rejected)")
+                    else:
+                        logger.info(f"    ⏭️  Skipped: {allocation.donor_name} (status: {allocation.status})")
+                
                 logger.info(f"  ✓ Released {released_count} cross-util reservation(s)")
 
         # Update proposal

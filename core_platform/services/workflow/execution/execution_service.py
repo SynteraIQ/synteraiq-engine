@@ -898,6 +898,28 @@ class WorkflowExecutionService:
 
             self.logger.info(f"✅ RBAC: User {user_id} authorized to approve step")
 
+            # Concurrent approval protection: Re-check status before updating
+            # (Another user might have approved between RBAC check and now)
+            await self.session.refresh(step_run)
+            
+            if step_run.status not in ["pending", "running", "waiting"]:
+                self.logger.warning(
+                    f"⚠️  CONCURRENT APPROVAL DETECTED:\n"
+                    f"   Step {step_run.step_name} already {step_run.status}\n"
+                    f"   Another user may have approved this step"
+                )
+                return ServiceResult.error_result(
+                    message=f"This step has already been {step_run.status}",
+                    errors=["STEP_ALREADY_COMPLETED"],
+                    metadata={
+                        "step_id": step_run.step_id,
+                        "current_status": step_run.status,
+                        "completed_by": str(step_run.actor_id) if step_run.actor_id else None
+                    }
+                )
+            
+            self.logger.info(f"✅ Concurrent check passed: Step still {step_run.status}")
+
             # Send approval signal to Temporal
             signal_sent = await self.send_approval_decision(
                 workflow_run_id=workflow_run_id,
@@ -1050,6 +1072,26 @@ class WorkflowExecutionService:
                 )
 
             self.logger.info(f"✅ RBAC: User {user_id} authorized to reject step")
+
+            # Concurrent rejection protection: Re-check status before updating
+            await self.session.refresh(step_run)
+            
+            if step_run.status not in ["pending", "running"]:
+                self.logger.warning(
+                    f"⚠️  CONCURRENT ACTION DETECTED:\n"
+                    f"   Step {step_run.step_name} already {step_run.status}\n"
+                    f"   Another user may have acted on this step"
+                )
+                return ServiceResult.error_result(
+                    message=f"This step has already been {step_run.status}",
+                    errors=["STEP_ALREADY_COMPLETED"],
+                    metadata={
+                        "step_id": step_run.step_id,
+                        "current_status": step_run.status
+                    }
+                )
+            
+            self.logger.info(f"✅ Concurrent check passed: Step still {step_run.status}")
 
             # Send rejection signal to Temporal
             signal_sent = await self.send_approval_decision(

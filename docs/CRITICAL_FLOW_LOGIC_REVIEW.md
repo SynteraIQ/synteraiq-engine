@@ -1,6 +1,6 @@
 # Critical Flow Logic Review
 
-**Purpose:** Verify business logic correctness for production  
+**Purpose:** Verify business logic correctness for production
 **Scope:** State transitions, edge cases, error handling
 
 ---
@@ -460,7 +460,7 @@ for allocation in allocations:
 ```
 Time | User A | User B
 -----|--------|--------
-T1   | Get step (pending) | 
+T1   | Get step (pending) |
 T2   | RBAC check ✅ | Get step (pending)
 T3   | Update status=completed | RBAC check ✅
 T4   | | Update status=completed ❌
@@ -501,14 +501,14 @@ T4   | | Update status=completed ❌
 ### Proposal State Machine
 
 ```
-[draft] 
+[draft]
   → submit() → [pending_approval]
   → approve() → [approved] (terminal)
   → reject() → [rejected] (terminal)
-  
+
 [pending_approval]
   → return_for_changes() → [returned]
-  
+
 [returned]
   → resubmit() → [pending_approval]
 ```
@@ -543,17 +543,17 @@ def can_transition(from_status, to_status):
 [draft]
   → initiator_hod_approve() → [pending_spg]  (external only)
   → allocate() → [allocated]  (internal: direct)
-  
+
 [pending_spg]
   → spg_allocate() → [allocated]
-  
+
 [allocated]
   → all_donors_approve() → [approved_by_donors]
   → any_donor_reject() → [partially_rejected]
-  
+
 [approved_by_donors]
   → final_approve() → [completed]
-  
+
 [partially_rejected]
   → spg_reallocate() → [allocated]
 ```
