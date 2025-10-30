@@ -50,37 +50,37 @@ async def check_budget_availability(
 ) -> Dict[str, Any]:
     """
     Check if department has sufficient budget for a proposal amount.
-    
+
     Used by UI before proposal submission to determine:
     - If cross-utilization is needed
     - What the shortfall amount is
     - Which workflow path to take
     """
     handler = ServiceHandler(session, current_user)
-    
+
     try:
         from decimal import Decimal
         from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-        
+
         logger.info(
             f"Checking budget\n"
             f"  Department: {department_id}\n"
             f"  Fiscal Year: {fiscal_year}\n"
             f"  Amount: ₹{amount}"
         )
-        
+
         # Get available budget
         budget_repo = BudgetAllocationRepository(session)
         available_budget = await budget_repo.get_department_available_budget(
             department_id=department_id,
             fiscal_year=fiscal_year
         )
-        
+
         # Calculate shortfall
         amount_decimal = Decimal(str(amount))
         shortfall = max(Decimal(0), amount_decimal - available_budget)
         has_sufficient = (shortfall == 0)
-        
+
         logger.info(
             f"Budget check result | "
             f"required=₹{amount} | "
@@ -88,7 +88,7 @@ async def check_budget_availability(
             f"shortfall=₹{shortfall} | "
             f"sufficient={has_sufficient}"
         )
-        
+
         return handler.success_response(data={
             "has_sufficient": has_sufficient,
             "required": float(amount_decimal),
@@ -97,7 +97,7 @@ async def check_budget_availability(
             "fiscal_year": fiscal_year,
             "department_id": str(department_id)
         })
-        
+
     except Exception as e:
         logger.error(f"Budget check failed: {e}", exc_info=True)
         return handler.error_response(
