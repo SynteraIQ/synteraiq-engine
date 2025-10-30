@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
 from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex.approval import ApprovalValidator
 from api_gateway.mappers.finance.capex.approval import ApprovalMapper
@@ -28,7 +29,7 @@ from api_gateway.contracts.v1.common.pagination import (
 from core_platform.services.finance.capex.approval_service import ApprovalService
 from core_platform.services.finance.capex.approval_search_service import ApprovalSearchService
 
-router = APIRouter(prefix="/approvals", tags=["Approvals"])
+router = APIRouter(prefix="/playbooks/{playbook_slug}/approvals", tags=["Approvals"])
 
 
 # ============================================================================
