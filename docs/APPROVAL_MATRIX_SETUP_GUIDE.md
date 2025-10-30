@@ -1,6 +1,6 @@
 # Approval Matrix Setup Guide
 
-**Purpose:** Create approval matrices before testing proposals  
+**Purpose:** Create approval matrices before testing proposals
 **Required:** At least one approval matrix for CapEx proposals
 
 ---
@@ -132,11 +132,11 @@ async def create_default_approval_matrix():
         playbook = (await session.execute(
             select(Playbook).where(Playbook.name.like('%CapEx%')).limit(1)
         )).scalar_one_or_none()
-        
+
         if not playbook:
             print("❌ No CapEx playbook found!")
             return
-        
+
         # Create approval matrix
         matrix = ApprovalMatrix(
             id=uuid4(),
@@ -201,10 +201,10 @@ async def create_default_approval_matrix():
             created_by=account.id,
             updated_by=account.id
         )
-        
+
         session.add(matrix)
         await session.commit()
-        
+
         print("✅ Approval matrix created successfully!")
         print(f"   ID: {matrix.id}")
         print(f"   Name: {matrix.name}")
@@ -226,7 +226,7 @@ python scripts/setup_approval_matrix.py
 
 **SQL Check:**
 ```sql
-SELECT 
+SELECT
     id,
     name,
     priority,
@@ -250,8 +250,8 @@ INSERT INTO approval_matrices (
     id, account_id, workspace_id, playbook_id,
     name, conditions, approval_levels, priority, is_active,
     created_at, updated_at
-) 
-SELECT 
+)
+SELECT
     gen_random_uuid(),
     a.id,
     w.id,
