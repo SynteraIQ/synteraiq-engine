@@ -201,7 +201,7 @@ Easy to debug in production!
    ```bash
    # Dry run first (see what will be created)
    python scripts/initialize_budget_allocations_from_aop.py --dry-run
-   
+
    # Actual creation
    python scripts/initialize_budget_allocations_from_aop.py --fiscal-year 2025
    ```
@@ -219,18 +219,18 @@ Easy to debug in production!
    ```sql
    -- Check migrations applied
    SELECT version_num FROM alembic_version;
-   
+
    -- Check tables exist
    \dt budget_reservations
    \dt capex_budget_movements
-   
+
    -- Check approval matrix
    SELECT id, name, is_active FROM approval_matrices;
-   
+
    -- CRITICAL: Check budget allocations initialized
    SELECT COUNT(*) as total_with_budget_allocation
    FROM aop_projects ap
-   JOIN budget_allocations ba ON ba.entity_id = ap.id 
+   JOIN budget_allocations ba ON ba.entity_id = ap.id
    WHERE ba.entity_type = 'Project' AND ba.fiscal_year = 2025;
    ```
 

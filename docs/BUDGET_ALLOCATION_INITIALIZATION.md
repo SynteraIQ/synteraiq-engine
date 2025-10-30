@@ -1,7 +1,7 @@
 # Budget Allocation Initialization Strategy
 
-**Problem:** AOP projects don't automatically create `BudgetAllocation` records  
-**Current Status:** TEMPORARY fix in `CrossUtilizationService` creates on-the-fly  
+**Problem:** AOP projects don't automatically create `BudgetAllocation` records
+**Current Status:** TEMPORARY fix in `CrossUtilizationService` creates on-the-fly
 **Long-term Solution:** Automatic creation during AOP upload + one-time migration
 
 ---
@@ -54,24 +54,24 @@ Add to `AOPProjectService` to auto-create during upload:
 ```python
 async def create_project(self, project_data: Dict) -> AOPProject:
     """Create AOP project with automatic budget allocation."""
-    
+
     # 1. Create AOPProject
     project = await self._project_repo.create(**project_data)
-    
+
     # 2. Create AOPProjectYear records
     for year_data in project_data.get('years', []):
         year = await self._year_repo.create(
             aop_project_id=project.id,
             **year_data
         )
-        
+
         # 3. AUTO-CREATE BudgetAllocation for this year
         await self._create_budget_allocation_for_project(
             project=project,
             fiscal_year=year.year,
             planned_budget=year.planned
         )
-    
+
     return project
 
 async def _create_budget_allocation_for_project(
@@ -82,7 +82,7 @@ async def _create_budget_allocation_for_project(
 ):
     """
     Create BudgetAllocation for an AOP project.
-    
+
     This is the PROPER way to create budget allocations.
     Should be called when:
     - AOP project is created
@@ -91,7 +91,7 @@ async def _create_budget_allocation_for_project(
     """
     from core_platform.entities.finance.budget_allocation import BudgetAllocation
     from uuid import uuid4
-    
+
     # Check if already exists
     stmt = select(BudgetAllocation).where(
         and_(
@@ -102,14 +102,14 @@ async def _create_budget_allocation_for_project(
     )
     result = await self.session.execute(stmt)
     existing = result.scalar_one_or_none()
-    
+
     if existing:
         # Update if budget changed
         if existing.total_budget != planned_budget:
             existing.total_budget = planned_budget
             await self.session.flush()
         return existing
-    
+
     # Create new
     budget_alloc = BudgetAllocation(
         id=uuid4(),
@@ -131,15 +131,15 @@ async def _create_budget_allocation_for_project(
         created_by=project.created_by,
         updated_by=project.updated_by
     )
-    
+
     self.session.add(budget_alloc)
     await self.session.flush()
-    
+
     logger.info(
         f"✅ Created BudgetAllocation for {project.name}: "
         f"₹{planned_budget:,.2f} (FY{fiscal_year})"
     )
-    
+
     return budget_alloc
 ```
 
@@ -188,7 +188,7 @@ if not budget_alloc:
   ```
 - [ ] Verify all AOP projects have budget allocations
   ```sql
-  SELECT 
+  SELECT
       ap.id,
       ap.name,
       ba.id as budget_allocation_id,
@@ -214,13 +214,13 @@ if not budget_alloc:
 
 **Check if all projects have budget allocations:**
 ```sql
-SELECT 
+SELECT
     COUNT(*) as total_projects,
     COUNT(ba.id) as with_budget_allocation,
     COUNT(*) - COUNT(ba.id) as missing_budget_allocation
 FROM aop_projects ap
-LEFT JOIN budget_allocations ba 
-    ON ba.entity_id = ap.id 
+LEFT JOIN budget_allocations ba
+    ON ba.entity_id = ap.id
     AND ba.entity_type = 'Project'
     AND ba.fiscal_year = 2025
 WHERE ap.deleted_at IS NULL;
@@ -228,7 +228,7 @@ WHERE ap.deleted_at IS NULL;
 
 **List projects without budget allocations:**
 ```sql
-SELECT 
+SELECT
     ap.id,
     ap.project_no,
     ap.name,
@@ -236,17 +236,17 @@ SELECT
     d.name as department_name
 FROM aop_projects ap
 LEFT JOIN departments d ON d.id = ap.department_id
-LEFT JOIN budget_allocations ba 
-    ON ba.entity_id = ap.id 
+LEFT JOIN budget_allocations ba
+    ON ba.entity_id = ap.id
     AND ba.entity_type = 'Project'
     AND ba.fiscal_year = 2025
-WHERE ba.id IS NULL 
+WHERE ba.id IS NULL
   AND ap.deleted_at IS NULL;
 ```
 
 **Check budget allocation details:**
 ```sql
-SELECT 
+SELECT
     ap.name as project_name,
     ap.project_no,
     ba.total_budget,
@@ -255,8 +255,8 @@ SELECT
     ba.spent_amount,
     (ba.total_budget - ba.allocated_amount - ba.reserved) as available
 FROM aop_projects ap
-JOIN budget_allocations ba 
-    ON ba.entity_id = ap.id 
+JOIN budget_allocations ba
+    ON ba.entity_id = ap.id
     AND ba.entity_type = 'Project'
     AND ba.fiscal_year = 2025
 WHERE ba.is_active = true
@@ -328,7 +328,7 @@ If budget allocations are missing:
 
 ---
 
-**Status:** Script ready, waiting for execution before demo  
-**Owner:** Backend team  
+**Status:** Script ready, waiting for execution before demo
+**Owner:** Backend team
 **Priority:** HIGH (required for demo)
 
