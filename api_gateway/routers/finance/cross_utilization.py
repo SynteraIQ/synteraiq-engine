@@ -419,3 +419,338 @@ async def delete_request(
         message="Request deleted successfully"
     )
 
+
+# ============================================================================
+# HOD Approval Endpoints (Initiator & Donor)
+# ============================================================================
+
+@router.post("/{request_id}/approve-initiator-hod", summary="Initiator HOD: Approve request")
+async def approve_initiator_hod(
+    request_id: UUID,
+    notes: str = Body(None, description="Optional approval notes"),
+    business_role: str = Body("HOD", description="Business role: HOD, ACTING_HOD, DELEGATED"),
+    context: Dict[str, Any] = Body(None, description="Optional approval context"),
+    _: bool = Depends(PermissionChecker("finance.cross_utilization.approve_hod")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Initiator's HOD approves external cross-utilization request.
+
+    This is the first approval step for external cross-util.
+    After approval, request moves to SPG for allocation.
+
+    Requires permission: finance.cross_utilization.approve_hod
+    """
+    handler = ServiceHandler(session, current_user)
+
+    # Use service layer
+    service_result = await handler.execute_service(
+        service_class=CrossUtilizationService,
+        method_name="approve_initiator_hod",
+        request_id=request_id,
+        approved_by=current_user.id,
+        approved_by_role=business_role,
+        notes=notes,
+        context=context
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "APPROVAL_ERROR"
+        )
+
+    request_entity = service_result.data
+    response = transform_request_to_response(request_entity)
+
+    return handler.success_response(
+        data=response.model_dump(mode='json'),
+        message="Initiator HOD approval recorded successfully"
+    )
+
+
+@router.post("/allocations/{allocation_id}/approve-donor-hod", summary="Donor HOD: Approve allocation")
+async def approve_donor_hod(
+    allocation_id: UUID,
+    notes: str = Body(None, description="Optional approval notes"),
+    business_role: str = Body("HOD", description="Business role: HOD, ACTING_HOD, DELEGATED"),
+    context: Dict[str, Any] = Body(None, description="Optional approval context"),
+    _: bool = Depends(PermissionChecker("finance.cross_utilization.approve_donor_hod")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Donor department's HOD approves cross-utilization allocation.
+
+    This converts the budget reservation to actual allocation.
+    When all donor HODs approve, request moves to senior approvals.
+
+    Requires permission: finance.cross_utilization.approve_donor_hod
+    """
+    handler = ServiceHandler(session, current_user)
+
+    # Use service layer
+    service_result = await handler.execute_service(
+        service_class=CrossUtilizationService,
+        method_name="approve_donor_hod",
+        allocation_id=allocation_id,
+        approved_by=current_user.id,
+        approved_by_role=business_role,
+        notes=notes,
+        context=context
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "APPROVAL_ERROR"
+        )
+
+    allocation = service_result.data
+
+    return handler.success_response(
+        data={
+            "id": str(allocation.id),
+            "request_id": str(allocation.request_id),
+            "status": allocation.status,
+            "allocated_amount": float(allocation.allocated_amount),
+            "donor_name": allocation.donor_name,
+            "approved_by_donor_hod": str(allocation.approved_by_donor_hod),
+            "approved_by_donor_hod_role": allocation.approved_by_donor_hod_role,
+            "approved_by_donor_hod_at": allocation.approved_by_donor_hod_at.isoformat() if allocation.approved_by_donor_hod_at else None,
+            "donor_hod_notes": allocation.donor_hod_notes
+        },
+        message="Donor HOD approval recorded successfully"
+    )
+
+
+@router.post("/allocations/{allocation_id}/reject-donor-hod", summary="Donor HOD: Reject allocation")
+async def reject_donor_hod(
+    allocation_id: UUID,
+    reason: str = Body(..., description="Rejection reason (required)"),
+    business_role: str = Body("HOD", description="Business role: HOD, ACTING_HOD, DELEGATED"),
+    context: Dict[str, Any] = Body(None, description="Optional rejection context"),
+    _: bool = Depends(PermissionChecker("finance.cross_utilization.reject_donor_hod")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Donor department's HOD rejects cross-utilization allocation.
+
+    This releases the budget reservation back to donor's budget.
+    SPG may need to re-allocate from different projects.
+
+    Requires permission: finance.cross_utilization.reject_donor_hod
+    """
+    handler = ServiceHandler(session, current_user)
+
+    if not reason or not reason.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Rejection reason is required"
+        )
+
+    # Use service layer
+    service_result = await handler.execute_service(
+        service_class=CrossUtilizationService,
+        method_name="reject_donor_hod",
+        allocation_id=allocation_id,
+        rejected_by=current_user.id,
+        rejected_by_role=business_role,
+        reason=reason,
+        context=context
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "REJECTION_ERROR"
+        )
+
+    allocation = service_result.data
+
+    return handler.success_response(
+        data={
+            "id": str(allocation.id),
+            "request_id": str(allocation.request_id),
+            "status": allocation.status,
+            "allocated_amount": float(allocation.allocated_amount),
+            "donor_name": allocation.donor_name,
+            "donor_hod_notes": allocation.donor_hod_notes
+        },
+        message="Donor HOD rejection recorded successfully"
+    )
+
+
+# ============================================================================
+# Budget Operations Endpoints
+# ============================================================================
+
+@router.post("/budget/reserve", summary="Reserve budget")
+async def reserve_budget_endpoint(
+    budget_allocation_id: UUID = Body(...),
+    amount: float = Body(..., gt=0),
+    entity_type: str = Body(...),
+    entity_id: UUID = Body(...),
+    reason: str = Body(None),
+    expires_at: str = Body(None, description="ISO format datetime"),
+    _: bool = Depends(PermissionChecker("finance.budget.reserve")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Reserve budget from a budget allocation.
+    
+    Used for proposals and cross-utilization requests to hold budget
+    while awaiting approval.
+    
+    Requires permission: finance.budget.reserve
+    
+    Note: Service layer handles transaction management.
+    """
+    handler = ServiceHandler(session, current_user)
+    
+    from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
+    from decimal import Decimal
+    from datetime import datetime
+    
+    # ServiceHandler will manage transaction commit/rollback
+    service_result = await handler.execute_service(
+        service_class=BudgetTrackingService,
+        method_name="reserve_budget",
+        budget_allocation_id=budget_allocation_id,
+        amount=Decimal(str(amount)),
+        reservation_type='proposal',
+        entity_type=entity_type,
+        entity_id=entity_id,
+        reserved_by=current_user.id,
+        reason=reason,
+        expires_at=datetime.fromisoformat(expires_at) if expires_at else None
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "RESERVE_ERROR"
+        )
+    
+    reservation = service_result.data
+    
+    return handler.success_response(
+        data={
+            "id": str(reservation.id),
+            "budget_allocation_id": str(reservation.budget_allocation_id),
+            "amount": float(reservation.amount),
+            "status": reservation.status,
+            "expires_at": reservation.expires_at.isoformat() if reservation.expires_at else None
+        },
+        message=f"Reserved ₹{amount:,.2f} successfully"
+    )
+
+
+@router.post("/budget/release", summary="Release budget reservation")
+async def release_budget_endpoint(
+    entity_type: str = Body(...),
+    entity_id: UUID = Body(...),
+    reason: str = Body(None),
+    _: bool = Depends(PermissionChecker("finance.budget.release")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Release a budget reservation.
+    
+    Used when a proposal is rejected or cancelled.
+    
+    Requires permission: finance.budget.release
+    
+    Note: Service layer handles transaction management.
+    """
+    handler = ServiceHandler(session, current_user)
+    
+    from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
+    
+    # ServiceHandler will manage transaction commit/rollback
+    service_result = await handler.execute_service(
+        service_class=BudgetTrackingService,
+        method_name="release_reservation",
+        entity_type=entity_type,
+        entity_id=entity_id,
+        released_by=current_user.id,
+        reason=reason
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "RELEASE_ERROR"
+        )
+    
+    released_amount = service_result.data
+    
+    return handler.success_response(
+        data={"released_amount": float(released_amount)},
+        message=f"Released ₹{released_amount:,.2f} successfully"
+    )
+
+
+@router.post("/budget/transfer", summary="Transfer budget between allocations")
+async def transfer_budget_endpoint(
+    from_budget_id: UUID = Body(...),
+    to_budget_id: UUID = Body(...),
+    amount: float = Body(..., gt=0),
+    transfer_type: str = Body(..., description="Type: cross_utilization, reallocation, etc."),
+    entity_type: str = Body(None),
+    entity_id: UUID = Body(None),
+    reason: str = Body(None),
+    _: bool = Depends(PermissionChecker("finance.budget.transfer")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Transfer budget from one allocation to another.
+    
+    Used for approved cross-utilization or budget reallocation.
+    
+    Requires permission: finance.budget.transfer
+    
+    Note: Service layer handles transaction management.
+    """
+    handler = ServiceHandler(session, current_user)
+    
+    from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
+    from decimal import Decimal
+    
+    # ServiceHandler will manage transaction commit/rollback
+    service_result = await handler.execute_service(
+        service_class=BudgetTrackingService,
+        method_name="transfer_budget",
+        from_budget_id=from_budget_id,
+        to_budget_id=to_budget_id,
+        amount=Decimal(str(amount)),
+        transfer_type=transfer_type,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        transferred_by=current_user.id,
+        reason=reason
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "TRANSFER_ERROR"
+        )
+    
+    movement = service_result.data
+    
+    return handler.success_response(
+        data={
+            "id": str(movement.id) if hasattr(movement, 'id') else None,
+            "from_budget_id": str(from_budget_id),
+            "to_budget_id": str(to_budget_id),
+            "amount": float(amount)
+        },
+        message=f"Transferred ₹{amount:,.2f} successfully"
+    )
+
