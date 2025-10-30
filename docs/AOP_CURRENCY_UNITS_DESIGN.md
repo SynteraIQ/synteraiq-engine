@@ -1,15 +1,15 @@
 # AOP Currency Units - Lakhs Upload Design ✅
 
-**Date:** 2025-10-31  
-**Status:** ✅ IMPLEMENTED  
+**Date:** 2025-10-31
+**Status:** ✅ IMPLEMENTED
 **Design:** Currency-aware with unit tracking
 
 ---
 
 ## 🎯 Requirement
 
-**Customer uploads AOP in Lakhs (L)**  
-**Backend converts & stores absolute values**  
+**Customer uploads AOP in Lakhs (L)**
+**Backend converts & stores absolute values**
 **Backend calculates & provides Crores (Cr) for display**
 
 ---
@@ -149,9 +149,9 @@ format_currency_display() → "INR 25.00 Cr"
 class AOPProjectYear:
     # Stores absolute values
     planned = Column(DECIMAL(15, 2), comment="Absolute value in ₹")
-    
+
     # Tracks upload unit
-    upload_unit = Column(String(10), default='L', 
+    upload_unit = Column(String(10), default='L',
                         comment="Upload format: L or Cr")
 ```
 
@@ -165,7 +165,7 @@ class AOPProjectYear:
 def _parse_amount(self, value: Any) -> Decimal:
     """
     Parse amount from Excel (in Lakhs) to absolute value.
-    
+
     Excel: 10.5 → Stored: 1,050,000
     """
     value_in_lakhs = Decimal(str_value)
@@ -190,7 +190,7 @@ year_entity = AOPProjectYear(
 ### 4. Migration
 
 ```sql
-ALTER TABLE aop_project_years 
+ALTER TABLE aop_project_years
 ADD COLUMN upload_unit VARCHAR(10) NOT NULL DEFAULT 'L';
 
 -- Backfills existing rows with 'L'
@@ -209,7 +209,7 @@ ADD COLUMN upload_unit VARCHAR(10) NOT NULL DEFAULT 'L';
     "fiscal_year": 2025,
     "planned": 15000000.00,  // Absolute value
     "upload_unit": "L",       // Upload format
-    
+
     // Backend can add display fields:
     "planned_display": "INR 1.50 Cr",  // Using format_currency_display()
     "planned_in_lakhs": 150.00,         // If needed
@@ -231,7 +231,7 @@ ADD COLUMN upload_unit VARCHAR(10) NOT NULL DEFAULT 'L';
 # ❌ BAD: Duplicate fields
 @property
 def planned_in_lakhs(self): return planned / 100000
-@property  
+@property
 def planned_in_crores(self): return planned / 10000000
 # Repeat for actuals, likely, estimate, approved...
 # = 10+ duplicate properties!
@@ -256,7 +256,7 @@ format_currency_display('actuals', 'INR')
 parsed = _parse_amount("10.5")
 assert parsed == Decimal('1050000')  # ✅
 
-# Upload value: 2.5 (Lakhs) 
+# Upload value: 2.5 (Lakhs)
 parsed = _parse_amount("2.5")
 assert parsed == Decimal('250000')  # ✅
 ```
@@ -269,7 +269,7 @@ display = year.format_currency_display('planned', 'INR')
 assert display == "INR 10.50 L"  # ✅
 
 year = AOPProjectYear(planned=Decimal('15000000'))
-display = year.format_currency_display('planned', 'INR')  
+display = year.format_currency_display('planned', 'INR')
 assert display == "INR 1.50 Cr"  # ✅
 ```
 
@@ -282,8 +282,8 @@ assert display == "INR 1.50 Cr"  # ✅
 alembic upgrade head
 
 # Verify
-SELECT upload_unit, COUNT(*) 
-FROM aop_project_years 
+SELECT upload_unit, COUNT(*)
+FROM aop_project_years
 GROUP BY upload_unit;
 
 # Should show: L | count

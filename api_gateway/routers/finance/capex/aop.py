@@ -455,27 +455,36 @@ async def get_projects_with_budget(
 
 
 # ============================================================================
-# Get AOP Project
+# Get AOP Project with Budget Summary & Linked Proposals
 # ============================================================================
-# TODO: UNUSED - Mark for deletion. No frontend calls to fetch individual projects by ID.
-#       Projects are only accessed via search/list endpoints.
 @router.get("/projects/{project_id}")
 async def get_aop_project(
     project_id: UUID,
     include_years: bool = Query(True, description="Include year allocations"),
+    include_linked_proposals: bool = Query(True, description="Include linked proposals"),
+    include_budget_summary: bool = Query(True, description="Include budget summary"),
     _: bool = Depends(PermissionChecker("capex.project.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Get AOP project details with year allocations."""
+    """
+    Get AOP project details with comprehensive budget and proposal information.
+    
+    Returns:
+    - Project details with year allocations
+    - Budget summary (Total, Approved, Pending, Available)
+    - Linked proposals (using this project's budget)
+    """
 
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
         service_class=AOPProjectService,
-        method_name="get_project",
+        method_name="get_project_with_details",
         project_id=project_id,
-        account_id=current_user.account_id
+        account_id=current_user.account_id,
+        include_linked_proposals=include_linked_proposals,
+        include_budget_summary=include_budget_summary
     )
 
     if not service_result.success:
@@ -492,7 +501,7 @@ async def get_aop_project(
             )
 
     return handler.success_response(
-        data=AOPMapper.to_project_response(service_result.data),
+        data=service_result.data,
         message="AOP project retrieved successfully"
     )
 

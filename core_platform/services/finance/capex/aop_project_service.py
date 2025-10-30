@@ -1365,3 +1365,195 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 f"      Total: ₹{budget_alloc.total_budget:,.2f}\n"
                 f"      Available: ₹{budget_alloc.available_budget:,.2f}"
             )
+
+    async def get_project_with_details(
+        self,
+        project_id: UUID,
+        account_id: UUID,
+        include_linked_proposals: bool = True,
+        include_budget_summary: bool = True
+    ) -> ServiceResult:
+        """
+        Get AOP project with comprehensive details.
+        
+        Returns:
+        - Project details with year allocations
+        - Budget summary (Total, Approved, Pending, Available)
+        - Linked proposals (proposals using this project's budget)
+        
+        Args:
+            project_id: AOP Project ID
+            account_id: Account ID
+            include_linked_proposals: Include linked proposals
+            include_budget_summary: Include budget summary
+            
+        Returns:
+            ServiceResult with comprehensive project data
+        """
+        from core_platform.entities.finance.budget_allocation import BudgetAllocation
+        from core_platform.entities.finance.capex.capex_proposal import CapExProposal
+        from core_platform.entities.finance.cross_utilization_allocation import CrossUtilizationAllocation
+        from sqlalchemy import select, and_, or_, func
+        from sqlalchemy.orm import selectinload
+        
+        try:
+            # Get project with years
+            project = await self._project_repo.get_by_id(project_id)
+            
+            if not project:
+                return ServiceResult.error_result(
+                    message=f"AOP Project {project_id} not found",
+                    errors=["PROJECT_NOT_FOUND"]
+                )
+            
+            # Build response
+            response = {
+                "id": str(project.id),
+                "project_no": project.project_no,
+                "name": project.name,
+                "description": project.description,
+                "department_id": str(project.department_id) if project.department_id else None,
+                "type": project.type,
+                "nature": project.nature,
+                "priority": project.priority,
+                "status": project.status,
+                "fiscal_year": project.fiscal_year,
+                "years": []
+            }
+            
+            # Add year allocations with available_budget
+            if project.years:
+                for year in project.years:
+                    # Get budget allocation for this year
+                    stmt = select(BudgetAllocation).where(
+                        and_(
+                            BudgetAllocation.aop_project_id == project.id,
+                            BudgetAllocation.fiscal_year == year.fiscal_year
+                        )
+                    )
+                    ba_result = await self.session.execute(stmt)
+                    budget_alloc = ba_result.scalar_one_or_none()
+                    
+                    year_data = {
+                        "fiscal_year": year.fiscal_year,
+                        "planned": float(year.planned),
+                        "actuals_till_date": float(year.actuals_till_date),
+                        "likely": float(year.likely),
+                        "approved": float(year.approved),
+                        "balance": float(year.balance),
+                        "upload_unit": year.upload_unit if hasattr(year, 'upload_unit') else 'L',
+                        # 🆕 Enhancement 2: Available Budget
+                        "available_budget": float(budget_alloc.available_budget) if budget_alloc else 0.0,
+                        "allocated_amount": float(budget_alloc.allocated_amount) if budget_alloc else 0.0,
+                        "reserved": float(budget_alloc.reserved) if budget_alloc else 0.0
+                    }
+                    response["years"].append(year_data)
+            
+            # 🆕 Enhancement 4: Budget Summary
+            if include_budget_summary:
+                # Get total budget allocation for this project
+                stmt = select(BudgetAllocation).where(
+                    BudgetAllocation.aop_project_id == project.id
+                )
+                ba_result = await self.session.execute(stmt)
+                budget_allocs = ba_result.scalars().all()
+                
+                total_budget = sum(ba.total_budget for ba in budget_allocs)
+                approved_budget = sum(ba.allocated_amount for ba in budget_allocs)
+                pending_budget = sum(ba.reserved for ba in budget_allocs)
+                available_budget = total_budget - approved_budget - pending_budget
+                
+                response["budget_summary"] = {
+                    "total_budget": float(total_budget),
+                    "approved_budget": float(approved_budget),
+                    "pending_budget": float(pending_budget),
+                    "available_budget": float(available_budget),
+                    # Display formats
+                    "total_budget_display": self._format_inr(total_budget),
+                    "approved_budget_display": self._format_inr(approved_budget),
+                    "pending_budget_display": self._format_inr(pending_budget),
+                    "available_budget_display": self._format_inr(available_budget)
+                }
+            
+            # 🆕 Enhancement 3: Linked Proposals
+            if include_linked_proposals:
+                # Get proposals linked to this project
+                # 1. Direct link (aop_project_id)
+                # 2. Cross-util donor (budget taken from this project)
+                # 3. Cross-util receiver (budget given to this project)
+                
+                linked_proposals = []
+                
+                # Direct proposals
+                stmt = select(CapExProposal).where(
+                    CapExProposal.aop_project_id == project.id
+                ).options(selectinload(CapExProposal.department_entity))
+                
+                direct_result = await self.session.execute(stmt)
+                direct_proposals = direct_result.scalars().all()
+                
+                for prop in direct_proposals:
+                    linked_proposals.append({
+                        "proposal_id": str(prop.id),
+                        "proposal_no": prop.proposal_no,
+                        "name": prop.name,
+                        "amount": float(prop.amount),
+                        "status": prop.status,
+                        "link_type": "primary",
+                        "created_at": prop.created_at.isoformat() if prop.created_at else None
+                    })
+                
+                # Cross-util allocations (as donor)
+                stmt = select(CrossUtilizationAllocation).join(
+                    BudgetAllocation,
+                    CrossUtilizationAllocation.donor_budget_id == BudgetAllocation.id
+                ).where(
+                    BudgetAllocation.aop_project_id == project.id
+                ).options(selectinload(CrossUtilizationAllocation.request))
+                
+                donor_result = await self.session.execute(stmt)
+                donor_allocs = donor_result.scalars().all()
+                
+                for alloc in donor_allocs:
+                    if alloc.request and alloc.request.proposal_id:
+                        # Get proposal
+                        prop_stmt = select(CapExProposal).where(
+                            CapExProposal.id == alloc.request.proposal_id
+                        )
+                        prop_result = await self.session.execute(prop_stmt)
+                        prop = prop_result.scalar_one_or_none()
+                        
+                        if prop:
+                            linked_proposals.append({
+                                "proposal_id": str(prop.id),
+                                "proposal_no": prop.proposal_no,
+                                "name": prop.name,
+                                "amount": float(alloc.allocated_amount),
+                                "status": alloc.status,
+                                "link_type": "cross_util_donor",
+                                "created_at": alloc.created_at.isoformat() if alloc.created_at else None
+                            })
+                
+                response["linked_proposals"] = linked_proposals
+                response["linked_proposals_count"] = len(linked_proposals)
+            
+            return ServiceResult.success_result(
+                message="AOP project details retrieved successfully",
+                data=response
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting project details: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to get project details: {str(e)}",
+                errors=["GET_DETAILS_ERROR"]
+            )
+    
+    def _format_inr(self, amount: Decimal) -> str:
+        """Format amount in INR with L/Cr notation"""
+        if amount >= 10000000:  # 1 crore
+            return f"₹{amount/10000000:.2f} Cr"
+        elif amount >= 100000:  # 1 lakh
+            return f"₹{amount/100000:.2f} L"
+        else:
+            return f"₹{amount:,.2f}"
