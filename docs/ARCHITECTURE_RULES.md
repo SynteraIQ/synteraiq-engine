@@ -27,16 +27,16 @@ async def get_items(
     session: AsyncSession = Depends(get_async_session)
 ):
     handler = ServiceHandler(session, current_user)
-    
+
     # Delegate to service layer
     service_result = await handler.execute_service(
         service_class=ItemService,
         method_name="get_active_items"
     )
-    
+
     if not service_result.success:
         handler.error_response(message=service_result.message)
-    
+
     return handler.success_response(data=service_result.data)
 ```
 
@@ -60,14 +60,14 @@ async def create_item(
     session: AsyncSession = Depends(get_async_session)
 ):
     handler = ServiceHandler(session, current_user)
-    
+
     # ServiceHandler manages commit/rollback
     service_result = await handler.execute_service(
         service_class=ItemService,
         method_name="create_item",
         name="test"
     )
-    
+
     return handler.success_response(data=service_result.data)
 ```
 
@@ -109,7 +109,7 @@ async def get_items(session: AsyncSession = Depends(get_async_session)):
 class ItemService:
     def __init__(self, session: AsyncSession):
         self.repo = ItemRepository(session)
-    
+
     async def get_all_items(self):
         return await self.repo.find_all()
 ```
@@ -138,27 +138,27 @@ async def create_resource(
 ) -> Dict[str, Any]:
     """
     Create a new resource.
-    
+
     Requires permission: resource.create
-    
+
     Note: Service layer handles all business logic and transactions.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     # All business logic in service
     service_result = await handler.execute_service(
         service_class=ResourceService,
         method_name="create_resource",
         **request_body.model_dump()
     )
-    
+
     # Handle errors
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "CREATE_ERROR"
         )
-    
+
     # Transform if needed
     resource = service_result.data
     response_data = {
@@ -166,7 +166,7 @@ async def create_resource(
         "name": resource.name,
         # ... more fields
     }
-    
+
     return handler.success_response(
         data=response_data,
         message="Resource created successfully"
@@ -188,17 +188,17 @@ class ResourceService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.repo = ResourceRepository(session)
-    
+
     async def create_resource(self, name: str) -> Resource:
         # Validation
         if not name:
             raise ValidationException("Name is required")
-        
+
         # Business logic
         resource = await self.repo.create(name=name)
-        
+
         # More business logic...
-        
+
         return resource
 ```
 

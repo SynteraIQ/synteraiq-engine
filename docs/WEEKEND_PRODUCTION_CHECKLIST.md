@@ -6,35 +6,179 @@
 
 ---
 
+## 🏗️ Architecture Patterns (MUST FOLLOW)
+
+### 1. ServiceResult Pattern
+
+**ALL service methods called via ServiceHandler MUST return ServiceResult:**
+
+```python
+# ✅ CORRECT
+class MyService:
+    async def do_something(self, param: str) -> MyEntity:
+        # Business logic
+        result = await self.repo.create(param)
+        return result  # ServiceHandler wraps this automatically
+
+# ServiceHandler automatically wraps return value in ServiceResult
+```
+
+**Service methods return entities/data directly. ServiceHandler wraps them.**
+
+### 2. Audit Trail Pattern
+
+**ALL critical operations MUST create audit records:**
+
+```python
+# For budget movements
+movement = CapExBudgetMovement(
+    id=uuid4(),
+    proposal_id=proposal_id,
+    movement_type='reserve',  # reserve, release, transfer, allocate
+    from_entity_type='BudgetAllocation',
+    from_entity_id=budget_id,
+    to_entity_type='CapExProposal',
+    to_entity_id=proposal_id,
+    amount=amount,
+    before_allocated=budget.allocated_amount,
+    after_allocated=budget.allocated_amount + amount,
+    cross_util_request_id=cross_util_request_id,  # if applicable
+    performed_by=user_id,
+    reason="Budget reserved for pending proposal",
+    context={
+        "ip_address": request.client.host,
+        "user_agent": request.headers.get("user-agent"),
+        "proposal_no": proposal.proposal_no
+    }
+)
+session.add(movement)
+```
+
+**Why:** Complete audit trail for budget tracking across the whole AOP!
+
+### 3. Verbose Logging Pattern
+
+**ALL critical operations MUST have comprehensive logging:**
+
+```python
+logger.info(
+    f"═══════════════════════════════════════════════════════════\n"
+    f"💰 BUDGET OPERATION\n"
+    f"═══════════════════════════════════════════════════════════\n"
+    f"Operation: Reserve Budget\n"
+    f"Proposal: {proposal.proposal_no}\n"
+    f"Amount: ₹{amount:,.2f}\n"
+    f"Budget ID: {budget_id}\n"
+    f"User: {user_id}\n"
+    f"═══════════════════════════════════════════════════════════"
+)
+
+# Then do operation
+
+logger.info(
+    f"  ✓ Budget reserved successfully\n"
+    f"    Reservation ID: {reservation.id}\n"
+    f"    Before: ₹{before_reserved:,.2f}\n"
+    f"    After: ₹{after_reserved:,.2f}"
+)
+```
+
+**Why:** Easy debugging in production, customer can see what happened!
+
+### 4. Clean Architecture (STRICT!)
+
+**Router → ServiceHandler → Service → Repository → Database**
+
+```python
+# ✅ ROUTER ONLY DOES:
+@router.post("/resource")
+async def create_resource(
+    request_body: ResourceCreate,
+    _: bool = Depends(PermissionChecker("resource.create")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+):
+    handler = ServiceHandler(session, current_user)
+    
+    # ONLY call service via handler
+    service_result = await handler.execute_service(
+        service_class=ResourceService,
+        method_name="create_resource",
+        **request_body.model_dump()
+    )
+    
+    if not service_result.success:
+        handler.error_response(message=service_result.message)
+    
+    return handler.success_response(data=service_result.data)
+```
+
+**❌ ROUTER NEVER:**
+- Imports Entity classes
+- Imports Repository classes  
+- Calls `session.execute()` or `session.commit()`
+- Does business logic
+- Does database queries
+
+**See:** `docs/ARCHITECTURE_RULES.md` for complete guide
+
+### 5. Transaction Management
+
+**ServiceHandler manages ALL transactions automatically:**
+
+```python
+# In service method:
+async def create_something(self, name: str):
+    # Do operations
+    item = await self.repo.create(name=name)
+    
+    # Do more operations
+    await self.other_service.notify(item.id)
+    
+    # NO session.commit() needed!
+    # ServiceHandler commits if this returns successfully
+    # ServiceHandler rollsback if this raises exception
+    
+    return item
+```
+
+**Why:** Consistent transaction boundaries, no partial commits!
+
+---
+
 ## 🎯 Critical Path (Must Complete)
 
 ### Day 1 (Today - Backend)
 
-#### 1. Initialize Budget Allocations [30 min]
+#### 1. Database Verification [15 min]
 ```bash
 cd /Users/sudha/GMR/CapEX/synteraiq-engine
 
-# Dry run first
-python scripts/initialize_budget_allocations_from_aop.py --dry-run
-
-# Actual creation
-python scripts/initialize_budget_allocations_from_aop.py --fiscal-year 2025
-
-# Verify
+# Verify migrations applied
 psql your_database << EOF
-SELECT
-    COUNT(*) as total_projects,
-    COUNT(ba.id) as with_budget,
-    COUNT(*) - COUNT(ba.id) as missing
-FROM aop_projects ap
-LEFT JOIN budget_allocations ba
-    ON ba.entity_id = ap.id
-    AND ba.entity_type = 'Project'
-    AND ba.fiscal_year = 2025;
+-- All migrations applied?
+SELECT version_num FROM alembic_version ORDER BY version_num DESC LIMIT 5;
+
+-- Budget tracking tables exist?
+\dt budget_reservations
+\dt capex_budget_movements
+
+-- Cross-util fields added?
+SELECT column_name, data_type 
+FROM information_schema.columns 
+WHERE table_name = 'cross_utilization_requests' 
+  AND column_name LIKE '%initiator_hod%';
+
+SELECT column_name, data_type 
+FROM information_schema.columns 
+WHERE table_name = 'cross_utilization_allocations' 
+  AND column_name LIKE '%donor%';
 EOF
 ```
 
-**Expected:** missing = 0
+**Expected:** All tables exist, all fields present
+
+**Note:** Budget allocations will be created on-the-fly (temporary fix is safe)
 
 #### 2. Create Approval Matrix [15 min]
 ```bash
@@ -614,10 +758,19 @@ curl https://your-prod-url/api/v1/health
 
 Focus on one task at a time, test frequently, and don't hesitate to use the temporary fixes if needed. The backend is solid - just need to connect the UI pieces!
 
-**Start with:**
-```bash
-python scripts/initialize_budget_allocations_from_aop.py --fiscal-year 2025
-```
+**Architecture Compliance:**
+- ✅ All routers use ServiceHandler pattern
+- ✅ All services return proper data (wrapped by ServiceHandler)
+- ✅ All critical operations have audit trail (CapExBudgetMovement)
+- ✅ All operations have verbose logging
+- ✅ No routers talk to database directly
+- ✅ No session.commit() in routers
+- ✅ Clean separation of concerns
+
+**Before Starting:**
+1. Review `docs/ARCHITECTURE_RULES.md` (5 min read)
+2. Review patterns above (5 min read)
+3. Start with database verification
 
 Good luck! 🚀
 
