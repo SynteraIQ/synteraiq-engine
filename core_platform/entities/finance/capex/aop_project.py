@@ -231,7 +231,7 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin):
     estimate = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Estimated remaining (absolute value in ₹)")
     likely = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Likely total (absolute value in ₹)")
     approved = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Approved amount (absolute value in ₹)")
-    
+
     # Upload metadata
     upload_unit = Column(String(10), nullable=False, default='L', comment="Unit used during upload: L (Lakhs) or Cr (Crores)")
 

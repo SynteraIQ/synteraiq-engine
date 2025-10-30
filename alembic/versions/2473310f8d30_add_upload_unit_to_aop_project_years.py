@@ -20,11 +20,11 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # Add upload_unit column to aop_project_years
-    op.add_column('aop_project_years', 
+    op.add_column('aop_project_years',
         sa.Column('upload_unit', sa.String(length=10), nullable=False, server_default='L',
                   comment="Unit used during upload: L (Lakhs) or Cr (Crores)")
     )
-    
+
     # Update comments on existing columns to clarify they store absolute values
     op.alter_column('aop_project_years', 'planned',
                     comment="Planned budget (absolute value in ₹, uploaded in Lakhs)")
@@ -41,7 +41,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Remove upload_unit column
     op.drop_column('aop_project_years', 'upload_unit')
-    
+
     # Revert column comments (optional - can skip for downgrade)
     op.alter_column('aop_project_years', 'planned', comment="Planned budget")
     op.alter_column('aop_project_years', 'actuals_till_date', comment="Actual spend")
