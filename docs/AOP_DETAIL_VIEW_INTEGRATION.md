@@ -1,7 +1,7 @@
 # AOP Detail View - Integration Guide 🚀
 
-**Date:** 2025-10-31  
-**Status:** ✅ COMPLETE - Ready to integrate  
+**Date:** 2025-10-31
+**Status:** ✅ COMPLETE - Ready to integrate
 **Time to integrate:** 5 minutes
 
 ---
@@ -33,10 +33,10 @@
 ```tsx
 import { AOPProjectDetailView } from '@/src/features/finance/aop/ui/AOPProjectDetailView';
 
-export default function AOPProjectDetailPage({ 
-  params 
-}: { 
-  params: { id: string; slug: string } 
+export default function AOPProjectDetailPage({
+  params
+}: {
+  params: { id: string; slug: string }
 }) {
   return <AOPProjectDetailView projectId={params.id} />;
 }
@@ -63,7 +63,7 @@ export default function ExistingPage() {
   return (
     <div>
       {/* Your existing content */}
-      
+
       {/* Add detail view */}
       <AOPProjectDetailView projectId={projectId} />
     </div>
@@ -220,7 +220,7 @@ const handleProjectClick = (projectId: string) => {
   key: 'project_no',
   label: 'Project No',
   render: (project) => (
-    <button 
+    <button
       onClick={() => handleProjectClick(project.id)}
       className="text-blue-600 hover:underline"
     >
@@ -379,6 +379,6 @@ AOPProjectDetailView
 
 **READY FOR CUSTOMER DEMO!** 🎉
 
-Customer requested: "Show all Excel fields"  
+Customer requested: "Show all Excel fields"
 **Result:** All 21 fields beautifully displayed! ✅
 
