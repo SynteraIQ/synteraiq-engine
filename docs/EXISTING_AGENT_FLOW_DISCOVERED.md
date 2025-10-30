@@ -1,7 +1,7 @@
 # Existing Agent Flow - Already Working! ✅
 
-**DISCOVERY:** You already have a working agent-based workflow system!  
-**Status:** Tested by your engineer with form builder  
+**DISCOVERY:** You already have a working agent-based workflow system!
+**Status:** Tested by your engineer with form builder
 **Architecture:** UniversalWorkflow → execute_step_activity → Agent Registry → Agents
 
 ---
@@ -92,7 +92,7 @@ async def execute_step_activity(input: StepExecutionInput):
         agent_type=step.agent_type,  # e.g., "approval_agent"
         workspace_id=input.workspace_id
     )
-    
+
     # 2. Prepare input
     agent_input = AgentExecutionInput(
         step_type=step.type,
@@ -103,10 +103,10 @@ async def execute_step_activity(input: StepExecutionInput):
         entity_id=input.entity_id,      # proposal_id
         ...
     )
-    
+
     # 3. Execute agent
     result = await agent.execute(agent_input)
-    
+
     return result
 ```
 
