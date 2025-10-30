@@ -831,7 +831,7 @@ async def submit_proposal(
     3. Resolve workflow definition
     4. Start workflow execution via Temporal
     5. Create audit trail
-    
+
     Note: All business logic handled by service layer.
     """
 
