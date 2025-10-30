@@ -392,12 +392,12 @@ class ApprovalWorkflowHelper:
             f"✅ PROPOSAL APPROVED & BUDGET ALLOCATED\n"
             f"═══════════════════════════════════════════════════════════"
         )
-    
+
     async def _get_cross_util_request_id(self, proposal_id: UUID) -> Optional[UUID]:
         """Get cross-util request ID for a proposal."""
         from sqlalchemy import select, and_
         from core_platform.entities.finance import CrossUtilizationRequest
-        
+
         stmt = select(CrossUtilizationRequest.id).where(
             and_(
                 CrossUtilizationRequest.triggering_entity_type == 'CapExProposal',
@@ -406,13 +406,13 @@ class ApprovalWorkflowHelper:
         )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def _get_total_cross_util_allocated(self, request_id: UUID) -> Decimal:
         """Get total amount allocated from all approved cross-util allocations."""
         from sqlalchemy import select, func
         from core_platform.entities.finance import CrossUtilizationAllocation
         from decimal import Decimal
-        
+
         stmt = select(func.sum(CrossUtilizationAllocation.allocated_amount)).where(
             CrossUtilizationAllocation.request_id == request_id,
             CrossUtilizationAllocation.status.in_(['approved', 'transferred'])
@@ -420,7 +420,7 @@ class ApprovalWorkflowHelper:
         result = await self.session.execute(stmt)
         total = result.scalar_one_or_none()
         return total if total else Decimal(0)
-    
+
     async def _get_or_create_receiver_budget_allocation(
         self,
         proposal,
@@ -431,12 +431,12 @@ class ApprovalWorkflowHelper:
         from core_platform.entities.finance.budget_allocation import BudgetAllocation
         from uuid import uuid4
         from decimal import Decimal
-        
+
         # Try to find existing budget allocation for receiver
         # Priority: Project-level > Department-level
-        
+
         budget_alloc = None
-        
+
         # If proposal has AOP project, get/create project-level budget
         if proposal.aop_project_id:
             stmt = select(BudgetAllocation).where(
@@ -449,7 +449,7 @@ class ApprovalWorkflowHelper:
             )
             result = await self.session.execute(stmt)
             budget_alloc = result.scalar_one_or_none()
-            
+
             if not budget_alloc:
                 logger.info(f"    Creating project-level budget allocation...")
                 budget_alloc = BudgetAllocation(
@@ -474,7 +474,7 @@ class ApprovalWorkflowHelper:
                 )
                 self.session.add(budget_alloc)
                 await self.session.flush()
-        
+
         # Fallback: Department-level budget
         if not budget_alloc and proposal.department_id:
             stmt = select(BudgetAllocation).where(
@@ -487,9 +487,9 @@ class ApprovalWorkflowHelper:
             ).limit(1)
             result = await self.session.execute(stmt)
             budget_alloc = result.scalar_one_or_none()
-        
+
         return budget_alloc
-    
+
     async def _transfer_cross_util_budget_to_receiver(
         self,
         proposal,
@@ -497,35 +497,35 @@ class ApprovalWorkflowHelper:
     ):
         """
         Transfer cross-util budget to receiver project/department.
-        
+
         Updates receiver's total_budget to reflect the transferred amount.
         """
         logger.info(f"  🔄 Transferring cross-util budget to receiver...")
-        
+
         # Get cross-util request
         cross_util_request_id = await self._get_cross_util_request_id(proposal.id)
-        
+
         if not cross_util_request_id:
             logger.warning(f"    ⚠️  No cross-util request found for proposal {proposal.id}")
             return
-        
+
         # Get total allocated from donors
         total_transferred = await self._get_total_cross_util_allocated(cross_util_request_id)
-        
+
         if total_transferred <= 0:
             logger.warning(f"    ⚠️  No budget allocated for cross-util request")
             return
-        
+
         logger.info(f"    Total to transfer: ₹{total_transferred:,.2f}")
-        
+
         # Get or create receiver budget allocation
         fiscal_year = proposal.fiscal_year if hasattr(proposal, 'fiscal_year') and proposal.fiscal_year else datetime.now().year
-        
+
         receiver_budget = await self._get_or_create_receiver_budget_allocation(
             proposal=proposal,
             fiscal_year=fiscal_year
         )
-        
+
         if not receiver_budget:
             logger.error(
                 f"    ❌ Could not find/create receiver budget allocation\n"
@@ -534,19 +534,19 @@ class ApprovalWorkflowHelper:
                 f"      Budget transfer skipped!"
             )
             return
-        
+
         # Record state before
         before_total = receiver_budget.total_budget
         before_available = receiver_budget.available_budget
-        
+
         # Transfer budget to receiver
         receiver_budget.total_budget += total_transferred
         receiver_budget.updated_by = approved_by
-        
+
         # Record state after
         after_total = receiver_budget.total_budget
         after_available = receiver_budget.available_budget
-        
+
         logger.info(
             f"    ✓ Receiver Budget Updated:\n"
             f"      Entity: {receiver_budget.entity_type}\n"
@@ -554,12 +554,12 @@ class ApprovalWorkflowHelper:
             f"      Available: ₹{before_available:,.2f} → ₹{after_available:,.2f}\n"
             f"      Increase: +₹{total_transferred:,.2f}"
         )
-        
+
         # Create audit trail for receiver
         from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
         from uuid import uuid4
         from decimal import Decimal
-        
+
         movement = CapExBudgetMovement(
             id=uuid4(),
             proposal_id=proposal.id,
