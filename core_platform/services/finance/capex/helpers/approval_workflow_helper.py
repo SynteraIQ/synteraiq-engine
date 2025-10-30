@@ -285,7 +285,7 @@ class ApprovalWorkflowHelper:
                         logger.info(f"    ⏭️  Skipped: {allocation.donor_name} (already rejected)")
                     else:
                         logger.info(f"    ⏭️  Skipped: {allocation.donor_name} (status: {allocation.status})")
-                
+
                 logger.info(f"  ✓ Released {released_count} cross-util reservation(s)")
 
         # Update proposal

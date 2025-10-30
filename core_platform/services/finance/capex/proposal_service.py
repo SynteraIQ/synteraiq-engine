@@ -77,7 +77,7 @@ class CapExProposalService(BaseService):
     Handles creation, updates, approvals, and workflow integration
     for Capital Expenditure proposals.
     """
-    
+
     # Proposal Status State Machine
     VALID_STATUS_TRANSITIONS = {
         'draft': ['pending_approval', 'cancelled'],
@@ -108,17 +108,17 @@ class CapExProposalService(BaseService):
     ):
         """
         Validate proposal status transition using state machine.
-        
+
         Args:
             from_status: Current status
             to_status: Target status
             proposal_id: Proposal ID for logging
-            
+
         Raises:
             BusinessException: If transition is invalid
         """
         valid_transitions = self.VALID_STATUS_TRANSITIONS.get(from_status, [])
-        
+
         if to_status not in valid_transitions:
             error_msg = (
                 f"Invalid status transition: {from_status} → {to_status}. "
@@ -132,7 +132,7 @@ class CapExProposalService(BaseService):
                 f"   Valid: {valid_transitions}"
             )
             raise BusinessException(error_msg)
-        
+
         logger.info(f"✅ Status transition validated: {from_status} → {to_status}")
 
     # ========================================
@@ -1612,7 +1612,7 @@ class CapExProposalService(BaseService):
         proposal = await self._proposal_repo.get_by_id(proposal_id)
         if not proposal:
             raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
-        
+
         logger.info(
             f"Proposal ID: {proposal_id}\n"
             f"Proposal No: {proposal.proposal_no}\n"
@@ -1623,7 +1623,7 @@ class CapExProposalService(BaseService):
             f"Submitted By: {submitted_by}\n"
             f"═══════════════════════════════════════════════════════════"
         )
-        
+
         # Idempotency check: If already submitted, return existing workflow
         if proposal.status == 'pending_approval' and proposal.workflow_run_id:
             logger.info(
@@ -1640,14 +1640,14 @@ class CapExProposalService(BaseService):
                 "idempotent": True,
                 "message": "Proposal already submitted"
             }
-        
+
         # Validate status transition
         self._validate_status_transition(
             from_status=proposal.status,
             to_status='pending_approval',
             proposal_id=proposal_id
         )
-        
+
         # Update status
         proposal.status = 'pending_approval'
         proposal.submitted_by = submitted_by

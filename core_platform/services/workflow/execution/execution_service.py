@@ -901,7 +901,7 @@ class WorkflowExecutionService:
             # Concurrent approval protection: Re-check status before updating
             # (Another user might have approved between RBAC check and now)
             await self.session.refresh(step_run)
-            
+
             if step_run.status not in ["pending", "running", "waiting"]:
                 self.logger.warning(
                     f"⚠️  CONCURRENT APPROVAL DETECTED:\n"
@@ -917,7 +917,7 @@ class WorkflowExecutionService:
                         "completed_by": str(step_run.actor_id) if step_run.actor_id else None
                     }
                 )
-            
+
             self.logger.info(f"✅ Concurrent check passed: Step still {step_run.status}")
 
             # Send approval signal to Temporal
@@ -1075,7 +1075,7 @@ class WorkflowExecutionService:
 
             # Concurrent rejection protection: Re-check status before updating
             await self.session.refresh(step_run)
-            
+
             if step_run.status not in ["pending", "running"]:
                 self.logger.warning(
                     f"⚠️  CONCURRENT ACTION DETECTED:\n"
@@ -1090,7 +1090,7 @@ class WorkflowExecutionService:
                         "current_status": step_run.status
                     }
                 )
-            
+
             self.logger.info(f"✅ Concurrent check passed: Step still {step_run.status}")
 
             # Send rejection signal to Temporal
