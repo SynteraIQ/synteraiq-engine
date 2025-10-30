@@ -40,8 +40,8 @@ Please read this comprehensive guide I've prepared for you:
 
 ---
 
-### Priority 2: Budget Allocations List (3 hours)
-**Location:** `app/[slug]/finance/budget/allocations/`
+### Priority 2: Budget Allocations Dashboard (2 hours)
+**Location:** `app/[slug]/finance/capex/budget/allocations`
 
 **IMPORTANT: Read-only view only!** Budgets are allocated automatically when proposals are approved. This page is just for visibility/audit.
 
@@ -51,7 +51,8 @@ Please read this comprehensive guide I've prepared for you:
 3. List view with visual progress bars
 
 **API endpoint ready:**
-- GET `/api/v1/finance/budget/allocations?fiscal_year=2025`
+- GET `/api/v1/finance/capex/budget/allocations?fiscal_year=2025`
+- Returns summary object with totals included!
 
 **Display:**
 - Department/Project name
@@ -75,10 +76,11 @@ Please read this comprehensive guide I've prepared for you:
 
 **IMPORTANT: Read-only audit trail!** Shows complete history of all budget operations.
 
-**API endpoint ready:**
+**API endpoints ready (all under /finance/capex/budget):**
 - GET `/api/v1/finance/capex/budget/movements?proposal_id={id}`
 - GET `/api/v1/finance/capex/budget/movements?project_id={id}`
 - GET `/api/v1/finance/capex/budget/movements?fiscal_year=2025`
+- GET `/api/v1/finance/capex/budget/movements/{movement_id}` (details)
 
 **Components needed:**
 1. Filter bar (Proposal, Project, Movement Type, Fiscal Year, Date Range)
@@ -102,7 +104,7 @@ Please read this comprehensive guide I've prepared for you:
     <Card key={movement.id} className="relative">
       {/* Timeline dot */}
       <div className="absolute -left-3 top-4 w-6 h-6 rounded-full bg-blue-500" />
-      
+
       <CardContent className="pl-8">
         {/* Movement header */}
         <div className="flex items-center justify-between mb-2">
@@ -113,30 +115,30 @@ Please read this comprehensive guide I've prepared for you:
             {movement.performed_at_display}
           </span>
         </div>
-        
+
         {/* Movement details */}
         <div className="space-y-1">
           <p className="text-sm font-medium">{movement.reason}</p>
-          
+
           {/* From → To */}
           {movement.from_entity_name && movement.to_entity_name && (
             <p className="text-xs text-muted">
               {movement.from_entity_name} → {movement.to_entity_name}
             </p>
           )}
-          
+
           {/* Amount */}
           <p className="text-sm font-semibold text-green-600">
             Amount: {movement.amount_display}
           </p>
-          
+
           {/* State change */}
           {movement.before_available && movement.after_available && (
             <p className="text-xs text-muted">
               Available: {movement.before_available_display} → {movement.after_available_display}
             </p>
           )}
-          
+
           {/* Performed by */}
           <p className="text-xs text-muted">
             By: {movement.performed_by_name}
@@ -240,7 +242,7 @@ Let me know when you start and if you need any clarification! 🚀
 
 ---
 
-**Estimated time:** 6-8 hours for all 3 features  
+**Estimated time:** 6-8 hours for all 3 features
 **Priority Order:**
 1. Business Roles (needed for testing setup) - 3 hours
 2. Budget Allocations (dashboard) - 2 hours

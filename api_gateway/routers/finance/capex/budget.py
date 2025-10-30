@@ -1,8 +1,14 @@
 """
-CapEx Budget Movements Router
+CapEx Budget Router
 
-Read-only audit trail for budget movements.
-Shows complete history of budget operations for transparency and audit.
+Handles all CapEx budget-related endpoints:
+1. Budget Allocations - View budget status (read-only)
+2. Budget Movements - Complete audit trail (read-only)
+
+Both are read-only as budgets are managed automatically through:
+- AOP Upload → Creates allocations
+- Proposal Approval → Allocates budget
+- Proposal Rejection → Releases budget
 """
 
 from typing import Optional, Dict, Any, List
@@ -11,14 +17,17 @@ from datetime import datetime
 import logging
 from fastapi import APIRouter, Depends, Query, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, desc
-from sqlalchemy.orm import joinedload
+from sqlalchemy import select, and_, desc, func
+from sqlalchemy.orm import joinedload, selectinload
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.service_handler import ServiceHandler
 from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
+from core_platform.entities.finance.budget_allocation import BudgetAllocation
+from core_platform.entities.finance.capex.aop_project import AOPProject
+from core_platform.entities.core.department import Department
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +36,199 @@ router = APIRouter(
     tags=["CapEx Budget"]
 )
 
+
+# ========== Budget Allocations Endpoints (Read-Only) ==========
+
+@router.get("/allocations", summary="List budget allocations")
+async def list_budget_allocations(
+    fiscal_year: int = Query(..., description="Fiscal year"),
+    department_id: Optional[UUID] = Query(None, description="Filter by department"),
+    budget_type: Optional[str] = Query("capex", description="Budget type: capex, opex"),
+    _: bool = Depends(PermissionChecker("capex.budget.read")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get list of budget allocations for CapEx.
+    
+    Returns all budget allocations created from AOP upload with current status:
+    - Total budget (from AOP)
+    - Allocated amount (approved proposals)
+    - Reserved amount (pending proposals)
+    - Available budget (remaining)
+    """
+    handler = ServiceHandler(session, current_user)
+    
+    try:
+        logger.info(
+            f"Fetching budget allocations\n"
+            f"  Fiscal Year: {fiscal_year}\n"
+            f"  Department: {department_id}\n"
+            f"  Budget Type: {budget_type}"
+        )
+        
+        # Build query
+        stmt = select(BudgetAllocation).where(
+            and_(
+                BudgetAllocation.account_id == current_user.account_id,
+                BudgetAllocation.fiscal_year == fiscal_year,
+                BudgetAllocation.budget_type == budget_type,
+                BudgetAllocation.is_active == True
+            )
+        ).options(
+            selectinload(BudgetAllocation.aop_project).selectinload(AOPProject.department_entity),
+            selectinload(BudgetAllocation.department_entity)
+        )
+        
+        # Filter by department if provided
+        if department_id:
+            stmt = stmt.where(BudgetAllocation.department_id == department_id)
+        
+        # Order by department, then project
+        stmt = stmt.order_by(BudgetAllocation.department_id, BudgetAllocation.aop_project_id)
+        
+        result = await session.execute(stmt)
+        allocations = result.scalars().all()
+        
+        # Format response
+        allocations_data = []
+        total_budget = 0
+        total_allocated = 0
+        total_reserved = 0
+        total_available = 0
+        
+        for allocation in allocations:
+            project = allocation.aop_project
+            department = allocation.department_entity or (project.department_entity if project else None)
+            
+            alloc_data = {
+                "id": str(allocation.id),
+                "department_id": str(allocation.department_id) if allocation.department_id else None,
+                "department_name": department.name if department else "N/A",
+                "aop_project_id": str(allocation.aop_project_id) if allocation.aop_project_id else None,
+                "aop_project_name": project.name if project else "N/A",
+                "aop_project_no": project.project_no if project else None,
+                "fiscal_year": allocation.fiscal_year,
+                "budget_type": allocation.budget_type,
+                "total": float(allocation.total),
+                "allocated_amount": float(allocation.allocated_amount),
+                "reserved": float(allocation.reserved),
+                "available_budget": float(allocation.available_budget),
+                "currency": allocation.currency or "INR",
+                # Display formatted
+                "total_display": _format_amount(allocation.total),
+                "allocated_display": _format_amount(allocation.allocated_amount),
+                "reserved_display": _format_amount(allocation.reserved),
+                "available_display": _format_amount(allocation.available_budget),
+                # Percentages
+                "allocated_percent": (float(allocation.allocated_amount) / float(allocation.total) * 100) if allocation.total > 0 else 0,
+                "reserved_percent": (float(allocation.reserved) / float(allocation.total) * 100) if allocation.total > 0 else 0,
+                "available_percent": (float(allocation.available_budget) / float(allocation.total) * 100) if allocation.total > 0 else 0,
+            }
+            
+            allocations_data.append(alloc_data)
+            
+            # Accumulate totals
+            total_budget += float(allocation.total)
+            total_allocated += float(allocation.allocated_amount)
+            total_reserved += float(allocation.reserved)
+            total_available += float(allocation.available_budget)
+        
+        logger.info(f"Found {len(allocations)} budget allocations")
+        
+        return handler.success_response(data={
+            "allocations": allocations_data,
+            "total_count": len(allocations_data),
+            "summary": {
+                "total_budget": total_budget,
+                "total_allocated": total_allocated,
+                "total_reserved": total_reserved,
+                "total_available": total_available,
+                "total_budget_display": _format_amount(total_budget),
+                "total_allocated_display": _format_amount(total_allocated),
+                "total_reserved_display": _format_amount(total_reserved),
+                "total_available_display": _format_amount(total_available),
+            }
+        })
+        
+    except Exception as e:
+        logger.error(f"Error fetching budget allocations: {e}", exc_info=True)
+        return handler.error_response(
+            message=f"Failed to fetch budget allocations: {str(e)}",
+            code="FETCH_ERROR"
+        )
+
+
+@router.get("/allocations/{allocation_id}", summary="Get budget allocation details")
+async def get_budget_allocation(
+    allocation_id: UUID,
+    _: bool = Depends(PermissionChecker("capex.budget.read")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get detailed information about a specific budget allocation.
+    """
+    handler = ServiceHandler(session, current_user)
+    
+    try:
+        stmt = select(BudgetAllocation).where(
+            and_(
+                BudgetAllocation.id == allocation_id,
+                BudgetAllocation.account_id == current_user.account_id
+            )
+        ).options(
+            selectinload(BudgetAllocation.aop_project),
+            selectinload(BudgetAllocation.department_entity)
+        )
+        
+        result = await session.execute(stmt)
+        allocation = result.scalar_one_or_none()
+        
+        if not allocation:
+            return handler.error_response(
+                message="Budget allocation not found",
+                code="NOT_FOUND",
+                status_code=404
+            )
+        
+        project = allocation.aop_project
+        department = allocation.department_entity or (project.department_entity if project else None)
+        
+        data = {
+            "id": str(allocation.id),
+            "department_id": str(allocation.department_id) if allocation.department_id else None,
+            "department_name": department.name if department else None,
+            "aop_project_id": str(allocation.aop_project_id) if allocation.aop_project_id else None,
+            "aop_project_name": project.name if project else None,
+            "aop_project_no": project.project_no if project else None,
+            "fiscal_year": allocation.fiscal_year,
+            "budget_type": allocation.budget_type,
+            "total": float(allocation.total),
+            "allocated_amount": float(allocation.allocated_amount),
+            "reserved": float(allocation.reserved),
+            "available_budget": float(allocation.available_budget),
+            "currency": allocation.currency or "INR",
+            "created_at": allocation.created_at.isoformat() if allocation.created_at else None,
+            "updated_at": allocation.updated_at.isoformat() if allocation.updated_at else None,
+            # Display formatted
+            "total_display": _format_amount(allocation.total),
+            "allocated_display": _format_amount(allocation.allocated_amount),
+            "reserved_display": _format_amount(allocation.reserved),
+            "available_display": _format_amount(allocation.available_budget),
+        }
+        
+        return handler.success_response(data=data)
+        
+    except Exception as e:
+        logger.error(f"Error fetching budget allocation {allocation_id}: {e}", exc_info=True)
+        return handler.error_response(
+            message=f"Failed to fetch budget allocation: {str(e)}",
+            code="FETCH_ERROR"
+        )
+
+
+# ========== Budget Movements Endpoints (Read-Only Audit Trail) ==========
 
 @router.get("/movements", summary="List budget movements (audit trail)")
 async def list_budget_movements(
