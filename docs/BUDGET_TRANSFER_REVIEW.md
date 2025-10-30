@@ -229,49 +229,49 @@ receiver_budget.total_budget += amount  # 🆕 ADD THIS
 ```python
 async def mark_as_approved(self, proposal_id, final_approver_id):
     # ... existing code ...
-    
+
     # After converting proposal's reservation (if any):
-    
+
     # NEW: If cross-util, transfer budget to receiver
     if proposal.cross_util_type:
         logger.info(f"  🔄 Transferring cross-util budget to receiver...")
-        
+
         # Get cross-util request
         cross_util_request_id = await self._get_cross_util_request_id(proposal_id)
-        
+
         if cross_util_request_id:
             # Get total allocated amount from all approved allocations
             total_transferred = await self._get_total_cross_util_allocated(
                 cross_util_request_id
             )
-            
+
             # Get or create receiver budget allocation
             receiver_budget = await self._get_or_create_receiver_budget_allocation(
                 proposal=proposal,
                 fiscal_year=datetime.now().year
             )
-            
+
             # Transfer budget to receiver
             logger.info(
                 f"    Transferring ₹{total_transferred:,.2f} to receiver project/department"
             )
-            
+
             # Increase receiver's total budget
             before_total = receiver_budget.total_budget
             receiver_budget.total_budget += total_transferred
             receiver_budget.updated_by = final_approver_id
-            
+
             logger.info(
                 f"    ✓ Receiver Budget Updated:\n"
                 f"      Before: ₹{before_total:,.2f}\n"
                 f"      After: ₹{receiver_budget.total_budget:,.2f}\n"
                 f"      Increase: +₹{total_transferred:,.2f}"
             )
-            
+
             # Create audit trail for receiver
             from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
             from uuid import uuid4
-            
+
             movement = CapExBudgetMovement(
                 id=uuid4(),
                 proposal_id=proposal_id,
