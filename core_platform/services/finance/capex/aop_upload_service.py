@@ -1090,7 +1090,22 @@ class ImprovedAOPUploadService(BaseService):
         return None
 
     def _parse_amount(self, value: Any) -> Decimal:
-        """Parse amount value to Decimal"""
+        """
+        Parse amount value from AOP Excel to absolute value.
+
+        IMPORTANT: AOP values are uploaded in LAKHS (L)
+        This method converts to absolute value (₹) for storage.
+
+        Example:
+        - Excel: 10.5 (meaning 10.5 Lakhs)
+        - Stored: 1050000.00 (₹10.5L = ₹10,50,000)
+
+        Args:
+            value: Amount value from Excel (in Lakhs)
+
+        Returns:
+            Decimal: Absolute value in rupees (₹)
+        """
         if value is None:
             return Decimal('0')
 
@@ -1112,7 +1127,16 @@ class ImprovedAOPUploadService(BaseService):
             return Decimal('0')
 
         try:
-            return Decimal(str_value)
+            # Parse the value (in Lakhs)
+            value_in_lakhs = Decimal(str_value)
+
+            # Convert Lakhs to absolute value
+            # 1 Lakh = 1,00,000 (100,000)
+            absolute_value = value_in_lakhs * Decimal('100000')
+
+            logger.debug(f"Amount conversion: {value_in_lakhs}L → ₹{absolute_value:,.2f}")
+
+            return absolute_value
         except (ValueError, InvalidOperation):
             logger.warning(f"Could not parse amount value: {value}, defaulting to 0")
             return Decimal('0')

@@ -197,6 +197,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         approved=Decimal(str(year_data.get('approved', 0))),
                         actuals_till_date=Decimal(str(year_data.get('actuals', 0))),
                         likely=Decimal(str(year_data.get('likely', 0))),
+                        upload_unit='L',  # 🆕 Values uploaded in Lakhs, converted to absolute
                         created_by=user_id,
                         updated_by=user_id
                     )
@@ -603,6 +604,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 actuals_till_date=Decimal(str(year_data.get('actuals_till_date', 0))),
                 estimate=Decimal(str(year_data.get('estimate', 0))),
                 likely=Decimal(str(year_data.get('likely', 0))),
+                upload_unit='L',  # 🆕 Values uploaded in Lakhs
                 created_by=user_id,
                 updated_by=user_id
             )

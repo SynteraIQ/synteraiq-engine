@@ -223,12 +223,17 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin):
     # Fiscal Year
     fiscal_year = Column(Integer, nullable=False)  # e.g., 2025, 2026
 
-    # Financial Planning Fields (in account's base currency)
-    planned = Column(DECIMAL(15, 2), nullable=False, default=0)  # Planned budget
-    actuals_till_date = Column(DECIMAL(15, 2), nullable=False, default=0)  # Actual spend
-    estimate = Column(DECIMAL(15, 2), nullable=False, default=0)  # Estimated remaining
-    likely = Column(DECIMAL(15, 2), nullable=False, default=0)  # Likely total
-    approved = Column(DECIMAL(15, 2), nullable=False, default=0)  # Approved amount
+    # Financial Planning Fields (stored as absolute values in base currency)
+    # Upload unit: Lakhs (L) - converted to absolute on upload
+    # Display: Backend provides in L/Cr via properties
+    planned = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Planned budget (absolute value in ₹)")
+    actuals_till_date = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Actual spend (absolute value in ₹)")
+    estimate = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Estimated remaining (absolute value in ₹)")
+    likely = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Likely total (absolute value in ₹)")
+    approved = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Approved amount (absolute value in ₹)")
+    
+    # Upload metadata
+    upload_unit = Column(String(10), nullable=False, default='L', comment="Unit used during upload: L (Lakhs) or Cr (Crores)")
 
     # Relationships
     project = relationship("AOPProject", back_populates="years")
