@@ -1,7 +1,7 @@
 # Universal Workflow + Agents Integration Plan
 
-**Decision:** Integrate CapEx with UniversalWorkflow (agentic architecture)  
-**Current:** Using UniversalWorkflow but not leveraging agents  
+**Decision:** Integrate CapEx with UniversalWorkflow (agentic architecture)
+**Current:** Using UniversalWorkflow but not leveraging agents
 **Target:** Full agent-based execution for flexibility and autonomy
 
 ---
@@ -139,7 +139,7 @@ Database
 class ApprovalAgent(BaseAgent):
     """
     Handles approval steps in workflows.
-    
+
     Responsibilities:
     1. Resolve approvers from business_role_code
     2. Send notifications to approvers
@@ -147,11 +147,11 @@ class ApprovalAgent(BaseAgent):
     4. Process approval decision
     5. Call service layer for business logic
     """
-    
+
     async def execute(self, input: AgentExecutionInput) -> AgentExecutionResult:
         """
         Execute approval step.
-        
+
         Input:
             entity_type: 'CapExProposal', 'CrossUtilizationAllocation', etc.
             entity_id: UUID
@@ -159,12 +159,12 @@ class ApprovalAgent(BaseAgent):
             department_id: For department-specific roles
             approval_type: 'sequential' or 'parallel'
             sla_hours: SLA in hours
-        
+
         Actions:
         1. Resolve who can approve (users with business_role_code)
         2. Send notifications
         3. Return (workflow will wait for signal)
-        
+
         On Signal Received (by UniversalWorkflow):
         4. Validate user can approve (RBAC)
         5. Call appropriate service:
@@ -173,7 +173,7 @@ class ApprovalAgent(BaseAgent):
         6. Return result
         """
         operation = input.inputs.get("operation", "request_approval")
-        
+
         if operation == "request_approval":
             return await self._request_approval(input)
         elif operation == "process_decision":
@@ -183,17 +183,17 @@ class ApprovalAgent(BaseAgent):
                 success=False,
                 error=f"Unknown operation: {operation}"
             )
-    
+
     async def _request_approval(self, input: AgentExecutionInput):
         """Send approval request to users."""
         entity_type = input.inputs["entity_type"]
         entity_id = input.inputs["entity_id"]
         business_role_code = input.inputs["business_role_code"]
         department_id = input.inputs.get("department_id")
-        
+
         # Resolve approvers
         from core_platform.services.finance.approver_resolution_service import ApproverResolutionService
-        
+
         async with get_async_session_context() as session:
             # Get business role
             from core_platform.repositories.core.business_role import BusinessRoleRepository
@@ -202,13 +202,13 @@ class ApprovalAgent(BaseAgent):
                 account_id=input.context["account_id"],
                 code=business_role_code
             )
-            
+
             if not role:
                 return AgentExecutionResult(
                     success=False,
                     error=f"Business role {business_role_code} not found"
                 )
-            
+
             # Resolve users
             approver_service = ApproverResolutionService(session)
             users = await approver_service.resolve_approvers_for_role(
@@ -217,16 +217,16 @@ class ApprovalAgent(BaseAgent):
                 department_id=department_id,
                 workspace_id=input.context.get("workspace_id")
             )
-            
+
             if not users:
                 return AgentExecutionResult(
                     success=False,
                     error=f"No users found with role {business_role_code}"
                 )
-            
+
             # Send notifications (integrate with notification service)
             # ... notification logic ...
-            
+
             return AgentExecutionResult(
                 success=True,
                 outputs={
@@ -237,7 +237,7 @@ class ApprovalAgent(BaseAgent):
                 },
                 next_action="wait_for_signal"  # Tell UniversalWorkflow to wait
             )
-    
+
     async def _process_decision(self, input: AgentExecutionInput):
         """Process approval decision (called after signal received)."""
         entity_type = input.inputs["entity_type"]
@@ -245,16 +245,16 @@ class ApprovalAgent(BaseAgent):
         decision = input.inputs["decision"]  # 'approved' or 'rejected'
         user_id = UUID(input.inputs["user_id"])
         comment = input.inputs.get("comment")
-        
+
         async with get_async_session_context() as session:
             # Route to appropriate service based on entity_type
             if entity_type == "CapExProposal":
                 # Already handled by WorkflowExecutionService RBAC
                 # Just need to call the helper
                 from core_platform.services.finance.capex.helpers import ApprovalWorkflowHelper
-                
+
                 helper = ApprovalWorkflowHelper(session)
-                
+
                 if decision == "approved":
                     await helper.mark_as_approved(
                         proposal_id=entity_id,
@@ -266,12 +266,12 @@ class ApprovalAgent(BaseAgent):
                         rejector_id=user_id,
                         reason=comment or "Rejected"
                     )
-            
+
             elif entity_type == "CrossUtilizationAllocation":
                 from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
-                
+
                 service = CrossUtilizationService(session)
-                
+
                 if decision == "approved":
                     await service.approve_donor_hod(
                         allocation_id=entity_id,
@@ -286,9 +286,9 @@ class ApprovalAgent(BaseAgent):
                         rejected_by_role="HOD",
                         reason=comment or "Rejected"
                     )
-            
+
             # Commit happens in helper/service (via session.commit)
-            
+
             return AgentExecutionResult(
                 success=True,
                 outputs={
@@ -309,33 +309,33 @@ class ApprovalAgent(BaseAgent):
 class BudgetAgent(BaseAgent):
     """
     Handles budget operations in workflows.
-    
+
     Operations:
     - check_availability
     - reserve_budget
     - release_budget
     - transfer_budget
     """
-    
+
     async def execute(self, input: AgentExecutionInput):
         operation = input.inputs["operation"]
-        
+
         if operation == "check_availability":
             return await self._check_availability(input)
         elif operation == "reserve":
             return await self._reserve(input)
         # ... etc
-    
+
     async def _check_availability(self, input):
         """Check if budget is available."""
         from core_platform.services.finance.capex.helpers import BudgetCheckHelper
-        
+
         async with get_async_session_context() as session:
             helper = BudgetCheckHelper(session)
             result = await helper.check_proposal_budget(
                 UUID(input.inputs["proposal_id"])
             )
-            
+
             return AgentExecutionResult(
                 success=True,
                 outputs={
@@ -386,10 +386,10 @@ AGENT_REGISTRY = {
 
 async def _execute_step(self, step: Dict):
     """Execute a single step."""
-    
+
     # Get agent type
     agent_type = step.get("agent_type")
-    
+
     if agent_type:
         # Execute via agent
         result = await workflow.execute_activity(
@@ -409,7 +409,7 @@ async def _execute_step(self, step: Dict):
             args=[...],
             start_to_close_timeout=timedelta(minutes=5)
         )
-    
+
     return result
 ```
 
@@ -428,30 +428,30 @@ async def execute_agent_activity(
 ) -> Dict[str, Any]:
     """
     Generic agent executor activity.
-    
+
     Routes to appropriate agent based on agent_type.
     """
     activity.logger.info(f"Executing agent: {agent_type}")
-    
+
     from flow.agents.registry import get_agent
     from flow.temporal.models import AgentExecutionInput
-    
+
     # Get agent instance
     agent = get_agent(agent_type)
     if not agent:
         raise ValueError(f"Agent not found: {agent_type}")
-    
+
     # Execute agent
     agent_input = AgentExecutionInput(
         inputs=inputs,
         context=context
     )
-    
+
     result = await agent.execute(agent_input)
-    
+
     if not result.success:
         raise Exception(result.error)
-    
+
     return result.outputs
 ```
 
@@ -532,7 +532,7 @@ POST /approvals/{workflow_run_id}/approve
 async def handle_approval(self, decision):
     # Store decision
     self._approval_decisions[step_id] = decision
-    
+
     # Call agent to process
     await workflow.execute_activity(
         "execute_agent_activity",
@@ -602,7 +602,7 @@ await self._execute_step(next_step)
 3. Register agent executor activity (30 min)
 4. Test one approval end-to-end (30 min)
 
-**If Works:** Continue with UI  
+**If Works:** Continue with UI
 **If Broken:** Fall back to direct activities (current state works)
 
 ---
@@ -691,10 +691,10 @@ await self._execute_step(next_step)
 
 ---
 
-**What do you think?** 
+**What do you think?**
 
-**A.** Integrate agents this weekend (risky, 3 hours)  
-**B.** Keep current, integrate next week (safe, proper)  
+**A.** Integrate agents this weekend (risky, 3 hours)
+**B.** Keep current, integrate next week (safe, proper)
 **C.** Quick test to see if it works, then decide
 
 **My vote:** B (safe delivery) or C (test first)
