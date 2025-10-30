@@ -56,6 +56,10 @@ class CrossUtilizationService:
         self.budget_repo = BudgetAllocationRepository(session)
         self.playbook_repo = PlaybookRepository(session)
 
+        # Import here to avoid circular dependency
+        from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
+        self.budget_tracking = BudgetTrackingService(session)
+
     async def get_request_id_by_triggering_entity(
         self,
         triggering_entity_type: str,
@@ -555,6 +559,33 @@ class CrossUtilizationService:
                 f"      Running Total: ₹{total_allocated:,.2f}"
             )
 
+            # Reserve budget in donor's budget allocation
+            logger.info(f"    - Reserving budget from donor budget allocation...")
+            try:
+                result = await self.budget_tracking.reserve_budget(
+                    budget_allocation_id=budget_alloc.id,
+                    amount=allocated_amount,
+                    entity_type='CrossUtilizationAllocation',
+                    entity_id=allocation.id,
+                    reserved_by=allocated_by,
+                    notes=f"Cross-util allocation for request {request_id}",
+                    expires_in_days=None  # No expiration for cross-util
+                )
+                if result.success:
+                    reservation = result.data
+                    logger.info(
+                        f"    ✓ Budget reserved:\n"
+                        f"      Reservation ID: {reservation.id}\n"
+                        f"      Budget now reserved: ₹{budget_alloc.reserved:,.2f}"
+                    )
+                else:
+                    raise BusinessException(result.message)
+            except Exception as e:
+                logger.error(f"    ❌ Failed to reserve budget: {e}")
+                raise BusinessException(
+                    f"Failed to reserve budget from {aop_project.name}: {str(e)}"
+                )
+
         # Update request total
         request.total_allocated = total_allocated
 
@@ -686,4 +717,264 @@ class CrossUtilizationService:
                    (" - SPG step completed" if step_completed else "") +
                    f" | {len(donor_depts)} donor dept(s) identified for injection"
         )
+
+    async def approve_initiator_hod(
+        self,
+        request_id: UUID,
+        approved_by: UUID,
+        approved_by_role: str,
+        notes: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None
+    ) -> CrossUtilizationRequest:
+        """
+        Approve cross-utilization request by initiator's HOD.
+
+        This is the first approval step for external cross-utilization.
+
+        Args:
+            request_id: CrossUtilizationRequest ID
+            approved_by: User ID of approving HOD
+            approved_by_role: Business role ("HOD", "ACTING_HOD", "DELEGATED")
+            notes: Optional approval notes
+            context: Optional approval context (delegation info, conditions, etc.)
+
+        Returns:
+            Updated CrossUtilizationRequest
+
+        Raises:
+            ResourceNotFoundException: If request not found
+            ValidationException: If request not in correct status
+        """
+        logger.info(
+            f"═══════════════════════════════════════════════════════════\n"
+            f"✅ INITIATOR HOD APPROVAL\n"
+            f"═══════════════════════════════════════════════════════════\n"
+            f"Request ID: {request_id}\n"
+            f"Approved By: {approved_by}\n"
+            f"Role: {approved_by_role}\n"
+            f"═══════════════════════════════════════════════════════════"
+        )
+
+        # Get request
+        request = await self.request_repo.get_by_id(request_id)
+        if not request:
+            raise ResourceNotFoundException(f"Request not found: {request_id}")
+
+        # Validate status
+        if request.status != 'draft':
+            raise ValidationException(
+                f"Request must be in 'draft' status for initiator HOD approval (current: {request.status})"
+            )
+
+        # Validate type
+        if request.type != 'external':
+            raise ValidationException(
+                "Initiator HOD approval is only for external cross-utilization"
+            )
+
+        # Update request
+        from datetime import datetime
+        request.approved_by_initiator_hod = approved_by
+        request.approved_by_initiator_hod_role = approved_by_role
+        request.approved_by_initiator_hod_at = datetime.utcnow()
+        request.initiator_hod_notes = notes
+        request.initiator_hod_context = context or {}
+        request.status = 'pending_spg'  # Move to SPG allocation
+
+        await self.request_repo.update_entity(request)
+
+        logger.info(
+            f"  ✓ Initiator HOD approval recorded\n"
+            f"    Status: {request.status}\n"
+            f"    Next: SPG allocation"
+        )
+
+        return request
+
+    async def approve_donor_hod(
+        self,
+        allocation_id: UUID,
+        approved_by: UUID,
+        approved_by_role: str,
+        notes: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None
+    ) -> CrossUtilizationAllocation:
+        """
+        Approve cross-utilization allocation by donor department's HOD.
+
+        This converts the reservation to an actual allocation and triggers budget transfer.
+
+        Args:
+            allocation_id: CrossUtilizationAllocation ID
+            approved_by: User ID of approving donor HOD
+            approved_by_role: Business role ("HOD", "ACTING_HOD", "DELEGATED")
+            notes: Optional approval notes
+            context: Optional approval context
+
+        Returns:
+            Updated CrossUtilizationAllocation
+
+        Raises:
+            ResourceNotFoundException: If allocation not found
+            ValidationException: If allocation not in correct status
+        """
+        logger.info(
+            f"═══════════════════════════════════════════════════════════\n"
+            f"✅ DONOR HOD APPROVAL\n"
+            f"═══════════════════════════════════════════════════════════\n"
+            f"Allocation ID: {allocation_id}\n"
+            f"Approved By: {approved_by}\n"
+            f"Role: {approved_by_role}\n"
+            f"═══════════════════════════════════════════════════════════"
+        )
+
+        # Get allocation
+        allocation = await self.allocation_repo.get_by_id(allocation_id)
+        if not allocation:
+            raise ResourceNotFoundException(f"Allocation not found: {allocation_id}")
+
+        # Validate status
+        if allocation.status != 'pending':
+            raise ValidationException(
+                f"Allocation must be in 'pending' status for donor HOD approval (current: {allocation.status})"
+            )
+
+        # Update allocation
+        from datetime import datetime
+        allocation.approved_by_donor_hod = approved_by
+        allocation.approved_by_donor_hod_role = approved_by_role
+        allocation.approved_by_donor_hod_at = datetime.utcnow()
+        allocation.donor_hod_notes = notes
+        allocation.donor_hod_context = context or {}
+        allocation.status = 'approved'
+
+        await self.allocation_repo.update_entity(allocation)
+
+        logger.info(f"  ✓ Donor HOD approval recorded for allocation {allocation_id}")
+
+        # Convert reservation to actual allocation using budget tracking service
+        logger.info(f"  - Converting budget reservation to allocation...")
+        try:
+            await self.budget_tracking.convert_reservation_to_allocation(
+                entity_type='CrossUtilizationAllocation',
+                entity_id=allocation_id,
+                converted_by=approved_by,
+                reason=f"Donor HOD approved cross-util allocation (notes: {notes or 'none'})"
+            )
+            logger.info(f"    ✓ Budget reservation converted to allocation")
+        except Exception as e:
+            logger.error(f"    ❌ Failed to convert reservation: {e}")
+            # Don't fail the approval, but log the error
+
+        # Check if all allocations for this request are approved
+        request_id = allocation.request_id
+        request = await self.request_repo.get_by_id(request_id)
+        all_allocations = await self.allocation_repo.find_by_request(request_id)
+
+        all_approved = all(alloc.status == 'approved' for alloc in all_allocations)
+
+        if all_approved:
+            logger.info(
+                f"\n  🎉 ALL DONOR HODs APPROVED!\n"
+                f"    Request {request_id} ready for senior approvals"
+            )
+            request.status = 'approved_by_donors'
+            await self.request_repo.update_entity(request)
+        else:
+            pending_count = sum(1 for alloc in all_allocations if alloc.status == 'pending')
+            logger.info(
+                f"  ⏳ Waiting for {pending_count} more donor HOD approval(s)"
+            )
+
+        return allocation
+
+    async def reject_donor_hod(
+        self,
+        allocation_id: UUID,
+        rejected_by: UUID,
+        rejected_by_role: str,
+        reason: str,
+        context: Optional[Dict[str, Any]] = None
+    ) -> CrossUtilizationAllocation:
+        """
+        Reject cross-utilization allocation by donor department's HOD.
+
+        This releases the budget reservation and may trigger re-allocation by SPG.
+
+        Args:
+            allocation_id: CrossUtilizationAllocation ID
+            rejected_by: User ID of rejecting donor HOD
+            rejected_by_role: Business role
+            reason: Rejection reason (required)
+            context: Optional rejection context
+
+        Returns:
+            Updated CrossUtilizationAllocation
+
+        Raises:
+            ResourceNotFoundException: If allocation not found
+            ValidationException: If allocation not in correct status or reason missing
+        """
+        if not reason or not reason.strip():
+            raise ValidationException("Rejection reason is required")
+
+        logger.info(
+            f"═══════════════════════════════════════════════════════════\n"
+            f"❌ DONOR HOD REJECTION\n"
+            f"═══════════════════════════════════════════════════════════\n"
+            f"Allocation ID: {allocation_id}\n"
+            f"Rejected By: {rejected_by}\n"
+            f"Role: {rejected_by_role}\n"
+            f"Reason: {reason}\n"
+            f"═══════════════════════════════════════════════════════════"
+        )
+
+        # Get allocation
+        allocation = await self.allocation_repo.get_by_id(allocation_id)
+        if not allocation:
+            raise ResourceNotFoundException(f"Allocation not found: {allocation_id}")
+
+        # Validate status
+        if allocation.status != 'pending':
+            raise ValidationException(
+                f"Allocation must be in 'pending' status for rejection (current: {allocation.status})"
+            )
+
+        # Update allocation
+        from datetime import datetime
+        allocation.status = 'rejected'
+        allocation.donor_hod_notes = reason
+        allocation.donor_hod_context = context or {}
+        allocation.approved_by_donor_hod_at = datetime.utcnow()  # Track when rejected
+
+        await self.allocation_repo.update_entity(allocation)
+
+        logger.info(f"  ✓ Donor HOD rejection recorded for allocation {allocation_id}")
+
+        # Release budget reservation
+        logger.info(f"  - Releasing budget reservation...")
+        try:
+            await self.budget_tracking.release_reservation(
+                entity_type='CrossUtilizationAllocation',
+                entity_id=allocation_id,
+                released_by=rejected_by,
+                reason=f"Donor HOD rejected: {reason}"
+            )
+            logger.info(f"    ✓ Budget reservation released")
+        except Exception as e:
+            logger.error(f"    ❌ Failed to release reservation: {e}")
+            # Don't fail the rejection, but log the error
+
+        # Update request status
+        request_id = allocation.request_id
+        request = await self.request_repo.get_by_id(request_id)
+        request.status = 'partially_rejected'
+        await self.request_repo.update_entity(request)
+
+        logger.info(
+            f"  ⚠️  Request {request_id} status: partially_rejected\n"
+            f"    SPG may need to re-allocate from different projects"
+        )
+
+        return allocation
 
