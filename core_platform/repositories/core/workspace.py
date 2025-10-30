@@ -75,6 +75,42 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         result = await self.session.execute(stmt)
         return result.scalar() or 0
 
+    async def get_by_slug(
+        self,
+        slug: str,
+        account_id: UUID
+    ) -> Optional[Workspace]:
+        """
+        Get workspace by slug for a specific account
+
+        Args:
+            slug: Workspace slug (e.g., 'delhi-office', 'finance-dept')
+            account_id: Account ID
+
+        Returns:
+            Workspace if found, None otherwise
+        """
+        try:
+            stmt = select(Workspace).where(
+                and_(
+                    Workspace.slug == slug,
+                    Workspace.account_id == account_id,
+                    Workspace.deleted_at.is_(None)
+                )
+            )
+            result = await self.session.execute(stmt)
+            workspace = result.scalar_one_or_none()
+
+            if workspace:
+                self.logger.debug(f"Found workspace with slug '{slug}' for account {account_id}")
+            else:
+                self.logger.debug(f"No workspace found with slug '{slug}' for account {account_id}")
+
+            return workspace
+        except Exception as e:
+            self.logger.error(f"Error getting workspace by slug '{slug}': {e}", exc_info=True)
+            raise
+
     async def update_workspace(
         self,
         workspace_id: UUID,

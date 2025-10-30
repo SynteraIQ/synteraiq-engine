@@ -148,26 +148,31 @@ class PlaybookService:
     async def get_playbook_by_slug(
         self,
         slug: str,
-        account_id: UUID
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None
     ) -> ServiceResult[Optional[Playbook]]:
         """
-        Get playbook by slug
+        Get playbook by slug with optional workspace scoping
 
         Args:
             slug: Playbook slug (e.g., 'capex', 'capex-general', 'capex-realestate')
             account_id: Account ID
+            workspace_id: Optional workspace ID for scoping
+                         - None: Look for account-level playbooks
+                         - UUID: Look for workspace-specific playbooks
 
         Returns:
             ServiceResult with playbook or None
         """
         try:
-            playbook = await self._repo.get_by_slug(slug, account_id)
+            playbook = await self._repo.get_by_slug(slug, account_id, workspace_id)
 
             if not playbook:
+                workspace_context = f" in workspace {workspace_id}" if workspace_id else " (account-level)"
                 return ServiceResult(
                     success=False,
                     status=ServiceResultStatus.NOT_FOUND,
-                    message=f"Playbook with slug '{slug}' not found",
+                    message=f"Playbook with slug '{slug}' not found{workspace_context}",
                     data=None
                 )
 

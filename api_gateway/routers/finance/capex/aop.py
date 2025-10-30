@@ -40,7 +40,8 @@ from core_platform.services.base_search_service import SearchRequest
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/aop", tags=["AOP"])
+# Router with playbook_slug in path for path-based routing
+router = APIRouter(prefix="/playbooks/{playbook_slug}/aop", tags=["AOP"])
 
 
 # ============================================================================

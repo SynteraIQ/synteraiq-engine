@@ -61,23 +61,36 @@ class PlaybookRepository(BaseRepository[Playbook]):
     async def get_by_slug(
         self,
         slug: str,
-        account_id: UUID
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None
     ) -> Optional[Playbook]:
         """
-        Get playbook by slug for a specific account
+        Get playbook by slug for a specific account with optional workspace scoping
 
         Args:
             slug: Playbook slug (e.g., 'capex', 'capex-general', 'capex-realestate')
             account_id: Account ID
+            workspace_id: Optional workspace ID for scoping
+                         - None: Look for account-level playbooks (workspace_id IS NULL)
+                         - UUID: Look for workspace-specific playbooks
 
         Returns:
             Playbook if found, None otherwise
         """
         try:
+            # Build workspace condition based on whether workspace_id is provided
+            if workspace_id is not None:
+                # Look for workspace-specific playbook
+                workspace_condition = Playbook.workspace_id == workspace_id
+            else:
+                # Look for account-level playbook (workspace_id IS NULL)
+                workspace_condition = Playbook.workspace_id.is_(None)
+
             stmt = select(Playbook).where(
                 and_(
                     Playbook.slug == slug,
                     Playbook.account_id == account_id,
+                    workspace_condition,
                     Playbook.deleted_at.is_(None)
                 )
             )
@@ -85,9 +98,11 @@ class PlaybookRepository(BaseRepository[Playbook]):
             playbook = result.scalar_one_or_none()
 
             if playbook:
-                self.logger.debug(f"Found playbook with slug '{slug}' for account {account_id}")
+                workspace_context = f"workspace {workspace_id}" if workspace_id else "account-level"
+                self.logger.debug(f"Found playbook with slug '{slug}' for account {account_id} ({workspace_context})")
             else:
-                self.logger.debug(f"No playbook found with slug '{slug}' for account {account_id}")
+                workspace_context = f"workspace {workspace_id}" if workspace_id else "account-level"
+                self.logger.debug(f"No playbook found with slug '{slug}' for account {account_id} ({workspace_context})")
 
             return playbook
         except Exception as e:
