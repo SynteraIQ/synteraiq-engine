@@ -37,6 +37,75 @@ router = APIRouter(
 )
 
 
+# ========== Budget Check Endpoint ==========
+
+@router.get("/check", summary="Check budget availability")
+async def check_budget_availability(
+    department_id: UUID = Query(..., description="Department ID"),
+    fiscal_year: int = Query(..., description="Fiscal year"),
+    amount: float = Query(..., description="Required amount"),
+    _: bool = Depends(PermissionChecker("capex.budget.read")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Check if department has sufficient budget for a proposal amount.
+    
+    Used by UI before proposal submission to determine:
+    - If cross-utilization is needed
+    - What the shortfall amount is
+    - Which workflow path to take
+    """
+    handler = ServiceHandler(session, current_user)
+    
+    try:
+        from decimal import Decimal
+        from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+        
+        logger.info(
+            f"Checking budget\n"
+            f"  Department: {department_id}\n"
+            f"  Fiscal Year: {fiscal_year}\n"
+            f"  Amount: ₹{amount}"
+        )
+        
+        # Get available budget
+        budget_repo = BudgetAllocationRepository(session)
+        available_budget = await budget_repo.get_department_available_budget(
+            department_id=department_id,
+            fiscal_year=fiscal_year
+        )
+        
+        # Calculate shortfall
+        amount_decimal = Decimal(str(amount))
+        shortfall = max(Decimal(0), amount_decimal - available_budget)
+        has_sufficient = (shortfall == 0)
+        
+        logger.info(
+            f"Budget check result | "
+            f"required=₹{amount} | "
+            f"available=₹{available_budget} | "
+            f"shortfall=₹{shortfall} | "
+            f"sufficient={has_sufficient}"
+        )
+        
+        return handler.success_response(data={
+            "has_sufficient": has_sufficient,
+            "required": float(amount_decimal),
+            "available": float(available_budget),
+            "shortfall": float(shortfall),
+            "fiscal_year": fiscal_year,
+            "department_id": str(department_id)
+        })
+        
+    except Exception as e:
+        logger.error(f"Budget check failed: {e}", exc_info=True)
+        return handler.error_response(
+            message=f"Budget check failed: {str(e)}",
+            code="BUDGET_CHECK_ERROR"
+        )
+
+
 # ========== Budget Allocations Endpoints (Read-Only) ==========
 
 @router.get("/allocations", summary="List budget allocations")
@@ -50,7 +119,7 @@ async def list_budget_allocations(
 ) -> Dict[str, Any]:
     """
     Get list of budget allocations for CapEx.
-    
+
     Returns all budget allocations created from AOP upload with current status:
     - Total budget (from AOP)
     - Allocated amount (approved proposals)
@@ -58,7 +127,7 @@ async def list_budget_allocations(
     - Available budget (remaining)
     """
     handler = ServiceHandler(session, current_user)
-    
+
     try:
         logger.info(
             f"Fetching budget allocations\n"
@@ -66,7 +135,7 @@ async def list_budget_allocations(
             f"  Department: {department_id}\n"
             f"  Budget Type: {budget_type}"
         )
-        
+
         # Build query
         stmt = select(BudgetAllocation).where(
             and_(
@@ -79,28 +148,28 @@ async def list_budget_allocations(
             selectinload(BudgetAllocation.aop_project).selectinload(AOPProject.department_entity),
             selectinload(BudgetAllocation.department_entity)
         )
-        
+
         # Filter by department if provided
         if department_id:
             stmt = stmt.where(BudgetAllocation.department_id == department_id)
-        
+
         # Order by department, then project
         stmt = stmt.order_by(BudgetAllocation.department_id, BudgetAllocation.aop_project_id)
-        
+
         result = await session.execute(stmt)
         allocations = result.scalars().all()
-        
+
         # Format response
         allocations_data = []
         total_budget = 0
         total_allocated = 0
         total_reserved = 0
         total_available = 0
-        
+
         for allocation in allocations:
             project = allocation.aop_project
             department = allocation.department_entity or (project.department_entity if project else None)
-            
+
             alloc_data = {
                 "id": str(allocation.id),
                 "department_id": str(allocation.department_id) if allocation.department_id else None,
@@ -125,17 +194,17 @@ async def list_budget_allocations(
                 "reserved_percent": (float(allocation.reserved) / float(allocation.total) * 100) if allocation.total > 0 else 0,
                 "available_percent": (float(allocation.available_budget) / float(allocation.total) * 100) if allocation.total > 0 else 0,
             }
-            
+
             allocations_data.append(alloc_data)
-            
+
             # Accumulate totals
             total_budget += float(allocation.total)
             total_allocated += float(allocation.allocated_amount)
             total_reserved += float(allocation.reserved)
             total_available += float(allocation.available_budget)
-        
+
         logger.info(f"Found {len(allocations)} budget allocations")
-        
+
         return handler.success_response(data={
             "allocations": allocations_data,
             "total_count": len(allocations_data),
@@ -150,7 +219,7 @@ async def list_budget_allocations(
                 "total_available_display": _format_amount(total_available),
             }
         })
-        
+
     except Exception as e:
         logger.error(f"Error fetching budget allocations: {e}", exc_info=True)
         return handler.error_response(
@@ -170,7 +239,7 @@ async def get_budget_allocation(
     Get detailed information about a specific budget allocation.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     try:
         stmt = select(BudgetAllocation).where(
             and_(
@@ -181,20 +250,20 @@ async def get_budget_allocation(
             selectinload(BudgetAllocation.aop_project),
             selectinload(BudgetAllocation.department_entity)
         )
-        
+
         result = await session.execute(stmt)
         allocation = result.scalar_one_or_none()
-        
+
         if not allocation:
             return handler.error_response(
                 message="Budget allocation not found",
                 code="NOT_FOUND",
                 status_code=404
             )
-        
+
         project = allocation.aop_project
         department = allocation.department_entity or (project.department_entity if project else None)
-        
+
         data = {
             "id": str(allocation.id),
             "department_id": str(allocation.department_id) if allocation.department_id else None,
@@ -217,9 +286,9 @@ async def get_budget_allocation(
             "reserved_display": _format_amount(allocation.reserved),
             "available_display": _format_amount(allocation.available_budget),
         }
-        
+
         return handler.success_response(data=data)
-        
+
     except Exception as e:
         logger.error(f"Error fetching budget allocation {allocation_id}: {e}", exc_info=True)
         return handler.error_response(
