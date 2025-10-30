@@ -1,6 +1,6 @@
 # Backend Implementation Complete ✅
 
-**Date:** October 30, 2025  
+**Date:** October 30, 2025
 **Status:** Ready for UI Integration & Testing
 
 ---
@@ -195,13 +195,27 @@ Easy to debug in production!
 
 ### Before UI Testing
 
-1. **Create Approval Matrix**
+1. **Initialize Budget Allocations (CRITICAL!)**
+   - See: `docs/BUDGET_ALLOCATION_INITIALIZATION.md`
+   - Run the initialization script:
+   ```bash
+   # Dry run first (see what will be created)
+   python scripts/initialize_budget_allocations_from_aop.py --dry-run
+   
+   # Actual creation
+   python scripts/initialize_budget_allocations_from_aop.py --fiscal-year 2025
+   ```
+   - This creates `BudgetAllocation` for all AOP projects
+   - **Required** for cross-utilization to work properly
+   - Temporary fix exists but proper initialization is better
+
+2. **Create Approval Matrix**
    - See: `docs/APPROVAL_MATRIX_SETUP_GUIDE.md`
    - Option 1: Via UI
    - Option 2: Via SQL
    - Option 3: Via Python script
 
-2. **Verify Database**
+3. **Verify Database**
    ```sql
    -- Check migrations applied
    SELECT version_num FROM alembic_version;
@@ -212,9 +226,15 @@ Easy to debug in production!
    
    -- Check approval matrix
    SELECT id, name, is_active FROM approval_matrices;
+   
+   -- CRITICAL: Check budget allocations initialized
+   SELECT COUNT(*) as total_with_budget_allocation
+   FROM aop_projects ap
+   JOIN budget_allocations ba ON ba.entity_id = ap.id 
+   WHERE ba.entity_type = 'Project' AND ba.fiscal_year = 2025;
    ```
 
-3. **Start Backend**
+4. **Start Backend**
    ```bash
    cd /Users/sudha/GMR/CapEX/synteraiq-engine
    python run_api_gateway.py
@@ -254,7 +274,7 @@ Easy to debug in production!
 
 ```sql
 -- Check proposal cross-util status
-SELECT 
+SELECT
     id,
     proposal_no,
     amount,
@@ -264,7 +284,7 @@ FROM capex_proposals
 WHERE cross_util_type IS NOT NULL;
 
 -- Check cross-util requests
-SELECT 
+SELECT
     id,
     type,
     requested_amount,
@@ -275,7 +295,7 @@ SELECT
 FROM cross_utilization_requests;
 
 -- Check allocations with approvals
-SELECT 
+SELECT
     id,
     donor_name,
     allocated_amount,
@@ -286,7 +306,7 @@ SELECT
 FROM cross_utilization_allocations;
 
 -- Check budget reservations
-SELECT 
+SELECT
     id,
     budget_allocation_id,
     amount,
@@ -299,7 +319,7 @@ FROM budget_reservations
 WHERE status = 'active';
 
 -- Check budget movements (audit trail)
-SELECT 
+SELECT
     id,
     movement_type,
     amount,
@@ -313,7 +333,7 @@ ORDER BY created_at DESC
 LIMIT 20;
 
 -- Check budget allocation status
-SELECT 
+SELECT
     id,
     entity_type,
     entity_id,
@@ -358,13 +378,13 @@ If you encounter issues:
 
 ## ✅ Sign-Off
 
-**Backend Implementation:** COMPLETE  
-**Database Migrations:** COMPLETE  
-**Service Layer:** COMPLETE  
-**API Endpoints:** COMPLETE  
-**Architecture:** CLEAN (no violations)  
-**Logging:** COMPREHENSIVE  
-**Documentation:** COMPLETE  
+**Backend Implementation:** COMPLETE
+**Database Migrations:** COMPLETE
+**Service Layer:** COMPLETE
+**API Endpoints:** COMPLETE
+**Architecture:** CLEAN (no violations)
+**Logging:** COMPREHENSIVE
+**Documentation:** COMPLETE
 
 **Ready for:** UI Integration & End-to-End Testing
 
