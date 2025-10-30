@@ -1,6 +1,6 @@
 # CapEx Proposal Flow - End-to-End Review
 
-**Status:** Architecture & Logic Review  
+**Status:** Architecture & Logic Review
 **Purpose:** Identify missing pieces, violations, and improvements
 
 ---
@@ -26,7 +26,7 @@ async def create_proposal(
         method_name="create_proposal_data",
         data=validated_data
     )
-    
+
     # ✅ GOOD: File uploads handled separately
     # ✅ GOOD: Transaction managed by ServiceHandler
     # ✅ GOOD: Proper error handling
@@ -45,7 +45,7 @@ async def create_proposal(
 
 async def create_proposal_data(self, data: Dict) -> Dict:
     # ... existing creation logic ...
-    
+
     # 🆕 ADD: Create audit trail
     movement = CapExBudgetMovement(
         id=uuid4(),
@@ -66,7 +66,7 @@ async def create_proposal_data(self, data: Dict) -> Dict:
         }
     )
     self.session.add(movement)
-    
+
     # 🆕 ADD: Verbose logging
     logger.info(
         f"═══════════════════════════════════════════════════════════\n"
@@ -80,13 +80,13 @@ async def create_proposal_data(self, data: Dict) -> Dict:
         f"Created By: {data['created_by']}\n"
         f"═══════════════════════════════════════════════════════════"
     )
-    
+
     # 🆕 OPTIONAL: Reserve budget if internal cross-util with selections
     if proposal.cross_util_type == 'internal' and data.get('cross_util_initiator_selections'):
         logger.info("  💰 Reserving budget from selected projects...")
         # Call budget tracking service to reserve
         # This ensures budget is held even before submission
-    
+
     return result
 ```
 
@@ -112,7 +112,7 @@ async def submit_proposal(
         proposal_id=proposal_id,
         status="pending_approval"
     )
-    
+
     # Step 2: Handle cross-util (internal/external)
     if proposal.cross_util_type == 'internal':
         # Create CrossUtilizationRequest
@@ -120,10 +120,10 @@ async def submit_proposal(
         # Reserve budget
     elif proposal.cross_util_type == 'external':
         # Create CrossUtilizationRequest with shortfall
-    
+
     # Step 3: Resolve workflow
     workflow_def = await resolution_service.resolve_workflow_for_proposal(proposal)
-    
+
     # Step 4: Execute workflow
     workflow_result = await executor.execute_workflow(...)
 ```
@@ -166,11 +166,11 @@ async def submit_proposal(
 ) -> Dict[str, Any]:
     """
     Submit a proposal for approval workflow.
-    
+
     Note: Service layer handles ALL business logic.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     # ONLY call service
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
@@ -179,13 +179,13 @@ async def submit_proposal(
         submission_data=submission_data,
         submitted_by=current_user.id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "SUBMIT_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Proposal submitted for approval"
@@ -202,7 +202,7 @@ class CapExProposalService:
     ) -> Dict[str, Any]:
         """
         Submit proposal for approval.
-        
+
         Handles:
         1. Status update
         2. Cross-util request creation
@@ -215,7 +215,7 @@ class CapExProposalService:
         proposal = await self.proposal_repo.get_by_id(proposal_id)
         if not proposal:
             raise ResourceNotFoundException("Proposal not found")
-        
+
         logger.info(
             f"═══════════════════════════════════════════════════════════\n"
             f"📤 SUBMITTING PROPOSAL\n"
@@ -227,12 +227,12 @@ class CapExProposalService:
             f"Submitted By: {submitted_by}\n"
             f"═══════════════════════════════════════════════════════════"
         )
-        
+
         # Update status
         proposal.status = 'pending_approval'
         proposal.submitted_by = submitted_by
         proposal.submitted_at = datetime.utcnow()
-        
+
         # Handle cross-util
         cross_util_request_id = None
         if proposal.cross_util_type in ['internal', 'external']:
@@ -241,13 +241,13 @@ class CapExProposalService:
                 submission_data=submission_data,
                 submitted_by=submitted_by
             )
-        
+
         # Resolve workflow
         workflow_id = await self._resolve_and_create_workflow(
             proposal=proposal,
             cross_util_request_id=cross_util_request_id
         )
-        
+
         # Execute workflow
         workflow_run_id = await self._execute_workflow(
             proposal=proposal,
@@ -255,7 +255,7 @@ class CapExProposalService:
             submission_data=submission_data,
             submitted_by=submitted_by
         )
-        
+
         # Create audit trail
         await self._create_submission_audit_trail(
             proposal=proposal,
@@ -263,20 +263,20 @@ class CapExProposalService:
             workflow_run_id=workflow_run_id,
             cross_util_request_id=cross_util_request_id
         )
-        
+
         logger.info(
             f"✅ PROPOSAL SUBMITTED SUCCESSFULLY\n"
             f"   Workflow Run ID: {workflow_run_id}\n"
             f"   Cross-Util Request: {cross_util_request_id or 'None'}"
         )
-        
+
         return {
             "proposal_id": str(proposal_id),
             "workflow_run_id": workflow_run_id,
             "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
             "status": proposal.status
         }
-    
+
     async def _handle_cross_util_submission(
         self,
         proposal,
@@ -285,11 +285,11 @@ class CapExProposalService:
     ) -> Optional[UUID]:
         """Handle cross-util request creation and allocation."""
         logger.info("  🔄 Handling cross-utilization...")
-        
+
         # Calculate shortfall
         budget_checker = BudgetCheckHelper(self.session)
         budget_status = await budget_checker.check_proposal_budget(proposal.id)
-        
+
         # Create cross-util request
         cross_util_service = CrossUtilizationService(self.session)
         request = await cross_util_service.create_request(
@@ -305,7 +305,7 @@ class CapExProposalService:
             justification=f"Cross-utilization for {proposal.proposal_no}",
             initiated_by=submitted_by
         )
-        
+
         # For internal, create allocations
         if proposal.cross_util_type == 'internal':
             selections = submission_data.get('cross_util_initiator_selections', [])
@@ -323,9 +323,9 @@ class CapExProposalService:
                     project_allocations=project_allocations,
                     allocated_by=submitted_by
                 )
-        
+
         return request.id
-    
+
     async def _create_submission_audit_trail(
         self,
         proposal,
@@ -494,7 +494,7 @@ async def _create_submission_audit_trail(...):
 @router.post("/{proposal_id}/submit")
 async def submit_proposal(...):
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
         method_name="submit_proposal",
@@ -502,10 +502,10 @@ async def submit_proposal(...):
         submission_data=submission_data,
         submitted_by=current_user.id
     )
-    
+
     if not service_result.success:
         handler.error_response(message=service_result.message)
-    
+
     return handler.success_response(data=service_result.data)
 ```
 
@@ -540,8 +540,8 @@ async def submit_proposal(...):
 
 ---
 
-**Estimated Total Time:** 5-6 hours  
-**Priority:** CRITICAL for clean architecture  
+**Estimated Total Time:** 5-6 hours
+**Priority:** CRITICAL for clean architecture
 **Status:** Ready to implement
 
 Would you like me to start implementing these fixes?
