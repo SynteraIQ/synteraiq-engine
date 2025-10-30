@@ -99,23 +99,23 @@ async def create_resource(
     session: AsyncSession = Depends(get_async_session)
 ):
     handler = ServiceHandler(session, current_user)
-    
+
     # ONLY call service via handler
     service_result = await handler.execute_service(
         service_class=ResourceService,
         method_name="create_resource",
         **request_body.model_dump()
     )
-    
+
     if not service_result.success:
         handler.error_response(message=service_result.message)
-    
+
     return handler.success_response(data=service_result.data)
 ```
 
 **❌ ROUTER NEVER:**
 - Imports Entity classes
-- Imports Repository classes  
+- Imports Repository classes
 - Calls `session.execute()` or `session.commit()`
 - Does business logic
 - Does database queries
@@ -131,14 +131,14 @@ async def create_resource(
 async def create_something(self, name: str):
     # Do operations
     item = await self.repo.create(name=name)
-    
+
     # Do more operations
     await self.other_service.notify(item.id)
-    
+
     # NO session.commit() needed!
     # ServiceHandler commits if this returns successfully
     # ServiceHandler rollsback if this raises exception
-    
+
     return item
 ```
 
@@ -164,14 +164,14 @@ SELECT version_num FROM alembic_version ORDER BY version_num DESC LIMIT 5;
 \dt capex_budget_movements
 
 -- Cross-util fields added?
-SELECT column_name, data_type 
-FROM information_schema.columns 
-WHERE table_name = 'cross_utilization_requests' 
+SELECT column_name, data_type
+FROM information_schema.columns
+WHERE table_name = 'cross_utilization_requests'
   AND column_name LIKE '%initiator_hod%';
 
-SELECT column_name, data_type 
-FROM information_schema.columns 
-WHERE table_name = 'cross_utilization_allocations' 
+SELECT column_name, data_type
+FROM information_schema.columns
+WHERE table_name = 'cross_utilization_allocations'
   AND column_name LIKE '%donor%';
 EOF
 ```
