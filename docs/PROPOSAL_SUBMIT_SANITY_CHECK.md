@@ -1,17 +1,17 @@
 # Proposal Submit - Complete Sanity Check 🔍
 
-**Date:** 2025-10-30  
-**Purpose:** Trace complete flow for proposal submission  
+**Date:** 2025-10-30
+**Purpose:** Trace complete flow for proposal submission
 **Status:** Verification in progress
 
 ---
 
 ## 🎯 Test Scenario
 
-**User:** Rajesh Kumar (Employee, AERO Department)  
-**Action:** Creates and submits a CapEx proposal  
-**Amount:** ₹50 Lakhs (5000000 absolute)  
-**Project:** MLCP (has ₹200L available)  
+**User:** Rajesh Kumar (Employee, AERO Department)
+**Action:** Creates and submits a CapEx proposal
+**Amount:** ₹50 Lakhs (5000000 absolute)
+**Project:** MLCP (has ₹200L available)
 **Expected:** Simple approval flow (no cross-util needed)
 
 ---
@@ -50,7 +50,7 @@
 
 ### Step 2: Save as Draft (Optional)
 
-**API:** `POST /api/v1/finance/capex/proposals`  
+**API:** `POST /api/v1/finance/capex/proposals`
 **File:** `api_gateway/routers/finance/capex/proposal.py`
 
 **Request:**
@@ -86,7 +86,7 @@
 
 ### Step 3: Submit Proposal
 
-**API:** `POST /api/v1/finance/capex/proposals/{proposal_id}/submit`  
+**API:** `POST /api/v1/finance/capex/proposals/{proposal_id}/submit`
 **File:** `api_gateway/routers/finance/capex/proposal.py` → `CapExProposalService.submit_proposal()`
 
 **Router delegates to service:**
@@ -173,7 +173,7 @@ if not proposal.proposal_no or proposal.proposal_no.startswith('TEMP-'):
     )
 ```
 
-**Format:** `{DEPT_CODE}-{YYYY}-{XXX}`  
+**Format:** `{DEPT_CODE}-{YYYY}-{XXX}`
 **Example:** `AERO-2025-001`
 
 **Logic:**
@@ -299,7 +299,7 @@ session.add(movement)
 
 #### 4.7 Resolve Workflow Definition
 
-**File:** `proposal_service.py` → `_resolve_and_create_workflow()`  
+**File:** `proposal_service.py` → `_resolve_and_create_workflow()`
 **Delegates to:** `WorkflowResolutionService.resolve_capex_workflow()`
 
 **File:** `core_platform/services/finance/capex/workflow_resolution_service.py`
@@ -338,7 +338,7 @@ for level in matrix.approval_levels:
     # Filter levels that apply
     if level.get('applies_to') == 'cross_util_only':
         continue  # Skip cross-util only levels
-    
+
     if proposal.amount >= level['min_amount']:
         if level['max_amount'] is None or proposal.amount <= level['max_amount']:
             steps.append({
@@ -370,7 +370,7 @@ for idx, step in enumerate(steps, start=1):
 **For ₹50L proposal with standard matrix:**
 ```
 Level 1: HOD (0 - 5Cr) → ✓ Applies
-Level 2: GM (0 - 10Cr) → ✓ Applies  
+Level 2: GM (0 - 10Cr) → ✓ Applies
 Level 3: VP (50L - 15Cr) → ✓ Applies (50L is exactly at min)
 Level 4: CEO (>15Cr) → ✗ Doesn't apply
 ```
@@ -425,7 +425,7 @@ await session.flush()
 
 #### 4.9 Execute Workflow (Temporal)
 
-**File:** `proposal_service.py` → `_execute_workflow()`  
+**File:** `proposal_service.py` → `_execute_workflow()`
 **Delegates to:** `WorkflowExecutionService.execute_workflow()`
 
 **File:** `core_platform/services/workflow/execution/workflow_executor.py`
@@ -484,20 +484,20 @@ for step in steps:
 async def run(self, workflow_input: Dict[str, Any]):
     workflow_id = workflow.info().workflow_id
     steps = workflow_input['steps']
-    
+
     for step in steps:
         # Step 1: Initiator Submit (auto-complete)
         if step.get('status') == 'completed':
             logger.info(f"Step {step['id']} already completed")
             continue
-        
+
         # Step 2+: Approval steps
         if step['type'] == 'approval':
             # Wait for approval signal
             decision = await workflow.wait_condition(
                 lambda: approval_received_for_step(step['id'])
             )
-            
+
             if decision == 'approved':
                 # Execute approval activity
                 await workflow.execute_activity(
@@ -806,10 +806,10 @@ INSERT INTO step_runs (
 
 ```sql
 -- 1. Check proposal
-SELECT 
-  id, proposal_no, status, workflow_run_id, 
+SELECT
+  id, proposal_no, status, workflow_run_id,
   amount, submitted_at, submitted_by
-FROM capex_proposals 
+FROM capex_proposals
 WHERE id = '{proposal_uuid}';
 
 -- Expected:
@@ -819,7 +819,7 @@ WHERE id = '{proposal_uuid}';
 -- submitted_at = recent timestamp
 
 -- 2. Check budget reservation
-SELECT 
+SELECT
   br.reservation_type, br.entity_type, br.amount, br.status
 FROM budget_reservations br
 WHERE br.entity_id = '{proposal_uuid}';
@@ -832,7 +832,7 @@ WHERE br.entity_id = '{proposal_uuid}';
 -- status = 'active'
 
 -- 3. Check budget allocation updated
-SELECT 
+SELECT
   ba.total, ba.allocated_amount, ba.reserved, ba.available_budget
 FROM budget_allocations ba
 JOIN aop_projects ap ON ap.id = ba.aop_project_id
@@ -845,7 +845,7 @@ WHERE ap.project_no = 'MLCP';
 -- available_budget = 15000000 (₹150L)
 
 -- 4. Check budget movement
-SELECT 
+SELECT
   movement_type, amount, before_reserved, after_reserved,
   before_available, after_available, reason
 FROM capex_budget_movements
@@ -862,8 +862,8 @@ ORDER BY performed_at;
 -- after_available = 15000000
 
 -- 5. Check workflow definition
-SELECT 
-  id, name, workflow_type, workflow_flavor, 
+SELECT
+  id, name, workflow_type, workflow_flavor,
   entity_type, entity_id, definition_json
 FROM workflow_definitions
 WHERE entity_id = '{proposal_uuid}';
@@ -875,7 +875,7 @@ WHERE entity_id = '{proposal_uuid}';
 -- definition_json has 4 steps
 
 -- 6. Check workflow run
-SELECT 
+SELECT
   workflow_id, run_id, status, entity_type, entity_id
 FROM workflow_runs
 WHERE entity_id = '{proposal_uuid}';
@@ -886,7 +886,7 @@ WHERE entity_id = '{proposal_uuid}';
 -- entity_type = 'CapExProposal'
 
 -- 7. Check step runs
-SELECT 
+SELECT
   step_id, step_name, step_type, sequence, status
 FROM step_runs
 WHERE workflow_run_id = '{workflow_run_uuid}'
@@ -905,8 +905,8 @@ ORDER BY sequence;
 ## 🚨 Potential Issues to Check
 
 ### Issue 1: Department Code Missing
-**Problem:** Department doesn't have code field  
-**Impact:** Proposal number generation fails  
+**Problem:** Department doesn't have code field
+**Impact:** Proposal number generation fails
 **Fix:** Ensure all departments have codes (AERO, IT, ENGG, etc.)
 
 **SQL Check:**
@@ -924,13 +924,13 @@ UPDATE departments SET code = 'IT' WHERE name = 'Information Technology';
 ---
 
 ### Issue 2: Budget Allocation Doesn't Exist
-**Problem:** No budget allocation for AERO dept, FY 2025  
-**Impact:** Budget reservation fails  
+**Problem:** No budget allocation for AERO dept, FY 2025
+**Impact:** Budget reservation fails
 **Fix:** Upload AOP to auto-create budget allocations
 
 **SQL Check:**
 ```sql
-SELECT 
+SELECT
   ba.id, ap.name, ba.total, ba.available_budget
 FROM budget_allocations ba
 JOIN aop_projects ap ON ap.id = ba.aop_project_id
@@ -942,8 +942,8 @@ WHERE ba.fiscal_year = 2025 AND ba.budget_type = 'capex';
 ---
 
 ### Issue 3: Approval Matrix Missing
-**Problem:** No approval matrix for FY 2025  
-**Impact:** Workflow resolution fails  
+**Problem:** No approval matrix for FY 2025
+**Impact:** Workflow resolution fails
 **Fix:** Create approval matrix
 
 **SQL Check:**
@@ -958,8 +958,8 @@ WHERE fiscal_year = 2025;
 ---
 
 ### Issue 4: Temporal Worker Not Running
-**Problem:** Temporal worker offline  
-**Impact:** Workflow doesn't execute  
+**Problem:** Temporal worker offline
+**Impact:** Workflow doesn't execute
 **Fix:** Start Temporal worker
 
 **Check:**
@@ -975,14 +975,14 @@ python -m flow.temporal.workers.main_worker
 ---
 
 ### Issue 5: created_by/updated_by Missing in CapExBudgetMovement
-**Problem:** Migration didn't add columns  
-**Impact:** Insert fails with "column does not exist"  
+**Problem:** Migration didn't add columns
+**Impact:** Insert fails with "column does not exist"
 **Fix:** Already fixed! Database reset applied migration.
 
 **SQL Verify:**
 ```sql
-SELECT column_name FROM information_schema.columns 
-WHERE table_name = 'capex_budget_movements' 
+SELECT column_name FROM information_schema.columns
+WHERE table_name = 'capex_budget_movements'
 AND column_name IN ('created_by', 'updated_by');
 ```
 
