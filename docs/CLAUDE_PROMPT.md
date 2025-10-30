@@ -43,6 +43,8 @@ Please read this comprehensive guide I've prepared for you:
 ### Priority 2: Budget Allocations List (3 hours)
 **Location:** `app/[slug]/finance/budget/allocations/`
 
+**IMPORTANT: Read-only view only!** Budgets are allocated automatically when proposals are approved. This page is just for visibility/audit.
+
 **Components needed:**
 1. Filter bar (Fiscal Year, Department, Type)
 2. Summary cards (Total, Allocated, Reserved, Available)
@@ -54,8 +56,8 @@ Please read this comprehensive guide I've prepared for you:
 **Display:**
 - Department/Project name
 - Total budget
-- Allocated amount (with %)
-- Reserved amount (with %)
+- Allocated amount (with %) - from approved proposals
+- Reserved amount (with %) - from pending proposals
 - Available budget (with %)
 - Visual progress bar
 
@@ -63,6 +65,8 @@ Please read this comprehensive guide I've prepared for you:
 - `BudgetIndicator` (already exists)
 - `MetricCard` (from design system)
 - `LinearTable` (from design system)
+
+**No CRUD operations needed!** Just display data.
 
 ---
 
@@ -95,12 +99,13 @@ Please read this comprehensive guide I've prepared for you:
 - [ ] Validation works (unique code, required fields)
 - [ ] Table shows all roles with search/sort
 
-**Budget Allocations:**
+**Budget Allocations (Read-only):**
 - [ ] Summary cards show correct totals
 - [ ] Filters work (Fiscal Year, Department, Type)
 - [ ] Table displays all allocations
 - [ ] Progress bars show utilization
 - [ ] Available budget highlighted
+- [ ] No create/edit/delete buttons (read-only!)
 
 ---
 
@@ -138,6 +143,23 @@ Let me know when you start and if you need any clarification! 🚀
 
 ---
 
-**Estimated time:** 6-8 hours for both features  
+**Estimated time:** 4-6 hours for both features
 **Priority:** Business Roles first (needed for testing setup)
+
+---
+
+## ⚠️ Important Clarification
+
+**Budget Allocations Page:**
+- ✅ Purpose: **View-only** / **Audit trail**
+- ✅ Shows: What budgets exist, what's allocated, what's available
+- ❌ No manual allocation - budgets are auto-created from AOP upload
+- ❌ No manual spending - allocations happen via proposal approval
+
+**Why?**
+- Prevents over-allocation
+- Maintains budget integrity
+- Single source of truth (AOP → Proposal → Approval → Allocation)
+
+**Think of it as a "Budget Dashboard" not a "Budget Manager"**
 

@@ -101,10 +101,25 @@ Reference: `app/[slug]/settings/departments/` for similar CRUD UI
 
 ---
 
-## 2️⃣ Budget Allocations List View
+## 2️⃣ Budget Allocations List View (Read-Only Dashboard)
 
 ### Location
 `app/[slug]/finance/budget/allocations/`
+
+### ⚠️ IMPORTANT: View-Only
+This is a **read-only dashboard** for viewing budget status. No CRUD operations!
+
+**Budget Flow:**
+1. AOP Upload → Auto-creates budget allocations
+2. Proposal Created → Reserves budget
+3. Proposal Approved → Allocates budget
+4. This page → Shows status (read-only audit)
+
+**Why Read-Only?**
+- Prevents manual budget manipulation
+- Maintains data integrity
+- Single source of truth (approvals control budgets)
+- Audit trail is automatic
 
 ### Backend API (Ready)
 ```typescript
@@ -136,6 +151,12 @@ interface BudgetAllocation {
 ```
 
 ### UI Requirements
+
+**READ-ONLY DESIGN:**
+- No create/edit/delete buttons
+- No inline editing
+- Just display and filter
+- Like a dashboard/report
 
 **List View:**
 - Filter by:
@@ -671,11 +692,11 @@ return (
    - Delete confirmation
    - Search/filter
 
-2. **Budget Allocations List** (2-3 hours)
-   - List view with filters
+2. **Budget Allocations Dashboard** (2 hours)
+   - Read-only list view with filters
    - Summary cards
    - Visual progress bars
-   - Read-only for now (just display)
+   - No CRUD operations (dashboard only)
 
 ### Phase 2: Enhancements (Do Second)
 3. **Proposal Form Polish** (1-2 hours)
