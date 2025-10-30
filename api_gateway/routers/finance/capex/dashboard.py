@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.capex import CapExProposalService
@@ -23,7 +24,7 @@ from core_platform.services.finance.capex.aop_project_service import AOPProjectS
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
+router = APIRouter(prefix="/playbooks/{playbook_slug}/dashboard", tags=["Dashboard"])
 
 
 @router.get("/summary")

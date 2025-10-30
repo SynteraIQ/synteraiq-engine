@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db import get_async_db as get_async_session
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
 from core_platform.services.finance.capex import CapExAutofillService
 
 # Import contracts
@@ -33,15 +34,16 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 router = APIRouter(
+    prefix="/playbooks/{playbook_slug}/autofill",
     tags=["autofill"],
 )
 
 # Single endpoint
 @router.post(
-    "/autofill",
+    "",
     response_model=AutoFillResponse,
     summary="AI Document Autofill",
-    description="Extract proposal data from documents using AI. Requires proposal creation permission.",
+    description="Extract proposal data from documents using AI. Requires proposal creation permission. Uses path-based routing: /playbooks/{playbook_slug}/autofill",
     responses={
         400: {"model": ErrorResponse},
         413: {"model": ErrorResponse},
@@ -49,6 +51,7 @@ router = APIRouter(
     }
 )
 async def autofill(
+    ctx: ResolvedContext = Depends(resolve_context),
     files: List[UploadFile] = File(...),
     proposal_type: ProposalType = Form(...),
     aop_id: Optional[str] = Form(None),

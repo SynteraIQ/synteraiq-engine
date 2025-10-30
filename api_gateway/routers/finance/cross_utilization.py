@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.finance import CrossUtilizationMapper
@@ -27,7 +28,7 @@ from api_gateway.contracts.v1.finance.cross_utilization import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/cross-utilization", tags=["Cross-Utilization"])
+router = APIRouter(prefix="/playbooks/{playbook_slug}/cross-utilization", tags=["Cross-Utilization"])
 
 
 # ============================================================================
@@ -315,6 +316,7 @@ async def transfer_budget(
 
 @router.get("", summary="List cross-utilization requests")
 async def list_requests(
+    ctx: ResolvedContext = Depends(resolve_context),
     filters: CrossUtilizationFilters = Depends(),
     _: bool = Depends(PermissionChecker("finance.cross_utilization.read")),
     current_user: CurrentUser = Depends(get_current_user),
@@ -322,6 +324,9 @@ async def list_requests(
 ) -> Dict[str, Any]:
     """
     List cross-utilization requests with pagination and filters.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/cross-utilization
+    Playbook context automatically resolved from URL.
 
     Requires permission: finance.cross_utilization.read
     """
@@ -334,11 +339,12 @@ async def list_requests(
 
     # Apply filters
     # Note: workspace_id can be None for account-level cross-utilization requests
-    workspace_id = filters.workspace_id or current_user.workspace_id
+    workspace_id = ctx.workspace_id or filters.workspace_id or current_user.workspace_id
 
-    if filters.playbook_id:
+    # Use playbook_id from resolved context
+    if ctx.playbook_id:
         requests = await repo.list_by_playbook(
-            playbook_id=filters.playbook_id,
+            playbook_id=ctx.playbook_id,
             status=filters.status,
             workspace_id=None  # Don't filter by workspace to include account-level requests
         )

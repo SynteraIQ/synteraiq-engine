@@ -54,7 +54,14 @@ from api_gateway.routers.core.business_role import router as business_role_route
 # from api_gateway.routers.core.notification_test import router as notification_test_router
 
 # Finance routers
-from api_gateway.routers.finance.capex import capex_router, aop_router
+from api_gateway.routers.finance.capex import (
+    proposal_router,
+    aop_router,
+    autofill_router,
+    approval_router,
+    attachment_router,
+    dashboard_router
+)
 from api_gateway.routers.finance.budget import router as budget_router  # Budget management
 from api_gateway.routers.finance.budget_check import router as budget_check_router  # Budget availability check
 from api_gateway.routers.finance.cross_utilization import router as cross_utilization_router
@@ -570,13 +577,18 @@ app.include_router(playbook_router,   prefix=f"{API_V1_STR}")
 app.include_router(business_role_router, prefix=f"{API_V1_STR}/core")
 app.include_router(role_map_router,   prefix=f"{API_V1_STR}/core")
 # app.include_router(notification_test_router, prefix=f"{API_V1_STR}/core")  # Test endpoints
-# Finance routers
-app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
-app.include_router(aop_router,        prefix=API_V1_STR, tags=["AOP"])  # Path-based: /playbooks/{playbook_slug}/aop
-app.include_router(approval_matrix_router, prefix=API_V1_STR, tags=["Approval Matrices"])  # Path-based: /playbooks/{playbook_slug}/approval-matrices
+# Finance routers - Slug-based routing (all CapEx endpoints use /playbooks/{playbook_slug} prefix)
+app.include_router(proposal_router,   prefix=API_V1_STR, tags=["Proposals"])  # /playbooks/{playbook_slug}/proposals
+app.include_router(aop_router,        prefix=API_V1_STR, tags=["AOP"])  # /playbooks/{playbook_slug}/aop
+app.include_router(autofill_router,   prefix=API_V1_STR, tags=["Autofill"])  # /playbooks/{playbook_slug}/autofill
+app.include_router(approval_router,   prefix=API_V1_STR, tags=["Approvals"])  # /playbooks/{playbook_slug}/approvals
+app.include_router(attachment_router, prefix=API_V1_STR, tags=["Attachments"])  # /playbooks/{playbook_slug}/attachments
+app.include_router(dashboard_router,  prefix=API_V1_STR, tags=["Dashboard"])  # /playbooks/{playbook_slug}/dashboard
+app.include_router(cross_utilization_router, prefix=API_V1_STR, tags=["Cross-Utilization"])  # /playbooks/{playbook_slug}/cross-utilization
+app.include_router(approval_matrix_router, prefix=API_V1_STR, tags=["Approval Matrices"])  # /playbooks/{playbook_slug}/approval-matrices
+# Legacy finance routers (not yet migrated)
 app.include_router(budget_router,     prefix=f"{API_V1_STR}/finance")
 app.include_router(budget_check_router, prefix=f"{API_V1_STR}/finance")
-app.include_router(cross_utilization_router, prefix=f"{API_V1_STR}/finance")
 app.include_router(approval_threshold_router, prefix=f"{API_V1_STR}/finance")
 
 # KnowledgeIQ routers

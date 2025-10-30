@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
 from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex.attachment import AttachmentValidator
 from api_gateway.mappers.finance.capex.attachment import AttachmentMapper
@@ -23,7 +24,7 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.services.finance.capex.attachment_service import AttachmentService
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/attachments", tags=["attachments"])
+router = APIRouter(prefix="/playbooks/{playbook_slug}/attachments", tags=["attachments"])
 
 
 # ============================================================================
