@@ -1,7 +1,7 @@
 # All Customer Enhancements - COMPLETE! 🎉
 
-**Date:** 2025-10-31  
-**Status:** ✅ Backend 100% Complete  
+**Date:** 2025-10-31
+**Status:** ✅ Backend 100% Complete
 **Ready For:** End-to-End Testing & Demo
 
 ---
@@ -146,7 +146,7 @@ GET /finance/capex/aop/projects/{project_id}?include_linked_proposals=true
         "approved_budget": 8000000.00,
         "pending_budget": 2000000.00,
         "available_budget": 10000000.00,
-        
+
         // Display formats
         "total_budget_display": "₹2.00 Cr",
         "approved_budget_display": "₹80.00 L",
@@ -309,7 +309,7 @@ GET /finance/capex/aop/projects/{project_id}?include_linked_proposals=true
             "link_type": "primary"
         },
         {
-            "proposal_no": "IT-2025-005",  
+            "proposal_no": "IT-2025-005",
             "link_type": "cross_util_donor"
         }
     ],
