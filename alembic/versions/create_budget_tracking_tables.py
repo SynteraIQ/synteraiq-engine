@@ -316,6 +316,8 @@ def upgrade() -> None:
         # Standard audit fields
         sa.Column('created_at', sa.DateTime(), server_default=sa.text('NOW()')),
         sa.Column('updated_at', sa.DateTime(), server_default=sa.text('NOW()')),
+        sa.Column('created_by', postgresql.UUID(as_uuid=True)),
+        sa.Column('updated_by', postgresql.UUID(as_uuid=True)),
     )
 
     # Add foreign keys for capex_budget_movements
@@ -358,6 +360,20 @@ def upgrade() -> None:
         ['performed_by'],
         ['id'],
         ondelete='SET NULL'
+    )
+    op.create_foreign_key(
+        'fk_capex_budget_mov_created_by',
+        'capex_budget_movements',
+        'users',
+        ['created_by'],
+        ['id']
+    )
+    op.create_foreign_key(
+        'fk_capex_budget_mov_updated_by',
+        'capex_budget_movements',
+        'users',
+        ['updated_by'],
+        ['id']
     )
     
     # Create indexes for capex_budget_movements
