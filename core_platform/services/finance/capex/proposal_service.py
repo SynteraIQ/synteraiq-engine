@@ -1867,9 +1867,9 @@ class CapExProposalService(BaseService):
         from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
         from uuid import uuid4
         from decimal import Decimal
-        
+
         logger.info(f"  📝 Creating creation audit trail...")
-        
+
         movement = CapExBudgetMovement(
             id=uuid4(),
             proposal_id=proposal.id,
@@ -1896,7 +1896,7 @@ class CapExProposalService(BaseService):
                 "currency": proposal.currency
             }
         )
-        
+
         self.session.add(movement)
         logger.info(f"  ✓ Creation audit trail created: {movement.id}")
 
@@ -1913,9 +1913,9 @@ class CapExProposalService(BaseService):
         from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
         from uuid import uuid4
         from decimal import Decimal
-        
+
         logger.info(f"  📝 Creating submission audit trail...")
-        
+
         movement = CapExBudgetMovement(
             id=uuid4(),
             proposal_id=proposal.id,
@@ -1942,7 +1942,7 @@ class CapExProposalService(BaseService):
                 "submission_count": proposal.submission_count
             }
         )
-        
+
         self.session.add(movement)
         logger.info(f"  ✓ Submission audit trail created: {movement.id}")
 
