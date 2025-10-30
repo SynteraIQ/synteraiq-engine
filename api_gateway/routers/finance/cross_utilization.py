@@ -470,6 +470,57 @@ async def approve_initiator_hod(
     )
 
 
+@router.get("/allocations/pending", summary="Get pending donor HOD approvals")
+async def get_pending_donor_hod_approvals(
+    department_id: UUID = None,
+    _: bool = Depends(PermissionChecker("finance.cross_utilization.read")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get all allocations pending donor HOD approval.
+    
+    If department_id provided, filters to that department.
+    Otherwise shows all pending allocations (for SPG/admin view).
+    
+    Requires permission: finance.cross_utilization.read
+    
+    Note: Service layer handles all business logic.
+    """
+    handler = ServiceHandler(session, current_user)
+    
+    # Use service layer
+    service_result = await handler.execute_service(
+        service_class=CrossUtilizationService,
+        method_name="get_pending_allocations",
+        department_id=department_id
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "FETCH_ERROR"
+        )
+    
+    allocations = service_result.data
+    
+    return handler.success_response(
+        data=[{
+            "id": str(alloc.id),
+            "request_id": str(alloc.request_id),
+            "donor_budget_id": str(alloc.donor_budget_id),
+            "donor_department_id": str(alloc.donor_department_id),
+            "donor_name": alloc.donor_name,
+            "donor_code": alloc.donor_code,
+            "allocated_amount": float(alloc.allocated_amount),
+            "status": alloc.status,
+            "allocated_by": str(alloc.allocated_by) if alloc.allocated_by else None,
+            "created_at": alloc.created_at.isoformat() if alloc.created_at else None
+        } for alloc in allocations],
+        message=f"Found {len(allocations)} pending approval(s)"
+    )
+
+
 @router.post("/allocations/{allocation_id}/approve-donor-hod", summary="Donor HOD: Approve allocation")
 async def approve_donor_hod(
     allocation_id: UUID,

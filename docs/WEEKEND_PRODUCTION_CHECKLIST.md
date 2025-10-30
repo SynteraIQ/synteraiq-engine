@@ -1,7 +1,7 @@
 # Weekend Production Delivery Checklist
 
-**Deadline:** This Weekend  
-**Status:** Demo successful ✅ → Production deployment 🚀  
+**Deadline:** This Weekend
+**Status:** Demo successful ✅ → Production deployment 🚀
 **Goal:** Fully functional CapEx system with cross-utilization
 
 ---
@@ -22,13 +22,13 @@ python scripts/initialize_budget_allocations_from_aop.py --fiscal-year 2025
 
 # Verify
 psql your_database << EOF
-SELECT 
+SELECT
     COUNT(*) as total_projects,
     COUNT(ba.id) as with_budget,
     COUNT(*) - COUNT(ba.id) as missing
 FROM aop_projects ap
-LEFT JOIN budget_allocations ba 
-    ON ba.entity_id = ap.id 
+LEFT JOIN budget_allocations ba
+    ON ba.entity_id = ap.id
     AND ba.entity_type = 'Project'
     AND ba.fiscal_year = 2025;
 EOF
@@ -65,12 +65,12 @@ SELECT version_num FROM alembic_version;
 -- Should see: donor_department_id, approved_by_donor_hod
 
 -- 4. Budget allocations initialized?
-SELECT COUNT(*) FROM budget_allocations 
+SELECT COUNT(*) FROM budget_allocations
 WHERE entity_type = 'Project' AND fiscal_year = 2025;
 -- Should match AOP project count
 
 -- 5. Sample budget allocation details
-SELECT 
+SELECT
     ba.id,
     ba.total_budget,
     ba.allocated_amount,
@@ -163,9 +163,9 @@ export function InitiatorHODApproval({ requestId }: { requestId: string }) {
           })
         }
       );
-      
+
       if (!response.ok) throw new Error('Approval failed');
-      
+
       // Redirect to dashboard or show success
       window.location.href = '/finance/capex/approvals';
     } catch (error) {
@@ -208,10 +208,10 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 
-export function DonorHODApproval({ 
-  allocationId, 
-  allocation 
-}: { 
+export function DonorHODApproval({
+  allocationId,
+  allocation
+}: {
   allocationId: string;
   allocation: any;
 }) {
@@ -233,9 +233,9 @@ export function DonorHODApproval({
           })
         }
       );
-      
+
       if (!response.ok) throw new Error('Approval failed');
-      
+
       window.location.href = '/finance/capex/donor-hod/pending';
     } catch (error) {
       console.error(error);
@@ -263,9 +263,9 @@ export function DonorHODApproval({
           })
         }
       );
-      
+
       if (!response.ok) throw new Error('Rejection failed');
-      
+
       window.location.href = '/finance/capex/donor-hod/pending';
     } catch (error) {
       console.error(error);
@@ -283,19 +283,19 @@ export function DonorHODApproval({
         <p><strong>Amount:</strong> ₹{allocation.allocated_amount.toLocaleString()}</p>
         <p><strong>Status:</strong> {allocation.status}</p>
       </div>
-      
+
       <Textarea
         placeholder="Optional notes..."
         value={notes}
         onChange={(e) => setNotes(e.target.value)}
       />
-      
+
       <div className="flex gap-2">
         <Button onClick={handleApprove} disabled={loading}>
           Approve
         </Button>
-        <Button 
-          onClick={handleReject} 
+        <Button
+          onClick={handleReject}
           disabled={loading}
           variant="destructive"
         >
@@ -370,16 +370,16 @@ async def get_pending_donor_hod_approvals(
     Get all allocations pending donor HOD approval for current user's department.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     from core_platform.repositories.finance import CrossUtilizationAllocationRepository
     from sqlalchemy import select, and_
-    
+
     repo = CrossUtilizationAllocationRepository(session)
-    
+
     # Get user's department
     # TODO: Get from user profile
     user_department_id = current_user.department_id  # Assuming this exists
-    
+
     # Get pending allocations for this department
     stmt = select(CrossUtilizationAllocation).where(
         and_(
@@ -387,10 +387,10 @@ async def get_pending_donor_hod_approvals(
             CrossUtilizationAllocation.status == 'pending'
         )
     )
-    
+
     result = await session.execute(stmt)
     allocations = result.scalars().all()
-    
+
     return handler.success_response(
         data=[{
             "id": str(alloc.id),
@@ -614,7 +614,7 @@ curl https://your-prod-url/api/v1/health
 
 Focus on one task at a time, test frequently, and don't hesitate to use the temporary fixes if needed. The backend is solid - just need to connect the UI pieces!
 
-**Start with:** 
+**Start with:**
 ```bash
 python scripts/initialize_budget_allocations_from_aop.py --fiscal-year 2025
 ```
