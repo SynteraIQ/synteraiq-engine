@@ -14,6 +14,7 @@ import io
 
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user, get_user_default_workspace
+from api_gateway.dependencies.context_resolver import ResolvedContext, resolve_context
 from core_platform.db.async_session import get_async_session
 from api_gateway.contracts.v1.finance.capex.aop import AOPProjectMetadataResponse
 from api_gateway.contracts.v1.common.pagination import (
@@ -40,7 +41,8 @@ from core_platform.services.base_search_service import SearchRequest
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/aop", tags=["AOP"])
+# Router with playbook_slug in path for path-based routing
+router = APIRouter(prefix="/playbooks/{playbook_slug}/aop", tags=["AOP"])
 
 
 # ============================================================================
@@ -87,8 +89,7 @@ def transform_project_entities_to_response(entities: List[Any]) -> List[Dict[str
 # ============================================================================
 @router.get("/projects")
 async def list_aop_projects(
-    workspace_id: Optional[str] = Query(None, description="Filter by workspace (None = account-level, requires admin)"),
-    playbook_id: Optional[UUID] = Query(None, description="Filter by playbook"),
+    ctx: ResolvedContext = Depends(resolve_context),
     pagination: PaginationParams = Depends(),
     search: SearchParams = Depends(),
     status: Optional[str] = Query(None, description="Filter by status"),
@@ -97,64 +98,23 @@ async def list_aop_projects(
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("capex.project.read"))
 ) -> Dict[str, Any]:
-    """List AOP projects with pagination and filtering."""
+    """
+    List AOP projects with pagination and filtering.
 
-    # Validate optional playbook_id filter
-    if playbook_id:
-        from api_gateway.validators.playbook_validator import validate_playbook
-        await validate_playbook(
-            playbook_id=playbook_id,
-            account_id=current_user.account_id,
-            session=session,
-            require_active=False  # Allow filtering by inactive playbooks
-        )
+    Uses path-based routing: /playbooks/{playbook_slug}/aop/projects
+    Playbook and workspace context automatically resolved from URL.
+    """
 
     handler = ServiceHandler(session, current_user)
 
-    # RBAC: Determine workspace scope
-    rbac = RBACAccessMiddleware(session)
-
-    # Parse workspace_id
-    parsed_workspace_id: Optional[UUID] = None
-    if workspace_id and workspace_id.lower() != "none":
-        try:
-            parsed_workspace_id = UUID(workspace_id)
-        except (ValueError, AttributeError):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"message": "Invalid workspace_id format", "code": "INVALID_WORKSPACE_ID"}
-            )
-
-    # For non-admin users: Auto-determine workspace
-    is_admin = await rbac.is_user_admin(current_user.id)
-    if not is_admin and parsed_workspace_id is None:
-        user_workspaces = await rbac.get_user_accessible_workspaces(current_user.id)
-        if len(user_workspaces) == 1:
-            parsed_workspace_id = user_workspaces[0]
-        elif len(user_workspaces) > 1:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "message": "Please select a workspace",
-                    "code": "WORKSPACE_REQUIRED",
-                    "workspaces": [str(w) for w in user_workspaces]
-                }
-            )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied: You are not a member of any workspace"
-            )
-
-    # Validate workspace access
-    await rbac.validate_workspace_access(current_user.id, parsed_workspace_id)
-
+    # Use resolved context from path
+    # ctx.playbook_id and ctx.workspace_id are already resolved and validated
     service_result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="list_projects",
         account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id,
-        playbook_id=playbook_id,  # NEW: Optional playbook filter
+        workspace_id=ctx.workspace_id,  # From resolved context
+        playbook_id=ctx.playbook_id,    # From resolved context
         search=search.search,
         status=status,
         fiscal_year=year,
@@ -198,6 +158,7 @@ async def list_aop_projects(
 # ============================================================================
 @router.get("/projects/search")
 async def search_aop_projects_get(
+    ctx: ResolvedContext = Depends(resolve_context),
     # Text search
     search: Optional[str] = Query(None, description="Search in project number, name, description"),
     # Filters
@@ -216,12 +177,16 @@ async def search_aop_projects_get(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Search AOP projects with query parameters."""
+    """
+    Search AOP projects with query parameters.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/aop/projects/search
+    Playbook and workspace context automatically resolved from URL.
+    """
 
     handler = ServiceHandler(session, current_user)
 
     # Build SearchRequest from query params
-
     filters = {}
     if status:
         filters["status"] = status
@@ -232,10 +197,9 @@ async def search_aop_projects_get(
     if nature:
         filters["nature"] = nature
 
-
     search_req = SearchRequest(
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=ctx.workspace_id,  # From resolved context (workspace scoping is sufficient)
         search_term=search or "",
         filters=filters,
         sort_by=sort_by,
@@ -282,6 +246,8 @@ async def search_aop_projects_get(
 # ============================================================================
 # Search AOP Projects (POST) - Request Body
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. Frontend uses GET /projects/search endpoint only.
+#       This POST variant is not called by any frontend code.
 @router.post("/projects/search")
 async def search_aop_projects(
     search_request: Dict[str, Any] = Body(...),
@@ -360,6 +326,8 @@ async def search_aop_projects(
 # ============================================================================
 # Get Search Metadata for AOP Projects
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. No frontend calls to this metadata endpoint.
+#       Project metadata is fetched via GET /metadata endpoint instead.
 @router.get("/projects/search/metadata")
 async def get_aop_project_search_metadata(
     _: bool = Depends(PermissionChecker("capex.project.read")),
@@ -408,6 +376,7 @@ async def get_aop_project_search_metadata(
     description="Get projects that have available budget > 0 for cross-utilization"
 )
 async def get_projects_with_budget(
+    ctx: ResolvedContext = Depends(resolve_context),
     fiscal_year: int = Query(..., description="Fiscal year"),
     department_id: Optional[str] = Query(None, description="Department ID (optional - if not provided, fetches from all departments)"),
     min_available: float = Query(0.01, description="Minimum available budget"),
@@ -417,6 +386,9 @@ async def get_projects_with_budget(
 ) -> dict:
     """
     Get projects with available budget for cross-utilization.
+
+    Uses path-based routing: /playbooks/{playbook_slug}/aop/projects/with-budget
+    Playbook and workspace context automatically resolved from URL.
 
     Used by initiator when selecting sources for internal cross-util.
     If department_id is not provided, fetches projects from ALL departments (for SPG external cross-util).
@@ -447,12 +419,12 @@ async def get_projects_with_budget(
             f"min={min_available}"
         )
 
-        # Use service layer instead of direct repository/DB calls
+        # Use service layer with resolved context
         service_result = await handler.execute_service(
             service_class=AOPProjectService,
             method_name="get_projects_with_budget",
             account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
+            workspace_id=ctx.workspace_id,  # From resolved context
             department_id=parsed_dept_id,
             fiscal_year=fiscal_year,
             min_available=min_available
@@ -485,6 +457,8 @@ async def get_projects_with_budget(
 # ============================================================================
 # Get AOP Project
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. No frontend calls to fetch individual projects by ID.
+#       Projects are only accessed via search/list endpoints.
 @router.get("/projects/{project_id}")
 async def get_aop_project(
     project_id: UUID,
@@ -526,6 +500,8 @@ async def get_aop_project(
 # ============================================================================
 # Create AOP Project
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. Projects are only created via bulk upload (/upload endpoint).
+#       No manual project creation flow in frontend.
 @router.post("/projects")
 async def create_aop_project(
     request_data: Dict[str, Any] = Body(...),
@@ -567,6 +543,8 @@ async def create_aop_project(
 # ============================================================================
 # Update AOP Project
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. No individual project updates in frontend.
+#       Projects are managed via bulk upload/re-upload only.
 @router.put("/projects/{project_id}")
 async def update_aop_project(
     project_id: UUID,
@@ -614,6 +592,8 @@ async def update_aop_project(
 # ============================================================================
 # Delete AOP Project
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. No delete functionality in frontend for individual projects.
+#       Projects are managed via bulk operations only.
 @router.delete("/projects/{project_id}")
 async def delete_aop_project(
     project_id: UUID,
@@ -657,8 +637,8 @@ async def delete_aop_project(
 # ============================================================================
 @router.post("/upload")
 async def upload_aop_projects(
+    ctx: ResolvedContext = Depends(resolve_context),
     file: UploadFile = File(..., description="Excel/CSV file with AOP projects"),
-    playbook_id: Optional[str] = Form(None, description="Playbook ID - REQUIRED for traceability"),
     fiscal_year: Optional[int] = Form(None, description="Fiscal year for the projects"),
     validate_only: bool = Form(False, description="Only validate without uploading"),
     version_note: Optional[str] = Form(None, description="Version note for this upload"),
@@ -669,38 +649,28 @@ async def upload_aop_projects(
     """
     Upload AOP projects from Excel/CSV file with validation and audit.
 
-    REQUIRED FIELDS:
-    - file: Excel (.xlsx, .xls) or CSV file
-    - playbook_id: UUID of the playbook (e.g., CapExIQ instance)
+    URL: POST /playbooks/{playbook_slug}/aop/upload?workspace_slug={workspace_slug}
 
-    OPTIONAL FIELDS:
-    - fiscal_year: Fiscal year for projects
-    - validate_only: Set to true to only validate without saving
-    - version_note: Note about this upload version
+    PATH PARAMETERS:
+    - playbook_slug: Playbook slug (e.g., 'capex') - auto-resolved to playbook_id
+
+    QUERY PARAMETERS:
+    - workspace_slug: Optional workspace slug - auto-resolved to workspace_id (None = account-level)
+
+    FORM FIELDS:
+    - file: Excel (.xlsx, .xls) or CSV file (required)
+    - fiscal_year: Fiscal year for projects (optional)
+    - validate_only: Set to true to only validate without saving (optional)
+    - version_note: Note about this upload version (optional)
+
+    The playbook and workspace slugs are automatically resolved to UUIDs by the
+    resolve_context dependency with proper account scoping and validation.
     """
 
     handler = ServiceHandler(session, current_user)
 
-    # Explicit validation for playbook_id with user-friendly error
-    if not playbook_id:
-        handler.error_response(
-            message="playbook_id is required. Please provide the Playbook ID (UUID) for this upload.",
-            code="PLAYBOOK_ID_REQUIRED",
-            status_code=400
-        )
-
-    # Parse and validate UUID format
-    try:
-        parsed_playbook_id = UUID(playbook_id)
-    except (ValueError, AttributeError) as e:
-        handler.error_response(
-            message=f"Invalid playbook_id format. Expected UUID, got: {playbook_id}",
-            code="INVALID_PLAYBOOK_ID",
-            status_code=400
-        )
-
-    # Get workspace from X-Workspace-Id header (optional - AOP can be account-level)
-    workspace_id = await get_user_default_workspace(current_user, session)
+    # Context is already resolved and validated by resolve_context dependency
+    # ctx.playbook_id and ctx.workspace_id are ready to use!
 
     # Validate file format
     if not file.filename:
@@ -730,20 +700,11 @@ async def upload_aop_projects(
                 [f"fiscal_year: {fiscal_year}"]
             )
 
-    # Validate playbook exists and is active (using centralized validator)
-    from api_gateway.validators.playbook_validator import validate_playbook
-    playbook = await validate_playbook(
-        playbook_id=parsed_playbook_id,
-        account_id=current_user.account_id,
-        session=session,
-        require_active=True
-    )
-
     logger.info(f"=== AOP Upload Started ===")
     logger.info(f"User: {current_user.email} (ID: {current_user.id})")
     logger.info(f"Account: {current_user.account_id}")
-    logger.info(f"Workspace: {workspace_id}")
-    logger.info(f"Playbook: {playbook.name} (ID: {parsed_playbook_id}, Version: {playbook.version})")
+    logger.info(f"Workspace: {ctx.workspace_id or 'account-level'}")
+    logger.info(f"Playbook: {ctx.playbook_slug} (ID: {ctx.playbook_id})")
     logger.info(f"File: {file.filename} ({file_size} bytes)")
 
     if validate_only:
@@ -764,8 +725,8 @@ async def upload_aop_projects(
             user_id=current_user.id,
             fiscal_year=fiscal_year,
             version_note=version_note,
-            workspace_id=workspace_id,
-            playbook_id=parsed_playbook_id  # NEW: Pass validated playbook_id to service
+            workspace_id=ctx.workspace_id,  # From resolved context
+            playbook_id=ctx.playbook_id      # From resolved context
         )
 
         # Check if service call was successful
@@ -808,6 +769,8 @@ async def upload_aop_projects(
 # ============================================================================
 # Bulk Import AOP Projects
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. Replaced by POST /upload endpoint which handles both validation and import.
+#       This separate /import endpoint is not used by frontend.
 @router.post("/import")
 async def import_aop_projects(
     file: UploadFile = File(...),
@@ -868,6 +831,8 @@ async def import_aop_projects(
 # ============================================================================
 # Export AOP Projects
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. No export functionality implemented in frontend.
+#       May be implemented later, but currently not in use.
 @router.get("/export")
 async def export_aop_projects(
     format: str = Query("xlsx", regex="^(xlsx|csv)$", description="Export format"),
@@ -918,6 +883,8 @@ async def export_aop_projects(
 # ============================================================================
 # Get AOP Upload History
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. Replaced by GET /uploads/search endpoint with better filtering.
+#       This basic list endpoint without search capabilities is not used by frontend.
 @router.get("/uploads")  # Alias for backward compatibility
 async def get_upload_history(
     pagination: PaginationParams = Depends(),
@@ -973,6 +940,7 @@ async def get_upload_history(
 # ============================================================================
 @router.get("/uploads/search")
 async def search_upload_history_get(
+    ctx: ResolvedContext = Depends(resolve_context),
     # Text search
     search: Optional[str] = Query(None, description="Search in filename, notes"),
     # Date filters
@@ -1006,10 +974,9 @@ async def search_upload_history_get(
     if uploaded_before:
         filters["date_to"] = uploaded_before.isoformat()
 
-
     search_req = SearchRequest(
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=ctx.workspace_id,  # Use resolved workspace_id from context (workspace scoping is sufficient)
         search_term=search or "",
         filters=filters,
         sort_by=sort_by,
@@ -1056,6 +1023,8 @@ async def search_upload_history_get(
 # ============================================================================
 # Search Upload History (POST) - Request Body
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. Frontend uses GET /uploads/search with query params only.
+#       This POST variant with request body is not called by any frontend code.
 @router.post("/uploads/search")
 async def search_upload_history(
     search_request: Dict[str, Any] = Body(...),
@@ -1130,6 +1099,8 @@ async def search_upload_history(
 # ============================================================================
 # Get Upload Search Metadata
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. No frontend calls to upload search metadata.
+#       Upload history search doesn't require separate metadata endpoint.
 @router.get("/uploads/metadata")
 async def get_upload_metadata(
     _: bool = Depends(PermissionChecker("capex.project.read")),
@@ -1163,6 +1134,8 @@ async def get_upload_metadata(
 # ============================================================================
 # Get AOP Statistics
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. No statistics/dashboard functionality in frontend yet.
+#       May be implemented later, but currently not in use.
 @router.get("/statistics")
 async def get_aop_statistics(
     year: Optional[int] = Query(None, description="Filter by year"),
@@ -1201,6 +1174,7 @@ async def get_aop_statistics(
     dependencies=[Depends(PermissionChecker("capex.project.read"))]
 )
 async def get_project_metadata(
+    ctx: ResolvedContext = Depends(resolve_context),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -1208,7 +1182,11 @@ async def get_project_metadata(
     Get comprehensive metadata for project filtering including departments,
     statuses, types, natures, priorities, budget ranges, and summary statistics.
 
+    Uses path-based routing: /playbooks/{playbook_slug}/aop/metadata
+    Playbook and workspace context automatically resolved from URL.
+
     Args:
+        ctx: Resolved context with playbook_id and workspace_id
         current_user: Current authenticated user
         session: Database session
 
@@ -1218,19 +1196,16 @@ async def get_project_metadata(
     Raises:
         401: If not authenticated
         403: If no account associated
+        404: If playbook not found
     """
     handler = ServiceHandler(session, current_user)
 
-    # Get workspace from X-Workspace-Id header (optional - AOP can be account-level)
-    workspace_id = await get_user_default_workspace(current_user, session)
-
-
-    # Call service method to get metadata using ServiceHandler
+    # Use resolved context from path
     service_result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="get_project_metadata",
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id
+        workspace_id=ctx.workspace_id  # From resolved context
     )
 
     # Handle service result
@@ -1264,6 +1239,8 @@ async def get_project_metadata(
 # ============================================================================
 # Bulk Update AOP Projects
 # ============================================================================
+# TODO: UNUSED - Mark for deletion. No bulk update functionality in frontend.
+#       Projects are updated only via re-upload of entire AOP file.
 @router.post("/bulk-update")
 async def bulk_update_aop_projects(
     updates: List[Dict[str, Any]] = Body(...),

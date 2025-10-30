@@ -194,6 +194,45 @@ class WorkspaceService(BaseService):
                 errors=["GET_ERROR"]
             )
 
+    async def get_workspace_by_slug(
+        self,
+        slug: str,
+        account_id: UUID
+    ) -> ServiceResult:
+        """
+        Get workspace by slug for a specific account
+
+        Args:
+            slug: Workspace slug (e.g., 'delhi-office', 'finance-dept')
+            account_id: Account ID
+
+        Returns:
+            ServiceResult with workspace data or error
+        """
+        try:
+            workspace_repo = await self._get_workspace_repo()
+            workspace = await workspace_repo.get_by_slug(slug, account_id)
+
+            if not workspace:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.NOT_FOUND,
+                    message=f"Workspace with slug '{slug}' not found",
+                    data=None
+                )
+
+            return ServiceResult.success_result(
+                message="Workspace retrieved successfully",
+                data=self._workspace_to_dict(workspace)
+            )
+
+        except Exception as e:
+            logger.error(f"Error getting workspace by slug '{slug}': {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to get workspace: {str(e)}",
+                errors=["GET_ERROR"]
+            )
+
     @audit_event(
         event_type="workspace.updated",
         entity_type="workspace",

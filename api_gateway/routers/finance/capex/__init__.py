@@ -24,10 +24,12 @@ capex_router = APIRouter(prefix="/capex", tags=["capex"])
 
 # Include sub-routers
 capex_router.include_router(proposal_router)
-capex_router.include_router(aop_router)
+# NOTE: aop_router is registered separately in main.py with path-based routing
+# Route: /playbooks/{playbook_slug}/aop (not under /capex)
 capex_router.include_router(autofill_router)
 capex_router.include_router(approval_router)
 capex_router.include_router(attachment_serve_router)
 capex_router.include_router(dashboard_router)
 
-__all__ = ["capex_router"]
+# Export both capex_router and aop_router for main.py registration
+__all__ = ["capex_router", "aop_router"]
