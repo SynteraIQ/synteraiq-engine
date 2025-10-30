@@ -483,55 +483,35 @@ class CrossUtilizationService:
 
             logger.info(f"    - AOP Project: {aop_project.name} (Dept: {aop_project.department_id})")
 
-            # TEMPORARY FIX FOR DEMO: Find or create budget allocation on-the-fly
-            # TODO: Remove this after implementing proper budget allocation initialization
-            # See: docs/CROSS_UTIL_BUDGET_ALLOCATION_LONG_TERM_SOLUTION.md
-            # Long-term: Budget allocations should be auto-created when AOP projects are uploaded
-
+            # Get budget allocation for this AOP project
+            # Budget allocations are now auto-created when AOP is uploaded!
             from core_platform.entities.finance.budget_allocation import BudgetAllocation
             from sqlalchemy import select, and_
 
-            # Try to find existing budget allocation for this AOP project
             stmt = select(BudgetAllocation).where(
                 and_(
-                    BudgetAllocation.entity_type == 'Project',
-                    BudgetAllocation.entity_id == aop_project_id,
-                    BudgetAllocation.fiscal_year == fiscal_year
+                    BudgetAllocation.aop_project_id == aop_project_id,
+                    BudgetAllocation.fiscal_year == fiscal_year,
+                    BudgetAllocation.budget_type == 'capex',
+                    BudgetAllocation.is_active == True
                 )
             )
             result = await self.session.execute(stmt)
             budget_alloc = result.scalar_one_or_none()
 
-            # If no budget allocation exists, create one (TEMPORARY)
             if not budget_alloc:
-                logger.warning(
-                    f"    ⚠️  Creating budget allocation (TEMPORARY)\n"
-                    f"      Project: {aop_project.name}\n"
-                    f"      Note: Should be auto-created during AOP upload"
+                raise ResourceNotFoundException(
+                    f"Budget allocation not found for project {aop_project.name}.\n"
+                    f"Budget allocations should be created automatically during AOP upload.\n"
+                    f"Please re-upload the AOP or contact support."
                 )
-                budget_alloc = BudgetAllocation(
-                    id=uuid4(),
-                    account_id=account_id,
-                    workspace_id=aop_project.workspace_id,
-                    department_id=aop_project.department_id,
-                    entity_type='Project',
-                    entity_id=aop_project_id,
-                    budget_type='capex',
-                    fiscal_year=fiscal_year,
-                    category='project_budget',
-                    total_budget=Decimal(0),  # FIXME: Should be from AOP year.planned
-                    allocated_amount=Decimal(0),
-                    spent_amount=Decimal(0),
-                    is_active=True,
-                    description=f"Budget for AOP Project: {aop_project.name}",
-                    created_by=allocated_by,
-                    updated_by=allocated_by
-                )
-                self.session.add(budget_alloc)
-                await self.session.flush()
-                logger.info(f"    ✓ Budget allocation created: {budget_alloc.id}")
-            else:
-                logger.info(f"    ✓ Found existing budget allocation: {budget_alloc.id}")
+            
+            logger.info(
+                f"    ✓ Found budget allocation:\n"
+                f"      ID: {budget_alloc.id}\n"
+                f"      Total: ₹{budget_alloc.total_budget:,.2f}\n"
+                f"      Available: ₹{budget_alloc.available_budget:,.2f}"
+            )
 
             # Create allocation
             logger.info(f"    - Creating CrossUtilizationAllocation...")
