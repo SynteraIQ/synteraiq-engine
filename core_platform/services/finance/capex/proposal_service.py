@@ -2959,61 +2959,61 @@ class CapExProposalService(BaseService):
     ) -> str:
         """
         Auto-generate proposal number with department code.
-        
+
         Format: {DEPT_CODE}-{YYYY}-{XXX}
         Example: AR-2025-001, IT-2025-042
-        
+
         Args:
             department_id: Department ID
             fiscal_year: Fiscal year (defaults to current year)
-            
+
         Returns:
             Generated proposal number
         """
         from core_platform.repositories.core.department import DepartmentRepository
         from sqlalchemy import select, func, and_
-        
+
         # Get department to extract code
         dept_repo = DepartmentRepository(self.session)
         department = await dept_repo.get_by_id(department_id)
-        
+
         if not department or not department.code:
             # Fallback if no department or code
             logger.warning(f"Department {department_id} has no code, using generic")
             dept_code = "CPX"
         else:
             dept_code = department.code.upper()
-        
+
         # Get fiscal year
         year = fiscal_year or datetime.now().year
-        
+
         # Get next sequence number for this department + year
         # Find max sequence for proposals with pattern: {DEPT_CODE}-{YEAR}-{XXX}
         pattern = f"{dept_code}-{year}-%"
-        
+
         stmt = select(func.count(CapExProposal.id)).where(
             and_(
                 CapExProposal.proposal_no.like(pattern),
                 CapExProposal.department_id == department_id
             )
         )
-        
+
         result = await self.session.execute(stmt)
         count = result.scalar() or 0
-        
+
         # Next sequence number
         sequence = count + 1
-        
+
         # Generate proposal number
         proposal_no = f"{dept_code}-{year}-{sequence:03d}"
-        
+
         logger.info(
             f"Generated proposal number: {proposal_no}\n"
             f"  Department: {department.name if department else 'Unknown'} ({dept_code})\n"
             f"  Year: {year}\n"
             f"  Sequence: {sequence}"
         )
-        
+
         return proposal_no
 
 

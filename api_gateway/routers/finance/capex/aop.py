@@ -469,7 +469,7 @@ async def get_aop_project(
 ) -> Dict[str, Any]:
     """
     Get AOP project details with comprehensive budget and proposal information.
-    
+
     Returns:
     - Project details with year allocations
     - Budget summary (Total, Approved, Pending, Available)
