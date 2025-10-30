@@ -196,13 +196,10 @@ async def search_aop_projects_get(
         filters["type"] = type
     if nature:
         filters["nature"] = nature
-    # Add playbook filter from resolved context
-    if ctx.playbook_id:
-        filters["playbook_id"] = str(ctx.playbook_id)
 
     search_req = SearchRequest(
         account_id=current_user.account_id,
-        workspace_id=ctx.workspace_id,  # From resolved context
+        workspace_id=ctx.workspace_id,  # From resolved context (workspace scoping is sufficient)
         search_term=search or "",
         filters=filters,
         sort_by=sort_by,
@@ -976,13 +973,10 @@ async def search_upload_history_get(
         filters["date_from"] = uploaded_after.isoformat()
     if uploaded_before:
         filters["date_to"] = uploaded_before.isoformat()
-    # Add playbook filter
-    if ctx.playbook_id:
-        filters["playbook_id"] = str(ctx.playbook_id)
 
     search_req = SearchRequest(
         account_id=current_user.account_id,
-        workspace_id=ctx.workspace_id,  # Use resolved workspace_id from context
+        workspace_id=ctx.workspace_id,  # Use resolved workspace_id from context (workspace scoping is sufficient)
         search_term=search or "",
         filters=filters,
         sort_by=sort_by,
