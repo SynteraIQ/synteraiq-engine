@@ -1,5 +1,5 @@
 """
-CapEx Budget Router
+CapEx Budget Router - Slug-Based (Playbook-Aware)
 
 Handles all CapEx budget-related endpoints:
 1. Budget Allocations - View budget status (read-only)
@@ -9,6 +9,8 @@ Both are read-only as budgets are managed automatically through:
 - AOP Upload → Creates allocations
 - Proposal Approval → Allocates budget
 - Proposal Rejection → Releases budget
+
+Migrated to slug-based routing for playbook context awareness.
 """
 
 from typing import Optional, Dict, Any, List
@@ -21,6 +23,7 @@ from sqlalchemy import select, and_, desc, func
 from sqlalchemy.orm import joinedload, selectinload
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.service_handler import ServiceHandler
@@ -32,7 +35,7 @@ from core_platform.entities.core.department import Department
 logger = logging.getLogger(__name__)
 
 router = APIRouter(
-    prefix="/budget",
+    prefix="/playbooks/{playbook_slug}/budget",
     tags=["CapEx Budget"]
 )
 
@@ -44,6 +47,7 @@ async def check_budget_availability(
     department_id: UUID = Query(..., description="Department ID"),
     fiscal_year: int = Query(..., description="Fiscal year"),
     amount: float = Query(..., description="Required amount"),
+    ctx: ResolvedContext = Depends(resolve_context),
     _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -57,6 +61,11 @@ async def check_budget_availability(
     - Which workflow path to take
     """
     handler = ServiceHandler(session, current_user)
+
+    logger.info(
+        f"[BUDGET_CHECK] Context - playbook_slug: {ctx.playbook_slug}, "
+        f"playbook_id: {ctx.playbook_id}, workspace_id: {ctx.workspace_id}"
+    )
 
     try:
         from decimal import Decimal
@@ -113,6 +122,7 @@ async def list_budget_allocations(
     fiscal_year: int = Query(..., description="Fiscal year"),
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     budget_type: Optional[str] = Query("capex", description="Budget type: capex, opex"),
+    ctx: ResolvedContext = Depends(resolve_context),
     _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -130,16 +140,18 @@ async def list_budget_allocations(
 
     try:
         logger.info(
-            f"Fetching budget allocations\n"
+            f"[BUDGET_ALLOCATIONS] Context - playbook_slug: {ctx.playbook_slug}, "
+            f"playbook_id: {ctx.playbook_id}, workspace_id: {ctx.workspace_id}\n"
             f"  Fiscal Year: {fiscal_year}\n"
             f"  Department: {department_id}\n"
             f"  Budget Type: {budget_type}"
         )
 
-        # Build query
+        # Build query with playbook context
         stmt = select(BudgetAllocation).where(
             and_(
                 BudgetAllocation.account_id == current_user.account_id,
+                BudgetAllocation.playbook_id == ctx.playbook_id,
                 BudgetAllocation.fiscal_year == fiscal_year,
                 BudgetAllocation.budget_type == budget_type,
                 BudgetAllocation.is_active == True
@@ -148,6 +160,10 @@ async def list_budget_allocations(
             selectinload(BudgetAllocation.aop_project).selectinload(AOPProject.department_entity),
             selectinload(BudgetAllocation.department_entity)
         )
+
+        # Add workspace filter if workspace-scoped
+        if ctx.workspace_id:
+            stmt = stmt.where(BudgetAllocation.workspace_id == ctx.workspace_id)
 
         # Filter by department if provided
         if department_id:
@@ -231,6 +247,7 @@ async def list_budget_allocations(
 @router.get("/allocations/{allocation_id}", summary="Get budget allocation details")
 async def get_budget_allocation(
     allocation_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
     _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -241,15 +258,25 @@ async def get_budget_allocation(
     handler = ServiceHandler(session, current_user)
 
     try:
+        logger.info(
+            f"[BUDGET_ALLOCATION_DETAIL] Context - playbook_slug: {ctx.playbook_slug}, "
+            f"playbook_id: {ctx.playbook_id}, allocation_id: {allocation_id}"
+        )
+
         stmt = select(BudgetAllocation).where(
             and_(
                 BudgetAllocation.id == allocation_id,
-                BudgetAllocation.account_id == current_user.account_id
+                BudgetAllocation.account_id == current_user.account_id,
+                BudgetAllocation.playbook_id == ctx.playbook_id
             )
         ).options(
             selectinload(BudgetAllocation.aop_project),
             selectinload(BudgetAllocation.department_entity)
         )
+
+        # Add workspace filter if workspace-scoped
+        if ctx.workspace_id:
+            stmt = stmt.where(BudgetAllocation.workspace_id == ctx.workspace_id)
 
         result = await session.execute(stmt)
         allocation = result.scalar_one_or_none()
@@ -301,15 +328,16 @@ async def get_budget_allocation(
 
 @router.get("/movements", summary="List budget movements (audit trail)")
 async def list_budget_movements(
+    fiscal_year: int = Query(..., description="Filter by fiscal year (required)"),
     proposal_id: Optional[UUID] = Query(None, description="Filter by proposal"),
     project_id: Optional[UUID] = Query(None, description="Filter by AOP project"),
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     movement_type: Optional[str] = Query(None, description="Filter by type: create, reserve, release, allocate, transfer_out, transfer_in"),
-    fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
     start_date: Optional[datetime] = Query(None, description="From date"),
     end_date: Optional[datetime] = Query(None, description="To date"),
     limit: int = Query(100, ge=1, le=500, description="Max records"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
+    ctx: ResolvedContext = Depends(resolve_context),
     _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -329,7 +357,8 @@ async def list_budget_movements(
 
     try:
         logger.info(
-            f"Fetching budget movements\n"
+            f"[BUDGET_MOVEMENTS] Context - playbook_slug: {ctx.playbook_slug}, "
+            f"playbook_id: {ctx.playbook_id}, workspace_id: {ctx.workspace_id}\n"
             f"  Proposal: {proposal_id}\n"
             f"  Project: {project_id}\n"
             f"  Department: {department_id}\n"
@@ -339,10 +368,18 @@ async def list_budget_movements(
             f"  Limit: {limit}, Offset: {offset}"
         )
 
-        # Build query
+        # Build query with playbook context
         stmt = select(CapExBudgetMovement).where(
-            CapExBudgetMovement.account_id == current_user.account_id
+            and_(
+                CapExBudgetMovement.account_id == current_user.account_id,
+                CapExBudgetMovement.playbook_id == ctx.playbook_id,
+                CapExBudgetMovement.fiscal_year == fiscal_year
+            )
         )
+
+        # Add workspace filter if workspace-scoped
+        if ctx.workspace_id:
+            stmt = stmt.where(CapExBudgetMovement.workspace_id == ctx.workspace_id)
 
         # Apply filters
         if proposal_id:
@@ -350,9 +387,6 @@ async def list_budget_movements(
 
         if movement_type:
             stmt = stmt.where(CapExBudgetMovement.movement_type == movement_type)
-
-        if fiscal_year:
-            stmt = stmt.where(CapExBudgetMovement.fiscal_year == fiscal_year)
 
         if start_date:
             stmt = stmt.where(CapExBudgetMovement.performed_at >= start_date)
@@ -376,16 +410,23 @@ async def list_budget_movements(
         result = await session.execute(stmt)
         movements = result.scalars().all()
 
-        # Get total count
+        # Get total count with playbook context
         count_stmt = select(CapExBudgetMovement).where(
-            CapExBudgetMovement.account_id == current_user.account_id
+            and_(
+                CapExBudgetMovement.account_id == current_user.account_id,
+                CapExBudgetMovement.playbook_id == ctx.playbook_id,
+                CapExBudgetMovement.fiscal_year == fiscal_year
+            )
         )
+
+        # Add workspace filter if workspace-scoped
+        if ctx.workspace_id:
+            count_stmt = count_stmt.where(CapExBudgetMovement.workspace_id == ctx.workspace_id)
+
         if proposal_id:
             count_stmt = count_stmt.where(CapExBudgetMovement.proposal_id == proposal_id)
         if movement_type:
             count_stmt = count_stmt.where(CapExBudgetMovement.movement_type == movement_type)
-        if fiscal_year:
-            count_stmt = count_stmt.where(CapExBudgetMovement.fiscal_year == fiscal_year)
 
         from sqlalchemy import func
         count_result = await session.execute(
@@ -451,6 +492,7 @@ async def list_budget_movements(
 @router.get("/movements/{movement_id}", summary="Get budget movement details")
 async def get_budget_movement(
     movement_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
     _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -461,15 +503,25 @@ async def get_budget_movement(
     handler = ServiceHandler(session, current_user)
 
     try:
+        logger.info(
+            f"[BUDGET_MOVEMENT_DETAIL] Context - playbook_slug: {ctx.playbook_slug}, "
+            f"playbook_id: {ctx.playbook_id}, movement_id: {movement_id}"
+        )
+
         stmt = select(CapExBudgetMovement).where(
             and_(
                 CapExBudgetMovement.id == movement_id,
-                CapExBudgetMovement.account_id == current_user.account_id
+                CapExBudgetMovement.account_id == current_user.account_id,
+                CapExBudgetMovement.playbook_id == ctx.playbook_id
             )
         ).options(
             joinedload(CapExBudgetMovement.proposal),
             joinedload(CapExBudgetMovement.performed_by_user)
         )
+
+        # Add workspace filter if workspace-scoped
+        if ctx.workspace_id:
+            stmt = stmt.where(CapExBudgetMovement.workspace_id == ctx.workspace_id)
 
         result = await session.execute(stmt)
         movement = result.scalar_one_or_none()
