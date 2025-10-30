@@ -1,7 +1,7 @@
 # Workflow Format Compatibility Analysis 🔄
 
-**Date:** 2025-10-30  
-**Issue:** Form Builder vs CapEx Workflow Format Differences  
+**Date:** 2025-10-30
+**Issue:** Form Builder vs CapEx Workflow Format Differences
 **Status:** CRITICAL - Needs Alignment
 
 ---
@@ -70,7 +70,7 @@
     "matched_matrix_id": "uuid...",
     "matched_matrix_name": "Standard Approval",
     "approval_levels": [...],  # From ApprovalMatrix
-    
+
     "step_groups": [
         {
             "id": "approval_sequence",
@@ -93,7 +93,7 @@
             ]
         }
     ],
-    
+
     "total_approval_levels": 3,
     "needs_cross_util": false,
     "estimated_duration_hours": 72
@@ -252,7 +252,7 @@ workflow_def = {
     "workflow_type": "capex_approval",
     "entity_type": "capex_proposal",
     ...
-    
+
     # Add Form Builder compatibility fields
     "version": "1.0.0",
     "triggers": [],
