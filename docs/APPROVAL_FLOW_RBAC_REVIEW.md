@@ -1,6 +1,6 @@
 # Approval Flow & RBAC Review
 
-**Purpose:** Review runtime approval flow and RBAC to ensure proper access control  
+**Purpose:** Review runtime approval flow and RBAC to ensure proper access control
 **Scope:** Who can approve/reject proposals and how it's enforced
 
 ---
@@ -124,20 +124,20 @@ async def approve_workflow_step(
 ) -> ServiceResult:
     # Get current pending step
     current_step = await self._get_current_pending_step(workflow_run_id)
-    
+
     # ✅ VALIDATE USER CAN APPROVE THIS STEP
     can_approve = await self._validate_user_can_approve_step(
         user_id=user_id,
         step_run=current_step,
         workflow_run_id=workflow_run_id
     )
-    
+
     if not can_approve:
         return ServiceResult.error_result(
             message="You are not authorized to approve this step",
             errors=["NOT_AUTHORIZED"]
         )
-    
+
     # Continue with approval...
 ```
 
@@ -151,7 +151,7 @@ async def _validate_user_can_approve_step(
 ) -> bool:
     """
     Validate if user can approve this specific step.
-    
+
     Checks:
     1. User is assigned to this step
     2. User has required business role
@@ -164,7 +164,7 @@ async def _validate_user_can_approve_step(
         f"  Step: {step_run.step_name}\n"
         f"  Required Role: {step_run.context.get('business_role_code')}"
     )
-    
+
     # Check 1: User assigned to step
     assigned_users = step_run.context.get('metadata', {}).get('approver_user_ids', [])
     if assigned_users and str(user_id) not in assigned_users:
@@ -172,7 +172,7 @@ async def _validate_user_can_approve_step(
             f"  ❌ User {user_id} not in assigned users: {assigned_users}"
         )
         return False
-    
+
     # Check 2: User has required business role
     required_role = step_run.context.get('metadata', {}).get('business_role_code')
     if required_role:
@@ -186,7 +186,7 @@ async def _validate_user_can_approve_step(
                 f"  ❌ User {user_id} does not have role {required_role}"
             )
             return False
-    
+
     # Check 3: Previous steps completed
     all_previous_completed = await self._check_previous_steps_completed(
         workflow_run_id=workflow_run_id,
@@ -195,7 +195,7 @@ async def _validate_user_can_approve_step(
     if not all_previous_completed:
         logger.warning(f"  ❌ Previous steps not completed")
         return False
-    
+
     logger.info(f"  ✅ User authorized to approve")
     return True
 
@@ -207,29 +207,29 @@ async def _check_user_has_business_role(
 ) -> bool:
     """
     Check if user has the required business role.
-    
+
     For department-specific roles (HOD), also validates department.
     """
     from core_platform.repositories.core.user_business_role import UserBusinessRoleRepository
-    
+
     ubr_repo = UserBusinessRoleRepository(self.session)
-    
+
     # Get user's business roles
     user_roles = await ubr_repo.find_by_user_id(user_id)
-    
+
     for role_assignment in user_roles:
         # Check role code matches
         if role_assignment.business_role.code != business_role_code:
             continue
-        
+
         # For department-specific roles, check department
         if business_role_code == 'HOD' and department_id:
             if role_assignment.department_id != department_id:
                 continue
-        
+
         # Match found!
         return True
-    
+
     return False
 ```
 
@@ -262,13 +262,13 @@ async def _validate_user_can_approve(
 
 for level in approval_levels:
     role_code = level['business_role_code']  # e.g., 'HOD'
-    
+
     # Find business role entity
     business_role = await business_role_repo.find_by_code(
         account_id=proposal.account_id,
         code=role_code
     )
-    
+
     # Resolve WHO has this role
     approvers = await approver_service.resolve_approvers_for_role(
         business_role_id=business_role.id,
@@ -276,7 +276,7 @@ for level in approval_levels:
         department_id=proposal.department_id,  # For HOD
         workspace_id=proposal.workspace_id
     )
-    
+
     # Store in step
     step = {
         "business_role_code": role_code,
@@ -622,7 +622,7 @@ Expected: ❌ Rejected - "You no longer have required business role"
 
 - Review current implementation: 30 min (DONE)
 - Add assignment validation: 1 hour
-- Add business role check: 1.5 hours  
+- Add business role check: 1.5 hours
 - Add department validation: 30 min
 - Testing: 1 hour
 
