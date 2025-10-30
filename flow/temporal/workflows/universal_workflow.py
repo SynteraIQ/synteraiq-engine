@@ -757,6 +757,50 @@ class UniversalWorkflow:
 
             workflow.logger.info(f"Approval decision received: {decision.decision}")
 
+            # Execute business logic based on decision
+            if decision.decision == "approved":
+                workflow.logger.info(f"Executing post-approval business logic for step {step.id}")
+                
+                # Call activity to handle entity-specific approval logic
+                await workflow.execute_activity(
+                    "handle_approval_decision_activity",
+                    args=[{
+                        "entity_type": step.inputs.get("entity_type"),
+                        "entity_id": step.inputs.get("entity_id"),
+                        "decided_by": str(decision.actor_id),
+                        "decision": "approved",
+                        "comment": decision.comment,
+                        "action": step.inputs.get("action", "approval"),
+                        "step_id": step.id,
+                        "business_role_code": step.inputs.get("business_role_code")
+                    }],
+                    task_queue=ACTIVITY_TASK_QUEUE,
+                    start_to_close_timeout=timedelta(seconds=60)  # Allow time for business logic
+                )
+                
+                workflow.logger.info(f"✅ Post-approval business logic completed for step {step.id}")
+                
+            elif decision.decision == "rejected":
+                workflow.logger.info(f"Executing rejection business logic for step {step.id}")
+                
+                # Call activity to handle entity-specific rejection logic
+                await workflow.execute_activity(
+                    "handle_rejection_decision_activity",
+                    args=[{
+                        "entity_type": step.inputs.get("entity_type"),
+                        "entity_id": step.inputs.get("entity_id"),
+                        "decided_by": str(decision.actor_id),
+                        "decision": "rejected",
+                        "reason": decision.comment or "No reason provided",
+                        "step_id": step.id,
+                        "business_role_code": step.inputs.get("business_role_code")
+                    }],
+                    task_queue=ACTIVITY_TASK_QUEUE,
+                    start_to_close_timeout=timedelta(seconds=60)
+                )
+                
+                workflow.logger.info(f"✅ Rejection business logic completed for step {step.id}")
+
             # Let agent handle notification to submitter
             await workflow.execute_activity(
                 "send_approval_decision_notification_activity",
