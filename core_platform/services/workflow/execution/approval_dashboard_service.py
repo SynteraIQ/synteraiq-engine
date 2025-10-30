@@ -102,7 +102,8 @@ class ApprovalDashboardService:
                     "requester_name": submitter_name,
                     "priority": approval.priority,
                     "timeout_at": approval.timeout_at.isoformat() if approval.timeout_at else None,
-                    "workflow_run_id": str(approval.workflow_run_id)
+                    "workflow_run_id": str(approval.workflow_run_id),
+                    "step_id": approval.step_id  # ← CRITICAL: For Temporal signal
                 })
             
             return ServiceResult.success_result(
