@@ -34,7 +34,46 @@
 
 ## 1️⃣ Users & Roles Setup
 
-### Step 1.1: Create Users
+### Step 1.1: Create Business Roles
+
+**Navigate to:** `/{slug}/settings/business-roles` or Business Roles Management
+
+**Create the following business roles:**
+
+| Code | Name | Description | Level | Can Approve |
+|------|------|-------------|-------|-------------|
+| EMPLOYEE | Employee | General Employee | 0 | No |
+| HOD | Head of Department | Department Head | 1 | Yes |
+| SPG | Strategic Planning Group | Strategic Planning Member | 2 | Yes |
+| GM | General Manager | General Manager | 3 | Yes |
+| VP | Vice President | Vice President | 4 | Yes |
+| CEO | Chief Executive Officer | CEO | 5 | Yes |
+
+**How to create:**
+1. Click "Create Business Role"
+2. Fill in:
+   - **Code:** Uppercase code (e.g., HOD)
+   - **Name:** Display name (e.g., Head of Department)
+   - **Description:** Role description
+   - **Level:** Hierarchical level (0-5)
+   - **Can Approve:** Whether this role can approve proposals
+3. Save
+
+**Important:**
+- **Codes must be unique** and match what approval matrix uses
+- **Levels determine approval hierarchy** (higher = more authority)
+- **SPG role is special** - used for cross-utilization allocation
+
+**✅ Verification:**
+- [ ] All 6 business roles created
+- [ ] Codes are uppercase (EMPLOYEE, HOD, SPG, GM, VP, CEO)
+- [ ] Levels are sequential (0, 1, 2, 3, 4, 5)
+- [ ] Can Approve is correct for each role
+- [ ] No duplicate codes
+
+---
+
+### Step 1.2: Create Users
 
 **Navigate to:** `/{slug}/settings/users` or User Management
 
@@ -56,7 +95,7 @@
 
 ---
 
-### Step 1.2: Assign Business Roles
+### Step 1.3: Assign Business Roles to Users
 
 **Navigate to:** User Business Roles management
 
@@ -84,7 +123,7 @@
 
 ---
 
-### Step 1.3: Platform Roles (Permissions)
+### Step 1.4: Platform Roles (Permissions)
 
 **Navigate to:** Role & Permissions management
 
@@ -770,8 +809,9 @@ ORDER BY cbm.performed_at;
 ## 1️⃣2️⃣ Complete Test Checklist
 
 ### Setup Phase
+- [ ] 6 business roles created (EMPLOYEE, HOD, SPG, GM, VP, CEO)
 - [ ] 6 users created
-- [ ] Business roles assigned
+- [ ] Business roles assigned to users
 - [ ] Platform roles assigned
 - [ ] 5 departments created with codes
 - [ ] Playbook created
