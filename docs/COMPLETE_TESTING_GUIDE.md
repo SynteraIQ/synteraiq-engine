@@ -1,7 +1,7 @@
 # Complete CapEx Testing Guide 🧪
 
-**Date:** 2025-10-30  
-**Purpose:** End-to-end testing from users to proposals  
+**Date:** 2025-10-30
+**Purpose:** End-to-end testing from users to proposals
 **Status:** Ready for testing
 
 ---
@@ -42,12 +42,12 @@
 
 | Name | Email | Role |
 |------|-------|------|
-| John Initiator | john@test.com | Proposal Creator |
-| Sarah HOD | sarah@test.com | HOD |
-| Mike SPG | mike@test.com | SPG Member |
-| David GM | david@test.com | General Manager |
-| Lisa VP | lisa@test.com | Vice President |
-| Tom CEO | tom@test.com | CEO |
+| Rajesh Kumar | rajesh.kumar@test.com | Proposal Creator |
+| Priya Sharma | priya.sharma@test.com | HOD |
+| Amit Patel | amit.patel@test.com | SPG Member |
+| Suresh Reddy | suresh.reddy@test.com | General Manager |
+| Kavita Singh | kavita.singh@test.com | Vice President |
+| Vikram Rao | vikram.rao@test.com | CEO |
 
 **How to create:**
 1. Click "Add User"
@@ -64,12 +64,12 @@
 
 | User | Business Role | Department | Notes |
 |------|---------------|------------|-------|
-| John Initiator | Employee | AERO | Can create proposals |
-| Sarah HOD | HOD | AERO | Head of Department |
-| Mike SPG | SPG | SPG | Strategic Planning |
-| David GM | GM | AERO | General Manager |
-| Lisa VP | VP | AERO | Vice President |
-| Tom CEO | CEO | Executive | Chief Executive |
+| Rajesh Kumar | Employee | AERO | Can create proposals |
+| Priya Sharma | HOD | AERO | Head of Department |
+| Amit Patel | SPG | SPG | Strategic Planning |
+| Suresh Reddy | GM | AERO | General Manager |
+| Kavita Singh | VP | AERO | Vice President |
+| Vikram Rao | CEO | Executive | Chief Executive |
 
 **How to assign:**
 1. Go to user profile
@@ -92,12 +92,12 @@
 
 | User | Platform Role | Permissions |
 |------|---------------|-------------|
-| John | Proposal Creator | capex.proposal.create, capex.proposal.read |
-| Sarah | Department HOD | capex.proposal.*, capex.project.read |
-| Mike | SPG Admin | capex.*, budget.* |
-| David | Approver | capex.proposal.approve, capex.proposal.read |
-| Lisa | Approver | capex.proposal.approve, capex.proposal.read |
-| Tom | Admin | *.* (all permissions) |
+| Rajesh | Proposal Creator | capex.proposal.create, capex.proposal.read |
+| Priya | Department HOD | capex.proposal.*, capex.project.read |
+| Amit | SPG Admin | capex.*, budget.* |
+| Suresh | Approver | capex.proposal.approve, capex.proposal.read |
+| Kavita | Approver | capex.proposal.approve, capex.proposal.read |
+| Vikram | Admin | *.* (all permissions) |
 
 **✅ Verification:**
 - [ ] All users have correct permissions
@@ -216,7 +216,7 @@
 
 **SQL Verification (Optional):**
 ```sql
-SELECT 
+SELECT
   ap.project_no,
   ap.name,
   ba.total as total_budget,
@@ -306,7 +306,7 @@ WHERE ap.fiscal_year = 2025;
 
 ### Test Case 5.1: Simple Proposal Within Budget
 
-**Login as:** John Initiator (john@test.com)
+**Login as:** Rajesh Kumar (rajesh.kumar@test.com)
 
 **Navigate to:** `/{slug}/finance/capex/proposals`
 
@@ -365,7 +365,7 @@ MLCP Project:
 
 ### Test Case 6.1: Internal Cross-Utilization
 
-**Login as:** John Initiator
+**Login as:** Rajesh Kumar
 
 **Create proposal:**
 
@@ -426,7 +426,7 @@ MLCP:
 
 ### Test Case 7.1: External Cross-Utilization
 
-**Login as:** John Initiator
+**Login as:** Rajesh Kumar
 
 **Create proposal:**
 
@@ -453,7 +453,7 @@ MLCP:
 ✅ Cross-util request created
 ✅ Workflow steps:
    1. Initiator: Submit (Completed ✓)
-   2. Initiator HOD: Approve Request (Pending) ← Sarah
+   2. Initiator HOD: Approve Request (Pending) ← Priya
    3. SPG: Allocate Budget (Placeholder)
    4. [Dynamic HOD approvals will be injected]
    5. [Main proposal approvals after]
@@ -464,7 +464,7 @@ MLCP:
 - [ ] Cross-util request created
 - [ ] Workflow has Initiator HOD step
 - [ ] SPG placeholder step visible
-- [ ] Waiting for Sarah (HOD) to approve request
+- [ ] Waiting for Priya (HOD) to approve request
 
 ---
 
@@ -472,7 +472,7 @@ MLCP:
 
 ### Step 8.1: Initiator HOD Approves Cross-Util Request
 
-**Login as:** Sarah HOD (sarah@test.com)
+**Login as:** Priya Sharma (priya.sharma@test.com)
 
 **Navigate to:** `/{slug}/finance/capex/approvals`
 
@@ -498,7 +498,7 @@ MLCP:
 
 ### Step 8.2: SPG Allocates Budget
 
-**Login as:** Mike SPG (mike@test.com)
+**Login as:** Amit Patel (amit.patel@test.com)
 
 **Navigate to:** `/{slug}/finance/capex/cross-utilization/[request-id]`
 
@@ -560,21 +560,21 @@ MLCP:
 ✅ Budget transferred from donor projects
 ✅ Cross-utilization complete
 ✅ Main proposal approvals begin
-✅ Next: AERO HOD approval (Sarah)
+✅ Next: AERO HOD approval (Priya)
 ```
 
 ---
 
 ### Step 8.4: Main Proposal Approvals
 
-**Login as:** Sarah HOD (sarah@test.com)
+**Login as:** Priya Sharma (priya.sharma@test.com)
 
 **Approve main proposal:**
 1. See approval: "Emergency Runway Lighting - HOD Approval"
 2. Review
 3. Approve
 
-**Login as:** David GM (david@test.com)
+**Login as:** Suresh Reddy (suresh.reddy@test.com)
 
 **Approve:**
 1. See approval: "Emergency Runway Lighting - GM Approval"
@@ -635,7 +635,7 @@ Runway Repair:
 
 **SQL Query:**
 ```sql
-SELECT 
+SELECT
   cbm.movement_type,
   cbm.from_entity_name,
   cbm.to_entity_name,
@@ -838,18 +838,18 @@ ORDER BY cbm.performed_at;
 ## 🎯 Success Criteria
 
 **All tests must pass:**
-✅ Users and roles configured  
-✅ AOP upload successful  
-✅ Approval matrix works  
-✅ Simple proposals approved  
-✅ Internal cross-util works  
-✅ External cross-util works  
-✅ Rejections work  
-✅ Budget tracking accurate  
-✅ Audit trail complete  
-✅ UI displays all fields  
-✅ No errors in console  
-✅ No database errors  
+✅ Users and roles configured
+✅ AOP upload successful
+✅ Approval matrix works
+✅ Simple proposals approved
+✅ Internal cross-util works
+✅ External cross-util works
+✅ Rejections work
+✅ Budget tracking accurate
+✅ Audit trail complete
+✅ UI displays all fields
+✅ No errors in console
+✅ No database errors
 
 ---
 
