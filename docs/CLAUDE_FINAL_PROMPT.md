@@ -1,7 +1,7 @@
 # Final UI Tasks for Claude 🎯
 
-**Date:** 2025-10-30  
-**Estimated Time:** 4-6 hours  
+**Date:** 2025-10-30
+**Estimated Time:** 4-6 hours
 **Priority:** High - needed for testing
 
 ---
@@ -85,12 +85,12 @@ GET /api/v1/finance/capex/budget/allocations?fiscal_year=2025
 export default function BudgetAllocationsPage() {
   const [fiscalYear, setFiscalYear] = useState(2025);
   const [departmentId, setDepartmentId] = useState<string | undefined>();
-  
-  const { data, isLoading } = useFetchBudgetAllocations({ 
-    fiscalYear, 
-    departmentId 
+
+  const { data, isLoading } = useFetchBudgetAllocations({
+    fiscalYear,
+    departmentId
   });
-  
+
   return (
     <div className="space-y-6 p-6">
       {/* Page Header */}
@@ -100,7 +100,7 @@ export default function BudgetAllocationsPage() {
           View budget status across all projects
         </p>
       </div>
-      
+
       {/* Filters */}
       <div className="flex gap-4">
         <Select value={fiscalYear} onValueChange={setFiscalYear}>
@@ -113,14 +113,14 @@ export default function BudgetAllocationsPage() {
             <SelectItem value={2026}>FY 2026</SelectItem>
           </SelectContent>
         </Select>
-        
-        <DepartmentSelect 
+
+        <DepartmentSelect
           value={departmentId}
           onChange={setDepartmentId}
           placeholder="All Departments"
         />
       </div>
-      
+
       {/* Summary Cards */}
       {data?.summary && (
         <div className="grid grid-cols-4 gap-4">
@@ -150,7 +150,7 @@ export default function BudgetAllocationsPage() {
           />
         </div>
       )}
-      
+
       {/* Allocations Table */}
       <Card>
         <CardHeader>
@@ -244,12 +244,12 @@ const columns: LinearTableColumn<BudgetAllocation>[] = [
         <div className="w-32">
           <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
             <div className="h-full flex">
-              <div 
-                className="bg-green-500" 
+              <div
+                className="bg-green-500"
                 style={{ width: `${item.allocated_percent}%` }}
               />
-              <div 
-                className="bg-amber-500" 
+              <div
+                className="bg-amber-500"
                 style={{ width: `${item.reserved_percent}%` }}
               />
             </div>
@@ -267,11 +267,11 @@ const columns: LinearTableColumn<BudgetAllocation>[] = [
 **React Query Hook:**
 ```typescript
 // src/features/finance/budget/api/useFetchBudgetAllocations.ts
-export const useFetchBudgetAllocations = ({ 
-  fiscalYear, 
-  departmentId 
-}: { 
-  fiscalYear: number; 
+export const useFetchBudgetAllocations = ({
+  fiscalYear,
+  departmentId
+}: {
+  fiscalYear: number;
   departmentId?: string;
 }) => {
   return useQuery({
@@ -281,7 +281,7 @@ export const useFetchBudgetAllocations = ({
         fiscal_year: fiscalYear.toString()
       });
       if (departmentId) params.append('department_id', departmentId);
-      
+
       const response = await fetchClient(
         `/finance/capex/budget/allocations?${params}`
       );
@@ -348,9 +348,9 @@ export default function BudgetMovementsPage() {
     proposalId: undefined,
     movementType: undefined
   });
-  
+
   const { data, isLoading } = useFetchBudgetMovements(filters);
-  
+
   return (
     <div className="space-y-6 p-6">
       {/* Header */}
@@ -360,11 +360,11 @@ export default function BudgetMovementsPage() {
           Complete audit trail of all budget operations
         </p>
       </div>
-      
+
       {/* Filters */}
       <div className="flex gap-4">
-        <Select 
-          value={filters.fiscalYear} 
+        <Select
+          value={filters.fiscalYear}
           onValueChange={(fy) => setFilters(f => ({ ...f, fiscalYear: fy }))}
         >
           <SelectTrigger className="w-40">
@@ -375,7 +375,7 @@ export default function BudgetMovementsPage() {
             <SelectItem value={2026}>FY 2026</SelectItem>
           </SelectContent>
         </Select>
-        
+
         <Select
           value={filters.movementType}
           onValueChange={(type) => setFilters(f => ({ ...f, movementType: type }))}
@@ -393,19 +393,19 @@ export default function BudgetMovementsPage() {
           </SelectContent>
         </Select>
       </div>
-      
+
       {/* Timeline */}
       <div className="relative pl-8 space-y-4">
         {/* Timeline line */}
         <div className="absolute left-3 top-0 bottom-0 w-0.5 bg-border" />
-        
+
         {data?.movements.map((movement, index) => (
           <Card key={movement.id} className="relative">
             {/* Timeline dot */}
-            <div 
+            <div
               className={`absolute -left-5 top-4 w-3 h-3 rounded-full border-2 border-background ${getMovementColor(movement.movement_type)}`}
             />
-            
+
             <CardContent className="pt-4">
               {/* Header */}
               <div className="flex items-start justify-between mb-3">
@@ -423,10 +423,10 @@ export default function BudgetMovementsPage() {
                   {movement.performed_at_display}
                 </span>
               </div>
-              
+
               {/* Reason */}
               <p className="text-sm font-medium mb-2">{movement.reason}</p>
-              
+
               {/* Flow: From → To */}
               {movement.from_entity_name && movement.to_entity_name && (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground mb-2">
@@ -435,7 +435,7 @@ export default function BudgetMovementsPage() {
                   <span>{movement.to_entity_name}</span>
                 </div>
               )}
-              
+
               {/* Amount */}
               <div className="flex items-center gap-4 text-sm">
                 <div>
@@ -444,7 +444,7 @@ export default function BudgetMovementsPage() {
                     {movement.amount_display}
                   </span>
                 </div>
-                
+
                 {/* State change */}
                 {movement.before_available_display && movement.after_available_display && (
                   <div>
@@ -455,7 +455,7 @@ export default function BudgetMovementsPage() {
                   </div>
                 )}
               </div>
-              
+
               {/* Performed by */}
               <p className="text-xs text-muted-foreground mt-2">
                 By: {movement.performed_by_name}
@@ -464,7 +464,7 @@ export default function BudgetMovementsPage() {
           </Card>
         ))}
       </div>
-      
+
       {/* Load More */}
       {data?.has_more && (
         <Button variant="outline" onClick={loadMore}>
@@ -522,7 +522,7 @@ export const useFetchBudgetMovements = ({
       if (fiscalYear) params.append('fiscal_year', fiscalYear.toString());
       if (proposalId) params.append('proposal_id', proposalId);
       if (movementType) params.append('movement_type', movementType);
-      
+
       const response = await fetchClient(
         `/finance/capex/budget/movements?${params}`
       );
