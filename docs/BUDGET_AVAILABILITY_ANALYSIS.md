@@ -19,7 +19,7 @@ class BudgetAllocation:
     reserved: Mapped[Decimal]          # Pending approval (NEW!)
     spent_amount: Mapped[Decimal]      # Actually spent
     committed_amount: Mapped[Decimal]  # Contracts signed
-    
+
     @property
     def available_budget(self) -> Decimal:
         return self.total_budget - self.allocated_amount - self.reserved
@@ -85,7 +85,7 @@ if not proposal.cross_util_type and proposal.category == 'budgeted':
         proposal.department_id,
         proposal.fiscal_year
     )
-    
+
     if budget_alloc:
         result = await self.budget_tracking.reserve_budget(
             budget_allocation_id=budget_alloc.id,
@@ -95,7 +95,7 @@ if not proposal.cross_util_type and proposal.category == 'budgeted':
             reserved_by=submitted_by,
             notes=f"Budget reserved for proposal {proposal.proposal_no}"
         )
-        
+
         if result.success:
             logger.info(f"  ✓ Budget reserved: ₹{proposal.amount:,.2f}")
 ```
@@ -136,7 +136,7 @@ if not proposal.cross_util_type and proposal.category == 'budgeted':
 # Should do:
 # 1. Find reservation
 # 2. Update: BudgetAllocation.reserved -= amount
-# 3. Update: BudgetAllocation.allocated_amount += amount  
+# 3. Update: BudgetAllocation.allocated_amount += amount
 # 4. Mark reservation as 'converted'
 # 5. Create CapExBudgetMovement audit trail
 ```
@@ -222,9 +222,9 @@ if not proposal.cross_util_type and proposal.category == 'budgeted':
 ```python
 async def submit_proposal(self, proposal_id, submission_data, submitted_by):
     # ... existing code ...
-    
+
     # AFTER status update, BEFORE workflow execution:
-    
+
     # Reserve budget for NON cross-util proposals
     if not proposal.cross_util_type and proposal.category == 'budgeted':
         await self._reserve_proposal_budget(
@@ -242,19 +242,19 @@ async def _reserve_proposal_budget(
 ):
     """Reserve budget when proposal is submitted (non cross-util)."""
     from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
-    
+
     logger.info(f"  💰 Reserving budget for proposal...")
-    
+
     # Get department budget allocation
     budget_alloc = await self._get_department_budget_allocation(
         department_id=proposal.department_id,
         fiscal_year=proposal.fiscal_year or datetime.now().year
     )
-    
+
     if not budget_alloc:
         logger.warning(f"  ⚠️  No budget allocation found for department {proposal.department_id}")
         return
-    
+
     # Reserve budget
     budget_tracking = BudgetTrackingService(self.session)
     result = await budget_tracking.reserve_budget(
@@ -266,7 +266,7 @@ async def _reserve_proposal_budget(
         notes=f"Budget reserved for proposal {proposal.proposal_no}",
         expires_in_days=30  # Auto-release after 30 days if not acted upon
     )
-    
+
     if result.success:
         logger.info(
             f"  ✓ Budget Reserved:\n"
@@ -285,7 +285,7 @@ async def _get_department_budget_allocation(
 ) -> Optional[BudgetAllocation]:
     """Get budget allocation for a department."""
     from sqlalchemy import select, and_
-    
+
     stmt = select(BudgetAllocation).where(
         and_(
             BudgetAllocation.department_id == department_id,
@@ -294,7 +294,7 @@ async def _get_department_budget_allocation(
             BudgetAllocation.is_active == True
         )
     ).limit(1)
-    
+
     result = await self.session.execute(stmt)
     return result.scalar_one_or_none()
 ```
@@ -316,14 +316,14 @@ async def finalize_proposal_approval(
 ):
     """
     Finalize proposal approval with budget allocation.
-    
+
     1. Convert reservation to allocation (if exists)
     2. Update BudgetAllocation.allocated_amount
     3. Update BudgetAllocation.reserved
     4. Create CapExBudgetMovement
     """
     proposal = await self._proposal_repo.get_by_id(proposal_id)
-    
+
     logger.info(
         f"═══════════════════════════════════════════════════════════\n"
         f"✅ FINALIZING PROPOSAL APPROVAL\n"
@@ -332,25 +332,25 @@ async def finalize_proposal_approval(
         f"Amount: ₹{proposal.amount:,.2f}\n"
         f"═══════════════════════════════════════════════════════════"
     )
-    
+
     # Convert all reservations to allocations
     budget_tracking = BudgetTrackingService(self.session)
-    
+
     result = await budget_tracking.convert_reservation_to_allocation(
         entity_type='CapExProposal',
         entity_id=proposal_id,
         converted_by=approved_by,
         reason=f"Proposal {proposal.proposal_no} approved"
     )
-    
+
     if result.success:
         logger.info(f"  ✓ Budget reservation converted to allocation")
-    
+
     # Update proposal status
     proposal.status = 'approved'
     proposal.approved_by = approved_by
     proposal.approved_at = datetime.utcnow()
-    
+
     logger.info(f"✅ Proposal approval finalized")
 ```
 
@@ -372,13 +372,13 @@ async def finalize_proposal_rejection(
 ):
     """
     Finalize proposal rejection with budget release.
-    
+
     1. Release ALL budget reservations
     2. Update BudgetAllocation.reserved
     3. Create CapExBudgetMovement
     """
     proposal = await self._proposal_repo.get_by_id(proposal_id)
-    
+
     logger.info(
         f"═══════════════════════════════════════════════════════════\n"
         f"❌ FINALIZING PROPOSAL REJECTION\n"
@@ -387,10 +387,10 @@ async def finalize_proposal_rejection(
         f"Reason: {reason}\n"
         f"═══════════════════════════════════════════════════════════"
     )
-    
+
     # Release all reservations
     budget_tracking = BudgetTrackingService(self.session)
-    
+
     # Release proposal's own reservation (if non cross-util)
     await budget_tracking.release_reservation(
         entity_type='CapExProposal',
@@ -398,7 +398,7 @@ async def finalize_proposal_rejection(
         released_by=rejected_by,
         reason=f"Proposal rejected: {reason}"
     )
-    
+
     # If cross-util, release all allocation reservations
     if proposal.cross_util_type:
         # Get cross-util request
@@ -408,7 +408,7 @@ async def finalize_proposal_rejection(
             from core_platform.repositories.finance import CrossUtilizationAllocationRepository
             alloc_repo = CrossUtilizationAllocationRepository(self.session)
             allocations = await alloc_repo.find_by_request(cross_util_request_id)
-            
+
             # Release each allocation's reservation
             for allocation in allocations:
                 if allocation.status == 'pending':
@@ -418,11 +418,11 @@ async def finalize_proposal_rejection(
                         released_by=rejected_by,
                         reason=f"Proposal rejected: {reason}"
                     )
-    
+
     # Update proposal status
     proposal.status = 'rejected'
     proposal.rejection_reason = reason
-    
+
     logger.info(f"✅ All budget reservations released")
 ```
 
@@ -439,20 +439,20 @@ async def finalize_proposal_rejection(
    ↓
    [OPTIONAL] Reserve budget
    BudgetAllocation.reserved += amount
-   
+
 2. SUBMIT PROPOSAL
    ↓
    Reserve budget (if not already reserved)
    BudgetAllocation.reserved += amount
    Create BudgetReservation(status='active')
-   
+
 3a. APPROVED
     ↓
     Convert reservation to allocation
     BudgetAllocation.reserved -= amount
     BudgetAllocation.allocated_amount += amount
     BudgetReservation.status = 'converted'
-    
+
 3b. REJECTED
     ↓
     Release reservation
@@ -466,7 +466,7 @@ async def finalize_proposal_rejection(
 1. CREATE PROPOSAL (Draft)
    ↓
    No reservation yet
-   
+
 2. SUBMIT PROPOSAL (with selections)
    ↓
    Create CrossUtilizationRequest
@@ -474,14 +474,14 @@ async def finalize_proposal_rejection(
    Reserve budget from DONOR projects
    BudgetAllocation.reserved += amount (for each donor)
    Create BudgetReservations
-   
+
 3. APPROVED
    ↓
    Convert reservations to allocations
    For each donor:
      BudgetAllocation.reserved -= amount
      BudgetAllocation.allocated_amount += amount
-   
+
    Transfer to receiver department:
      ReceiverBudget.allocated_amount += total_amount
 ```
@@ -492,28 +492,28 @@ async def finalize_proposal_rejection(
 1. CREATE PROPOSAL
    ↓
    No reservation yet
-   
+
 2. SUBMIT PROPOSAL
    ↓
    Create CrossUtilizationRequest (shortfall only)
    No reservations yet
-   
+
 3. INITIATOR HOD APPROVES
    ↓
    Request status: pending_spg
-   
+
 4. SPG ALLOCATES from donor departments
    ↓
    Create CrossUtilizationAllocations
    Reserve budget from DONOR projects
    BudgetAllocation.reserved += amount (for each donor)
-   
+
 5. DONOR HOD APPROVES each allocation
    ↓
    Convert reservation to allocation
    BudgetAllocation.reserved -= amount
    BudgetAllocation.allocated_amount += amount
-   
+
 6. SENIOR APPROVALS (VP, EVP, etc.)
    ↓
    When final approval:
@@ -542,7 +542,7 @@ async def finalize_proposal_rejection(
 - For: Proposals WITHOUT cross_util_type
 - Action: Reserve from department budget
 
-**2. Convert Reservation on Proposal Approval** [1 hour]  
+**2. Convert Reservation on Proposal Approval** [1 hour]
 - When: Final approval of proposal
 - For: ALL proposals (cross-util and non-cross-util)
 - Action: Convert reserved → allocated
@@ -587,18 +587,18 @@ if not proposal.cross_util_type:
 # Option A: Update ApprovalWorkflowHelper
 async def mark_as_approved(self, proposal_id, approved_by):
     # ... existing code ...
-    
+
     # NEW: Convert budget reservation
     from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
     budget_tracking = BudgetTrackingService(self.session)
-    
+
     await budget_tracking.convert_reservation_to_allocation(
         entity_type='CapExProposal',
         entity_id=proposal_id,
         converted_by=approved_by,
         reason=f"Proposal {proposal.proposal_no} approved"
     )
-    
+
     # ... rest of existing code ...
     await self.session.commit()
 
@@ -618,11 +618,11 @@ async def convert_proposal_budget(proposal_id: str, approved_by: str):
 
 async def record_rejection(self, proposal_id, rejector_id, reason):
     # ... existing code ...
-    
+
     # NEW: Release budget reservations
     from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
     budget_tracking = BudgetTrackingService(self.session)
-    
+
     # Release main reservation
     try:
         await budget_tracking.release_reservation(
@@ -633,10 +633,10 @@ async def record_rejection(self, proposal_id, rejector_id, reason):
         )
     except:
         pass  # May not exist if cross-util
-    
+
     # If cross-util, release all allocations
     # ... (get cross-util request, release all allocation reservations)
-    
+
     # ... rest of existing code ...
     await self.session.commit()
 ```

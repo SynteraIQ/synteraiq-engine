@@ -1592,7 +1592,14 @@ class CapExProposalService(BaseService):
                 submission_data=submission_data,
                 submitted_by=submitted_by
             )
-
+        else:
+            # For non-cross-util proposals, reserve budget from department
+            if proposal.category == 'budgeted' and proposal.department_id:
+                await self._reserve_proposal_budget(
+                    proposal=proposal,
+                    reserved_by=submitted_by
+                )
+        
         # Resolve and create workflow
         workflow_id = await self._resolve_and_create_workflow(
             proposal=proposal,
@@ -1856,6 +1863,114 @@ class CapExProposalService(BaseService):
             )
             return None
 
+    async def _get_department_budget_allocation(
+        self,
+        department_id: UUID,
+        fiscal_year: int
+    ) -> Optional[BudgetAllocation]:
+        """
+        Get budget allocation for a department and fiscal year.
+        
+        Args:
+            department_id: Department ID
+            fiscal_year: Fiscal year
+            
+        Returns:
+            BudgetAllocation or None if not found
+        """
+        from sqlalchemy import select, and_
+        
+        stmt = select(BudgetAllocation).where(
+            and_(
+                BudgetAllocation.department_id == department_id,
+                BudgetAllocation.fiscal_year == fiscal_year,
+                BudgetAllocation.budget_type == 'capex',
+                BudgetAllocation.is_active == True
+            )
+        ).limit(1)
+        
+        result = await self.session.execute(stmt)
+        budget_alloc = result.scalar_one_or_none()
+        
+        if budget_alloc:
+            logger.info(
+                f"  Found budget allocation for dept {department_id}: "
+                f"₹{budget_alloc.available_budget:,.2f} available"
+            )
+        else:
+            logger.warning(f"  No budget allocation found for dept {department_id}, FY{fiscal_year}")
+        
+        return budget_alloc
+
+    async def _reserve_proposal_budget(
+        self,
+        proposal: CapExProposal,
+        reserved_by: UUID
+    ):
+        """
+        Reserve budget when proposal is submitted (for non-cross-util proposals).
+        
+        Args:
+            proposal: Proposal entity
+            reserved_by: User ID reserving the budget
+        """
+        from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
+        
+        logger.info(f"  💰 Reserving budget for non-cross-util proposal...")
+        
+        # Get department budget allocation
+        fiscal_year = proposal.fiscal_year if hasattr(proposal, 'fiscal_year') and proposal.fiscal_year else datetime.now().year
+        
+        budget_alloc = await self._get_department_budget_allocation(
+            department_id=proposal.department_id,
+            fiscal_year=fiscal_year
+        )
+        
+        if not budget_alloc:
+            logger.warning(
+                f"  ⚠️  No budget allocation found for department {proposal.department_id}\n"
+                f"    Proposal will proceed without budget reservation\n"
+                f"    Consider creating department budget allocation"
+            )
+            return
+        
+        # Check if enough budget available
+        if budget_alloc.available_budget < proposal.amount:
+            logger.warning(
+                f"  ⚠️  Insufficient budget:\n"
+                f"    Available: ₹{budget_alloc.available_budget:,.2f}\n"
+                f"    Required: ₹{proposal.amount:,.2f}\n"
+                f"    Shortfall: ₹{proposal.amount - budget_alloc.available_budget:,.2f}"
+            )
+            # Don't block - let it proceed (might trigger cross-util later)
+            return
+        
+        # Reserve budget
+        budget_tracking = BudgetTrackingService(self.session)
+        
+        result = await budget_tracking.reserve_budget(
+            budget_allocation_id=budget_alloc.id,
+            amount=proposal.amount,
+            entity_type='CapExProposal',
+            entity_id=proposal.id,
+            reserved_by=reserved_by,
+            notes=f"Budget reserved for proposal {proposal.proposal_no}",
+            expires_in_days=30  # Auto-release after 30 days if stalled
+        )
+        
+        if result.success:
+            reservation = result.data
+            logger.info(
+                f"  ✓ Budget Reserved:\n"
+                f"    Amount: ₹{proposal.amount:,.2f}\n"
+                f"    From: Department {proposal.department_id}\n"
+                f"    Reservation ID: {reservation.id}\n"
+                f"    Available after: ₹{budget_alloc.available_budget:,.2f}"
+            )
+        else:
+            logger.error(f"  ❌ Failed to reserve budget: {result.message}")
+            raise BusinessException(f"Failed to reserve budget: {result.message}")
+
     async def _create_proposal_creation_audit_trail(
         self,
         proposal: CapExProposal,
@@ -1867,9 +1982,9 @@ class CapExProposalService(BaseService):
         from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
         from uuid import uuid4
         from decimal import Decimal
-
+        
         logger.info(f"  📝 Creating creation audit trail...")
-
+        
         movement = CapExBudgetMovement(
             id=uuid4(),
             proposal_id=proposal.id,
@@ -1896,7 +2011,7 @@ class CapExProposalService(BaseService):
                 "currency": proposal.currency
             }
         )
-
+        
         self.session.add(movement)
         logger.info(f"  ✓ Creation audit trail created: {movement.id}")
 

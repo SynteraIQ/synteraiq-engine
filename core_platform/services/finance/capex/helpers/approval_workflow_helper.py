@@ -182,9 +182,10 @@ class ApprovalWorkflowHelper:
 
         Business Logic:
         1. Validate proposal exists
-        2. Update status to rejected
-        3. Record rejection reason
-        4. Audit trail
+        2. Release ALL budget reservations
+        3. Update status to rejected
+        4. Record rejection reason
+        5. Audit trail
 
         Args:
             proposal_id: Proposal UUID
@@ -192,16 +193,94 @@ class ApprovalWorkflowHelper:
             reason: Rejection reason
         """
         logger.info(
-            f"Recording rejection | "
-            f"proposal_id={proposal_id} | "
-            f"rejector={rejector_id} | "
-            f"reason={reason}"
+            f"═══════════════════════════════════════════════════════════\n"
+            f"❌ RECORDING PROPOSAL REJECTION\n"
+            f"═══════════════════════════════════════════════════════════\n"
+            f"Proposal ID: {proposal_id}\n"
+            f"Rejected By: {rejector_id}\n"
+            f"Reason: {reason}\n"
+            f"═══════════════════════════════════════════════════════════"
         )
 
         proposal = await self.proposal_repo.get_by_id(proposal_id)
 
         if not proposal:
             raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
+
+        logger.info(
+            f"Proposal: {proposal.proposal_no}\n"
+            f"Amount: ₹{proposal.amount:,.2f}\n"
+            f"Cross-Util: {proposal.cross_util_type or 'None'}"
+        )
+
+        # Release budget reservation(s)
+        logger.info(f"  💰 Releasing budget reservation(s)...")
+        from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
+        
+        budget_tracking = BudgetTrackingService(self.session)
+        
+        # Release main proposal reservation (for non-cross-util)
+        try:
+            result = await budget_tracking.release_reservation(
+                entity_type='CapExProposal',
+                entity_id=proposal_id,
+                released_by=rejector_id,
+                reason=f"Proposal rejected: {reason}"
+            )
+            
+            if result.success:
+                released_amount = result.data
+                logger.info(
+                    f"  ✓ Main Reservation Released:\n"
+                    f"    Amount: ₹{released_amount:,.2f}"
+                )
+        except Exception as e:
+            logger.info(
+                f"  ℹ️  No main reservation to release: {e}\n"
+                f"    (May be cross-util with separate allocations)"
+            )
+        
+        # If cross-util, release all allocation reservations
+        if proposal.cross_util_type:
+            logger.info(f"  🔄 Releasing cross-util allocation reservations...")
+            
+            # Get cross-util request
+            from core_platform.repositories.finance import CrossUtilizationRequestRepository
+            from sqlalchemy import select, and_
+            from core_platform.entities.finance import CrossUtilizationRequest
+            
+            stmt = select(CrossUtilizationRequest).where(
+                and_(
+                    CrossUtilizationRequest.triggering_entity_type == 'CapExProposal',
+                    CrossUtilizationRequest.triggering_entity_id == proposal_id
+                )
+            )
+            result = await self.session.execute(stmt)
+            cross_util_request = result.scalar_one_or_none()
+            
+            if cross_util_request:
+                # Get all allocations
+                from core_platform.repositories.finance import CrossUtilizationAllocationRepository
+                alloc_repo = CrossUtilizationAllocationRepository(self.session)
+                allocations = await alloc_repo.find_by_request(cross_util_request.id)
+                
+                released_count = 0
+                for allocation in allocations:
+                    if allocation.status == 'pending':
+                        try:
+                            alloc_result = await budget_tracking.release_reservation(
+                                entity_type='CrossUtilizationAllocation',
+                                entity_id=allocation.id,
+                                released_by=rejector_id,
+                                reason=f"Proposal rejected: {reason}"
+                            )
+                            if alloc_result.success:
+                                released_count += 1
+                                logger.info(f"    ✓ Released: {allocation.donor_name}")
+                        except Exception as e:
+                            logger.warning(f"    ⚠️  Could not release {allocation.donor_name}: {e}")
+                
+                logger.info(f"  ✓ Released {released_count} cross-util reservation(s)")
 
         # Update proposal
         proposal.status = "rejected"
@@ -213,7 +292,11 @@ class ApprovalWorkflowHelper:
         await self.proposal_repo.update(proposal)
         await self.session.commit()
 
-        logger.info(f"✅ Rejection recorded")
+        logger.info(
+            f"═══════════════════════════════════════════════════════════\n"
+            f"✅ PROPOSAL REJECTED & BUDGET RELEASED\n"
+            f"═══════════════════════════════════════════════════════════"
+        )
 
     @audit_event(
         event_type="proposal.final_approved",
@@ -231,20 +314,60 @@ class ApprovalWorkflowHelper:
 
         Business Logic:
         1. Validate proposal exists
-        2. Update status to approved
-        3. Record final approval timestamp
-        4. Audit trail
+        2. Convert budget reservation to allocation
+        3. Update status to approved
+        4. Record final approval timestamp
+        5. Audit trail
 
         Args:
             proposal_id: Proposal UUID
             final_approver_id: Last approver who approved
         """
-        logger.info(f"Marking proposal as approved | proposal_id={proposal_id}")
+        logger.info(
+            f"═══════════════════════════════════════════════════════════\n"
+            f"✅ MARKING PROPOSAL AS APPROVED\n"
+            f"═══════════════════════════════════════════════════════════\n"
+            f"Proposal ID: {proposal_id}\n"
+            f"Approved By: {final_approver_id}\n"
+            f"═══════════════════════════════════════════════════════════"
+        )
 
         proposal = await self.proposal_repo.get_by_id(proposal_id)
 
         if not proposal:
             raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
+
+        logger.info(
+            f"Proposal: {proposal.proposal_no}\n"
+            f"Amount: ₹{proposal.amount:,.2f}\n"
+            f"Cross-Util: {proposal.cross_util_type or 'None'}"
+        )
+
+        # Convert budget reservation to allocation
+        logger.info(f"  💰 Converting budget reservation to allocation...")
+        from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
+        
+        budget_tracking = BudgetTrackingService(self.session)
+        
+        try:
+            result = await budget_tracking.convert_reservation_to_allocation(
+                entity_type='CapExProposal',
+                entity_id=proposal_id,
+                converted_by=final_approver_id,
+                reason=f"Proposal {proposal.proposal_no} approved"
+            )
+            
+            if result.success:
+                logger.info(
+                    f"  ✓ Budget Reservation Converted:\n"
+                    f"    Reserved → Allocated\n"
+                    f"    Amount: ₹{proposal.amount:,.2f}"
+                )
+        except Exception as e:
+            logger.warning(
+                f"  ⚠️  Could not convert reservation (may not exist for cross-util): {e}\n"
+                f"    This is OK for cross-util proposals (budget already allocated by donor HODs)"
+            )
 
         # Update proposal
         proposal.status = "approved"
@@ -257,5 +380,9 @@ class ApprovalWorkflowHelper:
         await self.proposal_repo.update(proposal)
         await self.session.commit()
 
-        logger.info(f"✅ Proposal marked as approved")
+        logger.info(
+            f"═══════════════════════════════════════════════════════════\n"
+            f"✅ PROPOSAL APPROVED & BUDGET ALLOCATED\n"
+            f"═══════════════════════════════════════════════════════════"
+        )
 
