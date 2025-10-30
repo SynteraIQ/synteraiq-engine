@@ -1,6 +1,6 @@
 # CapEx Agent Integration - Progress Report 🚀
 
-**Date:** 2025-10-30  
+**Date:** 2025-10-30
 **Status:** 90% Complete - One Missing Link Identified
 
 ---
@@ -72,10 +72,10 @@
 async def handle_approval_decision_activity(params):
     """Execute business logic after approval"""
     entity_type = params["entity_type"]
-    
+
     if entity_type == "CapExProposal":
         # Call ApprovalWorkflowHelper.mark_as_approved()
-        
+
     elif entity_type == "CrossUtilizationRequest":
         action = params["action"]
         if action == "approve_cross_util_initiation":
