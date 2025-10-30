@@ -601,20 +601,20 @@ async def reserve_budget_endpoint(
 ) -> Dict[str, Any]:
     """
     Reserve budget from a budget allocation.
-    
+
     Used for proposals and cross-utilization requests to hold budget
     while awaiting approval.
-    
+
     Requires permission: finance.budget.reserve
-    
+
     Note: Service layer handles transaction management.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
     from decimal import Decimal
     from datetime import datetime
-    
+
     # ServiceHandler will manage transaction commit/rollback
     service_result = await handler.execute_service(
         service_class=BudgetTrackingService,
@@ -628,15 +628,15 @@ async def reserve_budget_endpoint(
         reason=reason,
         expires_at=datetime.fromisoformat(expires_at) if expires_at else None
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "RESERVE_ERROR"
         )
-    
+
     reservation = service_result.data
-    
+
     return handler.success_response(
         data={
             "id": str(reservation.id),
@@ -660,17 +660,17 @@ async def release_budget_endpoint(
 ) -> Dict[str, Any]:
     """
     Release a budget reservation.
-    
+
     Used when a proposal is rejected or cancelled.
-    
+
     Requires permission: finance.budget.release
-    
+
     Note: Service layer handles transaction management.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
-    
+
     # ServiceHandler will manage transaction commit/rollback
     service_result = await handler.execute_service(
         service_class=BudgetTrackingService,
@@ -680,15 +680,15 @@ async def release_budget_endpoint(
         released_by=current_user.id,
         reason=reason
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "RELEASE_ERROR"
         )
-    
+
     released_amount = service_result.data
-    
+
     return handler.success_response(
         data={"released_amount": float(released_amount)},
         message=f"Released ₹{released_amount:,.2f} successfully"
@@ -710,18 +710,18 @@ async def transfer_budget_endpoint(
 ) -> Dict[str, Any]:
     """
     Transfer budget from one allocation to another.
-    
+
     Used for approved cross-utilization or budget reallocation.
-    
+
     Requires permission: finance.budget.transfer
-    
+
     Note: Service layer handles transaction management.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
     from decimal import Decimal
-    
+
     # ServiceHandler will manage transaction commit/rollback
     service_result = await handler.execute_service(
         service_class=BudgetTrackingService,
@@ -735,15 +735,15 @@ async def transfer_budget_endpoint(
         transferred_by=current_user.id,
         reason=reason
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "TRANSFER_ERROR"
         )
-    
+
     movement = service_result.data
-    
+
     return handler.success_response(
         data={
             "id": str(movement.id) if hasattr(movement, 'id') else None,
