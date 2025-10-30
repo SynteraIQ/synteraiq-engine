@@ -54,7 +54,7 @@ from api_gateway.routers.core.business_role import router as business_role_route
 # from api_gateway.routers.core.notification_test import router as notification_test_router
 
 # Finance routers
-from api_gateway.routers.finance.capex import capex_router
+from api_gateway.routers.finance.capex import capex_router, aop_router
 from api_gateway.routers.finance.budget import router as budget_router  # Budget management
 from api_gateway.routers.finance.budget_check import router as budget_check_router  # Budget availability check
 from api_gateway.routers.finance.cross_utilization import router as cross_utilization_router
@@ -572,6 +572,7 @@ app.include_router(role_map_router,   prefix=f"{API_V1_STR}/core")
 # app.include_router(notification_test_router, prefix=f"{API_V1_STR}/core")  # Test endpoints
 # Finance routers
 app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
+app.include_router(aop_router,        prefix=API_V1_STR, tags=["AOP"])  # Path-based: /playbooks/{playbook_slug}/aop
 app.include_router(budget_router,     prefix=f"{API_V1_STR}/finance")
 app.include_router(budget_check_router, prefix=f"{API_V1_STR}/finance")
 app.include_router(cross_utilization_router, prefix=f"{API_V1_STR}/finance")
