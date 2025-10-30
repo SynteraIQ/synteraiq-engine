@@ -894,29 +894,29 @@ class CrossUtilizationService:
     ) -> List[CrossUtilizationAllocation]:
         """
         Get pending allocations for donor HOD approval.
-        
+
         Args:
             department_id: Optional filter by donor department
-            
+
         Returns:
             List of pending CrossUtilizationAllocations
         """
         from sqlalchemy import select, and_
-        
+
         conditions = [CrossUtilizationAllocation.status == 'pending']
-        
+
         if department_id:
             conditions.append(CrossUtilizationAllocation.donor_department_id == department_id)
-        
+
         stmt = select(CrossUtilizationAllocation).where(and_(*conditions))
         result = await self.session.execute(stmt)
         allocations = result.scalars().all()
-        
+
         logger.info(
             f"Found {len(allocations)} pending allocation(s)" +
             (f" for department {department_id}" if department_id else "")
         )
-        
+
         return allocations
 
     async def reject_donor_hod(
