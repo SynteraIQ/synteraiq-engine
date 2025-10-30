@@ -879,7 +879,7 @@ class WorkflowExecutionService:
                 step_run=step_run,
                 workflow_run_id=workflow_run_id
             )
-            
+
             if not can_approve:
                 self.logger.warning(
                     f"❌ RBAC DENIAL: User {user_id} cannot approve step {step_run.step_name}\n"
@@ -895,7 +895,7 @@ class WorkflowExecutionService:
                         "required_role": step_run.context.get('metadata', {}).get('business_role_code')
                     }
                 )
-            
+
             self.logger.info(f"✅ RBAC: User {user_id} authorized to approve step")
 
             # Send approval signal to Temporal
@@ -1033,7 +1033,7 @@ class WorkflowExecutionService:
                 step_run=step_run,
                 workflow_run_id=workflow_run_id
             )
-            
+
             if not can_reject:
                 self.logger.warning(
                     f"❌ RBAC DENIAL: User {user_id} cannot reject step {step_run.step_name}\n"
@@ -1048,7 +1048,7 @@ class WorkflowExecutionService:
                         "step_name": step_run.step_name
                     }
                 )
-            
+
             self.logger.info(f"✅ RBAC: User {user_id} authorized to reject step")
 
             # Send rejection signal to Temporal
@@ -1505,7 +1505,7 @@ class WorkflowExecutionService:
                 errors=[f"System error: {str(e)}"],
                 metadata={"run_id": str(run_id), "error_type": type(e).__name__}
             )
-    
+
     async def _validate_user_can_approve_step(
         self,
         user_id: UUID,
@@ -1514,18 +1514,18 @@ class WorkflowExecutionService:
     ) -> tuple[bool, Optional[str]]:
         """
         Comprehensive RBAC validation for approval/rejection.
-        
+
         Checks:
         1. User is assigned to this step
         2. User has required business role
         3. User is in correct department (for HOD steps)
         4. Previous steps are completed
-        
+
         Args:
             user_id: User attempting to approve/reject
             step_run: StepRun entity
             workflow_run_id: Workflow run ID
-            
+
         Returns:
             Tuple of (can_approve: bool, error_message: Optional[str])
         """
@@ -1538,20 +1538,20 @@ class WorkflowExecutionService:
             f"Step Type: {step_run.step_type}\n"
             f"═══════════════════════════════════════════════════════════"
         )
-        
+
         # Get step metadata
         metadata = step_run.context.get('metadata', {}) if step_run.context else {}
         business_role_code = metadata.get('business_role_code')
         department_id = metadata.get('department_id')
         assigned_users = metadata.get('approver_user_ids', [])
-        
+
         self.logger.info(
             f"Step Requirements:\n"
             f"  Business Role: {business_role_code or 'None'}\n"
             f"  Department: {department_id or 'None'}\n"
             f"  Assigned Users: {len(assigned_users)} user(s)"
         )
-        
+
         # Check 1: User Assignment
         if assigned_users and str(user_id) not in assigned_users:
             self.logger.warning(
@@ -1560,9 +1560,9 @@ class WorkflowExecutionService:
                 f"     Assigned: {assigned_users}"
             )
             return False, "You are not assigned to approve this step"
-        
+
         self.logger.info(f"  ✅ Check 1 PASSED: User assignment")
-        
+
         # Check 2: Business Role (if required)
         if business_role_code:
             has_role, role_error = await self._check_user_has_business_role(
@@ -1570,7 +1570,7 @@ class WorkflowExecutionService:
                 business_role_code=business_role_code,
                 department_id=department_id if business_role_code == 'HOD' else None
             )
-            
+
             if not has_role:
                 self.logger.warning(
                     f"  ❌ Check 2 FAILED: Business role\n"
@@ -1578,43 +1578,43 @@ class WorkflowExecutionService:
                     f"     Department: {department_id}"
                 )
                 return False, role_error or f"You do not have the required business role: {business_role_code}"
-            
+
             self.logger.info(f"  ✅ Check 2 PASSED: Business role '{business_role_code}'")
         else:
             self.logger.info(f"  ⏭️  Check 2 SKIPPED: No business role required")
-        
+
         # Check 3: Previous Steps Completed
         if step_run.sequence > 1:
             from core_platform.entities.workflow import StepRun as StepRunEntity
-            
+
             stmt = select(StepRunEntity).where(
                 StepRunEntity.workflow_run_id == workflow_run_id,
                 StepRunEntity.sequence < step_run.sequence
             )
             result = await self.session.execute(stmt)
             previous_steps = result.scalars().all()
-            
+
             incomplete_steps = [s for s in previous_steps if s.status != 'completed']
-            
+
             if incomplete_steps:
                 self.logger.warning(
                     f"  ❌ Check 3 FAILED: Previous steps not completed\n"
                     f"     Incomplete: {[s.step_name for s in incomplete_steps]}"
                 )
                 return False, "Previous approval steps must be completed first"
-            
+
             self.logger.info(f"  ✅ Check 3 PASSED: All previous steps completed")
         else:
             self.logger.info(f"  ⏭️  Check 3 SKIPPED: First step in workflow")
-        
+
         self.logger.info(
             f"═══════════════════════════════════════════════════════════\n"
             f"✅ RBAC VALIDATION PASSED\n"
             f"═══════════════════════════════════════════════════════════"
         )
-        
+
         return True, None
-    
+
     async def _check_user_has_business_role(
         self,
         user_id: UUID,
@@ -1623,14 +1623,14 @@ class WorkflowExecutionService:
     ) -> tuple[bool, Optional[str]]:
         """
         Check if user has the required business role.
-        
+
         For department-specific roles (HOD), also validates department.
-        
+
         Args:
             user_id: User ID to check
             business_role_code: Required role code (HOD, VP, EVP, etc.)
             department_id: Required department (for HOD role)
-            
+
         Returns:
             Tuple of (has_role: bool, error_message: Optional[str])
         """
@@ -1638,14 +1638,14 @@ class WorkflowExecutionService:
         from sqlalchemy import select, and_
         from core_platform.entities.core.user_business_role import UserBusinessRole
         from core_platform.entities.core.business_role import BusinessRole
-        
+
         self.logger.info(
             f"    Checking business role:\n"
             f"      User: {user_id}\n"
             f"      Required Role: {business_role_code}\n"
             f"      Required Dept: {department_id or 'Any'}"
         )
-        
+
         # Query user's business roles with join
         stmt = select(UserBusinessRole).join(
             BusinessRole,
@@ -1657,13 +1657,13 @@ class WorkflowExecutionService:
                 UserBusinessRole.is_active == True
             )
         )
-        
+
         result = await self.session.execute(stmt)
         user_roles = result.scalars().all()
-        
+
         if not user_roles:
             return False, f"User does not have business role: {business_role_code}"
-        
+
         # For HOD, validate department
         if business_role_code == 'HOD' and department_id:
             # Check if any role assignment matches the department
@@ -1671,14 +1671,14 @@ class WorkflowExecutionService:
                 r for r in user_roles
                 if r.department_id == department_id
             ]
-            
+
             if not matching_roles:
                 user_depts = [str(r.department_id) for r in user_roles if r.department_id]
                 return False, f"User is HOD of different department(s): {user_depts}. Required: {department_id}"
-            
+
             self.logger.info(f"      ✓ User is HOD of required department")
         else:
             self.logger.info(f"      ✓ User has role {business_role_code}")
-        
+
         return True, None
 
