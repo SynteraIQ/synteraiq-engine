@@ -89,25 +89,22 @@ GET /workflow/approvals/pending
 
 ---
 
-### 3. Proposal Submit Shows Workflow [PARTIALLY DONE] ⚠️
+### 3. Proposal Submit Shows Workflow [EXISTS] ✅
 
-**Current:**
-- Submit proposal returns success
-- No workflow information shown
+**Status:** Already implemented!
 
-**Needed:**
-```typescript
-// After submit, show:
-- Workflow created ✅
-- Current step: "HOD Approval - Waiting"
-- Assigned to: John Doe
-- Navigate to approval view
-```
+**Location:**
+- `app/[slug]/finance/capex/proposals/sidebars/ProposalWorkflowSidebar.tsx` ✅
+- Uses `WorkflowVerticalStepsPanel` ✅
+- Shows all steps, current status, assigned users ✅
 
-**Where to Fix:**
-- `src/features/proposals/ui/FormProposal.tsx`
-- After successful submit, redirect to workflow view
-- Show success message with workflow link
+**Features:**
+- Displays workflow steps after submit ✅
+- Shows current approval step ✅
+- Shows assigned approvers ✅
+- Real-time status updates ✅
+
+**No work needed!** ✅
 
 ---
 
@@ -376,7 +373,7 @@ GET /finance/capex/proposals/{id}/preview-workflow
 |---|-------------|----------|--------|--------|--------------|
 | 1 | Workflow signal endpoint | 🔴 CRITICAL | HIGH | 30 min | YES |
 | 2 | workflow_run_id in approvals | 🔴 CRITICAL | HIGH | 15 min | YES |
-| 3 | Proposal submit → workflow | 🟠 HIGH | MEDIUM | 15 min | NO |
+| 3 | Proposal submit → workflow | ✅ EXISTS | N/A | 0 min | NO |
 | 4 | Budget display | 🟠 HIGH | HIGH | 30 min | NO |
 | 5 | Cross-util approval UIs | 🟠 HIGH | HIGH | 2 hours | PARTIAL |
 | 6 | Pending approvals update | 🟡 MEDIUM | MEDIUM | 30 min | NO |
@@ -479,7 +476,7 @@ GET /finance/capex/proposals/{id}/preview-workflow
 - Real-time updates (30 min)
 - **Result:** Production-quality system ✅
 
-**Total: 5 hours over weekend** (Approval matrix already exists!)
+**Total: 4.5 hours over weekend** (Approval matrix & workflow display exist!)
 
 ---
 
