@@ -6,6 +6,7 @@ The legacy api layer still uses sync connections from api/db/database.py.
 """
 
 from typing import Any, AsyncGenerator, Dict, Optional
+from contextlib import asynccontextmanager
 import logging
 import os
 import ssl as ssl_lib
@@ -115,3 +116,30 @@ async def get_async_db() -> AsyncGenerator[AsyncSession, None]:
 
 # Alias for consistency with auth router
 get_async_session = get_async_db
+
+
+@asynccontextmanager
+async def get_async_session_context() -> AsyncGenerator[AsyncSession, None]:
+    """
+    Context manager for async database session.
+
+    Use this in Temporal activities and other non-FastAPI contexts.
+    Automatically commits on success and rolls back on errors.
+
+    Example:
+        async with get_async_session_context() as session:
+            # Use session here
+            await session.execute(...)
+
+    Yields:
+        AsyncSession: Database session with auto-commit/rollback
+    """
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+        finally:
+            await session.close()
