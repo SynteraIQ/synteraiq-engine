@@ -1109,87 +1109,149 @@ class ImprovedAOPUploadService(BaseService):
         return list(years.values())
 
 
-    async def get_upload_history(
+    async def search_upload_history(
         self,
         account_id: UUID,
-        limit: int = 10,
-        offset: int = 0,
-        workspace_id: Optional[UUID] = None
+        workspace_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
+        status: Optional[str] = None,
+        search_term: Optional[str] = None,
+        sort_by: str = "uploaded_at",
+        sort_order: str = "desc",
+        page: int = 1,
+        page_size: int = 20
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Get upload history for an account.
+        Search upload history with filters, sorting, and pagination.
 
         Args:
             account_id: Account UUID
-            limit: Maximum records to return
-            offset: Pagination offset
             workspace_id: Optional workspace filter
+            fiscal_year: Filter by fiscal year
+            status: Filter by status (success, failed, partial, processing)
+            search_term: Search in filename or notes
+            sort_by: Field to sort by (uploaded_at, file_size, filename, status, projects_created)
+            sort_order: Sort order (asc, desc)
+            page: Page number (1-based)
+            page_size: Items per page
 
         Returns:
-            Dictionary with history records and metadata
+            ServiceResult with paginated upload history
         """
         from core_platform.entities.core import User
-        from sqlalchemy import select
+        from sqlalchemy import select, and_, or_, func, desc as sql_desc, asc as sql_asc
 
         try:
-            # Get history records using BaseRepository pattern (returns tuple)
-            history_records, total_count, total_pages = await self._history_repo.get_history_by_account(
-                account_id=account_id,
-                limit=limit,
-                offset=offset,
-                workspace_id=workspace_id
+            # Build base query
+            query = select(AOPUploadHistory).where(
+                and_(
+                    AOPUploadHistory.account_id == account_id,
+                    AOPUploadHistory.deleted_at.is_(None)
+                )
             )
 
-            # Fetch user details for each history record
-            for record in history_records:
-                if hasattr(record, 'uploaded_by') and record.uploaded_by:
-                    # Get user details
-                    user_stmt = select(User).where(User.id == record.uploaded_by)
-                    user_result = await self.session.execute(user_stmt)
-                    user = user_result.scalar_one_or_none()
+            # Apply filters
+            if workspace_id:
+                query = query.where(AOPUploadHistory.workspace_id == workspace_id)
 
-                    # Add user details to record
-                    if user:
-                        record.uploader_name = f"{user.first_name} {user.last_name}".strip() or user.email
-                        record.uploader_email = user.email
-                    else:
-                        record.uploader_name = "Unknown User"
-                        record.uploader_email = None
+            if fiscal_year:
+                query = query.where(AOPUploadHistory.fiscal_year == fiscal_year)
 
-            # Get statistics
-            stats = await self._history_repo.get_upload_stats(
-                account_id=account_id,
-                workspace_id=workspace_id
-            )
+            if status:
+                query = query.where(AOPUploadHistory.status == status)
 
-            history_data = {
-                'history': history_records,
-                'total': total_count,
-                'total_pages': total_pages,
-                'limit': limit,
-                'offset': offset,
-                'stats': stats
+            if search_term:
+                search_pattern = f"%{search_term}%"
+                query = query.where(
+                    or_(
+                        AOPUploadHistory.filename.ilike(search_pattern),
+                        AOPUploadHistory.original_filename.ilike(search_pattern),
+                        AOPUploadHistory.processing_notes.ilike(search_pattern),
+                        AOPUploadHistory.message.ilike(search_pattern)
+                    )
+                )
+
+            # Count total before pagination
+            count_query = select(func.count()).select_from(query.subquery())
+            count_result = await self.session.execute(count_query)
+            total_count = count_result.scalar() or 0
+
+            # Apply sorting
+            sort_field_map = {
+                "uploaded_at": AOPUploadHistory.uploaded_at,
+                "file_size": AOPUploadHistory.file_size,
+                "filename": AOPUploadHistory.filename,
+                "status": AOPUploadHistory.status,
+                "projects_created": AOPUploadHistory.projects_created,
+                "projects_updated": AOPUploadHistory.projects_updated,
+                "success_rate": AOPUploadHistory.success_rate,
+                "processing_time": AOPUploadHistory.processing_time
             }
+            
+            sort_field = sort_field_map.get(sort_by, AOPUploadHistory.uploaded_at)
+            if sort_order.lower() == "asc":
+                query = query.order_by(sql_asc(sort_field))
+            else:
+                query = query.order_by(sql_desc(sort_field))
+
+            # Apply pagination
+            offset = (page - 1) * page_size
+            query = query.limit(page_size).offset(offset)
+
+            # Execute query
+            result = await self.session.execute(query)
+            history_records = result.scalars().all()
+
+            # Get user lookup for display names
+            user_ids = {record.uploaded_by for record in history_records if record.uploaded_by}
+            user_lookup = {}
+            
+            if user_ids:
+                user_query = select(User.id, User.email, User.first_name, User.last_name).where(
+                    User.id.in_(list(user_ids))
+                )
+                user_result = await self.session.execute(user_query)
+                for row in user_result:
+                    user_name = row.email
+                    if row.first_name:
+                        user_name = f"{row.first_name} {row.last_name or ''}".strip()
+                    user_lookup[str(row.id)] = user_name
+
+            # Transform to response format
+            from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
+            
+            items = []
+            for record in history_records:
+                response_obj = AOPMapper.to_upload_history_response(record, user_lookup)
+                item_dict = response_obj.model_dump()
+                
+                # Remove base response fields
+                for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+                    item_dict.pop(field, None)
+                
+                items.append(item_dict)
+
+            # Calculate pagination metadata
+            total_pages = (total_count + page_size - 1) // page_size if total_count > 0 else 1
 
             return ServiceResult.success_result(
-                message=f"Retrieved {len(history_records)} upload history records",
-                data=history_data,
-                metadata={
-                    "account_id": str(account_id),
-                    "total_count": total_count,
+                message=f"Found {len(items)} upload history records",
+                data={
+                    "items": items,
+                    "total": total_count,
+                    "page": page,
+                    "page_size": page_size,
                     "total_pages": total_pages,
-                    "pagination": {
-                        "limit": limit,
-                        "offset": offset,
-                        "has_more": offset + len(history_records) < total_count
-                    }
+                    "has_next": page < total_pages,
+                    "has_prev": page > 1
                 }
             )
+
         except Exception as e:
-            logger.error(f"Error getting upload history: {e}")
+            logger.error(f"Error searching upload history: {str(e)}", exc_info=True)
             return ServiceResult.error_result(
-                message="Failed to retrieve upload history",
-                errors=[f"Database error: {str(e)}"]
+                message="Failed to search upload history",
+                errors=[str(e)]
             )
 
 

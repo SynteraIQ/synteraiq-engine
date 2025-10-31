@@ -22,8 +22,6 @@ from api_gateway.dependencies.context_resolver import ResolvedContext, resolve_c
 from core_platform.db.async_session import get_async_session
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
-from core_platform.services.finance.capex.aop_upload_search_service import AOPUploadHistorySearchService
-from core_platform.services.base_search_service import SearchRequest
 from core_platform.repositories.playbook_repository import PlaybookRepository
 from core_platform.utils.logging import get_logger
 
@@ -294,25 +292,6 @@ async def list_upload_history(
     handler = ServiceHandler(session, current_user)
 
     try:
-        # Build search request
-        # Convert filters from dict to list of filter objects
-        filter_list = []
-        if fiscal_year:
-            filter_list.append({"field": "fiscal_year", "operator": "eq", "value": fiscal_year})
-        if status:
-            filter_list.append({"field": "status", "operator": "eq", "value": status})
-
-        search_req = SearchRequest(
-            account_id=current_user.account_id,
-            workspace_id=ctx.workspace_id,
-            search_term="",
-            filters=filter_list,
-            page=page,
-            page_size=page_size,
-            sort_by=sort_by or "uploaded_at",
-            sort_order=sort_order or "desc"
-        )
-
         logger.info(
             f"Fetching upload history\n"
             f"  Playbook: {playbook_slug}\n"
@@ -322,9 +301,16 @@ async def list_upload_history(
         )
 
         result = await handler.execute_service(
-            service_class=AOPUploadHistorySearchService,
-            method_name="search",
-            request=search_req
+            service_class=AOPUploadService,
+            method_name="search_upload_history",
+            account_id=current_user.account_id,
+            workspace_id=ctx.workspace_id,
+            fiscal_year=fiscal_year,
+            status=status,
+            sort_by=sort_by or "uploaded_at",
+            sort_order=sort_order or "desc",
+            page=page,
+            page_size=page_size
         )
 
         if not result.success:
