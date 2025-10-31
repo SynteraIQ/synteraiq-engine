@@ -22,7 +22,6 @@ from api_gateway.dependencies.context_resolver import ResolvedContext, resolve_c
 from core_platform.db.async_session import get_async_session
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
-from core_platform.services.finance.capex.aop_project_search_service import AOPProjectSearchService
 from core_platform.services.finance.capex.aop_upload_search_service import AOPUploadHistorySearchService
 from core_platform.services.base_search_service import SearchRequest
 from core_platform.repositories.playbook_repository import PlaybookRepository
@@ -66,22 +65,6 @@ async def list_projects(
     handler = ServiceHandler(session, current_user)
 
     try:
-        # Build search request
-        search_req = SearchRequest(
-            account_id=current_user.account_id,
-            workspace_id=ctx.workspace_id,
-            search_term=search_term or "",
-            filters={
-                "fiscal_year": fiscal_year,
-                "department_id": str(department_id) if department_id else None,
-                "status": status
-            },
-            page=page,
-            page_size=page_size,
-            sort_by=sort_by or "created_at",
-            sort_order=sort_order or "desc"
-        )
-
         logger.info(
             f"Listing AOP projects\n"
             f"  Playbook: {playbook_slug}\n"
@@ -90,10 +73,20 @@ async def list_projects(
             f"  Page: {page}/{page_size}"
         )
 
+        # Calculate offset from page
+        offset = (page - 1) * page_size
+
         result = await handler.execute_service(
-            service_class=AOPProjectSearchService,
-            method_name="search",
-            search_request=search_req
+            service_class=AOPProjectService,
+            method_name="list_projects",
+            account_id=current_user.account_id,
+            workspace_id=ctx.workspace_id,
+            search=search_term,
+            department=str(department_id) if department_id else None,
+            status=status,
+            fiscal_year=fiscal_year,
+            limit=page_size,
+            offset=offset
         )
 
         if not result.success:
