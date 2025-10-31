@@ -320,7 +320,7 @@ async def list_upload_history(
         result = await handler.execute_service(
             service_class=AOPUploadHistorySearchService,
             method_name="search",
-            search_request=search_req
+            request=search_req
         )
 
         if not result.success:
