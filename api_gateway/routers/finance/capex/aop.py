@@ -95,11 +95,30 @@ async def list_projects(
                 code="SEARCH_FAILED"
             )
 
-        logger.info(f"✅ Retrieved {len(result.data.get('items', []))} AOP projects")
+        # Transform entities to API response format (ROUTER LAYER responsibility)
+        from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
+        
+        projects = result.data.get('items', [])
+        transformed_items = []
+        
+        for project in projects:
+            response_obj = AOPMapper.to_project_response(project)
+            project_dict = response_obj.model_dump()
+            
+            # Remove base response fields
+            for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+                project_dict.pop(field, None)
+            
+            transformed_items.append(project_dict)
+
+        logger.info(f"✅ Retrieved {len(transformed_items)} AOP projects")
 
         return handler.success_response(
-            data=result.data,
-            message=f"Retrieved {len(result.data.get('items', []))} projects"
+            data={
+                "items": transformed_items,
+                "total": result.data.get('total', len(transformed_items))
+            },
+            message=f"Retrieved {len(transformed_items)} projects"
         )
 
     except Exception as e:
