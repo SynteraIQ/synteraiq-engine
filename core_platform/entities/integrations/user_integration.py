@@ -8,10 +8,10 @@ from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 
 from core_platform.entities.base import BaseEntity
-from core_platform.entities.mixins.base import TenantScopedMixin
+from core_platform.entities.mixins.base import TenantScopedMixin, WorkspaceScopedMixin
 
 
-class UserIntegration(BaseEntity, TenantScopedMixin):
+class UserIntegration(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     """
     User's connected integrations.
     
@@ -25,7 +25,7 @@ class UserIntegration(BaseEntity, TenantScopedMixin):
         scopes: OAuth scopes granted by user (JSONB array)
         consent_granted_at: When user granted consent
         last_sync_at: Last successful sync/API call
-        metadata: Provider-specific metadata (JSONB)
+        provider_metadata: Provider-specific metadata (JSONB)
     """
     
     __tablename__ = "user_integrations"
@@ -47,7 +47,7 @@ class UserIntegration(BaseEntity, TenantScopedMixin):
     last_sync_at = Column(DateTime(timezone=True), nullable=True)
     
     # Provider-specific metadata
-    metadata = Column(JSONB, nullable=False, default=dict)
+    provider_metadata = Column(JSONB, nullable=False, default=dict)
     # Example: {"graph_user_id": "abc123", "tenant_id": "xyz789", "display_name": "John Doe"}
     
     # Relationships

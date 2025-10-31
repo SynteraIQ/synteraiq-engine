@@ -116,11 +116,12 @@ class Settings(BaseSettings):
     # Connect IQ Integration Platform
     CONNECT_IQ_ENABLED: bool = os.getenv("CONNECT_IQ_ENABLED", "true").lower() == "true"
     
-    # Microsoft 365 MCP Wrapper (uses same Azure credentials as SSO)
+    # Microsoft OAuth for Authentication (uses same Azure credentials as SSO)
+    # For authentication, we use the same callback as Azure SSO
     MICROSOFT_CLIENT_ID: Optional[str] = os.getenv("MICROSOFT_CLIENT_ID", os.getenv("AZURE_CLIENT_ID"))
     MICROSOFT_CLIENT_SECRET: Optional[str] = os.getenv("MICROSOFT_CLIENT_SECRET", os.getenv("AZURE_CLIENT_SECRET"))
     MICROSOFT_TENANT_ID: Optional[str] = os.getenv("MICROSOFT_TENANT_ID", os.getenv("AZURE_TENANT_ID"))
-    MICROSOFT_REDIRECT_URI: str = os.getenv("MICROSOFT_REDIRECT_URI", "http://localhost:8000/api/v1/connect/microsoft/callback")
+    MICROSOFT_REDIRECT_URI: str = os.getenv("MICROSOFT_REDIRECT_URI", "http://localhost:8000/api/v1/auth/azure/callback")  # Same as Azure SSO for authentication
     
     # Token encryption for Connect IQ (use Fernet key)
     INTEGRATION_TOKEN_ENCRYPTION_KEY: str = os.getenv("INTEGRATION_TOKEN_ENCRYPTION_KEY", "")

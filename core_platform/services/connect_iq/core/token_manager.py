@@ -313,6 +313,40 @@ class TokenManager:
             logger.error(f"Failed to retrieve refresh token from PostgreSQL: {e}")
             return None
     
+    async def revoke_access_token(
+        self,
+        user_integration_id: UUID
+    ) -> bool:
+        """
+        Revoke only the access token from Redis (keeps refresh token).
+        
+        Use this when you want to force a token refresh on the next request,
+        but keep the integration connected (e.g., when disconnecting a service
+        but other services remain connected).
+        
+        Args:
+            user_integration_id: User integration ID
+            
+        Returns:
+            True if access token was revoked, False otherwise
+        """
+        try:
+            redis_client = await self._get_redis_client()
+            redis_key = self._get_redis_key(user_integration_id, "access")
+            
+            deleted = await redis_client.delete(redis_key)
+            
+            if deleted:
+                logger.info(f"Access token revoked from Redis for integration {user_integration_id} (refresh token preserved)")
+                return True
+            else:
+                logger.debug(f"No access token found in Redis for integration {user_integration_id}")
+                return False
+                
+        except Exception as e:
+            logger.error(f"Failed to revoke access token from Redis: {e}")
+            return False
+    
     async def revoke_tokens(
         self,
         user_integration_id: UUID
@@ -323,6 +357,8 @@ class TokenManager:
         Removes:
         - Access token from Redis
         - Refresh token from PostgreSQL
+        
+        Use this when fully disconnecting an integration.
         
         Args:
             user_integration_id: User integration ID
@@ -335,19 +371,8 @@ class TokenManager:
             "refresh_revoked": False
         }
         
-        # Remove access token from Redis
-        try:
-            redis_client = await self._get_redis_client()
-            redis_key = self._get_redis_key(user_integration_id, "access")
-            
-            deleted = await redis_client.delete(redis_key)
-            result["access_revoked"] = deleted > 0
-            
-            if deleted:
-                logger.info(f"Access token revoked from Redis for integration {user_integration_id}")
-                
-        except Exception as e:
-            logger.error(f"Failed to revoke access token from Redis: {e}")
+        # Revoke only the access token (keeps refresh token)
+        result["access_revoked"] = await self.revoke_access_token(user_integration_id)
         
         # Remove refresh token from PostgreSQL
         try:

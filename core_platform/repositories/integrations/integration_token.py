@@ -82,15 +82,19 @@ class IntegrationTokenRepository(BaseRepository[IntegrationToken]):
         Returns:
             Number of tokens deleted
         """
-        tokens = await self.get_all_by_field(
-            "user_integration_id",
-            user_integration_id
+        # Get all tokens for this integration
+        stmt = select(IntegrationToken).where(
+            IntegrationToken.user_integration_id == user_integration_id
         )
+        result = await self.session.execute(stmt)
+        tokens = list(result.scalars().all())
         
+        # Delete all tokens
         for token in tokens:
             await self.session.delete(token)
         
         await self.session.flush()
+        
         return len(tokens)
     
     async def cleanup_expired_tokens(

@@ -4,7 +4,7 @@ Connect IQ - Integration Management Router
 API endpoints for managing integrations with external providers.
 """
 
-from typing import List
+from typing import List, Dict, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request
@@ -19,9 +19,10 @@ from api_gateway.contracts.v1.connect.integration_contracts import (
 )
 from api_gateway.contracts.v1.connect.oauth_contracts import OAuthURLResponse
 from api_gateway.dependencies.auth import get_current_user
-from api_gateway.dependencies.database import get_async_session
-from api_gateway.dependencies.request_id import get_request_id
+from api_gateway.dependencies.common import get_request_id
 from api_gateway.middleware.rate_limit import limiter
+
+from core_platform.db.async_session import get_async_session
 
 from core_platform.services.connect_iq.core.integration_manager import (
     IntegrationManager,
@@ -195,7 +196,7 @@ async def get_integration_details(
             scopes=integration.scopes or [],
             consent_granted_at=integration.consent_granted_at,
             last_sync_at=integration.last_sync_at,
-            metadata=integration.metadata or {},
+            metadata=integration.provider_metadata or {},
             created_at=integration.created_at,
             updated_at=integration.updated_at
         )

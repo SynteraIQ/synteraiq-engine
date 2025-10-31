@@ -11,15 +11,17 @@ Provides centralized access to Microsoft Graph API with:
 - Service facades (Outlook, OneDrive, Teams, Calendar)
 """
 
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, TYPE_CHECKING
 from uuid import UUID
 import time
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.connect_iq.core.token_manager import TokenManager
-from core_platform.services.connect_iq.core.scope_validator import ScopeValidator, ScopeValidationError
 from core_platform.services.connect_iq.core.audit_logger import AuditLogger
+
+if TYPE_CHECKING:
+    from core_platform.services.connect_iq.core.scope_validator import ScopeValidator, ScopeValidationError
 from core_platform.services.connect_iq.mcp.graph_client import (
     GraphClient,
     GraphAPIError,
@@ -73,6 +75,9 @@ class MCPWrapper:
             session: Database session
             redis_client: Redis client for token caching
         """
+        # Import here to avoid circular dependency
+        from core_platform.services.connect_iq.core.scope_validator import ScopeValidator
+        
         self.session = session
         
         # Initialize components
@@ -162,6 +167,9 @@ class MCPWrapper:
             GraphAPIError: If API call fails
             MCPWrapperError: If token management fails
         """
+        # Import here to avoid circular dependency
+        from core_platform.services.connect_iq.core.scope_validator import ScopeValidationError
+        
         start_time = time.time()
         
         # Get user integration for account_id

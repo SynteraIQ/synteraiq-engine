@@ -67,13 +67,22 @@ OPERATION_SCOPES = {
     "calendar.delete_event": ["Calendars.ReadWrite"],
 }
 
+# Permission management scopes (requires admin consent)
+PERMISSION_MANAGEMENT_SCOPES = {
+    "revoke_permissions": ["DelegatedPermissionGrant.ReadWrite.All"],
+    "manage_app_role_assignments": ["AppRoleAssignment.ReadWrite.All"]
+}
+
 # Common scope combinations
 COMMON_SCOPE_SETS = {
     "basic": ["User.Read"],
+    "sso": ["openid", "profile", "email", "User.Read", "offline_access"],
     "email_read": ["Mail.Read", "User.Read", "offline_access"],
     "email_full": ["Mail.Read", "Mail.Send", "User.Read", "offline_access"],
+    "email_full_with_revocation": ["Mail.Read", "Mail.Send", "Mail.ReadWrite", "User.Read", "offline_access", "DelegatedPermissionGrant.ReadWrite.All"],
     "files_read": ["Files.Read", "User.Read", "offline_access"],
     "files_full": ["Files.ReadWrite", "User.Read", "offline_access"],
+    "files_full_with_revocation": ["Files.Read", "Files.ReadWrite", "User.Read", "offline_access", "DelegatedPermissionGrant.ReadWrite.All"],
     "chat_read": ["Chat.Read", "User.Read", "offline_access"],
     "chat_full": ["Chat.ReadWrite", "User.Read", "offline_access"],
     "calendar_read": ["Calendars.Read", "User.Read", "offline_access"],
@@ -85,6 +94,15 @@ COMMON_SCOPE_SETS = {
         "Calendars.ReadWrite",
         "User.Read",
         "offline_access"
+    ],
+    "all_with_revocation": [
+        "Mail.Read", "Mail.Send", "Mail.ReadWrite",
+        "Files.ReadWrite",
+        "Chat.ReadWrite",
+        "Calendars.ReadWrite",
+        "User.Read",
+        "offline_access",
+        "DelegatedPermissionGrant.ReadWrite.All"
     ]
 }
 

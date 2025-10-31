@@ -167,7 +167,7 @@ async def run_migrations() -> None:
         # Run migrations
         logger.info("🔄 Running migrations (alembic upgrade head)...")
         result = subprocess.run(
-            [alembic_cmd, "upgrade", "head"],
+            [alembic_cmd, "upgrade", "heads"],
             env=env,
             capture_output=True,
             text=True,

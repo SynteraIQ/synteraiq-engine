@@ -23,8 +23,8 @@ def upgrade():
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.text('now()')),
         sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.text('now()')),
-        sa.Column('created_by_id', postgresql.UUID(as_uuid=True), nullable=True),
-        sa.Column('updated_by_id', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('created_by', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('updated_by', postgresql.UUID(as_uuid=True), nullable=True),
         
         # Provider identification
         sa.Column('name', sa.String(100), nullable=False, unique=True),
@@ -49,8 +49,8 @@ def upgrade():
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.text('now()')),
         sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.text('now()')),
-        sa.Column('created_by_id', postgresql.UUID(as_uuid=True), nullable=True),
-        sa.Column('updated_by_id', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('created_by', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('updated_by', postgresql.UUID(as_uuid=True), nullable=True),
         
         # Tenant scoping
         sa.Column('account_id', postgresql.UUID(as_uuid=True), nullable=False),
@@ -65,7 +65,7 @@ def upgrade():
         sa.Column('scopes', postgresql.JSONB, nullable=False, server_default='[]'),
         sa.Column('consent_granted_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('last_sync_at', sa.DateTime(timezone=True), nullable=True),
-        sa.Column('metadata', postgresql.JSONB, nullable=False, server_default='{}'),
+        sa.Column('provider_metadata', postgresql.JSONB, nullable=False, server_default='{}'),
         
         # Foreign keys
         sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
@@ -86,8 +86,8 @@ def upgrade():
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.text('now()')),
         sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.text('now()')),
-        sa.Column('created_by_id', postgresql.UUID(as_uuid=True), nullable=True),
-        sa.Column('updated_by_id', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('created_by', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('updated_by', postgresql.UUID(as_uuid=True), nullable=True),
         
         # Tenant scoping
         sa.Column('account_id', postgresql.UUID(as_uuid=True), nullable=False),
@@ -120,8 +120,8 @@ def upgrade():
         sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text('gen_random_uuid()')),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.text('now()')),
         sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.text('now()')),
-        sa.Column('created_by_id', postgresql.UUID(as_uuid=True), nullable=True),
-        sa.Column('updated_by_id', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('created_by', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('updated_by', postgresql.UUID(as_uuid=True), nullable=True),
         
         # Tenant scoping
         sa.Column('account_id', postgresql.UUID(as_uuid=True), nullable=False),

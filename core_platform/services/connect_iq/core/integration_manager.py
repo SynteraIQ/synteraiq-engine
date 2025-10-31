@@ -209,7 +209,7 @@ class IntegrationManager:
                     status="connected",
                     scopes=scopes,
                     consent_granted_at=datetime.now(timezone.utc),
-                    metadata=metadata or {},
+                    provider_metadata=metadata or {},
                     updated_at=datetime.now(timezone.utc)
                 )
             )
@@ -235,7 +235,7 @@ class IntegrationManager:
                 status="connected",
                 scopes=scopes,
                 consent_granted_at=datetime.now(timezone.utc),
-                metadata=metadata or {}
+                provider_metadata=metadata or {}
             )
             
             self.session.add(integration)
@@ -337,13 +337,13 @@ class IntegrationManager:
         
         if error_message:
             import copy
-            current_metadata = copy.deepcopy(integration.metadata) if integration.metadata else {}
+            current_metadata = copy.deepcopy(integration.provider_metadata) if integration.provider_metadata else {}
             if isinstance(current_metadata, dict):
                 current_metadata["last_error"] = {
                     "message": error_message,
                     "timestamp": datetime.now(timezone.utc).isoformat()
                 }
-                update_values["metadata"] = current_metadata
+                update_values["provider_metadata"] = current_metadata
         
         # Update using update statement
         from sqlalchemy import update as sql_update
