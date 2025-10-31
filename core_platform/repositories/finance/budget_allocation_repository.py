@@ -414,6 +414,32 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
 
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+    
+    async def find_by_aop_project_and_year(
+        self,
+        aop_project_id: UUID,
+        fiscal_year: int
+    ) -> Optional[BudgetAllocation]:
+        """
+        Find budget allocation for a specific AOP project and fiscal year.
+        
+        Args:
+            aop_project_id: AOP Project UUID
+            fiscal_year: Fiscal year
+            
+        Returns:
+            BudgetAllocation if found, None otherwise
+        """
+        stmt = select(BudgetAllocation).where(
+            and_(
+                BudgetAllocation.aop_project_id == aop_project_id,
+                BudgetAllocation.fiscal_year == fiscal_year,
+                BudgetAllocation.is_active == True
+            )
+        )
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
 
     async def list_available_budgets(
         self,

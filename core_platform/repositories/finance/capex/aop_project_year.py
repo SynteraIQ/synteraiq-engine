@@ -16,21 +16,21 @@ from core_platform.repositories.base_repository import BaseRepository
 
 class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
     """Repository for AOP Project Year data operations"""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(AOPProjectYear, session)
-    
+
     # create method inherited from BaseRepository
-    
+
     # bulk_create method inherited from BaseRepository
-    
+
     async def find_by_id(self, year_id: UUID) -> Optional[AOPProjectYear]:
         """
         Fetch year record by ID.
-        
+
         Args:
             year_id: Year record UUID
-            
+
         Returns:
             AOPProjectYear if found, None otherwise
         """
@@ -39,10 +39,10 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
                 AOPProjectYear.id == year_id
             )
         )
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def find_by_project_and_year(
         self,
         project_id: UUID,
@@ -50,11 +50,11 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
     ) -> Optional[AOPProjectYear]:
         """
         Fetch a single year row for a project.
-        
+
         Args:
             project_id: Project UUID
             fiscal_year: Fiscal year (e.g., 2025)
-            
+
         Returns:
             AOPProjectYear if found, None otherwise
         """
@@ -64,20 +64,20 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
                 AOPProjectYear.fiscal_year == fiscal_year
             )
         )
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def list_by_project(
         self,
         project_id: UUID
     ) -> List[AOPProjectYear]:
         """
         All year allocations for a project.
-        
+
         Args:
             project_id: Project UUID
-            
+
         Returns:
             List of AOPProjectYear entities ordered by fiscal year
         """
@@ -86,10 +86,10 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
                 AOPProjectYear.project_id == project_id
             )
         ).order_by(AOPProjectYear.fiscal_year)
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-    
+
     async def update(
         self,
         year_id: UUID,
@@ -97,23 +97,23 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
     ) -> Optional[AOPProjectYear]:
         """
         Update year data.
-        
+
         Args:
             year_id: Year record UUID
             data: Dict[str, Any]ionary of fields to update
-            
+
         Returns:
             Updated AOPProjectYear if found, None otherwise
         """
         # Remove None values and system fields
         update_data = {
-            k: v for k, v in data.items() 
+            k: v for k, v in data.items()
             if v is not None and k not in ['id', 'created_at', 'updated_at', 'deleted_at', 'project_id']
         }
-        
+
         if not update_data:
             return await self.find_by_id(year_id)
-        
+
         stmt = (
             update(AOPProjectYear)
             .where(
@@ -123,28 +123,28 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
             )
             .values(**update_data)
         )
-        
+
         result = await self.session.execute(stmt)
         await self.session.commit()
-        
+
         if result.rowcount > 0:
             return await self.find_by_id(year_id)
         return None
-    
+
     async def delete_by_project(self, project_id: UUID) -> int:
         """
         Delete all year allocations for a project.
-        
+
         Args:
             project_id: Project UUID
-            
+
         Returns:
             Number of rows deleted
         """
         stmt = delete(AOPProjectYear).where(AOPProjectYear.project_id == project_id)
         result = await self.session.execute(stmt)
         return result.rowcount
-    
+
     async def bulk_upsert(
         self,
         project_id: UUID,
@@ -152,24 +152,24 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
     ) -> List[AOPProjectYear]:
         """
         Bulk upsert multiple years for a project.
-        
+
         This will insert new records or update existing ones based on
         project_id and fiscal_year combination.
-        
+
         Args:
             project_id: Project UUID
             year_data: List of year data dictionaries
-            
+
         Returns:
             List of upserted AOPProjectYear entities
         """
         if not year_data:
             return []
-        
+
         # Prepare data with project_id
         from uuid import uuid4
         from datetime import datetime, timezone
-        
+
         values = []
         for data in year_data:
             record = {
@@ -189,10 +189,10 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
                 'updated_at': datetime.now(timezone.utc)
             }
             values.append(record)
-        
+
         # Use PostgreSQL's INSERT ... ON CONFLICT
         stmt = insert(AOPProjectYear).values(values)
-        
+
         # On conflict, update all fields except id, project_id, fiscal_year
         update_dict = {
             'currency': stmt.excluded.currency,
@@ -206,30 +206,30 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
             'approved': stmt.excluded.approved,
             'updated_at': stmt.excluded.updated_at
         }
-        
+
         stmt = stmt.on_conflict_do_update(
             constraint='uq_project_year',
             set_=update_dict
         )
-        
+
         await self.session.execute(stmt)
         await self.session.commit()
-        
+
         # Return updated list
         return await self.list_by_project(project_id)
-    
+
     async def delete_by_project(self, project_id: UUID) -> int:
         """
         Delete all year records for a project.
-        
+
         Args:
             project_id: Project UUID
-            
+
         Returns:
             Number of records deleted
         """
         from datetime import datetime, timezone
-        
+
         stmt = (
             update(AOPProjectYear)
             .where(
@@ -239,8 +239,8 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
             )
             .values(deleted_at=datetime.now(timezone.utc))
         )
-        
+
         result = await self.session.execute(stmt)
         await self.session.commit()
-        
+
         return result.rowcount

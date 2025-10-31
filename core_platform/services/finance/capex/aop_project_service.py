@@ -641,7 +641,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
         # Soft delete using repository
         deleted = await self._project_repo.soft_delete(project_id, user_id)
-        
+
         if not deleted:
             return False
 
@@ -935,16 +935,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             f"    Planned: ₹{year_entity.planned:,.2f}"
         )
 
-        # Check if budget allocation already exists for this project year
-        stmt = select(BudgetAllocation).where(
-            and_(
-                BudgetAllocation.aop_project_id == project.id,
-                BudgetAllocation.fiscal_year == year_entity.fiscal_year,
-                BudgetAllocation.budget_type == 'capex'
-            )
+        # Check if budget allocation already exists for this project year (use repository)
+        existing = await self._budget_repo.find_by_aop_project_and_year(
+            aop_project_id=project.id,
+            fiscal_year=year_entity.fiscal_year
         )
-        result = await self.session.execute(stmt)
-        existing = result.scalar_one_or_none()
 
         if existing:
             # Update existing allocation
