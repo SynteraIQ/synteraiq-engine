@@ -59,17 +59,20 @@ class BusinessRole(BaseEntity, StandardEntityMixin):
         doc="Display name (e.g., 'Head of Department')"
     )
 
-    # Categorization
+    # Categorization (with defaults - hidden from UI)
     category: Mapped[Optional[str]] = mapped_column(
         String(50),
-        doc="Category (e.g., 'finance', 'operations', 'hr')"
+        nullable=True,
+        default="approval",
+        doc="Category: 'approval' (for approval workflows) or 'operational'. Defaults to 'approval'."
     )
 
     scope: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
         default="account",
-        doc="Scope: 'account', 'workspace', 'department', 'project'"
+        server_default="account",
+        doc="Scope: 'account' (default), 'workspace', 'department', 'project'"
     )
 
     # Description
