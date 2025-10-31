@@ -1123,6 +1123,8 @@ class ImprovedAOPUploadService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Search upload history with filters, sorting, and pagination.
+        
+        SERVICE LAYER - Coordinates business logic and delegates data access to repository.
 
         Args:
             account_id: Account UUID
@@ -1139,70 +1141,23 @@ class ImprovedAOPUploadService(BaseService):
             ServiceResult with paginated upload history
         """
         from core_platform.entities.core import User
-        from sqlalchemy import select, and_, or_, func, desc as sql_desc, asc as sql_asc
+        from sqlalchemy import select
 
         try:
-            # Build base query
-            query = select(AOPUploadHistory).where(
-                and_(
-                    AOPUploadHistory.account_id == account_id,
-                    AOPUploadHistory.deleted_at.is_(None)
-                )
+            # REPOSITORY LAYER: Handles all SQL queries
+            history_records, total_count = await self._history_repo.search(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                fiscal_year=fiscal_year,
+                status=status,
+                search_term=search_term,
+                sort_by=sort_by,
+                sort_order=sort_order,
+                page=page,
+                page_size=page_size
             )
 
-            # Apply filters
-            if workspace_id:
-                query = query.where(AOPUploadHistory.workspace_id == workspace_id)
-
-            if fiscal_year:
-                query = query.where(AOPUploadHistory.fiscal_year == fiscal_year)
-
-            if status:
-                query = query.where(AOPUploadHistory.status == status)
-
-            if search_term:
-                search_pattern = f"%{search_term}%"
-                query = query.where(
-                    or_(
-                        AOPUploadHistory.filename.ilike(search_pattern),
-                        AOPUploadHistory.original_filename.ilike(search_pattern),
-                        AOPUploadHistory.processing_notes.ilike(search_pattern),
-                        AOPUploadHistory.message.ilike(search_pattern)
-                    )
-                )
-
-            # Count total before pagination
-            count_query = select(func.count()).select_from(query.subquery())
-            count_result = await self.session.execute(count_query)
-            total_count = count_result.scalar() or 0
-
-            # Apply sorting
-            sort_field_map = {
-                "uploaded_at": AOPUploadHistory.uploaded_at,
-                "file_size": AOPUploadHistory.file_size,
-                "filename": AOPUploadHistory.filename,
-                "status": AOPUploadHistory.status,
-                "projects_created": AOPUploadHistory.projects_created,
-                "projects_updated": AOPUploadHistory.projects_updated,
-                "success_rate": AOPUploadHistory.success_rate,
-                "processing_time": AOPUploadHistory.processing_time
-            }
-            
-            sort_field = sort_field_map.get(sort_by, AOPUploadHistory.uploaded_at)
-            if sort_order.lower() == "asc":
-                query = query.order_by(sql_asc(sort_field))
-            else:
-                query = query.order_by(sql_desc(sort_field))
-
-            # Apply pagination
-            offset = (page - 1) * page_size
-            query = query.limit(page_size).offset(offset)
-
-            # Execute query
-            result = await self.session.execute(query)
-            history_records = result.scalars().all()
-
-            # Get user lookup for display names
+            # SERVICE LAYER: Business logic - get user lookup for display
             user_ids = {record.uploaded_by for record in history_records if record.uploaded_by}
             user_lookup = {}
             
@@ -1217,7 +1172,7 @@ class ImprovedAOPUploadService(BaseService):
                         user_name = f"{row.first_name} {row.last_name or ''}".strip()
                     user_lookup[str(row.id)] = user_name
 
-            # Transform to response format
+            # SERVICE LAYER: Transform to API response format
             from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
             
             items = []

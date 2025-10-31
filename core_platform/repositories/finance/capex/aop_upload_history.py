@@ -8,7 +8,7 @@ from typing import List, Optional, Dict, Any, Tuple
 from uuid import UUID
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, and_, desc, func
+from sqlalchemy import select, and_, or_, desc, asc, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -212,3 +212,97 @@ class AOPUploadHistoryRepository(BaseRepository[AOPUploadHistory]):
             'total_projects_updated': projects_data[1] or 0,
             'total_projects_skipped': projects_data[2] or 0
         }
+    
+    async def search(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
+        status: Optional[str] = None,
+        search_term: Optional[str] = None,
+        sort_by: str = "uploaded_at",
+        sort_order: str = "desc",
+        page: int = 1,
+        page_size: int = 20
+    ) -> Tuple[List[AOPUploadHistory], int]:
+        """
+        Search upload history with filters, sorting, and pagination.
+        
+        This is the DATA ACCESS layer - builds and executes SQL queries.
+        Business logic lives in the service layer.
+        
+        Args:
+            account_id: Account UUID
+            workspace_id: Optional workspace filter
+            fiscal_year: Filter by fiscal year
+            status: Filter by status
+            search_term: Search in filename or notes
+            sort_by: Field to sort by
+            sort_order: Sort order (asc, desc)
+            page: Page number (1-based)
+            page_size: Items per page
+            
+        Returns:
+            Tuple of (records, total_count)
+        """
+        # Build base query
+        query = select(AOPUploadHistory).where(
+            and_(
+                AOPUploadHistory.account_id == account_id,
+                AOPUploadHistory.deleted_at.is_(None)
+            )
+        )
+
+        # Apply filters
+        if workspace_id:
+            query = query.where(AOPUploadHistory.workspace_id == workspace_id)
+
+        if fiscal_year:
+            query = query.where(AOPUploadHistory.fiscal_year == fiscal_year)
+
+        if status:
+            query = query.where(AOPUploadHistory.status == status)
+
+        if search_term:
+            search_pattern = f"%{search_term}%"
+            query = query.where(
+                or_(
+                    AOPUploadHistory.filename.ilike(search_pattern),
+                    AOPUploadHistory.original_filename.ilike(search_pattern),
+                    AOPUploadHistory.processing_notes.ilike(search_pattern),
+                    AOPUploadHistory.message.ilike(search_pattern)
+                )
+            )
+
+        # Count total before pagination
+        count_query = select(func.count()).select_from(query.subquery())
+        count_result = await self.session.execute(count_query)
+        total_count = count_result.scalar() or 0
+
+        # Apply sorting
+        sort_field_map = {
+            "uploaded_at": AOPUploadHistory.uploaded_at,
+            "file_size": AOPUploadHistory.file_size,
+            "filename": AOPUploadHistory.filename,
+            "status": AOPUploadHistory.status,
+            "projects_created": AOPUploadHistory.projects_created,
+            "projects_updated": AOPUploadHistory.projects_updated,
+            "success_rate": AOPUploadHistory.success_rate,
+            "processing_time": AOPUploadHistory.processing_time
+        }
+        
+        sort_field = sort_field_map.get(sort_by, AOPUploadHistory.uploaded_at)
+        if sort_order.lower() == "asc":
+            query = query.order_by(asc(sort_field))
+        else:
+            query = query.order_by(desc(sort_field))
+
+        # Apply pagination
+        offset = (page - 1) * page_size
+        query = query.limit(page_size).offset(offset)
+
+        # Execute query
+        result = await self.session.execute(query)
+        records = result.scalars().all()
+
+        return list(records), total_count
