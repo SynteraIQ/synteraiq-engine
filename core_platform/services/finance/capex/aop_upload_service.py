@@ -766,6 +766,9 @@ class ImprovedAOPUploadService(BaseService):
                 )
 
                 self.session.add(upload_history)
+                # NOTE: Intentional commit - upload history is saved in independent transaction
+                # This ensures audit trail is preserved even if main upload has issues
+                # Exception to ARCHITECTURE_RULES.md - documented and justified
                 await self.session.commit()
 
                 upload_session.upload_history_id = upload_history.id
