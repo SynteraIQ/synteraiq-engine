@@ -84,11 +84,17 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
             "processing_time": AOPUploadHistory.processing_time
         }
     
-    def transform_result(self, entity: AOPUploadHistory) -> Any:
+    def transform_result(self, entity: AOPUploadHistory) -> Dict[str, Any]:
         """Transform entity to response format using mapper"""
-        # This method is called for each entity during search
-        # We'll return the entity for now and do batch transformation later
-        return entity
+        # Convert entity to dict for serialization
+        response_obj = AOPMapper.to_upload_history_response(entity, user_lookup={})
+        item_dict = response_obj.model_dump()
+        
+        # Remove base response fields that shouldn't be in items
+        for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+            item_dict.pop(field, None)
+        
+        return item_dict
     
     async def enrich_results(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Enrich results with additional data"""

@@ -295,14 +295,18 @@ async def list_upload_history(
 
     try:
         # Build search request
+        # Convert filters from dict to list of filter objects
+        filter_list = []
+        if fiscal_year:
+            filter_list.append({"field": "fiscal_year", "operator": "eq", "value": fiscal_year})
+        if status:
+            filter_list.append({"field": "status", "operator": "eq", "value": status})
+        
         search_req = SearchRequest(
             account_id=current_user.account_id,
             workspace_id=ctx.workspace_id,
             search_term="",
-            filters={
-                "fiscal_year": fiscal_year,
-                "status": status
-            },
+            filters=filter_list,
             page=page,
             page_size=page_size,
             sort_by=sort_by or "uploaded_at",
