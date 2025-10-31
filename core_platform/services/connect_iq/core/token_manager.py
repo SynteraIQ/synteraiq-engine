@@ -13,10 +13,12 @@ from uuid import UUID
 from datetime import datetime, timezone, timedelta
 import json
 import logging
+import asyncio
 
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as redis
+from redis.asyncio import ConnectionPool
 
 from core_platform.config import settings
 from core_platform.entities.integrations.integration_token import IntegrationToken
@@ -63,6 +65,7 @@ class TokenManager:
         
         # Redis client for access token caching
         self.redis = redis_client
+        self.redis_pool: Optional[ConnectionPool] = None
         
         # Initialize Fernet encryption
         encryption_key = settings.INTEGRATION_TOKEN_ENCRYPTION_KEY
@@ -79,20 +82,97 @@ class TokenManager:
         
         # Token TTL settings
         self.access_token_ttl = settings.INTEGRATION_ACCESS_TOKEN_TTL  # 55 minutes
+        
+        # Retry configuration for Redis operations
+        self.redis_retry_attempts = 3
+        self.redis_retry_delay = 0.1  # 100ms base delay
     
     async def _get_redis_client(self) -> redis.Redis:
-        """Get or create Redis client"""
+        """
+        Get or create Redis client with connection pooling.
+        
+        Uses connection pooling for better performance and reliability.
+        """
         if self.redis is None:
-            self.redis = redis.Redis(
-                host=settings.REDIS_HOST,
-                port=settings.REDIS_PORT,
-                db=settings.REDIS_DB,
-                password=settings.REDIS_PASSWORD,
-                decode_responses=True,
-                socket_timeout=settings.REDIS_SOCKET_TIMEOUT,
-                socket_connect_timeout=settings.REDIS_SOCKET_CONNECT_TIMEOUT,
-            )
+            # Create connection pool if not exists
+            if self.redis_pool is None:
+                self.redis_pool = ConnectionPool(
+                    host=settings.REDIS_HOST,
+                    port=settings.REDIS_PORT,
+                    db=settings.REDIS_DB,
+                    password=settings.REDIS_PASSWORD,
+                    decode_responses=True,
+                    socket_timeout=settings.REDIS_SOCKET_TIMEOUT,
+                    socket_connect_timeout=settings.REDIS_SOCKET_CONNECT_TIMEOUT,
+                    max_connections=settings.REDIS_MAX_CONNECTIONS,
+                    socket_keepalive=True,
+                    health_check_interval=30,
+                )
+            
+            # Create Redis client from pool
+            self.redis = redis.Redis(connection_pool=self.redis_pool)
+        
         return self.redis
+    
+    async def _execute_redis_with_retry(self, operation, *args, **kwargs):
+        """
+        Execute Redis operation with retry logic and exponential backoff.
+        
+        Args:
+            operation: Redis operation to execute (coroutine function)
+            *args, **kwargs: Arguments for the operation
+            
+        Returns:
+            Operation result
+            
+        Raises:
+            Exception: If all retry attempts fail
+        """
+        last_error: Optional[Exception] = None
+        
+        for attempt in range(self.redis_retry_attempts):
+            try:
+                return await operation(*args, **kwargs)
+                
+            except (redis.ConnectionError, redis.TimeoutError) as e:
+                last_error = e
+                
+                if attempt < self.redis_retry_attempts - 1:
+                    # Exponential backoff: 100ms, 200ms, 400ms
+                    wait_time = self.redis_retry_delay * (2 ** attempt)
+                    logger.warning(
+                        f"Redis operation failed (attempt {attempt + 1}/{self.redis_retry_attempts}), "
+                        f"retrying in {wait_time:.3f}s: {e}"
+                    )
+                    await asyncio.sleep(wait_time)
+                    
+                    # Reset connection on connection errors
+                    if self.redis:
+                        try:
+                            await self.redis.close()
+                        except:
+                            pass
+                        self.redis = None
+                    
+                    # Get fresh connection for retry
+                    await self._get_redis_client()
+                else:
+                    logger.error(
+                        f"Redis operation failed after {self.redis_retry_attempts} attempts: {e}"
+                    )
+                    
+            except Exception as e:
+                # Don't retry for non-connection errors
+                last_error = e
+                logger.error(f"Redis operation failed with non-retryable error: {e}")
+                break
+        
+        # All retries failed, raise the last error
+        if last_error:
+            raise last_error
+        else:
+            # This should never happen, but provide a fallback
+            raise redis.ConnectionError("Redis operation failed with unknown error")
     
     def _encrypt_token(self, token: str) -> str:
         """
@@ -171,7 +251,7 @@ class TokenManager:
             "refresh_stored": False
         }
         
-        # Store access token in Redis
+        # Store access token in Redis with retry logic
         try:
             redis_client = await self._get_redis_client()
             redis_key = self._get_redis_key(user_integration_id, "access")
@@ -179,7 +259,9 @@ class TokenManager:
             # Store with TTL (default: 55 minutes)
             ttl = expires_in - 300 if expires_in else self.access_token_ttl  # 5 min buffer
             
-            await redis_client.setex(
+            # Execute with retry logic
+            await self._execute_redis_with_retry(
+                redis_client.setex,
                 redis_key,
                 ttl,
                 access_token
@@ -189,7 +271,7 @@ class TokenManager:
             logger.info(f"Access token stored in Redis for integration {user_integration_id}")
             
         except Exception as e:
-            logger.error(f"Failed to store access token in Redis: {e}")
+            logger.error(f"Failed to store access token in Redis after retries: {e}")
             # Continue anyway - we can still store refresh token
         
         # Store refresh token in PostgreSQL (if provided)
@@ -259,7 +341,11 @@ class TokenManager:
             redis_client = await self._get_redis_client()
             redis_key = self._get_redis_key(user_integration_id, "access")
             
-            token = await redis_client.get(redis_key)
+            # Execute with retry logic
+            token = await self._execute_redis_with_retry(
+                redis_client.get,
+                redis_key
+            )
             
             if token:
                 logger.debug(f"Access token retrieved from Redis for integration {user_integration_id}")
@@ -269,7 +355,7 @@ class TokenManager:
                 return None
                 
         except Exception as e:
-            logger.error(f"Failed to retrieve access token from Redis: {e}")
+            logger.error(f"Failed to retrieve access token from Redis after retries: {e}")
             return None
     
     async def get_refresh_token(
@@ -334,7 +420,11 @@ class TokenManager:
             redis_client = await self._get_redis_client()
             redis_key = self._get_redis_key(user_integration_id, "access")
             
-            deleted = await redis_client.delete(redis_key)
+            # Execute with retry logic
+            deleted = await self._execute_redis_with_retry(
+                redis_client.delete,
+                redis_key
+            )
             
             if deleted:
                 logger.info(f"Access token revoked from Redis for integration {user_integration_id} (refresh token preserved)")
@@ -344,7 +434,7 @@ class TokenManager:
                 return False
                 
         except Exception as e:
-            logger.error(f"Failed to revoke access token from Redis: {e}")
+            logger.error(f"Failed to revoke access token from Redis after retries: {e}")
             return False
     
     async def revoke_tokens(
@@ -420,7 +510,14 @@ class TokenManager:
             return 0
     
     async def close(self):
-        """Close Redis connection"""
-        if self.redis:
-            await self.redis.close()
+        """Close Redis connection and pool"""
+        try:
+            if self.redis:
+                await self.redis.close()
+                self.redis = None
+            if self.redis_pool:
+                await self.redis_pool.disconnect()
+                self.redis_pool = None
+        except Exception as e:
+            logger.error(f"Error closing Redis connection: {e}")
 
