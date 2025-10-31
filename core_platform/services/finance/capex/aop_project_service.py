@@ -1123,7 +1123,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 # Need to create CrossUtilizationAllocationRepository first
                 # Temporarily disabled to fix architectural violations
                 # Will be re-enabled after creating proper repository
-                
+
                 # For now, cross-util proposals are not included in linked proposals
 
                 response["linked_proposals"] = linked_proposals

@@ -97,8 +97,8 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         for project in projects:
             self.session.add(project)
 
-        # Commit all at once
-        await self.session.commit()
+        # Flush to get generated IDs (commit handled by service layer @transactional)
+        await self.session.flush()
 
         # Refresh all projects to get generated fields
         for project in projects:
@@ -370,7 +370,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         )
 
         result = await self.session.execute(stmt)
-        await self.session.commit()
+        # Commit handled by service layer @transactional
 
         # Fetch with relationships
         return await self.find_by_id(project_id)
@@ -398,7 +398,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         )
 
         result = await self.session.execute(stmt)
-        await self.session.commit()
+        # Commit handled by service layer @transactional
 
         return result.rowcount > 0
 
