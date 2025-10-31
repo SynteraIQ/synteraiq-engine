@@ -129,3 +129,4 @@ yarl==1.20.1
 zstandard==0.23.0
 sendgrid>=6.10.0
 jsonschema
+email-validator>=2.3.0
