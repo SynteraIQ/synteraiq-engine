@@ -586,9 +586,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         # For now, delete existing years and recreate
         # In future, could do more intelligent update
 
-        # Delete existing year allocations
-        stmt = delete(AOPProjectYear).where(AOPProjectYear.project_id == project_id)
-        await self.session.execute(stmt)
+        # Delete existing year allocations (use repository)
+        await self._year_repo.delete_by_project(project_id)
 
         # Get account_id from project using repository (clean architecture)
         project = await self._project_repo.get_by_id(project_id)
@@ -640,16 +639,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
         project = project_result.data
 
-        # Soft delete
-        stmt = (
-            update(AOPProject)
-            .where(AOPProject.id == project_id)
-            .values(
-                deleted_at=datetime.now(),
-                deleted_by=user_id
-            )
-        )
-        await self.session.execute(stmt)
+        # Soft delete using repository
+        deleted = await self._project_repo.soft_delete(project_id, user_id)
+        
+        if not deleted:
+            return False
 
         # Log project deletion with audit trail
         log_audit_trail(

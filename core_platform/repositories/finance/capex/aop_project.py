@@ -216,6 +216,32 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
 
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+    
+    async def soft_delete(self, project_id: UUID, user_id: UUID) -> bool:
+        """
+        Soft delete a project by setting deleted_at and deleted_by.
+        
+        Args:
+            project_id: Project UUID
+            user_id: User performing deletion
+            
+        Returns:
+            True if deleted, False if not found
+        """
+        from datetime import datetime
+        
+        stmt = (
+            update(AOPProject)
+            .where(AOPProject.id == project_id)
+            .values(
+                deleted_at=datetime.utcnow(),
+                deleted_by=user_id,
+                updated_at=datetime.utcnow(),
+                updated_by=user_id
+            )
+        )
+        result = await self.session.execute(stmt)
+        return result.rowcount > 0
 
     async def get_filter_metadata(self, account_id: UUID) -> Dict[str, Any]:
         """

@@ -131,6 +131,20 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
             return await self.find_by_id(year_id)
         return None
     
+    async def delete_by_project(self, project_id: UUID) -> int:
+        """
+        Delete all year allocations for a project.
+        
+        Args:
+            project_id: Project UUID
+            
+        Returns:
+            Number of rows deleted
+        """
+        stmt = delete(AOPProjectYear).where(AOPProjectYear.project_id == project_id)
+        result = await self.session.execute(stmt)
+        return result.rowcount
+    
     async def bulk_upsert(
         self,
         project_id: UUID,
