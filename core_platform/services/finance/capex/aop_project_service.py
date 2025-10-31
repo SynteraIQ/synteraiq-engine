@@ -588,6 +588,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
         # Delete existing year allocations (use repository)
         await self._year_repo.delete_by_project(project_id)
+        
+        # Flush to ensure deletes are processed before inserts
+        await self.session.flush()
 
         # Get account_id from project using repository (clean architecture)
         project = await self._project_repo.get_by_id(project_id)
