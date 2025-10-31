@@ -289,51 +289,119 @@ WHERE ap.fiscal_year = 2025;
 
 ```json
 {
-  "name": "Standard CapEx Approval",
-  "department_id": null,  // Apply to all departments
+  "name": "Standard CapEx Approval (0-50L)",
+  "department_id": null,
   "fiscal_year": 2025,
+  "conditions": {
+    "amount_min": 0,
+    "amount_max": 5000000,
+    "is_budgeted": true
+  },
   "approval_levels": [
     {
       "level": 1,
       "business_role_code": "HOD",
-      "min_amount": 0,
-      "max_amount": 5000000,  // ₹50L
       "sla_hours": 24,
-      "can_delegate": true,
-      "applies_to": "both",  // Both proposal and cross-util
-      "cross_util_min_amount": 0,
-      "cross_util_max_amount": 5000000
+      "can_delegate": true
+    }
+  ]
+},
+{
+  "name": "Standard CapEx Approval (50L-1Cr)",
+  "department_id": null,
+  "fiscal_year": 2025,
+  "conditions": {
+    "amount_min": 5000001,
+    "amount_max": 10000000,
+    "is_budgeted": true
+  },
+  "approval_levels": [
+    {
+      "level": 1,
+      "business_role_code": "HOD",
+      "sla_hours": 24,
+      "can_delegate": true
     },
     {
       "level": 2,
       "business_role_code": "GM",
-      "min_amount": 0,
-      "max_amount": 10000000,  // ₹1Cr
       "sla_hours": 48,
-      "can_delegate": true,
-      "applies_to": "both"
+      "can_delegate": true
+    }
+  ]
+},
+{
+  "name": "Standard CapEx Approval (1Cr-1.5Cr)",
+  "department_id": null,
+  "fiscal_year": 2025,
+  "conditions": {
+    "amount_min": 10000001,
+    "amount_max": 15000000,
+    "is_budgeted": true
+  },
+  "approval_levels": [
+    {
+      "level": 1,
+      "business_role_code": "HOD",
+      "sla_hours": 24,
+      "can_delegate": true
+    },
+    {
+      "level": 2,
+      "business_role_code": "GM",
+      "sla_hours": 48,
+      "can_delegate": true
     },
     {
       "level": 3,
       "business_role_code": "VP",
-      "min_amount": 5000000,  // Above ₹50L
-      "max_amount": 15000000,  // ₹1.5Cr
       "sla_hours": 72,
-      "can_delegate": false,
-      "applies_to": "proposal_only"  // Only for main proposals
+      "can_delegate": false
+    }
+  ]
+},
+{
+  "name": "Standard CapEx Approval (>1.5Cr)",
+  "department_id": null,
+  "fiscal_year": 2025,
+  "conditions": {
+    "amount_min": 15000001,
+    "amount_max": null,
+    "is_budgeted": true
+  },
+  "approval_levels": [
+    {
+      "level": 1,
+      "business_role_code": "HOD",
+      "sla_hours": 24,
+      "can_delegate": true
+    },
+    {
+      "level": 2,
+      "business_role_code": "GM",
+      "sla_hours": 48,
+      "can_delegate": true
+    },
+    {
+      "level": 3,
+      "business_role_code": "VP",
+      "sla_hours": 72,
+      "can_delegate": false
     },
     {
       "level": 4,
       "business_role_code": "CEO",
-      "min_amount": 15000000,  // Above ₹1.5Cr
-      "max_amount": null,  // No upper limit
       "sla_hours": 120,
-      "can_delegate": false,
-      "applies_to": "proposal_only"
+      "can_delegate": false
     }
   ]
 }
 ```
+
+**Note:** All amounts are in absolute rupees (₹). Examples:
+- `5000000` = ₹50 Lakhs
+- `10000000` = ₹1 Crore
+- `15000000` = ₹1.5 Crores
 
 **How to create:**
 1. Click "Create Approval Matrix"
