@@ -185,56 +185,19 @@ class AOPMapper(BaseDisplayMapper):
         # Contracts should be simple DTOs without business logic
         # The mapper is responsible for computing these values from the entity
 
-        # Compute raw totals from the entity's computed properties
-        # Use safe access to avoid greenlet errors
-        try:
-            if hasattr(project, 'total_budget') and project.total_budget is not None:
-                raw_total_budget = float(project.total_budget)
-            else:
-                # Fallback: compute from years if entity property not available
-                if hasattr(project, 'years') and project.years:
-                    raw_total_budget = float(sum(year.planned for year in project.years))
-                else:
-                    raw_total_budget = 0.0
-        except Exception:
-            raw_total_budget = 0.0
-
-        try:
-            if hasattr(project, 'total_planned') and project.total_planned is not None:
-                raw_total_planned = float(project.total_planned)
-            else:
-                # Fallback: compute from years if entity property not available
-                if hasattr(project, 'years') and project.years:
-                    raw_total_planned = float(sum(year.planned for year in project.years))
-                else:
-                    raw_total_planned = 0.0
-        except Exception:
-            raw_total_planned = 0.0
-
-        try:
-            if hasattr(project, 'total_approved') and project.total_approved is not None:
-                raw_total_approved = float(project.total_approved)
-            else:
-                # Fallback: compute from years if entity property not available
-                if hasattr(project, 'years') and project.years:
-                    raw_total_approved = float(sum(year.approved for year in project.years))
-                else:
-                    raw_total_approved = 0.0
-        except Exception:
-            raw_total_approved = 0.0
-
-        try:
-            if hasattr(project, 'total_actuals') and project.total_actuals is not None:
-                raw_total_actuals = float(project.total_actuals)
-            else:
-                # Fallback: compute from years if entity property not available
-                if hasattr(project, 'years') and project.years:
-                    raw_total_actuals = float(sum(year.actuals_till_date for year in project.years))
-                else:
-                    raw_total_actuals = 0.0
-        except Exception:
-            raw_total_actuals = 0.0
-
+        # Compute raw totals directly from years (avoid computed properties to prevent greenlet errors)
+        raw_total_budget = 0.0
+        raw_total_planned = 0.0
+        raw_total_approved = 0.0
+        raw_total_actuals = 0.0
+        
+        if hasattr(project, 'years') and project.years:
+            for year in project.years:
+                raw_total_planned += float(year.planned or 0)
+                raw_total_approved += float(year.approved or 0)
+                raw_total_actuals += float(year.actuals_till_date or 0)
+            raw_total_budget = raw_total_planned  # Total budget = planned
+        
         # Calculate raw balance
         raw_balance = raw_total_planned - raw_total_actuals
 

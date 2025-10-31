@@ -268,7 +268,7 @@ class CapExBudgetService(BaseService):
 
             # Build query with join to filter by account
             from core_platform.entities.finance.capex.capex_proposal import CapExProposal
-            
+
             stmt = select(CapExBudgetMovement).join(
                 CapExProposal,
                 CapExBudgetMovement.proposal_id == CapExProposal.id
