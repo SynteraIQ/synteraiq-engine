@@ -85,7 +85,7 @@ class CapExBudgetService(BaseService):
                 )
             ).options(
                 selectinload(BudgetAllocation.aop_project).selectinload(AOPProject.department_entity),
-                selectinload(BudgetAllocation.department_entity)
+                selectinload(BudgetAllocation.department)
             )
 
             # Filter by department if provided
@@ -107,7 +107,7 @@ class CapExBudgetService(BaseService):
 
             for allocation in allocations:
                 project = allocation.aop_project
-                department = allocation.department_entity or (project.department_entity if project else None)
+                department = allocation.department or (project.department_entity if project else None)
 
                 alloc_data = {
                     "id": str(allocation.id),
@@ -118,26 +118,26 @@ class CapExBudgetService(BaseService):
                     "aop_project_no": project.project_no if project else None,
                     "fiscal_year": allocation.fiscal_year,
                     "budget_type": allocation.budget_type,
-                    "total": float(allocation.total),
+                    "total": float(allocation.total_budget),
                     "allocated_amount": float(allocation.allocated_amount),
                     "reserved": float(allocation.reserved),
                     "available_budget": float(allocation.available_budget),
                     "currency": allocation.currency or "INR",
                     # Display formatted
-                    "total_display": self._format_amount(allocation.total),
+                    "total_display": self._format_amount(allocation.total_budget),
                     "allocated_display": self._format_amount(allocation.allocated_amount),
                     "reserved_display": self._format_amount(allocation.reserved),
                     "available_display": self._format_amount(allocation.available_budget),
                     # Percentages
-                    "allocated_percent": (float(allocation.allocated_amount) / float(allocation.total) * 100) if allocation.total > 0 else 0,
-                    "reserved_percent": (float(allocation.reserved) / float(allocation.total) * 100) if allocation.total > 0 else 0,
-                    "available_percent": (float(allocation.available_budget) / float(allocation.total) * 100) if allocation.total > 0 else 0,
+                    "allocated_percent": (float(allocation.allocated_amount) / float(allocation.total_budget) * 100) if allocation.total_budget > 0 else 0,
+                    "reserved_percent": (float(allocation.reserved) / float(allocation.total_budget) * 100) if allocation.total_budget > 0 else 0,
+                    "available_percent": (float(allocation.available_budget) / float(allocation.total_budget) * 100) if allocation.total_budget > 0 else 0,
                 }
 
                 allocations_data.append(alloc_data)
 
                 # Accumulate totals
-                total_budget += allocation.total
+                total_budget += allocation.total_budget
                 total_allocated += allocation.allocated_amount
                 total_reserved += allocation.reserved
                 total_available += allocation.available_budget
