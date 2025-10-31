@@ -207,7 +207,7 @@ async def upload_aop_file(
 
         # Get playbook_id from slug
         playbook_repo = PlaybookRepository(session)
-        playbook = await playbook_repo.find_by_slug(playbook_slug, current_user.account_id)
+        playbook = await playbook_repo.get_by_slug(playbook_slug, current_user.account_id)
 
         if not playbook:
             logger.warning(f"Playbook not found: {playbook_slug}")
