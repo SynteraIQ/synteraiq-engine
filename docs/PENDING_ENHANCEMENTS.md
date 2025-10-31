@@ -42,7 +42,7 @@ async def _generate_proposal_number(
     dept_code = department.code.upper()  # From Department entity
     year = fiscal_year or datetime.now().year
     sequence = count + 1  # Department + Year scoped
-    
+
     return f"{dept_code}-{year}-{sequence:03d}"
 ```
 
@@ -70,33 +70,33 @@ async def _generate_project_number(
 ) -> str:
     """
     Auto-generate project number with department code.
-    
+
     Format: {DEPT_CODE}-{YYYY}-{XXX}
     Example: AR-2025-001, CG-2025-042
-    
+
     Args:
         department_id: Department ID
         fiscal_year: Fiscal year from upload
-        
+
     Returns:
         Generated project number
     """
     from core_platform.repositories.core.department import DepartmentRepository
     from sqlalchemy import select, func, and_
-    
+
     # Get department to extract code
     dept_repo = DepartmentRepository(self.session)
     department = await dept_repo.get_by_id(department_id)
-    
+
     if not department or not department.code:
         logger.warning(f"Department {department_id} has no code, using generic")
         dept_code = "PRJ"
     else:
         dept_code = department.code.upper()
-    
+
     # Get next sequence number for this department + year
     pattern = f"{dept_code}-{fiscal_year}-%"
-    
+
     stmt = select(func.count(AOPProject.id)).where(
         and_(
             AOPProject.project_no.like(pattern),
@@ -104,23 +104,23 @@ async def _generate_project_number(
             AOPProject.fiscal_year == fiscal_year
         )
     )
-    
+
     result = await self.session.execute(stmt)
     count = result.scalar() or 0
-    
+
     # Next sequence number
     sequence = count + 1
-    
+
     # Generate project number
     project_no = f"{dept_code}-{fiscal_year}-{sequence:03d}"
-    
+
     logger.info(
         f"Generated project number: {project_no}\n"
         f"  Department: {department.name} ({dept_code})\n"
         f"  Year: {fiscal_year}\n"
         f"  Sequence: {sequence}"
     )
-    
+
     return project_no
 ```
 
@@ -138,7 +138,7 @@ if 'project_no' not in extracted_data or not extracted_data.get('project_no'):
     # Auto-generate using department code and fiscal year
     department_id = extracted_data.get('department_id')  # Resolved earlier
     fiscal_year = extracted_data.get('fiscal_year') or datetime.now().year
-    
+
     extracted_data['project_no'] = await self._aop_service._generate_project_number(
         department_id=department_id,
         fiscal_year=fiscal_year
@@ -239,11 +239,11 @@ ORDER BY project_no;
   - Add method to `AOPProjectService`
   - Update `AOPUploadService` to call it
   - Add logging and error handling
-  
+
 - **Testing:** 30 minutes
   - Test various scenarios above
   - Verify SQL queries
-  
+
 - **Total:** ~2-3 hours
 
 ---
