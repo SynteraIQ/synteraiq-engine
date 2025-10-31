@@ -165,7 +165,7 @@ async def run_migrations() -> None:
         # Run migrations
         logger.info("🔄 Running migrations (alembic upgrade head)...")
         result = subprocess.run(
-            [alembic_cmd, "upgrade", "head"],
+            [alembic_cmd, "upgrade", "heads"],
             env=env,
             capture_output=True,
             text=True,
@@ -316,6 +316,8 @@ approvals, budgets, and workflows.
         {"name": "Workflows", "description": "Workflow definition and execution"},
         {"name": "Departments", "description": "Department management"},
         {"name": "Users", "description": "User management and roles"},
+        {"name": "Connect IQ", "description": "External integration management (Microsoft 365, SAP, AODB)"},
+        {"name": "Connect IQ - Microsoft 365", "description": "Microsoft 365 integration endpoints (Outlook, OneDrive, Teams, Calendar)"},
         {"name": "Health", "description": "System health and monitoring"}
     ]
 )
@@ -600,6 +602,11 @@ app.include_router(workflows_router,           prefix=API_V1_STR, tags=["Workflo
 app.include_router(workflow_builder_router,    prefix=API_V1_STR, tags=["Workflow Builder"])
 app.include_router(workflow_approvals_router,  prefix=API_V1_STR, tags=["Workflow Approvals"])
 app.include_router(workflow_signals_router,    prefix=API_V1_STR, tags=["Workflow Signals"])
+
+# Connect IQ routers
+from api_gateway.routers.connect import integrations_router, microsoft_router
+app.include_router(integrations_router, prefix=API_V1_STR, tags=["Connect IQ"])
+app.include_router(microsoft_router, prefix=API_V1_STR, tags=["Connect IQ - Microsoft 365"])
 
 # Other routers
 # Analytics router removed - will implement insights properly later

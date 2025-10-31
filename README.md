@@ -15,6 +15,7 @@ Synteraiq Engine is a powerful backend API built with FastAPI, featuring:
 - **[Onboarding Guide](ONBOARDING.md)** - Start here if you're new to the project!
 - **[Best Practices](BEST_PRACTICES.md)** - Code style, patterns, and guidelines
 - **[Architecture Docs](docs/architecture/)** - System design and architecture
+- **[Connect IQ](./docs/connect_iq/README.md)** - ⭐ **Microsoft 365 Integration** (Azure SSO + MSAL + Outlook/OneDrive/Teams)
 
 ## 🎯 Quick Start
 
