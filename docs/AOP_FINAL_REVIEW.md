@@ -31,7 +31,7 @@ async def _save_upload_history(self, ...):
 - Comment says: "Independent transaction - ensures audit trail preserved"
 - History should be saved even if main upload fails
 
-**DECISION:** 
+**DECISION:**
 ✅ **KEEP IT** with documentation
 - This is a justified exception for audit trail
 - Already has explanatory comment
