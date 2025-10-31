@@ -264,6 +264,7 @@ async def upload_aop_file(
 
 
 @router.get("/uploads")
+@router.get("/uploads/search")  # Alias for backward compatibility
 async def list_upload_history(
     playbook_slug: str,
     ctx: ResolvedContext = Depends(resolve_context),
@@ -273,6 +274,9 @@ async def list_upload_history(
     # Pagination
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    # Sorting (for search endpoint)
+    sort_by: Optional[str] = Query("uploaded_at", description="Sort field"),
+    sort_order: Optional[str] = Query("desc", description="Sort order"),
     # Permissions
     _: bool = Depends(PermissionChecker("capex.aop.read")),
     current_user: CurrentUser = Depends(get_current_user),
@@ -301,8 +305,8 @@ async def list_upload_history(
             },
             page=page,
             page_size=page_size,
-            sort_by="uploaded_at",
-            sort_order="desc"
+            sort_by=sort_by or "uploaded_at",
+            sort_order=sort_order or "desc"
         )
 
         logger.info(
