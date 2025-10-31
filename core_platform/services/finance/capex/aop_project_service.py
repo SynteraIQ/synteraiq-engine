@@ -430,14 +430,26 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             )
             total_pages = (total + page_size - 1) // page_size if total > 0 else 1
 
+            # Transform entities to API response format
+            from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
+            
+            items = []
+            for project in projects:
+                project_dict = AOPMapper.to_project_response(project)
+                # Remove base response fields if they exist
+                if isinstance(project_dict, dict):
+                    for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+                        project_dict.pop(field, None)
+                items.append(project_dict)
+
             return ServiceResult.success_result(
-                message=f"Found {len(projects)} AOP projects",
+                message=f"Found {len(items)} AOP projects",
                 data={
-                    "items": projects,
+                    "items": items,
                     "total": total
                 },
                 metadata={
-                    "count": len(projects),
+                    "count": len(items),
                     "limit": limit,
                     "offset": offset,
                     "total_pages": total_pages,
