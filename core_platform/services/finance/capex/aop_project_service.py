@@ -593,42 +593,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         user_id: Optional[UUID]
     ) -> None:
         """
-        Update year allocations for a project.
+        Update year allocations for a project using upsert (no duplicates).
 
         Args:
             project_id: Project UUID
             year_allocations: List of year allocation data
             user_id: User performing update
         """
-        # For now, delete existing years and recreate
-        # In future, could do more intelligent update
-
-        # Delete existing year allocations (use repository)
-        await self._year_repo.delete_by_project(project_id)
-
-        # Flush to ensure deletes are processed before inserts
-        await self.session.flush()
-
-        # Get account_id from project using repository (clean architecture)
-        project = await self._project_repo.get_by_id(project_id)
-        account_id = project.account_id if project else None
-
-        # Create new year allocations
-        for year_data in year_allocations:
-            year = AOPProjectYear(
-                account_id=account_id,
-                project_id=project_id,
-                fiscal_year=year_data.get('fiscal_year'),
-                planned=Decimal(str(year_data.get('planned', 0))),
-                approved=Decimal(str(year_data.get('approved', 0))),
-                actuals_till_date=Decimal(str(year_data.get('actuals_till_date', 0))),
-                estimate=Decimal(str(year_data.get('estimate', 0))),
-                likely=Decimal(str(year_data.get('likely', 0))),
-                upload_unit='L',  # 🆕 Values uploaded in Lakhs
-                created_by=user_id,
-                updated_by=user_id
-            )
-            self.session.add(year)
+        # Use repository's bulk_upsert for clean insert/update handling
+        # This uses PostgreSQL's ON CONFLICT to handle duplicates gracefully
+        await self._year_repo.bulk_upsert(project_id, year_allocations)
 
     async def delete_project(
         self,

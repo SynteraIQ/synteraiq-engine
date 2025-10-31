@@ -13,8 +13,8 @@ WHERE id NOT IN (
 );
 
 -- Option 3: Delete specific duplicate
--- DELETE FROM aop_project_years 
--- WHERE project_id = '090509e7-454a-4104-8ae6-00adaf50f734' 
+-- DELETE FROM aop_project_years
+-- WHERE project_id = '090509e7-454a-4104-8ae6-00adaf50f734'
 --   AND fiscal_year = 2025;
 
 -- Verify no duplicates remain
