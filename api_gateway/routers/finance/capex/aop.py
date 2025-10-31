@@ -35,6 +35,7 @@ router = APIRouter(prefix="/playbooks/{playbook_slug}/aop", tags=["AOP"])
 # ============================================================================
 
 @router.get("/projects")
+@router.get("/projects/search")  # Alias for backward compatibility
 async def list_projects(
     playbook_slug: str,
     ctx: ResolvedContext = Depends(resolve_context),
