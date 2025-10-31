@@ -266,9 +266,14 @@ class CapExBudgetService(BaseService):
                 f"  Limit: {limit}, Offset: {offset}"
             )
 
-            # Build query
-            stmt = select(CapExBudgetMovement).where(
-                CapExBudgetMovement.account_id == account_id
+            # Build query with join to filter by account
+            from core_platform.entities.finance.capex.capex_proposal import CapExProposal
+            
+            stmt = select(CapExBudgetMovement).join(
+                CapExProposal,
+                CapExBudgetMovement.proposal_id == CapExProposal.id
+            ).where(
+                CapExProposal.account_id == account_id
             )
 
             # Apply filters

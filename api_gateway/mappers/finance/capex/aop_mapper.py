@@ -18,17 +18,17 @@ from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
 
 class AOPMapper(BaseDisplayMapper):
     """Mapper for AOP entities to response models."""
-    
+
     @staticmethod
     def format_amount(amount: float, unit: str = "lacs", currency: str = "INR") -> str:
         """
         Format amount with currency and unit.
-        
+
         Args:
             amount: The amount to format
             unit: The unit (actual, thousands, lacs, millions, crores)
             currency: The currency code
-            
+
         Returns:
             Formatted string like "INR 50.5 Lacs"
         """
@@ -42,14 +42,14 @@ class AOPMapper(BaseDisplayMapper):
             formatted = f"{amount / 1000:.2f} K"
         else:  # actual
             formatted = f"{amount:,.2f}"
-        
+
         return f"{currency} {formatted}"
-    
+
     @staticmethod
     def determine_unit(amount: float) -> str:
         """
         Determine appropriate unit based on amount size.
-        
+
         For Indian context:
         - Less than 1 Lac: actual
         - 1 Lac to 1 Crore: lacs
@@ -61,15 +61,15 @@ class AOPMapper(BaseDisplayMapper):
             return "lacs"
         else:
             return "crores"
-    
+
     @staticmethod
     def to_year_response(year: AOPProjectYear) -> dict:
         """
         Convert AOPProjectYear entity to response dictionary.
-        
+
         Args:
             year: AOPProjectYear entity
-            
+
         Returns:
             Dictionary suitable for AOPProjectYearResponse
         """
@@ -89,12 +89,12 @@ class AOPMapper(BaseDisplayMapper):
             'created_at': year.created_at,
             'updated_at': year.updated_at
         }
-    
+
     @classmethod
     def get_status_semantic_for_project(cls, status: str) -> tuple:
         """Get semantic status and label for projects."""
         status_lower = status.lower()
-        
+
         if status_lower in ['draft']:
             return 'info', 'Draft'
         elif status_lower in ['pending', 'review']:
@@ -109,12 +109,12 @@ class AOPMapper(BaseDisplayMapper):
             return 'error', 'Rejected'
         else:
             return 'info', status.title()
-    
+
     @classmethod
     def to_project_response(cls, project: AOPProject) -> AOPProjectResponse:
         """
         Convert AOPProject entity to AOPProjectResponse.
-        
+
         IMPORTANT: This mapper ensures ALL computed properties from the entity
         are included in the response. This includes:
         - total_budget (computed from year allocations)
@@ -122,10 +122,10 @@ class AOPMapper(BaseDisplayMapper):
         - total_approved (sum of approved amounts)
         - total_actuals (sum of actuals)
         - utilization_percentage (actuals/budget ratio)
-        
+
         Args:
             project: AOPProject entity with optional years relationship
-            
+
         Returns:
             AOPProjectResponse instance with all computed properties
         """
@@ -153,7 +153,7 @@ class AOPMapper(BaseDisplayMapper):
             'deleted_at': project.deleted_at,
             'years': []
         }
-        
+
         # Add department name if the relationship is loaded
         try:
             if hasattr(project, 'department_entity') and project.department_entity:
@@ -163,12 +163,12 @@ class AOPMapper(BaseDisplayMapper):
         except Exception as e:
             logger.warning(f"Failed to access department entity: {e}")
             project_dict['department_name'] = None
-        
+
         # Add year allocations if present
         try:
             if hasattr(project, 'years') and project.years:
                 project_dict['years'] = [
-                    AOPMapper.to_year_response(year) 
+                    AOPMapper.to_year_response(year)
                     for year in project.years
                 ]
             else:
@@ -176,15 +176,15 @@ class AOPMapper(BaseDisplayMapper):
         except Exception as e:
             logger.warning(f"Failed to access project years: {e}")
             project_dict['years'] = []
-            
+
         # Ensure years is always a list
         if 'years' not in project_dict:
             project_dict['years'] = []
-        
+
         # IMPORTANT: Compute totals here in the mapper, not in the contract
         # Contracts should be simple DTOs without business logic
         # The mapper is responsible for computing these values from the entity
-        
+
         # Compute raw totals from the entity's computed properties
         # Use safe access to avoid greenlet errors
         try:
@@ -198,7 +198,7 @@ class AOPMapper(BaseDisplayMapper):
                     raw_total_budget = 0.0
         except Exception:
             raw_total_budget = 0.0
-        
+
         try:
             if hasattr(project, 'total_planned') and project.total_planned is not None:
                 raw_total_planned = float(project.total_planned)
@@ -210,7 +210,7 @@ class AOPMapper(BaseDisplayMapper):
                     raw_total_planned = 0.0
         except Exception:
             raw_total_planned = 0.0
-            
+
         try:
             if hasattr(project, 'total_approved') and project.total_approved is not None:
                 raw_total_approved = float(project.total_approved)
@@ -222,7 +222,7 @@ class AOPMapper(BaseDisplayMapper):
                     raw_total_approved = 0.0
         except Exception:
             raw_total_approved = 0.0
-            
+
         try:
             if hasattr(project, 'total_actuals') and project.total_actuals is not None:
                 raw_total_actuals = float(project.total_actuals)
@@ -234,10 +234,10 @@ class AOPMapper(BaseDisplayMapper):
                     raw_total_actuals = 0.0
         except Exception:
             raw_total_actuals = 0.0
-        
+
         # Calculate raw balance
         raw_balance = raw_total_planned - raw_total_actuals
-        
+
         # Determine currency (default to INR for Indian context)
         currency = "INR"
         if hasattr(project, 'currency'):
@@ -247,81 +247,66 @@ class AOPMapper(BaseDisplayMapper):
             first_year = project.years[0]
             if hasattr(first_year, 'currency'):
                 currency = first_year.currency or "INR"
-        
-        # Determine appropriate unit based on the largest amount
-        max_amount = max(raw_total_budget, raw_total_planned, raw_total_approved, raw_total_actuals, 0)
-        unit = AOPMapper.determine_unit(max_amount) if max_amount > 0 else "actual"
-        
-        # Set currency and unit
+
+        # Set currency (no unit conversion - send absolute values)
         project_dict['currency'] = currency
-        project_dict['amount_unit'] = unit
-        
-        # Convert amounts to the specified unit
-        divisor = 1.0
-        if unit == "lacs":
-            divisor = 100000.0
-        elif unit == "crores":
-            divisor = 10000000.0
-        elif unit == "millions":
-            divisor = 1000000.0
-        elif unit == "thousands":
-            divisor = 1000.0
-        
-        # Set converted amounts
-        project_dict['total_budget'] = raw_total_budget / divisor
-        project_dict['total_planned'] = raw_total_planned / divisor
-        project_dict['total_approved'] = raw_total_approved / divisor
-        project_dict['total_actuals'] = raw_total_actuals / divisor
-        project_dict['balance'] = raw_balance / divisor
-        
-        # Create display strings
-        project_dict['total_budget_display'] = AOPMapper.format_amount(raw_total_budget, unit, currency)
-        project_dict['total_actuals_display'] = AOPMapper.format_amount(raw_total_actuals, unit, currency)
-        
+        project_dict['amount_unit'] = "actual"  # Always absolute values
+
+        # Send absolute values (no conversion)
+        project_dict['total_budget'] = raw_total_budget
+        project_dict['total_planned'] = raw_total_planned
+        project_dict['total_approved'] = raw_total_approved
+        project_dict['total_actuals'] = raw_total_actuals
+        project_dict['balance'] = raw_balance
+
+        # Create display strings with automatic L/Cr formatting
+        project_dict['total_budget_display'] = cls.format_currency(raw_total_budget, currency)
+        project_dict['total_actuals_display'] = cls.format_currency(raw_total_actuals, currency)
+
         return AOPProjectResponse.model_validate(project_dict)
-    
+
     @staticmethod
     def to_project_list_response(projects: List[AOPProject]) -> List[AOPProjectResponse]:
         """
         Convert list of AOPProject entities to response models.
-        
+
         Args:
             projects: List of AOPProject entities
-            
+
         Returns:
             List of AOPProjectResponse instances
         """
         return [AOPMapper.to_project_response(project) for project in projects]
-    
+
     @staticmethod
     def format_file_size(size_bytes: int) -> str:
         """Format file size in human-readable format."""
         if size_bytes == 0:
             return "0B"
-        
+
         import math
         size_names = ["B", "KB", "MB", "GB", "TB"]
         i = int(math.floor(math.log(size_bytes, 1024)))
         p = math.pow(1024, i)
         s = round(size_bytes / p, 2)
-        
+
         if s == int(s):
             s = int(s)
-        
+
         return f"{s}{size_names[i]}"
-    
+
     @staticmethod
     def format_relative_time(dt) -> str:
         """Format datetime as relative time."""
         from datetime import datetime, timezone
-        
+
         now = datetime.now(timezone.utc)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        
+
         diff = now - dt
         total_seconds = diff.total_seconds()
-        
+
         if total_seconds < 60:
             return "Just now"
         elif total_seconds < 3600:
@@ -336,16 +321,16 @@ class AOPMapper(BaseDisplayMapper):
         else:
             months = int(total_seconds // 2592000)
             return f"{months} month{'s' if months != 1 else ''} ago"
-    
+
     @staticmethod
     def format_display_date(dt) -> str:
         """Format datetime for display."""
         from datetime import timezone
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        
+
         return dt.strftime("%b %d, %Y at %I:%M %p")
-    
+
     @staticmethod
     def get_fiscal_year_display(fiscal_year: str) -> str:
         """Convert fiscal year to display format."""
@@ -354,16 +339,16 @@ class AOPMapper(BaseDisplayMapper):
             return f"FY {year-1}-{str(year)[2:]}"
         except (ValueError, TypeError):
             return f"FY {fiscal_year}"
-    
+
     @staticmethod
     def format_currency(amount: float, currency: str = "INR") -> str:
         """Format currency amount with appropriate Indian units."""
         if amount == 0:
             return "₹0" if currency == "INR" else f"{currency} 0"
-        
+
         abs_amount = abs(amount)
         sign = "-" if amount < 0 else ""
-        
+
         if abs_amount >= 10000000:  # 1 Crore or more
             formatted = f"{abs_amount / 10000000:.1f} Cr".rstrip('0').rstrip('.')
         elif abs_amount >= 100000:  # 1 Lac or more
@@ -372,32 +357,32 @@ class AOPMapper(BaseDisplayMapper):
             formatted = f"{abs_amount / 1000:.1f}K".rstrip('0').rstrip('.')
         else:
             formatted = f"{abs_amount:,.0f}"
-        
+
         currency_symbol = "₹" if currency == "INR" else f"{currency} "
         return f"{sign}{currency_symbol}{formatted}"
-    
+
     @staticmethod
     def format_processing_time(milliseconds: int) -> str:
         """Format processing time in human-readable format."""
         if milliseconds < 1000:
             return f"{milliseconds}ms"
-        
+
         seconds = milliseconds / 1000.0
         if seconds < 60:
             return f"{seconds:.1f}s"
-        
+
         minutes = int(seconds // 60)
         remaining_seconds = seconds % 60
         if remaining_seconds < 1:
             return f"{minutes}m"
         else:
             return f"{minutes}m {remaining_seconds:.0f}s"
-    
+
     @staticmethod
     def get_aop_status_semantic(status: str, has_errors: bool, success_rate: float) -> tuple:
         """Get semantic status information for UI styling."""
         status_lower = status.lower()
-        
+
         if status_lower in ['processing']:
             return 'info', 'Processing'
         elif status_lower in ['failed']:
@@ -408,31 +393,31 @@ class AOPMapper(BaseDisplayMapper):
             return 'warning', 'Partial Success'
         else:
             return 'success', 'Complete'
-    
+
     @classmethod
-    def to_upload_history_response(cls, entity: AOPUploadHistory, 
+    def to_upload_history_response(cls, entity: AOPUploadHistory,
                                   user_lookup: Optional[Dict[str, str]] = None) -> AOPUploadHistoryResponse:
         """
         📋 Convert AOPUploadHistory entity to streamlined response model.
-        
+
         Only includes essential fields for a clean, focused response.
-        
+
         Args:
             entity: AOPUploadHistory entity instance
             user_lookup: Dict mapping user IDs to display names
-            
+
         Returns:
             AOPUploadHistoryResponse instance with only essential fields
         """
         # Calculate totals
         total_projects = entity.projects_created + entity.projects_updated + entity.projects_skipped
-        
+
         # Calculate success rate
         success_rate = 0.0
         if total_projects > 0:
             successful = entity.projects_created + entity.projects_updated
             success_rate = (successful / total_projects) * 100
-        
+
         # Extract fiscal year (default to current if not specified)
         fiscal_year = "2025"  # Default
         if entity.processing_notes and "FY:" in entity.processing_notes:
@@ -444,11 +429,11 @@ class AOPMapper(BaseDisplayMapper):
                     fiscal_year = fy_value
             except:
                 pass
-        
+
         # Get status semantic
         has_errors = getattr(entity, 'error_count', 0) > 0
         status_semantic, _ = cls.get_aop_status_semantic(entity.status, has_errors, success_rate)
-        
+
         # Generate appropriate summary
         if entity.status.upper() == 'PROCESSING':
             summary = f'Processing {total_projects} projects...'
@@ -461,63 +446,63 @@ class AOPMapper(BaseDisplayMapper):
                 summary += f" with {getattr(entity, 'error_count', 0)} errors"
             else:
                 summary += " successfully"
-        
+
         # Format timestamps
         uploaded_at = getattr(entity, 'uploaded_at', entity.created_at)
-        
+
         # Get user display name
         uploaded_by_id = str(entity.uploaded_by) if hasattr(entity, 'uploaded_by') and entity.uploaded_by else str(entity.created_by)
         uploaded_by_name = "Unknown User"
         if user_lookup and uploaded_by_id in user_lookup:
             uploaded_by_name = user_lookup[uploaded_by_id]
-        
+
         # Create streamlined response
         return AOPUploadHistoryResponse(
             # Core identification
             id=str(entity.id),
-            
+
             # File information
             filename=entity.filename,
             file_size=entity.file_size,
             file_size_display=cls.format_file_size(entity.file_size),
-            
+
             # Upload metadata
             fiscal_year=fiscal_year,
             fiscal_year_display=cls.get_fiscal_year_display(fiscal_year),
-            
+
             # Processing statistics
             projects_created=entity.projects_created,
             projects_updated=entity.projects_updated,
             projects_skipped=entity.projects_skipped,
             project_count=total_projects,
-            
+
             # Status information
             status=entity.status,
             status_semantic=status_semantic,
             success_rate=success_rate,
             success_rate_display=f"{success_rate:.0f}%",
-            
-            
+
+
             # Budget summary (optional)
             total_budget=None,  # TODO: Calculate if needed
             total_budget_display=None,
-            
+
             # Error information
             error_count=getattr(entity, 'error_count', 0),
             error_details=entity.error_details[:5] if entity.error_details else [],
-            
+
             # Timing information
             processing_time=getattr(entity, 'processing_time', 0),
             processing_time_display=cls.format_processing_time(getattr(entity, 'processing_time', 0)),
-            
+
             # Timestamps
             uploaded_at=uploaded_at,
             uploaded_at_display=cls.format_display_date(uploaded_at),
             uploaded_at_relative=cls.format_relative_time(uploaded_at),
-            
+
             # User information
             uploaded_by_name=uploaded_by_name,
-            
+
             # Processing notes and summary
             processing_notes=entity.processing_notes,
             summary=summary
