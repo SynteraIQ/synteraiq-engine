@@ -28,7 +28,7 @@ async def get_project():
 async def update_project():
     ...
 
-@deprecated("AOP projects deleted via new upload only") 
+@deprecated("AOP projects deleted via new upload only")
 async def delete_project():
     ...
 
@@ -48,7 +48,7 @@ async def bulk_create_or_update():
 async def get_project_statistics():
     ...
 
-@deprecated("Not used - remove")  
+@deprecated("Not used - remove")
 async def get_summary_statistics():
     ...
 ```
