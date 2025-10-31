@@ -26,7 +26,7 @@ from core_platform.services.finance.capex.capex_budget_service import CapExBudge
 logger = logging.getLogger(__name__)
 
 router = APIRouter(
-    prefix="/budget",
+    prefix="/playbooks/{playbook_slug}/budget",
     tags=["CapEx Budget"]
 )
 
@@ -35,6 +35,7 @@ router = APIRouter(
 
 @router.get("/check", summary="Check budget availability")
 async def check_budget_availability(
+    playbook_slug: str,
     department_id: UUID = Query(..., description="Department ID"),
     fiscal_year: int = Query(..., description="Fiscal year"),
     amount: float = Query(..., description="Required amount"),
@@ -71,6 +72,7 @@ async def check_budget_availability(
 
 @router.get("/allocations", summary="List budget allocations")
 async def list_budget_allocations(
+    playbook_slug: str,
     fiscal_year: int = Query(..., description="Fiscal year"),
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     budget_type: Optional[str] = Query("capex", description="Budget type: capex, opex"),
@@ -107,6 +109,7 @@ async def list_budget_allocations(
 
 @router.get("/allocations/{allocation_id}", summary="Get budget allocation details")
 async def get_budget_allocation(
+    playbook_slug: str,
     allocation_id: UUID,
     _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
@@ -146,6 +149,7 @@ async def get_budget_allocation(
 
 @router.get("/movements", summary="List budget movements (audit trail)")
 async def list_budget_movements(
+    playbook_slug: str,
     proposal_id: Optional[UUID] = Query(None, description="Filter by proposal"),
     project_id: Optional[UUID] = Query(None, description="Filter by AOP project"),
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
@@ -193,6 +197,7 @@ async def list_budget_movements(
 
 @router.get("/movements/{movement_id}", summary="Get budget movement details")
 async def get_budget_movement(
+    playbook_slug: str,
     movement_id: UUID,
     _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
