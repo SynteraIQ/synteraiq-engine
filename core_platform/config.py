@@ -113,6 +113,26 @@ class Settings(BaseSettings):
     AZURE_CLIENT_SECRET: Optional[str] = os.getenv("AZURE_CLIENT_SECRET")
     AZURE_SSO_ENABLED: bool = os.getenv("AZURE_SSO_ENABLED", "false").lower() == "true"
 
+    # Connect IQ Integration Platform
+    CONNECT_IQ_ENABLED: bool = os.getenv("CONNECT_IQ_ENABLED", "true").lower() == "true"
+    
+    # Microsoft OAuth for Authentication (uses same Azure credentials as SSO)
+    # For authentication, we use the same callback as Azure SSO
+    MICROSOFT_CLIENT_ID: Optional[str] = os.getenv("MICROSOFT_CLIENT_ID", os.getenv("AZURE_CLIENT_ID"))
+    MICROSOFT_CLIENT_SECRET: Optional[str] = os.getenv("MICROSOFT_CLIENT_SECRET", os.getenv("AZURE_CLIENT_SECRET"))
+    MICROSOFT_TENANT_ID: Optional[str] = os.getenv("MICROSOFT_TENANT_ID", os.getenv("AZURE_TENANT_ID"))
+    MICROSOFT_REDIRECT_URI: str = os.getenv("MICROSOFT_REDIRECT_URI", "http://localhost:8000/api/v1/auth/azure/callback")  # Same as Azure SSO for authentication
+    
+    # Token encryption for Connect IQ (use Fernet key)
+    INTEGRATION_TOKEN_ENCRYPTION_KEY: str = os.getenv("INTEGRATION_TOKEN_ENCRYPTION_KEY", "")
+    
+    # Redis token cache TTL for integrations
+    INTEGRATION_ACCESS_TOKEN_TTL: int = int(os.getenv("INTEGRATION_ACCESS_TOKEN_TTL", "3300"))  # 55 minutes
+    
+    # Azure Email Integration (via Microsoft Graph)
+    AZURE_EMAIL_ENABLED: bool = os.getenv("AZURE_EMAIL_ENABLED", "false").lower() == "true"
+    AZURE_EMAIL_FROM_ADDRESS: str = os.getenv("AZURE_EMAIL_FROM_ADDRESS", "no-reply@synteraiq.com")
+
     FRONTEND_BASE_URL: Optional[str] = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
 
     # AWS (optional)
