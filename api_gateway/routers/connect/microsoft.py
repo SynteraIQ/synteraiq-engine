@@ -337,13 +337,17 @@ async def _revoke_permissions_from_azure_ad(
                             extra={"request_id": request_id}
                         )
                 else:
-                    # Remove only specified scopes
+                    # Remove only specified scopes that actually exist in Azure AD
                     scopes_actually_removed = current_scopes & scopes_to_remove
                     remaining_scopes = current_scopes - scopes_to_remove
                     
                     if not scopes_actually_removed:
+                        # This is OK - it means those scopes weren't actually granted in Azure AD
+                        # Maybe user didn't consent, or admin consent wasn't given
                         logger.info(
-                            f"No scopes to remove from grant {grant_id} (requested scopes not present)",
+                            f"No matching scopes to remove from grant {grant_id}. "
+                            f"Requested to remove: {scopes_to_remove}, but Azure AD grant has: {current_scopes}. "
+                            f"This is normal if those scopes weren't granted during consent.",
                             extra={"request_id": request_id}
                         )
                         continue
@@ -411,15 +415,37 @@ async def _revoke_permissions_from_azure_ad(
                                 extra={"request_id": request_id}
                             )
             
-            result["success"] = processed_count > 0
+            # Calculate scopes removed list first
+            scopes_removed = list(set(scopes_removed_list))
+            
+            # Success if we processed any grants OR if there were no scopes to remove (already not present)
+            # If scopes weren't in Azure AD to begin with, that's OK - they're effectively "removed"
+            if scopes_to_remove:
+                # Check if any requested scopes exist in Azure AD
+                all_azure_scopes = set()
+                for grant in grants:
+                    grant_scope_string = grant.get("scope", "")
+                    all_azure_scopes.update(s.strip() for s in grant_scope_string.split() if s.strip())
+                
+                matching_scopes = scopes_to_remove & all_azure_scopes
+                if matching_scopes and processed_count > 0:
+                    result["success"] = True
+                    result["message"] = f"Removed scopes {scopes_removed} from Azure AD"
+                elif matching_scopes and processed_count == 0:
+                    result["success"] = False
+                    result["message"] = f"Failed to remove scopes {scopes_to_remove} from Azure AD (API call failed)"
+                else:
+                    # Requested scopes don't exist in Azure AD - not a failure, just means they weren't granted
+                    result["success"] = True
+                    result["message"] = f"Scopes {scopes_to_remove} were not present in Azure AD (likely not granted during consent). No action needed."
+                    scopes_removed = []  # No scopes were actually removed since they weren't there
+            else:
+                result["success"] = processed_count > 0
+                result["message"] = f"Deleted {processed_count} permission grant(s) from Azure AD"
+            
             result["method"] = "graph_api_updated" if scopes_to_remove else "graph_api_deleted"
             result["grants_processed"] = processed_count
-            result["scopes_removed"] = list(set(scopes_removed_list))
-            
-            if scopes_to_remove:
-                result["message"] = f"Removed scopes {result['scopes_removed']} from Azure AD"
-            else:
-                result["message"] = f"Deleted {processed_count} permission grant(s) from Azure AD"
+            result["scopes_removed"] = scopes_removed
             
             return result
                 
@@ -1045,14 +1071,31 @@ async def disconnect_microsoft_service(
         metadata[f"{service_id}_disconnected_at"] = datetime.now(timezone.utc).isoformat()
         metadata["last_updated"] = datetime.now(timezone.utc).isoformat()
         
+        # Get scopes that were ACTUALLY granted for this service (from when it was connected)
+        # This is more accurate than assuming based on service definitions
+        service_scopes_map = metadata.get("service_scopes", {})
+        service_actual_scopes = set(service_scopes_map.get(service_id, []))
+        
+        # Fallback to service-specific scope definitions if we don't have actual scopes recorded
+        if not service_actual_scopes:
+            service_actual_scopes = set(service_specific_scopes.get(service_id, []))
+            logger.info(
+                f"No stored scopes for service {service_id}, using service definition scopes",
+                extra={"request_id": request_id}
+            )
+        
         # Remove service-specific scopes
         current_scopes = set(integration.scopes or [])
-        scopes_to_remove = set(service_specific_scopes.get(service_id, []))
+        scopes_to_remove = service_actual_scopes  # Use actual scopes that were granted
         
         # Calculate which scopes are still needed by remaining services
         scopes_still_needed = set(common_scopes)
         for remaining_service in enabled_services:
-            scopes_still_needed.update(service_specific_scopes.get(remaining_service, []))
+            remaining_service_scopes = set(service_scopes_map.get(remaining_service, []))
+            if not remaining_service_scopes:
+                # Fallback to service definitions
+                remaining_service_scopes = set(service_specific_scopes.get(remaining_service, []))
+            scopes_still_needed.update(remaining_service_scopes)
         
         # Only remove scopes that are no longer needed
         actually_removed = scopes_to_remove - scopes_still_needed
@@ -1062,8 +1105,7 @@ async def disconnect_microsoft_service(
         metadata["active_scopes"] = list(new_scopes)
         metadata["removed_scopes"] = list(actually_removed)
         
-        # Remove service from service_scopes mapping
-        service_scopes_map = metadata.get("service_scopes", {})
+        # Remove service from service_scopes mapping (already have service_scopes_map from above)
         if service_id in service_scopes_map:
             del service_scopes_map[service_id]
         metadata["service_scopes"] = service_scopes_map
