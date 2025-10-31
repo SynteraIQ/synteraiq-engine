@@ -253,64 +253,9 @@ class BatchProcessor:
         return batch_result
 
 
-class AuditTrailManager:
-    """Enhanced audit trail and error reporting"""
-
-    def __init__(self, session: AsyncSession):
-        self.session = session
-        self.logger = get_logger(f"{__name__}.AuditTrailManager")
-
-    async def log_upload_start(self, upload_session: UploadSession) -> None:
-        """Log the start of an upload session"""
-        log_audit_trail(
-            action="UPLOAD_START",
-            entity_type="AOPUpload",
-            entity_id=None,
-            user_id=upload_session.user_id,
-            changes={
-                "session_id": upload_session.session_id,
-                "filename": upload_session.filename,
-                "total_rows": upload_session.total_rows,
-                "account_id": str(upload_session.account_id),
-                "workspace_id": str(upload_session.workspace_id)
-            }
-        )
-
-    async def log_upload_completion(
-        self,
-        upload_session: UploadSession,
-        final_result: BatchResult,
-        processing_time: float
-    ) -> None:
-        """Log the completion of an upload session"""
-
-        success_rate = (final_result.success_count / max(upload_session.total_rows, 1)) * 100
-
-        log_audit_trail(
-            action="UPLOAD_COMPLETE",
-            entity_type="AOPUpload",
-            entity_id=upload_session.upload_history_id,
-            user_id=upload_session.user_id,
-            changes={
-                "session_id": upload_session.session_id,
-                "stage": upload_session.stage.value,
-                "results": {
-                    "created": final_result.created,
-                    "updated": final_result.updated,
-                    "skipped": final_result.skipped,
-                    "error_count": len(final_result.errors),
-                    "success_rate": success_rate
-                },
-                "processing_time_ms": int(processing_time * 1000),
-                "batches_processed": len(upload_session.processed_batches)
-            }
-        )
-
-
-
-class ImprovedAOPUploadService(BaseService):
+class AOPUploadService(BaseService):
     """
-    Improved AOP Upload Service with proper architecture:
+    AOP Upload Service with proper architecture:
 
     1. Parse and validate file (no transaction)
     2. Create/update projects in batches with proper transaction boundaries
@@ -328,7 +273,6 @@ class ImprovedAOPUploadService(BaseService):
 
         # Processing components
         self.batch_processor = BatchProcessor(session, batch_size)
-        self.audit_manager = AuditTrailManager(session)
         self.mapping_loader = ColumnMappingLoader(session)
 
         # Configuration
@@ -340,7 +284,7 @@ class ImprovedAOPUploadService(BaseService):
         self._base_currency: Optional[str] = None
 
     def get_service_name(self) -> str:
-        return "ImprovedAOPUploadService"
+        return "AOPUploadService"
 
     async def upload_aop(
         self,
@@ -379,7 +323,21 @@ class ImprovedAOPUploadService(BaseService):
             logger.info(f"=== AOP Upload Started (Session: {upload_session.session_id}) ===")
             if fiscal_year:
                 logger.info(f"Upload includes fiscal_year: {fiscal_year}")
-            await self.audit_manager.log_upload_start(upload_session)
+
+            # Log audit trail for upload start
+            log_audit_trail(
+                action="UPLOAD_START",
+                entity_type="AOPUpload",
+                entity_id=None,
+                user_id=upload_session.user_id,
+                changes={
+                    "session_id": upload_session.session_id,
+                    "filename": upload_session.filename,
+                    "total_rows": upload_session.total_rows,
+                    "account_id": str(upload_session.account_id),
+                    "workspace_id": str(upload_session.workspace_id)
+                }
+            )
 
             # Parse file
             upload_session.stage = ProcessingStage.PARSING
@@ -432,12 +390,29 @@ class ImprovedAOPUploadService(BaseService):
                 upload_session.stage = ProcessingStage.COMPLETED
                 processing_time = time.time() - upload_session.start_time
 
-                await self.audit_manager.log_upload_completion(
-                    upload_session, batch_result, processing_time
+                # Log audit trail for upload completion
+                success_rate = (batch_result.success_count / max(upload_session.total_rows, 1)) * 100
+                log_audit_trail(
+                    action="UPLOAD_COMPLETE",
+                    entity_type="AOPUpload",
+                    entity_id=upload_session.upload_history_id,
+                    user_id=upload_session.user_id,
+                    changes={
+                        "session_id": upload_session.session_id,
+                        "stage": upload_session.stage.value,
+                        "results": {
+                            "created": batch_result.created,
+                            "updated": batch_result.updated,
+                            "skipped": batch_result.skipped,
+                            "error_count": len(batch_result.errors),
+                            "success_rate": success_rate
+                        },
+                        "processing_time_ms": int(processing_time * 1000),
+                        "batches_processed": len(upload_session.processed_batches)
+                    }
                 )
 
                 # Determine success status
-                success_rate = (batch_result.success_count / max(upload_session.total_rows, 1)) * 100
 
                 if batch_result.success_count == 0:
                     status = "FAILED"
@@ -1123,7 +1098,7 @@ class ImprovedAOPUploadService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Search upload history with filters, sorting, and pagination.
-        
+
         SERVICE LAYER - Coordinates business logic and delegates data access to repository.
 
         Args:
@@ -1160,7 +1135,7 @@ class ImprovedAOPUploadService(BaseService):
             # SERVICE LAYER: Business logic - get user lookup for display
             user_ids = {record.uploaded_by for record in history_records if record.uploaded_by}
             user_lookup = {}
-            
+
             if user_ids:
                 user_query = select(User.id, User.email, User.first_name, User.last_name).where(
                     User.id.in_(list(user_ids))
@@ -1174,16 +1149,16 @@ class ImprovedAOPUploadService(BaseService):
 
             # SERVICE LAYER: Transform to API response format
             from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
-            
+
             items = []
             for record in history_records:
                 response_obj = AOPMapper.to_upload_history_response(record, user_lookup)
                 item_dict = response_obj.model_dump()
-                
+
                 # Remove base response fields
                 for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
                     item_dict.pop(field, None)
-                
+
                 items.append(item_dict)
 
             # Calculate pagination metadata
@@ -1208,7 +1183,3 @@ class ImprovedAOPUploadService(BaseService):
                 message="Failed to search upload history",
                 errors=[str(e)]
             )
-
-
-# Alias for backward compatibility during transition
-AOPUploadService = ImprovedAOPUploadService
