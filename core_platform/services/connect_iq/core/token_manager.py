@@ -92,19 +92,18 @@ class TokenManager:
         Get or create Redis client with connection pooling.
         
         Uses connection pooling for better performance and reliability.
+        Supports both redis:// and rediss:// (SSL) URLs.
         """
         if self.redis is None:
             # Create connection pool if not exists
             if self.redis_pool is None:
-                self.redis_pool = ConnectionPool(
-                    host=settings.REDIS_HOST,
-                    port=settings.REDIS_PORT,
-                    db=settings.REDIS_DB,
-                    password=settings.REDIS_PASSWORD,
-                    decode_responses=True,
+                # Use from_url to properly handle SSL/TLS (rediss://) and all connection params
+                self.redis_pool = ConnectionPool.from_url(
+                    settings.REDIS_URL,
+                    max_connections=settings.REDIS_MAX_CONNECTIONS,
                     socket_timeout=settings.REDIS_SOCKET_TIMEOUT,
                     socket_connect_timeout=settings.REDIS_SOCKET_CONNECT_TIMEOUT,
-                    max_connections=settings.REDIS_MAX_CONNECTIONS,
+                    decode_responses=True,
                     socket_keepalive=True,
                     health_check_interval=30,
                 )
