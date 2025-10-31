@@ -1083,6 +1083,103 @@ class AOPUploadService(BaseService):
 
         return list(years.values())
 
+    async def _get_user_lookup_for_records(
+        self,
+        records: List[AOPUploadHistory]
+    ) -> Dict[str, str]:
+        """
+        Get user lookup dictionary for display names.
+        
+        Helper for transforming user IDs to readable names in responses.
+        
+        Args:
+            records: List of upload history records
+            
+        Returns:
+            Dict mapping user_id (str) to display name
+        """
+        from core_platform.entities.core import User
+        from sqlalchemy import select
+        
+        user_ids = {record.uploaded_by for record in records if record.uploaded_by}
+        user_lookup = {}
+        
+        if user_ids:
+            user_query = select(User.id, User.email, User.first_name, User.last_name).where(
+                User.id.in_(list(user_ids))
+            )
+            user_result = await self.session.execute(user_query)
+            for row in user_result:
+                user_name = row.email
+                if row.first_name:
+                    user_name = f"{row.first_name} {row.last_name or ''}".strip()
+                user_lookup[str(row.id)] = user_name
+        
+        return user_lookup
+
+    def _transform_upload_records_to_api_response(
+        self,
+        records: List[AOPUploadHistory],
+        user_lookup: Dict[str, str]
+    ) -> List[Dict[str, Any]]:
+        """
+        Transform upload history records to API response format.
+        
+        Uses mapper to convert entities to response DTOs and removes
+        base response fields that shouldn't be in list items.
+        
+        Args:
+            records: Upload history entities
+            user_lookup: Dict mapping user IDs to display names
+            
+        Returns:
+            List of dicts ready for API response
+        """
+        from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
+        
+        items = []
+        for record in records:
+            response_obj = AOPMapper.to_upload_history_response(record, user_lookup)
+            item_dict = response_obj.model_dump()
+            
+            # Remove base response fields that shouldn't be in list items
+            for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+                item_dict.pop(field, None)
+            
+            items.append(item_dict)
+        
+        return items
+
+    def _build_paginated_response(
+        self,
+        items: List[Dict[str, Any]],
+        total_count: int,
+        page: int,
+        page_size: int
+    ) -> Dict[str, Any]:
+        """
+        Build standardized paginated response data structure.
+        
+        Args:
+            items: List of items for current page
+            total_count: Total number of items across all pages
+            page: Current page number (1-based)
+            page_size: Items per page
+            
+        Returns:
+            Dict with items and pagination metadata
+        """
+        total_pages = (total_count + page_size - 1) // page_size if total_count > 0 else 1
+        
+        return {
+            "items": items,
+            "total": total_count,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "has_next": page < total_pages,
+            "has_prev": page > 1
+        }
 
     async def search_upload_history(
         self,
@@ -1098,8 +1195,9 @@ class AOPUploadService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Search upload history with filters, sorting, and pagination.
-
-        SERVICE LAYER - Coordinates business logic and delegates data access to repository.
+        
+        SERVICE LAYER - Orchestrates data access, transformation, and response building.
+        Each concern is delegated to a focused helper method.
 
         Args:
             account_id: Account UUID
@@ -1115,11 +1213,8 @@ class AOPUploadService(BaseService):
         Returns:
             ServiceResult with paginated upload history
         """
-        from core_platform.entities.core import User
-        from sqlalchemy import select
-
         try:
-            # REPOSITORY LAYER: Handles all SQL queries
+            # Step 1: Get records from repository (data access layer)
             history_records, total_count = await self._history_repo.search(
                 account_id=account_id,
                 workspace_id=workspace_id,
@@ -1132,49 +1227,18 @@ class AOPUploadService(BaseService):
                 page_size=page_size
             )
 
-            # SERVICE LAYER: Business logic - get user lookup for display
-            user_ids = {record.uploaded_by for record in history_records if record.uploaded_by}
-            user_lookup = {}
+            # Step 2: Get user display names for records
+            user_lookup = await self._get_user_lookup_for_records(history_records)
 
-            if user_ids:
-                user_query = select(User.id, User.email, User.first_name, User.last_name).where(
-                    User.id.in_(list(user_ids))
-                )
-                user_result = await self.session.execute(user_query)
-                for row in user_result:
-                    user_name = row.email
-                    if row.first_name:
-                        user_name = f"{row.first_name} {row.last_name or ''}".strip()
-                    user_lookup[str(row.id)] = user_name
+            # Step 3: Transform entities to API response format
+            items = self._transform_upload_records_to_api_response(history_records, user_lookup)
 
-            # SERVICE LAYER: Transform to API response format
-            from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
-
-            items = []
-            for record in history_records:
-                response_obj = AOPMapper.to_upload_history_response(record, user_lookup)
-                item_dict = response_obj.model_dump()
-
-                # Remove base response fields
-                for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
-                    item_dict.pop(field, None)
-
-                items.append(item_dict)
-
-            # Calculate pagination metadata
-            total_pages = (total_count + page_size - 1) // page_size if total_count > 0 else 1
+            # Step 4: Build paginated response structure
+            response_data = self._build_paginated_response(items, total_count, page, page_size)
 
             return ServiceResult.success_result(
                 message=f"Found {len(items)} upload history records",
-                data={
-                    "items": items,
-                    "total": total_count,
-                    "page": page,
-                    "page_size": page_size,
-                    "total_pages": total_pages,
-                    "has_next": page < total_pages,
-                    "has_prev": page > 1
-                }
+                data=response_data
             )
 
         except Exception as e:
