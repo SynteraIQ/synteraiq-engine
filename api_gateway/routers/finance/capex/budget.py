@@ -231,3 +231,53 @@ async def get_budget_movement(
         data=service_result.data,
         message=service_result.message
     )
+
+
+# ========== Projects with Available Budget ==========
+
+@router.get("/projects/available", summary="Get projects with available budget")
+async def get_projects_with_available_budget(
+    playbook_slug: str,
+    fiscal_year: int = Query(..., description="Fiscal year"),
+    department_id: Optional[UUID] = Query(None, description="Filter by department (None = all departments)"),
+    min_available: float = Query(0, description="Minimum available budget"),
+    _: bool = Depends(PermissionChecker("capex.budget.read")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get AOP projects with available budget.
+
+    Used for cross-utilization to select donor projects.
+    Returns projects that have budget available to allocate.
+    """
+    handler = ServiceHandler(session, current_user)
+
+    logger.info(
+        f"Fetching projects with available budget\n"
+        f"  Fiscal Year: {fiscal_year}\n"
+        f"  Department: {department_id or 'All'}\n"
+        f"  Min Available: ₹{min_available}"
+    )
+
+    from core_platform.services.finance.capex import AOPProjectService
+
+    result = await handler.execute_service(
+        service_class=AOPProjectService,
+        method_name="get_projects_with_budget",
+        workspace_id=current_user.default_workspace_id,
+        fiscal_year=fiscal_year,
+        department_id=department_id,
+        min_available=min_available
+    )
+
+    if not result.success:
+        return handler.error_response(
+            message=result.message,
+            code="FETCH_ERROR"
+        )
+
+    return handler.success_response(
+        data=result.data,
+        message=f"Retrieved {len(result.data.get('projects', []))} projects with available budget"
+    )
