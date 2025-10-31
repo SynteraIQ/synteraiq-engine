@@ -6,6 +6,34 @@
 
 ---
 
+## 🚨 CRITICAL: Use Backend Display Fields!
+
+**Backend sends pre-formatted display fields** - DO NOT format currency on frontend!
+
+### Example:
+```typescript
+// ❌ WRONG - Don't do this:
+value={formatCurrencyCompact(project.total_budget)}
+
+// ✅ CORRECT - Use backend display field:
+value={project.total_budget_display}  // Already formatted as "₹3.20 Cr"
+```
+
+**Backend display fields include:**
+- `total_budget_display`
+- `approved_budget_display`
+- `pending_budget_display`
+- `available_budget_display`
+- `total_display`, `allocated_display`, `reserved_display` (for budget allocations)
+- `amount_display` (for proposals/movements)
+
+**Why?**
+- Backend uses 2 decimal precision (3.20 Cr)
+- Frontend `formatCurrencyCompact` uses 0 decimals (3 Cr) ❌
+- Always prefer backend formatting for consistency
+
+---
+
 ## ✅ What Already Exists
 
 1. **Business Roles Management** - COMPLETE ✅
