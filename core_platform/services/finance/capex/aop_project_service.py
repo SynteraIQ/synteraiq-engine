@@ -89,7 +89,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         """
         try:
             logger.info(f"Creating AOP project for account {account_id}")
-            
+
             # Defensive check: If project already exists, update instead of create
             # This makes uploads idempotent (safe to run multiple times)
             project_no = project_data.get('project_no')

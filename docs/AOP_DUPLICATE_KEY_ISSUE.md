@@ -51,7 +51,7 @@ async def create_project(...):
     if existing:
         logger.warning(f"Project {project_no} already exists, updating instead")
         return await self.update_project(existing.id, ...)
-    
+
     # Otherwise create new
     ...
 ```
@@ -96,7 +96,7 @@ Add defensive check in `create_project`:
 ```python
 async def create_project(self, account_id, workspace_id, data, user_id):
     project_no = data.get('project_no')
-    
+
     # Defensive check: Does this project already exist?
     existing = await self._find_by_project_no(account_id, project_no)
     if existing:
@@ -107,7 +107,7 @@ async def create_project(self, account_id, workspace_id, data, user_id):
         return await self.update_project(
             existing.id, account_id, data, user_id
         )
-    
+
     # Continue with creation...
 ```
 
