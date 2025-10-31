@@ -503,3 +503,31 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
 
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def find_by_aop_project(
+        self,
+        aop_project_id: UUID,
+        account_id: Optional[UUID] = None
+    ) -> List[CapExProposal]:
+        """
+        Find all proposals linked to an AOP project.
+        
+        Args:
+            aop_project_id: AOP Project UUID
+            account_id: Optional account filter
+            
+        Returns:
+            List of CapExProposal entities
+        """
+        stmt = select(CapExProposal).where(
+            and_(
+                CapExProposal.aop_project_id == aop_project_id,
+                CapExProposal.deleted_at.is_(None)
+            )
+        ).options(selectinload(CapExProposal.department_entity))
+        
+        if account_id:
+            stmt = stmt.where(CapExProposal.account_id == account_id)
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
