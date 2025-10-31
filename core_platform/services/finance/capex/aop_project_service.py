@@ -89,9 +89,26 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         """
         try:
             logger.info(f"Creating AOP project for account {account_id}")
+            
+            # Defensive check: If project already exists, update instead of create
+            # This makes uploads idempotent (safe to run multiple times)
+            project_no = project_data.get('project_no')
+            if project_no:
+                existing = await self._find_by_project_no(account_id, project_no)
+                if existing:
+                    logger.info(
+                        f"Project {project_no} already exists (ID: {existing.id}). "
+                        f"Updating instead of creating."
+                    )
+                    return await self.update_project(
+                        existing.id,
+                        account_id,
+                        project_data,
+                        user_id
+                    )
 
             # Validate required fields
-            if not project_data.get('project_no'):
+            if not project_no:
                 self.service_logger.log_validation_error(
                     field="project_no",
                     value="<empty>",
@@ -588,7 +605,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
         # Delete existing year allocations (use repository)
         await self._year_repo.delete_by_project(project_id)
-        
+
         # Flush to ensure deletes are processed before inserts
         await self.session.flush()
 
