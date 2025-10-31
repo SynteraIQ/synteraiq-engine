@@ -1089,21 +1089,21 @@ class AOPUploadService(BaseService):
     ) -> Dict[str, str]:
         """
         Get user lookup dictionary for display names.
-        
+
         Helper for transforming user IDs to readable names in responses.
-        
+
         Args:
             records: List of upload history records
-            
+
         Returns:
             Dict mapping user_id (str) to display name
         """
         from core_platform.entities.core import User
         from sqlalchemy import select
-        
+
         user_ids = {record.uploaded_by for record in records if record.uploaded_by}
         user_lookup = {}
-        
+
         if user_ids:
             user_query = select(User.id, User.email, User.first_name, User.last_name).where(
                 User.id.in_(list(user_ids))
@@ -1114,7 +1114,7 @@ class AOPUploadService(BaseService):
                 if row.first_name:
                     user_name = f"{row.first_name} {row.last_name or ''}".strip()
                 user_lookup[str(row.id)] = user_name
-        
+
         return user_lookup
 
     def _transform_upload_records_to_api_response(
@@ -1124,30 +1124,30 @@ class AOPUploadService(BaseService):
     ) -> List[Dict[str, Any]]:
         """
         Transform upload history records to API response format.
-        
+
         Uses mapper to convert entities to response DTOs and removes
         base response fields that shouldn't be in list items.
-        
+
         Args:
             records: Upload history entities
             user_lookup: Dict mapping user IDs to display names
-            
+
         Returns:
             List of dicts ready for API response
         """
         from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
-        
+
         items = []
         for record in records:
             response_obj = AOPMapper.to_upload_history_response(record, user_lookup)
             item_dict = response_obj.model_dump()
-            
+
             # Remove base response fields that shouldn't be in list items
             for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
                 item_dict.pop(field, None)
-            
+
             items.append(item_dict)
-        
+
         return items
 
     def _build_paginated_response(
@@ -1159,18 +1159,18 @@ class AOPUploadService(BaseService):
     ) -> Dict[str, Any]:
         """
         Build standardized paginated response data structure.
-        
+
         Args:
             items: List of items for current page
             total_count: Total number of items across all pages
             page: Current page number (1-based)
             page_size: Items per page
-            
+
         Returns:
             Dict with items and pagination metadata
         """
         total_pages = (total_count + page_size - 1) // page_size if total_count > 0 else 1
-        
+
         return {
             "items": items,
             "total": total_count,
@@ -1195,7 +1195,7 @@ class AOPUploadService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Search upload history with filters, sorting, and pagination.
-        
+
         SERVICE LAYER - Orchestrates data access, transformation, and response building.
         Each concern is delegated to a focused helper method.
 
