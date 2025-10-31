@@ -432,14 +432,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
             # Transform entities to API response format
             from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
-            
+
             items = []
             for project in projects:
-                project_dict = AOPMapper.to_project_response(project)
+                response_obj = AOPMapper.to_project_response(project)
+                project_dict = response_obj.model_dump()
+
                 # Remove base response fields if they exist
-                if isinstance(project_dict, dict):
-                    for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
-                        project_dict.pop(field, None)
+                for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+                    project_dict.pop(field, None)
+
                 items.append(project_dict)
 
             return ServiceResult.success_result(

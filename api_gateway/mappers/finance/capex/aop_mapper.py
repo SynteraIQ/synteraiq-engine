@@ -131,13 +131,13 @@ class AOPMapper(BaseDisplayMapper):
         """
         # Build the base project dictionary
         project_dict = {
-            'id': project.id,
-            'account_id': project.account_id,
-            'dept_id': project.department_id,  # Map department_id to dept_id for backward compatibility
+            'id': str(project.id),  # Convert UUID to string
+            'account_id': str(project.account_id),  # Convert UUID to string
+            'dept_id': str(project.department_id) if project.department_id else None,
             'project_no': project.project_no,
             'name': project.name,
             'description': project.description,
-            'department_id': project.department_id,
+            'department_id': str(project.department_id) if project.department_id else None,
             'department_name': None,  # Will be populated if relationship is loaded
             'type': project.type or 'capex',
             'nature': project.nature or 'new',
@@ -147,10 +147,15 @@ class AOPMapper(BaseDisplayMapper):
             'wbs_number': project.wbs_number,
             'covered_in_mytp': project.covered_in_mytp or False,
             'status': project.status or 'draft',
+            'status_semantic': 'info',  # Default semantic
+            'status_label': (project.status or 'draft').replace('_', ' ').title(),
             'fiscal_year': project.fiscal_year,
             'created_at': project.created_at,
             'updated_at': project.updated_at,
             'deleted_at': project.deleted_at,
+            'created_at_display': cls.format_display_date(project.created_at) if project.created_at else '',
+            'updated_at_display': cls.format_display_date(project.updated_at) if project.updated_at else '',
+            'created_at_relative': cls.format_relative_time(project.created_at) if project.created_at else '',
             'years': []
         }
 
