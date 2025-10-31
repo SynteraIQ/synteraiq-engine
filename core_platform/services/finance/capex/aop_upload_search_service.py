@@ -38,19 +38,19 @@ class UploadStatus(str, Enum):
 
 class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
     """Service for searching and analyzing AOP upload history"""
-    
+
     def __init__(self, session: AsyncSession):
         """Initialize service with session"""
         super().__init__(session, AOPUploadHistory)
-        
+
     def get_service_name(self) -> str:
         """Return service name for logging"""
         return "AOPUploadHistorySearchService"
-    
+
     def get_entity_name(self) -> str:
         """Get entity name for field mappings"""
         return "AOPUploadHistory"
-    
+
     def get_base_query(self, account_id: UUID, workspace_id: Optional[UUID] = None):
         """Get base query with tenant isolation"""
         query = select(AOPUploadHistory).where(
@@ -59,18 +59,18 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                 AOPUploadHistory.deleted_at.is_(None)
             )
         )
-        
+
         if workspace_id:
             query = query.where(AOPUploadHistory.workspace_id == workspace_id)
-        
+
         # No eager loading needed for this entity
-        
+
         return query
-    
+
     def get_searchable_fields(self) -> List[str]:
         """Get searchable fields for text search"""
         return ["filename", "original_filename", "processing_notes", "message"]
-    
+
     def get_sortable_fields(self) -> Dict[str, Any]:
         """Get sortable fields mapping"""
         return {
@@ -83,24 +83,24 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
             "success_rate": AOPUploadHistory.success_rate,
             "processing_time": AOPUploadHistory.processing_time
         }
-    
+
     def transform_result(self, entity: AOPUploadHistory) -> Dict[str, Any]:
         """Transform entity to response format using mapper"""
         # Convert entity to dict for serialization
         response_obj = AOPMapper.to_upload_history_response(entity, user_lookup={})
         item_dict = response_obj.model_dump()
-        
+
         # Remove base response fields that shouldn't be in items
         for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
             item_dict.pop(field, None)
-        
+
         return item_dict
-    
+
     async def enrich_results(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Enrich results with additional data"""
         # Results are already enriched in transform_result
         return items
-    
+
     async def _get_user_lookup(self, entities: List[AOPUploadHistory]) -> Dict[str, str]:
         """Get user lookup dictionary for display names"""
         user_ids = set()
@@ -109,43 +109,43 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                 user_ids.add(entity.uploaded_by)
             if hasattr(entity, 'created_by') and entity.created_by:
                 user_ids.add(entity.created_by)
-        
+
         if not user_ids:
             return {}
-        
+
         try:
             # Get users from database
             stmt = select(User.id, User.email, User.first_name, User.last_name).where(
                 User.id.in_(list(user_ids))
             )
             result = await self.session.execute(stmt)
-            
+
             user_lookup = {}
             for row in result:
                 user_name = row.email
                 if row.first_name:
                     user_name = f"{row.first_name} {row.last_name or ''}".strip()
                 user_lookup[str(row.id)] = user_name
-            
+
             return user_lookup
         except Exception as e:
             logger.warning(f"Failed to get user lookup: {e}")
             return {}
-    
+
     async def _transform_entities_to_response(self, entities: List[Any], user_lookup: Dict[str, str] = None) -> List[Dict[str, Any]]:
         """Transform entities to response format using mapper"""
         transformed_items = []
-        
+
         for entity in entities:
             # If it's a dictionary from search, wrap it to look like an entity
             if isinstance(entity, dict):
                 class DictWrapper:
                     def __init__(self, data):
                         self._data = data
-                    
+
                     def __getattr__(self, name):
                         value = self._data.get(name)
-                        
+
                         # Provide defaults for fields the mapper expects
                         if value is None:
                             if name in ['error_details', 'errors']:
@@ -156,31 +156,31 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                                 return None
                             elif name in ['processing_notes', 'filename', 'original_filename']:
                                 return ""
-                        
+
                         # Convert string timestamps to datetime objects if needed
                         if value and name in ['processed_at', 'uploaded_at', 'created_at'] and isinstance(value, str):
                             try:
                                 return datetime.fromisoformat(value.replace('Z', '+00:00'))
                             except:
                                 return None
-                        
+
                         return value
-                
+
                 entity = DictWrapper(entity)
-            
+
             # Use the mapper to transform
             response_obj = AOPMapper.to_upload_history_response(entity, user_lookup)
             item_dict = response_obj.model_dump()
-            
+
             # Remove base response fields that shouldn't be in items
             for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
                 item_dict.pop(field, None)
-            
+
             transformed_items.append(item_dict)
-        
+
         return transformed_items
-    
-    
+
+
     async def search_uploads(
         self,
         account_id: UUID,
@@ -195,7 +195,7 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Search upload history using the modular search system
-        
+
         This method provides backward compatibility with existing code
         while using the new modular search infrastructure.
         """
@@ -210,23 +210,23 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
             page=page,
             page_size=page_size
         )
-        
+
         # Execute search using base class
         result = await self.search(request)
-        
+
         if not result.success:
             return result
-        
+
         response_data = result.data
         items = response_data["items"]
-        
+
         # Transform items if requested (for router endpoints)
         if return_formatted:
             # Get user lookup for display names
             user_lookup = await self._get_user_lookup(items)
             # Transform entities to response format
             items = await self._transform_entities_to_response(items, user_lookup)
-        
+
         return ServiceResult.success_result(
             message=result.message,
             data={
@@ -243,7 +243,7 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                 "metadata": response_data.get("metadata", {})
             }
         )
-    
+
     async def get_upload_statistics(
         self,
         account_id: UUID,
@@ -252,12 +252,12 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get upload statistics for dashboard
-        
+
         Args:
             account_id: Account UUID
             workspace_id: Optional workspace filter
             time_period: Time period for statistics
-            
+
         Returns:
             ServiceResult with upload statistics
         """
@@ -276,19 +276,19 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                 start_date = now - timedelta(days=90)
             else:
                 start_date = None
-            
+
             # Base filter
             base_filter = [
                 AOPUploadHistory.account_id == account_id,
                 AOPUploadHistory.deleted_at.is_(None)
             ]
-            
+
             if workspace_id:
                 base_filter.append(AOPUploadHistory.workspace_id == workspace_id)
-            
+
             if start_date:
                 base_filter.append(AOPUploadHistory.uploaded_at >= start_date)
-            
+
             # Get overall statistics
             stats_query = select(
                 func.count(AOPUploadHistory.id).label('total_uploads'),
@@ -298,10 +298,10 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                 func.avg(AOPUploadHistory.file_size).label('avg_file_size'),
                 func.avg(AOPUploadHistory.success_rate).label('avg_success_rate')
             ).where(and_(*base_filter))
-            
+
             stats_result = await self.session.execute(stats_query)
             stats = stats_result.one()
-            
+
             # Get status distribution
             status_query = select(
                 AOPUploadHistory.status,
@@ -309,12 +309,12 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
             ).where(
                 and_(*base_filter)
             ).group_by(AOPUploadHistory.status)
-            
+
             status_result = await self.session.execute(status_query)
             status_distribution = {
                 row.status: row.count for row in status_result
             }
-            
+
             return ServiceResult.success_result(
                 message="Upload statistics retrieved successfully",
                 data={
@@ -328,14 +328,14 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                     "time_period": time_period
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error getting upload statistics: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to get upload statistics",
                 errors=[str(e)]
             )
-    
+
     async def get_upload_trends(
         self,
         account_id: UUID,
@@ -345,29 +345,29 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get upload trends over time
-        
+
         Args:
             account_id: Account UUID
             workspace_id: Optional workspace filter
             days: Number of days to analyze
             group_by: Grouping period (day, week, month)
-            
+
         Returns:
             ServiceResult with trend data
         """
         try:
             start_date = datetime.now() - timedelta(days=days)
-            
+
             # Base filter
             base_filter = [
                 AOPUploadHistory.account_id == account_id,
                 AOPUploadHistory.deleted_at.is_(None),
                 AOPUploadHistory.uploaded_at >= start_date
             ]
-            
+
             if workspace_id:
                 base_filter.append(AOPUploadHistory.workspace_id == workspace_id)
-            
+
             # Determine date truncation based on grouping
             if group_by == "day":
                 date_trunc = func.date(AOPUploadHistory.uploaded_at)
@@ -375,7 +375,7 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                 date_trunc = func.date_trunc('week', AOPUploadHistory.uploaded_at)
             else:  # month
                 date_trunc = func.date_trunc('month', AOPUploadHistory.uploaded_at)
-            
+
             # Get trend data
             trend_query = select(
                 date_trunc.label('period'),
@@ -388,9 +388,9 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
             ).group_by(
                 date_trunc
             ).order_by(date_trunc)
-            
+
             trend_result = await self.session.execute(trend_query)
-            
+
             trends = []
             for row in trend_result:
                 trends.append({
@@ -400,7 +400,7 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                     "projects_updated": row.projects_updated or 0,
                     "avg_success_rate": float(row.avg_success_rate or 0)
                 })
-            
+
             return ServiceResult.success_result(
                 message="Upload trends retrieved successfully",
                 data={
@@ -409,14 +409,14 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                     "group_by": group_by
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error getting upload trends: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to get upload trends",
                 errors=[str(e)]
             )
-    
+
     async def search_formatted(self, request: SearchRequest) -> ServiceResult[Dict[str, Any]]:
         """
         Search with automatic formatting of results.
@@ -424,18 +424,18 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
         """
         # Execute base search
         result = await self.search(request)
-        
+
         if not result.success:
             return result
-        
+
         # Get items and format them
         items = result.data.get("items", [])
-        
+
         # Get user lookup for display names
         user_lookup = await self._get_user_lookup(items)
         # Transform entities to response format
         formatted_items = await self._transform_entities_to_response(items, user_lookup)
-        
+
         # Return with formatted items as "uploads" for consistency
         return ServiceResult.success_result(
             message=result.message,
@@ -454,7 +454,7 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                 "metadata": result.data.get("metadata", {})
             }
         )
-    
+
     @staticmethod
     def build_search_request_from_params(
         account_id: UUID,
@@ -474,14 +474,14 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
     ) -> SearchRequest:
         """Build SearchRequest from query parameters (GET endpoint)"""
         filters = {}
-        
+
         if status:
             filters["status"] = status
         if uploaded_after:
             filters["date_from"] = uploaded_after.isoformat()
         if uploaded_before:
             filters["date_to"] = uploaded_before.isoformat()
-        
+
         return SearchRequest(
             account_id=account_id,
             workspace_id=workspace_id,

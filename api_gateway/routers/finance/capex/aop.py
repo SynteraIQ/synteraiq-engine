@@ -301,7 +301,7 @@ async def list_upload_history(
             filter_list.append({"field": "fiscal_year", "operator": "eq", "value": fiscal_year})
         if status:
             filter_list.append({"field": "status", "operator": "eq", "value": status})
-        
+
         search_req = SearchRequest(
             account_id=current_user.account_id,
             workspace_id=ctx.workspace_id,

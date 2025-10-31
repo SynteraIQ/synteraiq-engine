@@ -306,96 +306,6 @@ class AuditTrailManager:
             }
         )
 
-    async def log_rollback(self, upload_session: UploadSession, reason: str) -> None:
-        """Log a rollback operation"""
-        log_audit_trail(
-            action="UPLOAD_ROLLBACK",
-            entity_type="AOPUpload",
-            entity_id=upload_session.upload_history_id,
-            user_id=upload_session.user_id,
-            changes={
-                "session_id": upload_session.session_id,
-                "reason": reason,
-                "stage": upload_session.stage.value,
-                "projects_created_before_rollback": len(upload_session.project_ids_created),
-                "batches_processed": len(upload_session.processed_batches)
-            }
-        )
-
-
-class RollbackManager:
-    """Handles rollback operations for failed uploads"""
-
-    def __init__(self, session: AsyncSession):
-        self.session = session
-        self.logger = get_logger(f"{__name__}.RollbackManager")
-
-    async def rollback_partial_upload(
-        self,
-        upload_session: UploadSession,
-        reason: str = "Partial upload failure"
-    ) -> bool:
-        """
-        Rollback a partial upload by soft-deleting created projects.
-
-        This is safer than hard deletion as it preserves audit trail.
-        """
-        try:
-            if not upload_session.project_ids_created:
-                self.logger.info("No projects to rollback")
-                return True
-
-            async with Transactional(self.session):
-                # Soft delete all created projects
-                for project_id in upload_session.project_ids_created:
-                    stmt = text("""
-                        UPDATE aop_projects
-                        SET deleted_at = :deleted_at,
-                            deleted_by = :deleted_by,
-                            updated_at = :updated_at,
-                            updated_by = :updated_by
-                        WHERE id = :project_id AND deleted_at IS NULL
-                    """)
-
-                    await self.session.execute(stmt, {
-                        'deleted_at': datetime.utcnow(),
-                        'deleted_by': upload_session.user_id,
-                        'updated_at': datetime.utcnow(),
-                        'updated_by': upload_session.user_id,
-                        'project_id': project_id
-                    })
-
-                self.logger.info(
-                    f"Rolled back {len(upload_session.project_ids_created)} projects",
-                    extra={
-                        'session_id': upload_session.session_id,
-                        'reason': reason,
-                        'project_count': len(upload_session.project_ids_created)
-                    }
-                )
-
-                return True
-
-        except Exception as e:
-            self.logger.error(f"Rollback failed: {str(e)}", exc_info=True)
-            return False
-
-    async def can_rollback(self, upload_session: UploadSession) -> Tuple[bool, str]:
-        """Check if upload can be safely rolled back"""
-
-        if upload_session.stage == ProcessingStage.PARSING:
-            return True, "Safe to rollback - no database changes made"
-
-        if upload_session.stage == ProcessingStage.VALIDATION:
-            return True, "Safe to rollback - no database changes made"
-
-        if upload_session.stage == ProcessingStage.BATCH_PROCESSING:
-            if upload_session.project_ids_created:
-                return True, f"Can rollback {len(upload_session.project_ids_created)} created projects"
-            else:
-                return True, "Safe to rollback - no projects created"
-
-        return False, "Upload completed - rollback not recommended"
 
 
 class ImprovedAOPUploadService(BaseService):
@@ -419,7 +329,6 @@ class ImprovedAOPUploadService(BaseService):
         # Processing components
         self.batch_processor = BatchProcessor(session, batch_size)
         self.audit_manager = AuditTrailManager(session)
-        self.rollback_manager = RollbackManager(session)
         self.mapping_loader = ColumnMappingLoader(session)
 
         # Configuration
@@ -442,17 +351,15 @@ class ImprovedAOPUploadService(BaseService):
         playbook_id: UUID,  # NEW: Required playbook_id
         fiscal_year: Optional[int] = None,
         version_note: Optional[str] = None,
-        workspace_id: Optional[UUID] = None,
-        enable_rollback: bool = True
+        workspace_id: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Enhanced upload with proper transaction boundaries and rollback capability.
+        Enhanced upload with proper transaction boundaries.
 
         Process Flow:
         1. Parse and validate file (no transaction)
         2. Process projects in batches (separate transactions)
         3. Save upload history (independent transaction)
-        4. Rollback on failure if requested
         """
 
         # Create upload session for tracking
@@ -556,8 +463,7 @@ class ImprovedAOPUploadService(BaseService):
                     'errors': batch_result.errors[:10],  # Limit errors in response
                     'error_count': len(batch_result.errors),
                     'processing_time': processing_time,
-                    'batches_processed': len(upload_session.processed_batches),
-                    'rollback_available': enable_rollback and batch_result.created > 0
+                    'batches_processed': len(upload_session.processed_batches)
                 }
 
                 if is_success:
@@ -573,23 +479,8 @@ class ImprovedAOPUploadService(BaseService):
                     )
 
             except Exception as batch_error:
-                # Handle batch processing failures with optional rollback
-                if enable_rollback:
-                    rollback_success = await self.rollback_manager.rollback_partial_upload(
-                        upload_session,
-                        f"Batch processing failed: {str(batch_error)}"
-                    )
-
-                    await self.audit_manager.log_rollback(
-                        upload_session,
-                        f"Batch processing error: {str(batch_error)}"
-                    )
-
-                    if rollback_success:
-                        logger.info(f"Successfully rolled back partial upload: {upload_session.session_id}")
-                    else:
-                        logger.error(f"Failed to rollback partial upload: {upload_session.session_id}")
-
+                # Handle batch processing failures
+                logger.error(f"Batch processing failed: {str(batch_error)}", exc_info=True)
                 raise batch_error
 
         except Exception as e:
@@ -607,37 +498,8 @@ class ImprovedAOPUploadService(BaseService):
                 errors=[str(e)],
                 metadata={
                     "session_id": upload_session.session_id,
-                    "stage": upload_session.stage.value,
-                    "rollback_available": enable_rollback
+                    "stage": upload_session.stage.value
                 }
-            )
-
-    async def rollback_upload(
-        self,
-        session_id: str,
-        user_id: UUID,
-        reason: Optional[str] = None
-    ) -> ServiceResult[Dict[str, Any]]:
-        """
-        Rollback a previously completed upload.
-
-        This method allows rolling back uploads that have already completed
-        but need to be undone due to data issues or user request.
-        """
-        try:
-            # This would require storing session data in the upload history
-            # or implementing a more sophisticated session tracking system
-
-            # For now, return error as this requires additional infrastructure
-            return ServiceResult.error_result(
-                message="Rollback functionality requires session tracking infrastructure",
-                errors=["Session-based rollback not implemented yet"]
-            )
-
-        except Exception as e:
-            return ServiceResult.error_result(
-                message=f"Rollback failed: {str(e)}",
-                errors=[str(e)]
             )
 
     # ==========================================================================
