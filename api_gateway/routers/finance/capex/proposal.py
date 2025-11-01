@@ -141,19 +141,15 @@ async def search_proposals_get(
 
     logger.info(f"[SEARCH_PROPOSALS] Found {len(transformed_items)} proposals")
 
-    return handler.success_response(
+    return build_paginated_response(
+        handler=handler,
         data=transformed_items,
         message=service_result.message,
-        meta={
-            "pagination": {
-                "page": service_result.data.get("page", 1),
-                "page_size": service_result.data.get("page_size", 20),
-                "total": service_result.data.get("total_count", 0),
-                "total_pages": service_result.data.get("total_pages", 1),
-                "has_next": service_result.data.get("has_next", False),
-                "has_prev": service_result.data.get("has_prev", False)
-            },
-            "applied_filters": service_result.data.get("applied_filters", {}),
+        page=service_result.data.get("page", 1),
+        page_size=service_result.data.get("page_size", 20),
+        total=service_result.data.get("total_count", 0),
+        filters_applied=service_result.data.get("applied_filters", {}),
+        additional_meta={
             "search_metadata": service_result.data.get("metadata", {})
         }
     )
