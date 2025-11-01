@@ -16,6 +16,7 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.validators.workflow.execution import WorkflowExecutionValidator
 from api_gateway.mappers.workflow.workflow import WorkflowMapper
 from api_gateway.middleware.authorization import PermissionChecker
+from api_gateway.utils.pagination_helper import build_paginated_response
 
 from core_platform.services.workflow import WorkflowExecutionService, WorkflowSearchService
 from core_platform.services.finance.capex import CapExProposalService
@@ -41,7 +42,7 @@ def transform_workflow_run_to_response(run: Any) -> Dict[str, Any]:
     """
     if run is None:
         return None
-    
+
     # Use the mapper's method to transform
     return WorkflowMapper.to_run_dict(run)
 
@@ -61,7 +62,7 @@ def transform_step_to_response(step: Any) -> Dict[str, Any]:
     """
     if step is None:
         return None
-    
+
     return WorkflowMapper.to_step_dict(step)
 
 
@@ -90,19 +91,19 @@ async def start_workflow_run(
 ) -> Dict[str, Any]:
     """
     Start a new workflow run.
-    
+
     - Resolves published definition by slug + version
     - Creates immutable snapshot of definition
     - Builds complete runtime context
     - Seeds initial step runs
     - Starts Temporal workflow
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Validate input
     validated_data = WorkflowExecutionValidator.validate_start_workflow_run(request_data)
-    
+
     # Build final runtime context
     runtime_context = {
         "user_id": str(current_user.id),
@@ -112,7 +113,7 @@ async def start_workflow_run(
         "initiated_at": datetime.now().isoformat(),
         **validated_data.get("context_extra", {})
     }
-    
+
     # Add proposal details if this is a CapEx proposal
     if validated_data["target_entity_type"] == "CapExProposal":
         proposal_service_result = await handler.execute_service(
@@ -121,7 +122,7 @@ async def start_workflow_run(
             proposal_id=validated_data["target_entity_id"],
             workspace_id=current_user.workspace_id
         )
-        
+
         if proposal_service_result.success and proposal_service_result.data:
             proposal = proposal_service_result.data.get("proposal")
             if proposal:
@@ -129,7 +130,7 @@ async def start_workflow_run(
                 runtime_context["proposal_title"] = proposal.get("title")
                 runtime_context["amount"] = str(proposal.get("total_amount", 0))
                 runtime_context["department"] = proposal.get("department", "Unknown")
-    
+
     # Execute service (session already manages transaction via dependency)
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
@@ -143,17 +144,17 @@ async def start_workflow_run(
         context=runtime_context,
         created_by=current_user.id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "START_ERROR",
             status_code=422
         )
-    
+
     # Transform using consistent helper
     transformed_data = transform_workflow_run_to_response(service_result.data)
-    
+
     return handler.success_response(
         data=transformed_data,
         message="Workflow run started successfully",
@@ -177,11 +178,11 @@ async def list_workflow_runs(
 ) -> Dict[str, Any]:
     """
     List workflow runs with filtering and pagination.
-    
+
     - Returns runs scoped to user's workspace
     - Supports filtering by status, definition, and target entity
     """
-    
+
     handler = ServiceHandler(session, current_user)
 
     # Calculate offset
@@ -201,19 +202,19 @@ async def list_workflow_runs(
         limit=page_size,
         offset=offset
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
-    
+
     # Transform items using consistent helper
     items = transform_workflow_runs_to_response(service_result.data.get("items", []))
-    
+
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-    
+
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} workflow runs",
@@ -263,9 +264,9 @@ async def search_workflow_runs_get(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Search workflow runs with query parameters."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Use service to build search request - no business logic in router
     search_req = WorkflowSearchService.build_search_request_from_params(
         account_id=current_user.account_id,
@@ -283,20 +284,20 @@ async def search_workflow_runs_get(
         page=page,
         page_size=page_size
     )
-    
+
     # Execute search
     search_service = WorkflowSearchService(session)
     service_result = await search_service.search(search_req)
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
         )
-    
+
     # Transform results using common helper
     items = transform_workflow_runs_to_response(service_result.data.get("items", []))
-    
+
     # Build response with metadata
     return handler.success_response(
         data=items,
@@ -328,7 +329,7 @@ async def search_workflow_runs(
 ) -> Dict[str, Any]:
     """
     Search workflow runs with advanced filtering and text search.
-    
+
     Request body example:
     {
         "search_term": "approval",
@@ -343,29 +344,29 @@ async def search_workflow_runs(
         "page_size": 20
     }
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Use service to build search request - no business logic in router
     search_req = WorkflowSearchService.build_search_request_from_body(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
         search_body=search_request
     )
-    
+
     # Execute search
     search_service = WorkflowSearchService(session)
     service_result = await search_service.search(search_req)
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
         )
-    
+
     # Transform results using common helper
     items = transform_workflow_runs_to_response(service_result.data.get("items", []))
-    
+
     # Build response with metadata
     return handler.success_response(
         data=items,
@@ -396,26 +397,26 @@ async def get_workflow_run_search_metadata(
 ) -> Dict[str, Any]:
     """
     Get search metadata for workflow runs.
-    
+
     Returns available filter options, field mappings, and statistics
     that can be used to build search interfaces.
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Get metadata from search service
     search_service = WorkflowSearchService(session)
     service_result = await search_service.get_search_metadata(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Search metadata retrieved successfully",
@@ -439,7 +440,7 @@ async def get_workflow_run(
 ) -> Dict[str, Any]:
     """
     Get workflow run details with complete UI formatting.
-    
+
     Returns comprehensive workflow information including:
     - Progress tracking and percentages
     - SLA status and monitoring
@@ -447,9 +448,9 @@ async def get_workflow_run(
     - User names and department info
     - Visual indicators for UI
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Get the base workflow data with steps
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
@@ -458,7 +459,7 @@ async def get_workflow_run(
         account_id=current_user.account_id,
         include_steps=include_steps
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -471,10 +472,10 @@ async def get_workflow_run(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
-    
+
     # Use existing mapper to convert to dict format (includes steps properly)
     result = WorkflowMapper.to_run_detail_dict(service_result.data)
-    
+
     return handler.success_response(
         data=result,
         message="Workflow run retrieved"
@@ -493,7 +494,7 @@ async def get_workflow_detail(
 ) -> Dict[str, Any]:
     """
     Get workflow run detail with flattened, UI-friendly data.
-    
+
     Returns a fully flattened structure optimized for direct UI consumption:
     - No nested objects - all data is flattened
     - All IDs have corresponding display names (user names, workspace names, etc.)
@@ -501,12 +502,12 @@ async def get_workflow_detail(
     - Calculated fields (progress percentage, days pending, SLA status)
     - User permissions for current user (can_approve, can_reject, can_delegate)
     - Formatted display values (₹30.0 L for amount, relative times, formatted dates)
-    
+
     This endpoint eliminates the need for frontend transformation logic.
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Get the workflow detail with flattened structure
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
@@ -515,7 +516,7 @@ async def get_workflow_detail(
         account_id=current_user.account_id,
         current_user_id=current_user.id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -528,7 +529,7 @@ async def get_workflow_detail(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Workflow detail retrieved"
@@ -548,14 +549,14 @@ async def cancel_workflow_run(
 ) -> Dict[str, Any]:
     """
     Cancel a running workflow.
-    
+
     - Marks workflow as cancelled
     - Cancels all pending steps
     - Records cancellation reason
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Execute service (session already manages transaction via dependency)
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
@@ -565,7 +566,7 @@ async def cancel_workflow_run(
         cancelled_by=current_user.id,
         account_id=current_user.account_id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -584,7 +585,7 @@ async def cancel_workflow_run(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "CANCEL_ERROR"
             )
-    
+
     return handler.success_response(
         message="Workflow run cancelled successfully"
     )
@@ -602,14 +603,14 @@ async def retry_workflow_run(
 ) -> Dict[str, Any]:
     """
     Retry a failed workflow run.
-    
+
     - Only failed runs can be retried
     - Creates new run with same context
     - Links to original run
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Execute service (session already manages transaction via dependency)
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
@@ -618,7 +619,7 @@ async def retry_workflow_run(
         retried_by=current_user.id,
         account_id=current_user.account_id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -637,10 +638,10 @@ async def retry_workflow_run(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "RETRY_ERROR"
             )
-    
+
     # Transform using consistent helper
     transformed_data = transform_workflow_run_to_response(service_result.data)
-    
+
     return handler.success_response(
         data=transformed_data,
         message="Workflow run retried successfully",
@@ -661,14 +662,14 @@ async def get_step_run(
 ) -> Dict[str, Any]:
     """
     Get details of a specific step run.
-    
+
     - Returns step execution details
     - Includes input/output data
     - Shows error details if failed
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
         method_name="get_step_run",
@@ -676,7 +677,7 @@ async def get_step_run(
         step_id=step_id,
         account_id=current_user.account_id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -689,10 +690,10 @@ async def get_step_run(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
-    
+
     # Transform using consistent helper
     transformed_data = transform_step_to_response(service_result.data)
-    
+
     return handler.success_response(
         data=transformed_data,
         message="Step run retrieved"
@@ -713,17 +714,17 @@ async def complete_step_run(
 ) -> Dict[str, Any]:
     """
     Complete a manual step run.
-    
+
     - Used for human approval steps
     - Records decision and comments
     - Triggers workflow continuation
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Validate input
     validated_data = WorkflowExecutionValidator.validate_complete_step_run(request_data)
-    
+
     # Execute service (session already manages transaction via dependency)
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
@@ -735,7 +736,7 @@ async def complete_step_run(
         completed_by=current_user.id,
         account_id=current_user.account_id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -754,7 +755,7 @@ async def complete_step_run(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "COMPLETE_ERROR"
             )
-    
+
     return handler.success_response(
         message="Step completed successfully"
     )
@@ -772,21 +773,21 @@ async def get_workflow_run_history(
 ) -> Dict[str, Any]:
     """
     Get workflow run execution history.
-    
+
     - Timeline of all events
     - Step transitions
     - State changes
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
         method_name="get_workflow_history",
         run_id=run_id,
         account_id=current_user.account_id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -799,7 +800,7 @@ async def get_workflow_run_history(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "HISTORY_ERROR"
             )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="History retrieved successfully"
@@ -819,17 +820,17 @@ async def get_pending_actions(
 ) -> Dict[str, Any]:
     """
     Get pending workflow actions for current user.
-    
+
     - Manual approval steps waiting for action
     - Review tasks assigned to user
     - Sorted by priority and due date
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Calculate offset
     offset = (page - 1) * page_size
-    
+
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
         method_name="get_pending_actions",
@@ -838,20 +839,20 @@ async def get_pending_actions(
         limit=page_size,
         offset=offset
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "PENDING_ERROR"
         )
-    
+
     # Transform items
     # Transform items using consistent helper
     items = transform_steps_to_response(service_result.data.get("items", []))
-    
+
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-    
+
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} pending actions",
@@ -880,21 +881,21 @@ async def bulk_complete_actions(
 ) -> Dict[str, Any]:
     """
     Complete multiple workflow actions at once.
-    
+
     - Batch approve/reject multiple steps
     - Useful for bulk approvals
     - Transactional - all or nothing
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     results = {
         "total": len(actions),
         "succeeded": 0,
         "failed": 0,
         "errors": []
     }
-    
+
     # Process each action (session already manages transaction via dependency)
     for action in actions:
         try:
@@ -928,7 +929,7 @@ async def bulk_complete_actions(
                 "step_id": str(action.get("step_id", "unknown")),
                 "error": str(e)
             })
-    
+
     return handler.success_response(
         data=results,
         message=f"Bulk completion: {results['succeeded']}/{results['total']} succeeded"
@@ -947,15 +948,15 @@ async def get_workflow_analytics(
 ) -> Dict[str, Any]:
     """
     Get workflow execution analytics.
-    
+
     - Execution trends
     - Success/failure rates
     - Average completion times
     - Bottleneck analysis
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
         method_name="get_analytics",
@@ -963,13 +964,13 @@ async def get_workflow_analytics(
         workspace_id=current_user.workspace_id,
         days=days
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "ANALYTICS_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Analytics retrieved successfully"
