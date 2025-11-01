@@ -7,10 +7,10 @@ No business logic in router.
 """
 
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
@@ -24,22 +24,12 @@ from api_gateway.contracts.v1.core.department import (
     DepartmentUpdateRequest,
     DepartmentFilters
 )
+from api_gateway.utils.pagination_helper import build_paginated_response
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/departments", tags=["Departments"])
 
 
-# ============================================================================
-# Helper Functions for Consistent Data Transformation
-# ============================================================================
-def transform_department_entity_to_response(department: Any) -> Dict[str, Any]:
-    """Transform department entity to response with consistent enrichment."""
-    return DepartmentMapper.to_response_dict(department)
-
-
-def transform_department_entities_to_response(departments: List[Any]) -> List[Dict[str, Any]]:
-    """Transform multiple department entities to response list."""
-    return [transform_department_entity_to_response(dept) for dept in departments]
 
 
 # ============================================================================
@@ -74,7 +64,7 @@ async def create_department(
             code=service_result.errors[0] if service_result.errors else "CREATE_ERROR"
         )
 
-    transformed = transform_department_entity_to_response(service_result.data)
+    transformed = DepartmentMapper.to_response_dict(service_result.data)
     return handler.success_response(
         data=transformed,
         message="Department created successfully"
@@ -151,7 +141,7 @@ async def update_department(
             code=service_result.errors[0] if service_result.errors else "UPDATE_ERROR"
         )
 
-    transformed = transform_department_entity_to_response(service_result.data)
+    transformed = DepartmentMapper.to_response_dict(service_result.data)
     return handler.success_response(
         data=transformed,
         message="Department updated successfully"
@@ -192,15 +182,25 @@ async def delete_department(
     )
 
 
-@router.get("", summary="List departments")
-async def list_departments(
-    filters: DepartmentFilters = Depends(),
+@router.get("", summary="Search and list departments")
+async def search_departments(
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    search: Optional[str] = Query(None, description="Search by name, code, or description"),
+    is_active: Optional[bool] = Query(None, description="Filter by active status"),
+    parent_id: Optional[UUID] = Query(None, description="Filter by parent department"),
+    manager_id: Optional[UUID] = Query(None, description="Filter by manager"),
     _: bool = Depends(PermissionChecker("department.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
-    List departments with pagination.
+    Search and list departments with pagination and filtering.
+
+    Supports:
+    - Text search across name, code, description
+    - Filter by active status, parent department, manager
+    - Pagination
 
     Requires permission: department.read
     """
@@ -210,34 +210,42 @@ async def list_departments(
         service_class=DepartmentService,
         method_name="list_departments",
         account_id=current_user.account_id,
-        page=filters.page,
-        page_size=filters.page_size,
-        search=filters.search,
-        is_active=None if filters.is_active is None else filters.is_active,
-        parent_id=filters.parent_id
+        page=page,
+        page_size=page_size,
+        search=search,
+        is_active=is_active,
+        parent_id=parent_id
     )
 
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
+            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
         )
 
-    # Transform list items using mapper
-    mapper_result = DepartmentMapper.to_list_response_dict(
-        service_result.data.get("items", []),
-        service_result.data.get("pagination", {}).get("total_count", 0)
-    )
+    # Transform items using mapper
+    items = service_result.data.get("items", [])
+    transformed_items = [DepartmentMapper.to_response_dict(dept) for dept in items]
 
-    # Merge mapper result with pagination info
-    response_data = {
-        **mapper_result,
-        "pagination": service_result.data.get("pagination", {})
-    }
+    # Get pagination info from service
+    pagination_data = service_result.data.get("pagination", {})
+    total = pagination_data.get("total_count", 0)
 
-    return handler.success_response(
-        data=response_data,
-        message="Departments retrieved successfully"
+    logger.info(f"Found {len(transformed_items)} departments (page {page})")
+
+    return build_paginated_response(
+        handler=handler,
+        data=transformed_items,
+        message=f"Found {len(transformed_items)} departments",
+        page=page,
+        page_size=page_size,
+        total=total,
+        filters_applied={
+            "search": search,
+            "is_active": is_active,
+            "parent_id": str(parent_id) if parent_id else None,
+            "manager_id": str(manager_id) if manager_id else None
+        }
     )
 
 
@@ -268,7 +276,7 @@ async def get_department_hierarchy(
             code=service_result.errors[0] if service_result.errors else "HIERARCHY_ERROR"
         )
 
-    departments = transform_department_entities_to_response(service_result.data)
+    departments = [DepartmentMapper.to_response_dict(dept) for dept in service_result.data]
     return handler.success_response(
         data={"departments": departments},
         message="Department hierarchy retrieved successfully"
@@ -303,7 +311,7 @@ async def get_department_by_code(
             code=service_result.errors[0] if service_result.errors else "GET_ERROR"
         )
 
-    transformed = transform_department_entity_to_response(service_result.data)
+    transformed = DepartmentMapper.to_response_dict(service_result.data)
     return handler.success_response(
         data=transformed,
         message="Department retrieved successfully"
