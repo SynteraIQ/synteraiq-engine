@@ -64,7 +64,7 @@ from api_gateway.routers.finance.capex import (
     capex_budget_router
 )
 from api_gateway.routers.finance.cross_utilization import router as cross_utilization_router
-from api_gateway.routers.finance.approval_matrix import router as approval_matrix_router
+from api_gateway.routers.finance.capex.approval_matrix import router as approval_matrix_router
 
 # KnowledgeIQ routers
 from api_gateway.routers.knowledge import knowledge_router

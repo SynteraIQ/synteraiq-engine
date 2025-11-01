@@ -14,7 +14,7 @@ from typing import Dict, List, Optional, Any
 
 from core_platform.db.async_session import get_async_session_context
 from core_platform.services.finance.capex.helpers import BudgetCheckHelper, ApprovalWorkflowHelper
-from core_platform.services.finance.approval_matrix_service import ApprovalMatrixService
+from core_platform.services.finance.capex.approval_matrix_service import ApprovalMatrixService
 from core_platform.services.finance.approver_resolution_service import ApproverResolutionService
 from core_platform.utils.logging import get_logger
 

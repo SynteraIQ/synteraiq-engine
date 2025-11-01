@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.contracts.v1.finance.approval_matrix import (
+from api_gateway.contracts.v1.finance.capex.approval_matrix import (
     ApprovalMatrixCreateRequest,
     ApprovalMatrixUpdateRequest,
     ApprovalMatrixResponse,
@@ -19,15 +19,15 @@ from api_gateway.contracts.v1.finance.approval_matrix import (
     ResolveApprovalMatrixRequest,
     ResolveApprovalMatrixResponse
 )
-from api_gateway.mappers.finance.approval_matrix import ApprovalMatrixMapper
+from api_gateway.mappers.finance.capex.approval_matrix import ApprovalMatrixMapper
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
-from core_platform.repositories.finance.approval_matrix_repository import ApprovalMatrixRepository
+from core_platform.repositories.finance.capex.approval_matrix_repository import ApprovalMatrixRepository
 from core_platform.repositories.core.business_role import BusinessRoleRepository
-from core_platform.services.finance.approval_matrix_service import ApprovalMatrixService
+from core_platform.services.finance.capex.approval_matrix_service import ApprovalMatrixService
 
 router = APIRouter(prefix="/playbooks/{playbook_slug}/approval-matrices", tags=["Approval Matrices"])
 

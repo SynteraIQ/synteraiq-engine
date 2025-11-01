@@ -6,7 +6,7 @@ Maps between ApprovalMatrix entities and API contracts.
 
 from typing import List
 from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
-from api_gateway.contracts.v1.finance.approval_matrix import (
+from api_gateway.contracts.v1.finance.capex.approval_matrix import (
     ApprovalMatrixResponse,
     ApprovalMatrixListResponse,
 )
