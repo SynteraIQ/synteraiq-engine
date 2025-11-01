@@ -56,19 +56,9 @@ class ApprovalService:
         self.permission_service = PermissionService(session)
         self.user_role_service = UserRoleService(session)
 
-    # DEPRECATED: This method has been replaced by list_user_approvals
-    # Kept only for backward compatibility
-    async def get_approval_requests(
-        self,
-        account_id: UUID,
-        user_id: UUID,
-        status: Optional[str] = None,
-        limit: int = 100,
-        offset: int = 0
-    ) -> List[Dict[str, Any]]:
-        """DEPRECATED: Use list_user_approvals instead."""
-        logger.warning("get_approval_requests is deprecated. Use list_user_approvals instead.")
-        return []
+    # REMOVED: get_approval_requests() method (12 lines)
+    # ❌ DEPRECATED - was returning empty list
+    # ✅ Use: list_user_approvals() instead
 
     async def list_user_approvals(
         self,
@@ -1364,27 +1354,50 @@ class ApprovalService:
         Returns ServiceResult with paginated approval data.
         """
         try:
-            # Use existing get_approval_requests method
-            approvals = await self.get_approval_requests(
-                account_id=account_id,
+            # FIXED: Call list_user_approvals instead of deprecated get_approval_requests
+            # Note: get_pending_approvals needs workspace_id - use first accessible workspace
+            from core_platform.middleware.rbac_access_middleware import RBACAccessMiddleware
+            rbac = RBACAccessMiddleware(self.session)
+            workspaces = await rbac.get_user_accessible_workspaces(user_id)
+            
+            if not workspaces:
+                return ServiceResult.success_result(
+                    message="No pending approvals",
+                    data={
+                        "approvals": [],
+                        "total_count": 0,
+                        "has_next": False,
+                        "has_prev": False,
+                        "page_size": limit,
+                        "offset": offset
+                    }
+                )
+            
+            # Use first workspace
+            workspace_id = workspaces[0]
+            
+            result = await self.list_user_approvals(
                 user_id=user_id,
+                account_id=account_id,
+                workspace_id=workspace_id,
                 status=status or "pending",
                 limit=limit,
                 offset=offset
             )
 
-            # Calculate pagination
-            total_count = len(approvals)  # For now, simple count
-            has_next = len(approvals) == limit  # If we got full page, assume more exist
-            has_prev = offset > 0
+            if not result.success:
+                return result
+
+            approvals = result.data.get("approvals", [])
+            total_count = result.data.get("total_count", 0)
 
             return ServiceResult.success_result(
                 message=f"Found {len(approvals)} pending approvals",
                 data={
                     "approvals": approvals,
                     "total_count": total_count,
-                    "has_next": has_next,
-                    "has_prev": has_prev,
+                    "has_next": len(approvals) == limit,
+                    "has_prev": offset > 0,
                     "page_size": limit,
                     "offset": offset
                 }
