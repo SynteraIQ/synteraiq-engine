@@ -24,9 +24,9 @@ from .execution.execution_service import WorkflowExecutionService
 from .execution.submission_service import WorkflowSubmissionService
 from .execution.query_service import WorkflowQueryService
 
-# Analytics Services
-from .analytics.tat_service import TATCalculationService
-from .analytics.audit_service import WorkflowAuditService
+# Analytics Services - REMOVED (routers never registered)
+# from .analytics.tat_service import TATCalculationService  # REMOVED
+# from .analytics.audit_service import WorkflowAuditService  # REMOVED
 
 # Initialization Services
 from .initialization.initialization_service import WorkflowInitializationService
@@ -36,12 +36,12 @@ from .search.workflow_search_service import WorkflowSearchService
 from .search.workflow_definition_search_service import WorkflowDefinitionSearchService
 
 # Registry Services
-from .registry.agent_registry_service import AgentRegistryService
-from .registry.domain_registry_service import DomainRegistryService
+# from .registry.agent_registry_service import AgentRegistryService  # REMOVED - router deleted
+# from .registry.domain_registry_service import DomainRegistryService  # REMOVED - router deleted
 from .registry.entity_validation_service import EntityValidationService
 
 # Common Services
-from .common.timeline_service import TimelineService
+# from .common.timeline_service import TimelineService  # REMOVED - router deleted
 from .common.universal_workflow_service import UniversalWorkflowService
 
 # Backward compatibility - keep old import paths working
@@ -59,9 +59,9 @@ __all__ = [
     "WorkflowSubmissionService",
     "WorkflowQueryService",
 
-    # Analytics
-    "TATCalculationService",
-    "WorkflowAuditService",
+    # Analytics - REMOVED (routers never registered)
+    # "TATCalculationService",
+    # "WorkflowAuditService",
 
     # Initialization
     "WorkflowInitializationService",
@@ -71,12 +71,12 @@ __all__ = [
     "WorkflowDefinitionSearchService",
 
     # Registry
-    "AgentRegistryService",
-    "DomainRegistryService",
+    # "AgentRegistryService",  # REMOVED
+    # "DomainRegistryService",  # REMOVED
     "EntityValidationService",
 
     # Common
-    "TimelineService",
+    # "TimelineService",  # REMOVED
     "UniversalWorkflowService",
 
     # Backward compatibility
