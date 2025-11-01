@@ -27,6 +27,7 @@ from core_platform.exceptions import BusinessException, ResourceNotFoundExceptio
 from api_gateway.validators.finance.capex import ProposalValidator
 from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
 from api_gateway.mappers.finance.capex.attachment import AttachmentMapper
+from api_gateway.utils.pagination_helper import build_paginated_response
 from api_gateway.contracts.v1.common.pagination import (
     PaginationParams,
     SearchParams,
