@@ -179,34 +179,6 @@ class ValidationResponse(BaseModel):
         }
 
 
-class WorkflowTemplateResponse(BaseModel):
-    """Workflow template for React Flow"""
-
-    id: UUID = Field(..., description="Template UUID")
-    name: str = Field(..., description="Template name")
-    description: str = Field(..., description="Template description")
-    category: str = Field(..., description="Template category (budgeted, unbudgeted)")
-    react_flow_json: Dict[str, Any] = Field(..., description="React Flow JSON structure")
-    is_default: bool = Field(False, description="Whether this is a default template")
-    created_at: str = Field(..., description="Creation timestamp")
-
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "id": "550e8400-e29b-41d4-a716-446655440002",
-                "name": "Three-Level Approval (Budgeted)",
-                "description": "Manager → Director → Executive approval flow",
-                "category": "budgeted",
-                "react_flow_json": {
-                    "nodes": [],
-                    "edges": []
-                },
-                "is_default": True,
-                "created_at": "2025-10-22T00:00:00Z"
-            }
-        }
-
-
 class WorkflowCreateRequest(BaseModel):
     """Request to create a new workflow"""
 

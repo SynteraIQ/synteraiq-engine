@@ -114,7 +114,7 @@ class WorkflowSubmissionService(BaseService):
         1. Finds the default visual workflow for the workspace
         2. Executes it via VisualWorkflowExecutor
         3. Updates and locks the proposal
-        4. Falls back to template-based workflow if no visual workflow exists
+        4. Falls back to legacy workflow if no visual workflow exists
 
         Args:
             proposal_id: Proposal ID to submit
@@ -162,8 +162,8 @@ class WorkflowSubmissionService(BaseService):
             workflow_def = result.scalar_one_or_none()
 
             if not workflow_def:
-                logger.warning("⚠️  No visual workflow found, falling back to template-based workflow")
-                # Fallback to template-based workflow for backward compatibility
+                logger.warning("⚠️  No visual workflow found, falling back to legacy workflow")
+                # Fallback to legacy workflow for backward compatibility
                 return await self.submit_proposal(
                     proposal_id=proposal_id,
                     account_id=account_id,
@@ -469,7 +469,12 @@ class WorkflowSubmissionService(BaseService):
         account_id: UUID,
         current_user_id: UUID
     ) -> WorkflowDefinition:
-        """Get existing or create new workflow definition based on templates."""
+        """
+        Get existing workflow definition.
+
+        REMOVED: Template-based workflow creation (not supported).
+        Workflows must be created via WorkflowDefinitionService or UI.
+        """
 
         logger.info(f"Checking for existing workflow definition...")
 
@@ -479,8 +484,7 @@ class WorkflowSubmissionService(BaseService):
         logger.info(f"  Proposal type: {'Budgeted' if is_budgeted else 'Unbudgeted'}")
         logger.info(f"  Looking for workflow: {workflow_name}")
 
-        # First, check for existing workflow definition with matching name, account, and workspace
-        # Build filter conditions
+        # Check for existing workflow definition with matching name, account, and workspace
         filter_conditions = [
             WorkflowDefinition.account_id == account_id,
             WorkflowDefinition.workflow_type == 'capex_approval',
@@ -501,97 +505,12 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"✓ Found existing workflow definition: {workflow_def.id} ({workflow_def.name})")
             return workflow_def
 
-        # If no definition exists, look for the template
-        logger.info(f"  No existing definition found. Looking for template: {workflow_name}")
-
-        # Map workflow names to template slugs
-        template_slug = "wf-capex-budgeted" if is_budgeted else "wf-capex-unbudgeted"
-
-        from core_platform.entities.workflow.workflow_template import WorkflowTemplate
-        template_stmt = select(WorkflowTemplate).where(
-            WorkflowTemplate.account_id == account_id,
-            WorkflowTemplate.slug == template_slug,
-            WorkflowTemplate.is_published == True
-        ).order_by(WorkflowTemplate.created_at.desc())
-
-        template_result = await self.session.execute(template_stmt)
-        template = template_result.scalar_one_or_none()
-
-        if template:
-            logger.info(f"✓ Found template: {template.id} ({template.name})")
-
-            # Create workflow definition from template
-            workflow_def = WorkflowDefinition(
-                id=uuid4(),
-                workspace_id=workspace_id,
-                account_id=account_id,
-                name=workflow_name,
-                description=template.description or f"CapEx Approval Workflow - {workflow_name}",
-                workflow_type=WORKFLOW_TYPE_CAPEX,
-                definition=template.template_schema,  # Use template schema
-                settings=template.default_config or {
-                    "auto_approve_threshold": AUTO_APPROVE_THRESHOLD,
-                    "sla_days": DEFAULT_SLA_DAYS,
-                    "category": "budgeted" if is_budgeted else "unbudgeted"
-                },
-                template_id=template.id,  # Link to template
-                created_by=current_user_id,
-                is_active=True
-            )
-            self.session.add(workflow_def)
-            await self.session.flush()
-            logger.info(f"✓ Created workflow definition from template: {workflow_def.id}")
-
-        else:
-            # If no template exists either, create templates first
-            logger.warning(f"  No template found. Creating core templates...")
-
-            from core_platform.services.workflow.management.template_service import WorkflowTemplateService
-            template_service = WorkflowTemplateService(self.session)
-
-            # Create core templates
-            await template_service.create_core_templates(
-                account_id=account_id,
-                created_by=current_user_id
-            )
-            await self.session.flush()
-
-            # Now retrieve the appropriate template
-            template_stmt2 = select(WorkflowTemplate).where(
-                WorkflowTemplate.account_id == account_id,
-                WorkflowTemplate.slug == template_slug,
-                WorkflowTemplate.is_published == True
-            ).order_by(WorkflowTemplate.created_at.desc())
-
-            template_result2 = await self.session.execute(template_stmt2)
-            template = template_result2.scalar_one_or_none()
-
-            if template:
-                # Create definition from the newly created template
-                workflow_def = WorkflowDefinition(
-                    id=uuid4(),
-                    workspace_id=workspace_id,
-                    account_id=account_id,
-                    name=workflow_name,
-                    description=template.description or f"CapEx Approval Workflow - {workflow_name}",
-                    workflow_type="capex_approval",
-                    definition=template.template_schema,
-                    settings=template.default_config or {
-                        "auto_approve_threshold": 0,
-                        "sla_days": 10,
-                        "category": "budgeted" if is_budgeted else "unbudgeted"
-                    },
-                    template_id=template.id,
-                    created_by=current_user_id,
-                    is_active=True
-                )
-                self.session.add(workflow_def)
-                await self.session.flush()
-                logger.info(f"✓ Created workflow definition from new template: {workflow_def.id}")
-            else:
-                raise Exception(f"Failed to create or find template: {workflow_name}")
-
-        return workflow_def
+        # No workflow definition found - fail with clear error
+        logger.error(f"❌ No workflow definition found for {workflow_name}")
+        raise Exception(
+            f"No workflow definition configured for {workflow_name}. "
+            f"Please create a workflow definition via the UI or API before submitting proposals."
+        )
 
     async def _create_workflow_run(
         self,

@@ -15,11 +15,11 @@ Structure:
 
 # Management Services
 from .management.definition_service import WorkflowDefinitionService
-from .management.template_service import WorkflowTemplateService
+from .management.template_service import WorkflowTemplateService  # DEPRECATED - not supported
 from .management.authoring_service import WorkflowAuthoringService
 from .management.workflow_builder_service import WorkflowBuilderService
 
-# Execution Services  
+# Execution Services
 from .execution.execution_service import WorkflowExecutionService
 from .execution.submission_service import WorkflowSubmissionService
 from .execution.query_service import WorkflowQueryService
@@ -50,35 +50,35 @@ from .management.definition_service import WorkflowDefinitionService as Workflow
 __all__ = [
     # Management
     "WorkflowDefinitionService",
-    "WorkflowTemplateService", 
+    "WorkflowTemplateService",  # DEPRECATED - not supported
     "WorkflowAuthoringService",
     "WorkflowBuilderService",
-    
+
     # Execution
     "WorkflowExecutionService",
-    "WorkflowSubmissionService", 
+    "WorkflowSubmissionService",
     "WorkflowQueryService",
-    
+
     # Analytics
     "TATCalculationService",
     "WorkflowAuditService",
-    
+
     # Initialization
     "WorkflowInitializationService",
-    
+
     # Search
     "WorkflowSearchService",
     "WorkflowDefinitionSearchService",
-    
+
     # Registry
     "AgentRegistryService",
     "DomainRegistryService",
     "EntityValidationService",
-    
+
     # Common
     "TimelineService",
     "UniversalWorkflowService",
-    
+
     # Backward compatibility
     "WorkflowService"
 ]

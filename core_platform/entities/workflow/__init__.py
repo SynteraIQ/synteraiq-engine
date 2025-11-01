@@ -11,7 +11,7 @@ Updated for Enterprise Architecture (Phase 1):
 - AgentRegistry: Dynamic agent resolution (Step 1.5)
 """
 
-from .workflow_template import WorkflowTemplate
+from .workflow_template import WorkflowTemplate  # DEPRECATED - kept for DB migrations only
 from .workflow_definition import WorkflowDefinition
 from .workflow_run import WorkflowRun
 from .step_run import StepRun
@@ -31,12 +31,12 @@ StepRunStatus = StepStatus
 
 __all__ = [
     # Core workflow entities
-    "WorkflowTemplate",
+    "WorkflowTemplate",  # DEPRECATED - kept for DB migrations only
     "WorkflowDefinition",
     "WorkflowRun",
     "StepRun",
     "ApprovalRequest",
-    
+
     # Enterprise architecture entities
     "WorkflowTrackingEvent",
     "TrackingEventType",
@@ -44,7 +44,7 @@ __all__ = [
     "EntityTypeRegistry",
     "AgentRegistry",
     "AgentTypeEnum",
-    
+
     # Status types
     "WorkflowRunStatus",
     "StepRunStatus",

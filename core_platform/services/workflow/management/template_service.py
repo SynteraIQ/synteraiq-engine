@@ -1,8 +1,12 @@
 """
-Workflow Template Service
+⚠️ DEPRECATED: Workflow Template Service
 
-Manages versioned, reusable workflow templates.
-Templates define the structure, definitions use them with specific configurations.
+THIS SERVICE IS DEPRECATED AND SHOULD NOT BE USED.
+Workflow templates are not supported - create workflows directly via:
+- WorkflowDefinitionService
+- UI Workflow Builder
+
+Kept for database migration history only.
 """
 
 from typing import Any, Dict, List, Optional, Tuple
@@ -40,21 +44,21 @@ JUSTIFICATION_MIN_LENGTH = 500
 class WorkflowTemplateService(BaseService):
     """
     Service for managing workflow templates.
-    
+
     Templates are versioned, reusable workflow blueprints:
     - WF_CAPEX_BUDGETED: Budgeted project approval with cross-utilization
     - WF_CAPEX_UNBUDGETED: Unbudgeted project approval (stricter)
     - ACT_XUTIL: Reusable cross-utilization activity
     """
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(session)
         self._repository = WorkflowTemplateRepository(session)
-    
+
     def get_service_name(self) -> str:
         """Required by BaseService"""
         return "WorkflowTemplateService"
-    
+
     @transactional()
     async def create_core_templates(
         self,
@@ -136,7 +140,7 @@ class WorkflowTemplateService(BaseService):
                 "template_types": ["budgeted_capex", "unbudgeted_capex", "cross_utilization"]
             }
         )
-    
+
     async def create_budgeted_capex_template(
         self,
         account_id: UUID,
@@ -144,7 +148,7 @@ class WorkflowTemplateService(BaseService):
     ) -> WorkflowTemplate:
         """
         Create WF_CAPEX_BUDGETED template.
-        
+
         Features:
         - Standard approval matrix based on amount
         - Budget validation against allocated budget
@@ -158,11 +162,11 @@ class WorkflowTemplateService(BaseService):
             "description": "Approval workflow for budgeted projects with automatic cross-utilization",
             "version": DEFAULT_TEMPLATE_VERSION,
             "category": "finance/capex",
-            
+
             # Workflow structure
             "workflow": {
                 "start": "check_budget",
-                
+
                 "activities": [
                     {
                         "id": "check_budget",
@@ -175,7 +179,7 @@ class WorkflowTemplateService(BaseService):
                             "false_branch": "trigger_cross_util"
                         }
                     },
-                    
+
                     {
                         "id": "trigger_cross_util",
                         "type": "subprocess",
@@ -190,7 +194,7 @@ class WorkflowTemplateService(BaseService):
                         "on_success": "approval_matrix",
                         "on_failure": "reject_insufficient_budget"
                     },
-                    
+
                     {
                         "id": "approval_matrix",
                         "type": "dynamic_sequence",
@@ -242,7 +246,7 @@ class WorkflowTemplateService(BaseService):
                         "on_approve": "complete_approval",
                         "on_reject": "reject_proposal"
                     },
-                    
+
                     {
                         "id": "complete_approval",
                         "type": "end",
@@ -254,7 +258,7 @@ class WorkflowTemplateService(BaseService):
                             "approved_by": "last_approver"
                         }
                     },
-                    
+
                     {
                         "id": "reject_proposal",
                         "type": "end",
@@ -266,7 +270,7 @@ class WorkflowTemplateService(BaseService):
                             "rejected_by": "rejector"
                         }
                     },
-                    
+
                     {
                         "id": "reject_insufficient_budget",
                         "type": "end",
@@ -276,7 +280,7 @@ class WorkflowTemplateService(BaseService):
                     }
                 ]
             },
-            
+
             # Configuration
             "config": {
                 "allow_parallel_approvals": False,
@@ -286,7 +290,7 @@ class WorkflowTemplateService(BaseService):
                 "send_notifications": True,
                 "audit_trail": True
             },
-            
+
             # Input requirements
             "inputs": [
                 {"name": "proposal_id", "type": "uuid", "required": True},
@@ -295,7 +299,7 @@ class WorkflowTemplateService(BaseService):
                 {"name": "department_id", "type": "uuid", "required": True},
                 {"name": "aop_project_id", "type": "uuid", "required": True}
             ],
-            
+
             # Output schema
             "outputs": [
                 {"name": "approval_status", "type": "string"},
@@ -304,7 +308,7 @@ class WorkflowTemplateService(BaseService):
                 {"name": "reallocation_details", "type": "object"}
             ]
         }
-        
+
         template = WorkflowTemplate(
             account_id=account_id,
             slug="wf-capex-budgeted",
@@ -316,7 +320,7 @@ class WorkflowTemplateService(BaseService):
             created_by=created_by,
             is_published=True  # Mark as published so it can be found
         )
-        
+
         created_template = await self._repository.create(
             account_id=template.account_id,
             slug=template.slug,
@@ -329,7 +333,7 @@ class WorkflowTemplateService(BaseService):
             created_by=template.created_by,
             is_published=template.is_published
         )
-        
+
         logger.info(
             "Created WF_CAPEX_BUDGETED template",
             extra={
@@ -339,7 +343,7 @@ class WorkflowTemplateService(BaseService):
             }
         )
         return created_template
-    
+
     async def create_unbudgeted_capex_template(
         self,
         account_id: UUID,
@@ -347,7 +351,7 @@ class WorkflowTemplateService(BaseService):
     ) -> WorkflowTemplate:
         """
         Create WF_CAPEX_UNBUDGETED template.
-        
+
         Features:
         - Stricter approval requirements
         - Six-level approval matrix
@@ -361,10 +365,10 @@ class WorkflowTemplateService(BaseService):
             "description": "Stricter approval workflow for unbudgeted projects",
             "version": DEFAULT_TEMPLATE_VERSION,
             "category": "finance/capex",
-            
+
             "workflow": {
                 "start": "validate_justification",
-                
+
                 "activities": [
                     {
                         "id": "validate_justification",
@@ -379,7 +383,7 @@ class WorkflowTemplateService(BaseService):
                         "on_valid": "approval_matrix",
                         "on_invalid": "reject_incomplete"
                     },
-                    
+
                     {
                         "id": "approval_matrix",
                         "type": "dynamic_sequence",
@@ -434,21 +438,21 @@ class WorkflowTemplateService(BaseService):
                         "on_approve": "complete_approval",
                         "on_reject": "reject_proposal"
                     },
-                    
+
                     {
                         "id": "complete_approval",
                         "type": "end",
                         "name": "Approval Complete",
                         "status": "approved"
                     },
-                    
+
                     {
                         "id": "reject_proposal",
                         "type": "end",
                         "name": "Proposal Rejected",
                         "status": "rejected"
                     },
-                    
+
                     {
                         "id": "reject_incomplete",
                         "type": "end",
@@ -458,7 +462,7 @@ class WorkflowTemplateService(BaseService):
                     }
                 ]
             },
-            
+
             "config": {
                 "strict_mode": True,
                 "require_unanimous": False,
@@ -467,7 +471,7 @@ class WorkflowTemplateService(BaseService):
                 "highlight_unbudgeted": True,
                 "escalate_on_timeout": True
             },
-            
+
             "inputs": [
                 {"name": "proposal_id", "type": "uuid", "required": True},
                 {"name": "requested_amount", "type": "decimal", "required": True},
@@ -476,7 +480,7 @@ class WorkflowTemplateService(BaseService):
                 {"name": "attachments", "type": "array", "required": True}
             ]
         }
-        
+
         template = WorkflowTemplate(
             account_id=account_id,
             slug="wf-capex-unbudgeted",
@@ -488,7 +492,7 @@ class WorkflowTemplateService(BaseService):
             created_by=created_by,
             is_published=True  # Mark as published so it can be found
         )
-        
+
         created_template = await self._repository.create(
             account_id=template.account_id,
             slug=template.slug,
@@ -501,7 +505,7 @@ class WorkflowTemplateService(BaseService):
             created_by=template.created_by,
             is_published=template.is_published
         )
-        
+
         logger.info(
             "Created WF_CAPEX_UNBUDGETED template",
             extra={
@@ -511,7 +515,7 @@ class WorkflowTemplateService(BaseService):
             }
         )
         return created_template
-    
+
     async def create_cross_utilization_activity(
         self,
         account_id: UUID,
@@ -519,9 +523,9 @@ class WorkflowTemplateService(BaseService):
     ) -> WorkflowTemplate:
         """
         Create ACT_XUTIL - Reusable cross-utilization activity.
-        
+
         This is a subprocess that can be embedded in other workflows.
-        
+
         Features:
         - Phase 1: Same department reallocation (max 5 projects)
         - Phase 2: Cross-department if shortfall persists
@@ -535,10 +539,10 @@ class WorkflowTemplateService(BaseService):
             "version": DEFAULT_TEMPLATE_VERSION,
             "category": "finance/budget",
             "type": "subprocess",  # This is a subprocess, not a full workflow
-            
+
             "activity": {
                 "start": "calculate_shortfall",
-                
+
                 "steps": [
                     {
                         "id": "calculate_shortfall",
@@ -548,7 +552,7 @@ class WorkflowTemplateService(BaseService):
                         "formula": "shortfall = requested_amount - available_budget",
                         "next": "phase1_selection"
                     },
-                    
+
                     {
                         "id": "phase1_selection",
                         "type": "user_task",
@@ -567,7 +571,7 @@ class WorkflowTemplateService(BaseService):
                         "on_complete": "validate_phase1",
                         "on_timeout": "escalate_to_phase2"
                     },
-                    
+
                     {
                         "id": "validate_phase1",
                         "type": "validation",
@@ -581,7 +585,7 @@ class WorkflowTemplateService(BaseService):
                             }
                         ]
                     },
-                    
+
                     {
                         "id": "phase1_approval",
                         "type": "approval",
@@ -594,7 +598,7 @@ class WorkflowTemplateService(BaseService):
                         "on_approve": "execute_reallocation",
                         "on_reject": "cancel_reallocation"
                     },
-                    
+
                     {
                         "id": "phase2_decision",
                         "type": "decision",
@@ -607,7 +611,7 @@ class WorkflowTemplateService(BaseService):
                         ],
                         "timeout": 24
                     },
-                    
+
                     {
                         "id": "phase2_selection",
                         "type": "user_task",
@@ -625,7 +629,7 @@ class WorkflowTemplateService(BaseService):
                         "on_complete": "phase2_approval",
                         "on_timeout": "cancel_reallocation"
                     },
-                    
+
                     {
                         "id": "phase2_approval",
                         "type": "parallel_approval",
@@ -641,7 +645,7 @@ class WorkflowTemplateService(BaseService):
                         "on_approve": "execute_reallocation",
                         "on_reject": "cancel_reallocation"
                     },
-                    
+
                     {
                         "id": "execute_reallocation",
                         "type": "system_task",
@@ -655,7 +659,7 @@ class WorkflowTemplateService(BaseService):
                         ],
                         "next": "complete_success"
                     },
-                    
+
                     {
                         "id": "complete_success",
                         "type": "end",
@@ -668,7 +672,7 @@ class WorkflowTemplateService(BaseService):
                             "reallocation_type": "same_dept|cross_dept"
                         }
                     },
-                    
+
                     {
                         "id": "cancel_reallocation",
                         "type": "end",
@@ -679,7 +683,7 @@ class WorkflowTemplateService(BaseService):
                             "reason": "cancelled_by_user|timeout|rejected"
                         }
                     },
-                    
+
                     {
                         "id": "escalate_to_phase2",
                         "type": "system_task",
@@ -689,7 +693,7 @@ class WorkflowTemplateService(BaseService):
                     }
                 ]
             },
-            
+
             "config": {
                 "reusable": True,
                 "can_embed": True,
@@ -697,14 +701,14 @@ class WorkflowTemplateService(BaseService):
                 "maintain_audit_trail": True,
                 "notify_stakeholders": True
             },
-            
+
             "inputs": [
                 {"name": "shortfall", "type": "decimal", "required": True},
                 {"name": "department_id", "type": "uuid", "required": True},
                 {"name": "project_id", "type": "uuid", "required": True},
                 {"name": "requester_id", "type": "uuid", "required": True}
             ],
-            
+
             "outputs": [
                 {"name": "reallocation_completed", "type": "boolean"},
                 {"name": "reallocated_amount", "type": "decimal"},
@@ -712,7 +716,7 @@ class WorkflowTemplateService(BaseService):
                 {"name": "reallocation_type", "type": "string"}
             ]
         }
-        
+
         template = WorkflowTemplate(
             account_id=account_id,
             slug="act-xutil",
@@ -724,7 +728,7 @@ class WorkflowTemplateService(BaseService):
             created_by=created_by,
             is_published=True  # Mark as published so it can be found
         )
-        
+
         created_template = await self._repository.create(
             account_id=template.account_id,
             slug=template.slug,
@@ -737,7 +741,7 @@ class WorkflowTemplateService(BaseService):
             created_by=template.created_by,
             is_published=template.is_published
         )
-        
+
         logger.info(
             "Created ACT_XUTIL activity template",
             extra={
@@ -747,7 +751,7 @@ class WorkflowTemplateService(BaseService):
             }
         )
         return created_template
-    
+
     async def get_template_by_code(
         self,
         template_code: str,
@@ -762,17 +766,17 @@ class WorkflowTemplateService(BaseService):
                 WorkflowTemplate.is_active == True
             )
         )
-        
+
         if version:
             stmt = stmt.where(WorkflowTemplate.version == version)
         else:
             # Get latest version
             stmt = stmt.order_by(WorkflowTemplate.created_at.desc())
-        
+
         try:
             result = await self.session.execute(stmt.limit(1))
             template = result.scalar_one_or_none()
-            
+
             if template:
                 return ServiceResult.success_result(
                     message="Template found",
@@ -796,7 +800,7 @@ class WorkflowTemplateService(BaseService):
                 errors=[str(e)],
                 metadata={"template_code": template_code}
             )
-    
+
     @transactional()
     async def create_new_version(
         self,
@@ -807,13 +811,13 @@ class WorkflowTemplateService(BaseService):
     ) -> ServiceResult[WorkflowTemplate]:
         """
         Create a new version of an existing template.
-        
+
         Args:
             template_id: ID of template to version
             changes: Changes to apply to new version
             created_by: User creating new version
             version_type: Type[Any]of version bump
-            
+
         Returns:
             New template version
         """
@@ -825,7 +829,7 @@ class WorkflowTemplateService(BaseService):
                     errors=[f"Version type must be one of: {VALID_VERSION_TYPES}"],
                     metadata={"provided_version_type": version_type}
                 )
-            
+
             # Get existing template
             existing = await self._repository.get_by_id(template_id)
             if not existing:
@@ -834,13 +838,13 @@ class WorkflowTemplateService(BaseService):
                     errors=[f"Template {template_id} not found"],
                     metadata={"template_id": str(template_id)}
                 )
-            
+
             # Parse and increment version
             version_parts = existing.version.split('.')
             major = int(version_parts[0])
             minor = int(version_parts[1]) if len(version_parts) > 1 else 0
             patch = int(version_parts[2]) if len(version_parts) > 2 else 0
-            
+
             if version_type == "major":
                 major += 1
                 minor = 0
@@ -850,9 +854,9 @@ class WorkflowTemplateService(BaseService):
                 patch = 0
             else:  # patch
                 patch += 1
-            
+
             new_version = f"{major}.{minor}.{patch}"
-            
+
             # Create new template version
             new_template = WorkflowTemplate(
                 id=uuid4(),
@@ -867,7 +871,7 @@ class WorkflowTemplateService(BaseService):
                 created_by=created_by,
                 is_published=False  # New versions start as draft
             )
-        
+
             created_template = await self._repository.create(
                 account_id=new_template.account_id,
                 slug=new_template.slug,
@@ -880,7 +884,7 @@ class WorkflowTemplateService(BaseService):
                 created_by=new_template.created_by,
                 is_published=new_template.is_published
             )
-            
+
             logger.info(
                 "Created new template version",
                 extra={
@@ -891,7 +895,7 @@ class WorkflowTemplateService(BaseService):
                     "version_type": version_type
                 }
             )
-            
+
             return ServiceResult.success_result(
                 message=f"Created new version {new_version} of template {existing.name}",
                 data=created_template,
@@ -902,7 +906,7 @@ class WorkflowTemplateService(BaseService):
                     "changes_applied": len(changes)
                 }
             )
-            
+
         except Exception as e:
             logger.error(
                 "Error creating template version",
@@ -914,17 +918,17 @@ class WorkflowTemplateService(BaseService):
                 errors=[str(e)],
                 metadata={"template_id": str(template_id)}
             )
-    
+
     async def get_published_templates(
         self,
         account_id: UUID
     ) -> ServiceResult[List[WorkflowTemplate]]:
         """
         Get all published templates for an account.
-        
+
         Args:
             account_id: Account ID
-            
+
         Returns:
             List of published templates
         """
@@ -935,11 +939,11 @@ class WorkflowTemplateService(BaseService):
                 WorkflowTemplate.deleted_at.is_(None)
             )
         )
-        
+
         try:
             result = await self.session.execute(stmt)
             templates = result.scalars().all()
-            
+
             return ServiceResult.success_result(
                 message=f"Found {len(templates)} published templates",
                 data=templates,
@@ -948,7 +952,7 @@ class WorkflowTemplateService(BaseService):
                     "template_count": len(templates)
                 }
             )
-            
+
         except Exception as e:
             logger.error(
                 "Error retrieving published templates",

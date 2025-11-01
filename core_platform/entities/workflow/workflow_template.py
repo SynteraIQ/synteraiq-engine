@@ -1,8 +1,12 @@
 """
-Workflow Template Entity
+⚠️ DEPRECATED: Workflow Template Entity
 
-Reusable workflow blueprints that can be versioned and instantiated as definitions.
-Templates are account-scoped but can be shared/published.
+THIS ENTITY IS DEPRECATED AND SHOULD NOT BE USED IN NEW CODE.
+Workflow templates are not supported - create workflows directly via WorkflowDefinitionService.
+
+Kept for database migration history and backward compatibility only.
+The workflow_templates table still exists in the database but is no longer
+actively used by the application.
 """
 
 from typing import Optional, Dict, Any

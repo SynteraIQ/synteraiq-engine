@@ -642,23 +642,20 @@ class WorkspaceService(BaseService):
                 logger.info(f"[CAPEX SETUP] CapEx workflows already exist for workspace {workspace_id} (found {existing_count}). Skipping setup.")
                 return
 
-            # 1. Create CapEx workflow templates
-            logger.info(f"[CAPEX SETUP] Step 1/4: Creating workflow templates")
-            await self._create_capex_workflow_templates(workspace.account_id, workspace_id)
-            logger.info(f"[CAPEX SETUP] ✓ Workflow templates created")
+            # SKIPPED: Template creation - not supported, create workflows directly via UI
 
-            # 2. Create default CapEx workflow definitions
-            logger.info(f"[CAPEX SETUP] Step 2/4: Creating default workflow definitions")
+            # 1. Create default CapEx workflow definitions
+            logger.info(f"[CAPEX SETUP] Step 1/3: Creating default workflow definitions")
             await self._create_capex_workflow_definitions(workspace.account_id, workspace_id)
             logger.info(f"[CAPEX SETUP] ✓ Workflow definitions created")
 
-            # 3. Create CapEx document templates
-            logger.info(f"[CAPEX SETUP] Step 3/4: Creating document templates")
+            # 2. Create CapEx document templates
+            logger.info(f"[CAPEX SETUP] Step 2/3: Creating document templates")
             await self._create_capex_document_templates(workspace_id)
             logger.info(f"[CAPEX SETUP] ✓ Document templates created")
 
-            # 4. Set up CapEx approval matrices
-            logger.info(f"[CAPEX SETUP] Step 4/4: Setting up approval matrices")
+            # 3. Set up CapEx approval matrices
+            logger.info(f"[CAPEX SETUP] Step 3/3: Setting up approval matrices")
             await self._setup_capex_approval_matrix(workspace_id)
             logger.info(f"[CAPEX SETUP] ✓ Approval matrices configured")
 
@@ -688,32 +685,8 @@ class WorkspaceService(BaseService):
     # CapEx IQ Helper Methods
     # ========================================================================
 
-    async def _create_capex_workflow_templates(self, account_id: UUID, workspace_id: UUID) -> None:
-        """Create CapEx workflow templates using WorkflowTemplateService."""
-        from core_platform.services.workflow.management.template_service import WorkflowTemplateService
-
-        try:
-            # Use the workflow template service to create core templates
-            template_service = WorkflowTemplateService(self.session)
-
-            # Create core templates (this includes budgeted and unbudgeted CapEx templates)
-            result = await template_service.create_core_templates(
-                account_id=account_id,
-                created_by=workspace_id  # Using workspace_id as created_by for system-created templates
-            )
-
-            if result.success:
-                logger.info(f"[CAPEX WORKFLOW TEMPLATES] ✅ Successfully created {len(result.data)} workflow templates for account {account_id}")
-                for template in result.data:
-                    if isinstance(template, dict):
-                        logger.info(f"[CAPEX WORKFLOW TEMPLATES]   - Template: {template.get('name', 'Unknown')} (ID: {template.get('id', 'Unknown')})")
-            else:
-                logger.error(f"[CAPEX WORKFLOW TEMPLATES] ❌ Failed to create workflow templates: {result.message}")
-                raise DatabaseException(f"Failed to create workflow templates: {result.message}")
-
-        except Exception as e:
-            logger.error(f"[CAPEX WORKFLOW TEMPLATES] ❌ Exception during template creation: {e}")
-            raise  # Re-raise to trigger rollback
+    # REMOVED: _create_capex_workflow_templates - template functionality not supported
+    # Workflows are now created directly via WorkflowDefinitionService or UI
 
     async def _create_capex_workflow_definitions(self, account_id: UUID, workspace_id: UUID) -> None:
         """Create default CapEx workflow definitions using WorkflowDefinitionService."""
