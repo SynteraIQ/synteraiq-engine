@@ -115,11 +115,13 @@ class AllocationResponse(BaseModel):
     id: UUID
     donor_budget_id: UUID
     allocated_amount: Decimal
+    allocated_amount_display: Optional[str] = None  # Formatted: "₹1,234,567.89"
     status: str
     allocated_by: UUID
     donor_name: Optional[str] = None
     donor_code: Optional[str] = None
     donor_available_budget: Optional[Decimal] = None
+    donor_available_budget_display: Optional[str] = None  # Formatted: "₹1,234,567.89"
     created_at: datetime
 
     class Config:
@@ -139,7 +141,9 @@ class CrossUtilizationRequestResponse(BaseModel):
     requesting_entity_id: UUID
     type: str
     requested_amount: Decimal
+    requested_amount_display: Optional[str] = None  # Formatted: "₹1,234,567.89"
     total_allocated: Decimal
+    total_allocated_display: Optional[str] = None  # Formatted: "₹1,234,567.89"
     justification: Optional[str] = None
     status: str
     initiated_by: UUID

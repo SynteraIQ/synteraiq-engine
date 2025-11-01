@@ -37,11 +37,13 @@ class CrossUtilizationMapper:
             id=allocation.id,
             donor_budget_id=allocation.donor_budget_id,
             allocated_amount=allocation.allocated_amount,
+            allocated_amount_display=f"₹{allocation.allocated_amount:,.2f}" if allocation.allocated_amount else None,
             status=allocation.status,
             allocated_by=allocation.allocated_by,
             donor_name=allocation.donor_name,
             donor_code=allocation.donor_code,
             donor_available_budget=allocation.donor_available_budget,
+            donor_available_budget_display=f"₹{allocation.donor_available_budget:,.2f}" if allocation.donor_available_budget else None,
             created_at=allocation.created_at
         )
 
@@ -78,7 +80,9 @@ class CrossUtilizationMapper:
             requesting_entity_id=request.requesting_entity_id,
             type=request.type,
             requested_amount=request.requested_amount,
+            requested_amount_display=f"₹{request.requested_amount:,.2f}" if request.requested_amount else None,
             total_allocated=request.total_allocated,
+            total_allocated_display=f"₹{request.total_allocated:,.2f}" if request.total_allocated else None,
             justification=request.justification,
             status=request.status,
             initiated_by=request.initiated_by,
