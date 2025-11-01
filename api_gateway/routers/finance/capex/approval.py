@@ -177,69 +177,10 @@ async def list_all_approvals(
 
 
 # ============================================================================
-# List Pending Approvals
+# REMOVED: GET "/pending" endpoint (62 lines)
+# ❌ Was calling DEPRECATED get_approval_requests() method that returns empty list
+# ✅ Use: GET "/search?status=pending" instead
 # ============================================================================
-@router.get("/pending")
-async def list_pending_approvals(
-    pagination: PaginationParams = Depends(),
-    amount_min: Optional[float] = Query(None, description="Minimum amount filter"),
-    amount_max: Optional[float] = Query(None, description="Maximum amount filter"),
-    _: bool = Depends(PermissionChecker("capex.approval.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """List pending approvals for the current user."""
-
-    handler = ServiceHandler(session, current_user)
-
-    # Validate filters
-    if amount_min and amount_max and amount_min > amount_max:
-        handler.error_response(
-            message="Minimum amount cannot be greater than maximum amount",
-            code="INVALID_FILTER",
-            status_code=400
-        )
-
-    service_result = await handler.execute_service(
-        service_class=ApprovalService,
-        method_name="get_approval_requests",
-        account_id=current_user.account_id,
-        user_id=current_user.id,
-        status="pending",
-        amount_min=amount_min,
-        amount_max=amount_max,
-        limit=pagination.limit,
-        offset=pagination.offset
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "PENDING_ERROR"
-        )
-
-    # Transform items using consistent helper
-    items = transform_approval_entities_to_response(service_result.data.get("items", []))
-
-    total = service_result.data.get("total", 0)
-
-    return handler.success_response(
-        data=items,
-        message=f"Found {len(items)} pending approvals",
-        meta={
-            "pagination": PaginationMeta.from_request(
-                page=pagination.page,
-                page_size=pagination.page_size,
-                total=total
-            ).model_dump(),
-            "filters_applied": {
-                "status": "pending",
-                "amount_min": amount_min,
-                "amount_max": amount_max
-            }
-        }
-    )
-
 
 # ============================================================================
 # Search Approvals (GET)
@@ -337,77 +278,11 @@ async def search_approvals_get(
     )
 
 
-# Search Approvals (POST)
 # ============================================================================
-@router.post("/search")
-async def search_approvals(
-    search_request: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("capex.approval.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Search approvals with advanced filtering and text search.
-
-    Request body example:
-    {
-        "search_term": "budget",
-        "filters": {
-            "status": "pending",
-            "level": "L2",
-            "approver_id": "uuid-string"
-        },
-        "sort_by": "started_at",
-        "sort_order": "desc",
-        "page": 1,
-        "page_size": 20
-    }
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    # Use service to build search request - no business logic in router
-    search_req = ApprovalSearchService.build_search_request_from_body(
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
-        search_body=search_request
-    )
-
-    # Execute search
-    search_service = ApprovalSearchService(session)
-    service_result = await search_service.search(search_req)
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
-        )
-
-    # Transform results using common helper
-    items = transform_approval_entities_to_response(service_result.data.get("items", []))
-
-    # Get total count properly
-    total = service_result.data.get("total_count", 0)
-    total_pages = service_result.data.get("total_pages", 1)
-
-    # Build response with metadata
-    return handler.success_response(
-        data=items,
-        message=f"Found {len(items)} approvals matching search criteria",
-        meta={
-            "pagination": {
-                "page": service_result.data.get("page", 1),
-                "page_size": service_result.data.get("page_size", 20),
-                "total": total,
-                "total_pages": total_pages
-            },
-            "search": {
-                "term": search_request.get("search_term"),
-                "filters": search_request.get("filters", {})
-            }
-        }
-    )
-
+# REMOVED: POST "/search" endpoint (68 lines)
+# ❌ DUPLICATE of GET "/search" above
+# ✅ Use: GET "/search?status=pending&search=..." instead
+# ============================================================================
 
 # ============================================================================
 # Approve Workflow Step (NEW - delegates to workflow execution)
@@ -903,39 +778,10 @@ async def get_approval_search_metadata(
     )
 
 # ============================================================================
-# Legacy Metadata Endpoint (for backward compatibility)
+# REMOVED: GET "/metadata" endpoint (30 lines)
+# ❌ DUPLICATE of GET "/search/metadata" above
+# ✅ Use: GET "/search/metadata" instead
 # ============================================================================
-@router.get("/metadata")
-async def get_approval_metadata(
-    _: bool = Depends(PermissionChecker("capex.approval.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get approval metadata including filter options and summary statistics."""
-
-    handler = ServiceHandler(session, current_user)
-
-    service_result = await handler.execute_service(
-        service_class=ApprovalService,
-        method_name="get_approval_metadata",
-        workspace_id=current_user.workspace_id
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message="Approval metadata retrieved successfully",
-        meta={
-            "generated_at": datetime.now().isoformat(),
-            "workspace_id": str(current_user.workspace_id)
-        }
-    )
-
 
 # ============================================================================
 # Health Check
