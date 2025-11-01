@@ -34,51 +34,10 @@ router = APIRouter(prefix="/playbooks/{playbook_slug}/approvals", tags=["Approva
 
 
 # ============================================================================
-# Helper Functions for Consistent Transformation
+# REMOVED: Helper functions moved to ApprovalMapper (46 lines)
+# ✅ Use: ApprovalMapper.transform_entity_to_response() and
+#         ApprovalMapper.transform_entities_to_response() instead
 # ============================================================================
-def transform_approval_entity_to_response(entity: Any) -> Dict[str, Any]:
-    """
-    Transform a single approval entity to response format using mapper.
-    Ensures consistency between all endpoints.
-    """
-    if entity is None:
-        return None
-
-    # Check if it's already enriched data (dict with 'workflow_run' key) or raw entity
-    if isinstance(entity, dict) and 'workflow_run' in entity:
-        # Already enriched from service - use to_list_item_response
-        return ApprovalMapper.to_list_item_response(entity)
-    elif isinstance(entity, dict):
-        # Legacy dict format - use to_approval_request_dict
-        return ApprovalMapper.to_approval_request_dict(entity)
-    else:
-        # Raw WorkflowRun entity - create minimal enriched data
-        enriched_data = {
-            'workflow_run': entity,
-            'proposal': None,
-            'proposal_name': "Untitled Proposal",
-            'amount': 0.0,
-            'department_name': None,
-            'requester_name': None,
-            'current_step_name': entity.current_step if hasattr(entity, 'current_step') else "Pending Approval"
-        }
-        return ApprovalMapper.to_list_item_response(enriched_data)
-
-
-def transform_approval_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
-    """
-    Transform multiple approval entities to response format using mapper.
-    Ensures consistency between list and search endpoints.
-    """
-    transformed_items = []
-
-    for entity in entities:
-        transformed = transform_approval_entity_to_response(entity)
-        if transformed:
-            transformed_items.append(transformed)
-
-    return transformed_items
-
 
 # ============================================================================
 # List All Approvals
@@ -154,8 +113,8 @@ async def list_all_approvals(
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
 
-    # Transform items using consistent helper
-    items = transform_approval_entities_to_response(service_result.data.get("approvals", []))
+    # Transform items using mapper
+    items = ApprovalMapper.transform_entities_to_response(service_result.data.get("approvals", []))
 
     total = service_result.data.get("total_count", 0)
 
@@ -258,7 +217,7 @@ async def search_approvals_get(
 
     # Transform results using common helper
     items = service_result.data.get("items", [])
-    transformed_items = transform_approval_entities_to_response(items)
+    transformed_items = ApprovalMapper.transform_entities_to_response(items)
 
     return handler.success_response(
         data=transformed_items,
@@ -537,8 +496,8 @@ async def get_approval_history(
             code=service_result.errors[0] if service_result.errors else "HISTORY_ERROR"
         )
 
-    # Transform items using consistent helper (history items are also approval-related)
-    items = transform_approval_entities_to_response(service_result.data.get("items", []))
+    # Transform items using mapper (history items are also approval-related)
+    items = ApprovalMapper.transform_entities_to_response(service_result.data.get("items", []))
 
     total = service_result.data.get("total", 0)
 

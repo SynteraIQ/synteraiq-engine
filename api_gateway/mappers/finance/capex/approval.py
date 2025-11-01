@@ -585,3 +585,68 @@ class ApprovalMapper(BaseDisplayMapper):
         if isinstance(dt, datetime):
             return dt.isoformat()
         return str(dt)
+
+    # ============================================================================
+    # Helper Methods for Router Transformation (Moved from Router)
+    # ============================================================================
+
+    @staticmethod
+    def transform_entity_to_response(entity: Any) -> Optional[Dict[str, Any]]:
+        """
+        Transform a single approval entity to response format using mapper.
+        Ensures consistency between all endpoints.
+
+        Handles multiple input formats:
+        - Enriched dict with 'workflow_run' key (from service)
+        - Legacy dict format (deprecated)
+        - Raw WorkflowRun entity
+
+        Args:
+            entity: Approval entity in various formats
+
+        Returns:
+            Dictionary formatted for API response, or None if entity is None
+        """
+        if entity is None:
+            return None
+
+        # Check if it's already enriched data (dict with 'workflow_run' key) or raw entity
+        if isinstance(entity, dict) and 'workflow_run' in entity:
+            # Already enriched from service - use to_list_item_response
+            return ApprovalMapper.to_list_item_response(entity)
+        elif isinstance(entity, dict):
+            # Legacy dict format - use to_approval_request_dict
+            return ApprovalMapper.to_approval_request_dict(entity)
+        else:
+            # Raw WorkflowRun entity - create minimal enriched data
+            enriched_data = {
+                'workflow_run': entity,
+                'proposal': None,
+                'proposal_name': "Untitled Proposal",
+                'amount': 0.0,
+                'department_name': None,
+                'requester_name': None,
+                'current_step_name': entity.current_step if hasattr(entity, 'current_step') else "Pending Approval"
+            }
+            return ApprovalMapper.to_list_item_response(enriched_data)
+
+    @staticmethod
+    def transform_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
+        """
+        Transform multiple approval entities to response format using mapper.
+        Ensures consistency between list and search endpoints.
+
+        Args:
+            entities: List of approval entities in various formats
+
+        Returns:
+            List of dictionaries formatted for API response
+        """
+        transformed_items = []
+
+        for entity in entities:
+            transformed = ApprovalMapper.transform_entity_to_response(entity)
+            if transformed:
+                transformed_items.append(transformed)
+
+        return transformed_items

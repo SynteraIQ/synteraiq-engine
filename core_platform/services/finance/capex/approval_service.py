@@ -1359,7 +1359,7 @@ class ApprovalService:
             from core_platform.middleware.rbac_access_middleware import RBACAccessMiddleware
             rbac = RBACAccessMiddleware(self.session)
             workspaces = await rbac.get_user_accessible_workspaces(user_id)
-            
+
             if not workspaces:
                 return ServiceResult.success_result(
                     message="No pending approvals",
@@ -1372,10 +1372,10 @@ class ApprovalService:
                         "offset": offset
                     }
                 )
-            
+
             # Use first workspace
             workspace_id = workspaces[0]
-            
+
             result = await self.list_user_approvals(
                 user_id=user_id,
                 account_id=account_id,
