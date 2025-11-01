@@ -26,6 +26,7 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.services.core.account_service import AccountService
 from core_platform.utils.logging import get_logger
+from api_gateway.utils.pagination_helper import build_paginated_response
 
 logger = get_logger(__name__)
 
@@ -54,11 +55,11 @@ async def public_signup(
             # Validate Azure token using Azure SSO service
             from core_platform.services.azure_sso_service import AzureSSOService
             azure_sso_service = AzureSSOService(session)
-            
+
             try:
                 # Validate the Azure token
                 azure_claims = await azure_sso_service.validate_azure_token(payload.azure_token)
-                
+
                 # Verify the email matches
                 token_email = azure_claims.get("email") or azure_claims.get("preferred_username")
                 if token_email and token_email.lower() != payload.email.lower():
@@ -67,9 +68,9 @@ async def public_signup(
                         status_code=400,
                         detail="Email in Azure token does not match provided email"
                     )
-                
+
                 logger.info(f"Azure SSO token validated for registration: {payload.email}")
-                
+
             except Exception as e:
                 from fastapi import HTTPException
                 logger.error(f"Azure token validation failed during registration: {str(e)}")
@@ -77,7 +78,7 @@ async def public_signup(
                     status_code=400,
                     detail=f"Invalid Azure token: {str(e)}"
                 )
-        
+
         # Generate default company name and slug if not provided
         def _generate_company_name_from_email(email: str) -> str:
             """Generate company name from email domain."""
@@ -161,7 +162,7 @@ async def public_signup_with_sso(
 ) -> Dict[str, Any]:
     """
     Enhanced signup endpoint with mandatory OTP verification.
-    
+
     This endpoint provides a professional signup experience similar to OpenAI/Claude:
     1. User receives OTP via email
     2. User enters OTP code during signup
@@ -171,18 +172,18 @@ async def public_signup_with_sso(
     from fastapi import HTTPException
     from core_platform.services.otp_service import OTPService, OTPType
     from core_platform.services.email_service import EmailService
-    
+
     service = AccountService(session)
 
     try:
         if payload.azure_token and payload.azure_id:
             from core_platform.services.azure_sso_service import AzureSSOService
             azure_sso_service = AzureSSOService(session)
-            
+
             try:
                 # Validate the Azure token
                 azure_claims = await azure_sso_service.validate_azure_token(payload.azure_token)
-                
+
                 # Verify the email matches
                 token_email = azure_claims.get("email") or azure_claims.get("preferred_username")
                 if token_email and token_email.lower() != payload.email.lower():
@@ -193,9 +194,9 @@ async def public_signup_with_sso(
                             "code": "AZURE_EMAIL_MISMATCH"
                         }
                     )
-                
+
                 logger.info(f"Azure SSO token validated for registration: {payload.email}")
-                
+
             except HTTPException:
                 raise
             except Exception as e:
@@ -207,7 +208,7 @@ async def public_signup_with_sso(
                         "code": "AZURE_TOKEN_INVALID"
                     }
                 )
-        
+
         def _generate_company_name_from_email(email: str) -> str:
             """Generate company name from email domain."""
             domain = email.split("@")[-1].lower() if "@" in email else ""
@@ -263,17 +264,17 @@ async def public_signup_with_sso(
 
         # Step 5: Create account
         result = await service.create_account_complete(**kwargs)
-        
+
         logger.info(f"Account created successfully with OTP verification: {payload.email}")
-        
+
         # Step 6: Authenticate the user and get tokens (like regular login)
         from core_platform.services.auth_service import AuthService
         from api_gateway.mappers.core.auth import AuthMapper
         from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
         from core_platform.services.token_service import decode_token
-        
+
         auth_service = AuthService(session)
-        
+
         # Authenticate the newly created user
         # For Azure SSO users, we don't have a password, so we need to authenticate by email only
         if payload.azure_token and payload.azure_id:
@@ -291,7 +292,7 @@ async def public_signup_with_sso(
                 password=payload.password,  # Use the password they just set
                 account_slug=None
             )
-        
+
         if not auth_result.get("success"):
             logger.error(f"Failed to authenticate newly created user: {payload.email}")
             # Still return success for account creation, but without tokens
@@ -302,17 +303,17 @@ async def public_signup_with_sso(
                 "message": "Account created successfully. Please log in to continue.",
                 "login_required": True
             }
-        
+
         # Get user permissions for IQ modules
         token_payload = decode_token(auth_result["access_token"])
         user_permissions = token_payload.get("permissions", []) if token_payload else []
-        
+
         # Get IQ modules catalog
         iq_modules = get_iq_modules_catalog(
             user_permissions=user_permissions,
             workspace_settings={}
         )
-        
+
         # Add workspace context
         iq_modules["workspace_context"] = {
             "account_slug": auth_result["account"].get("slug"),
@@ -322,7 +323,7 @@ async def public_signup_with_sso(
                 "slug": auth_result["workspace"]["slug"] if auth_result.get("workspace") else None,
             }
         }
-        
+
         # Transform to login response format (with tokens)
         login_response = AuthMapper.to_login_response(
             access_token=auth_result["access_token"],
@@ -332,10 +333,10 @@ async def public_signup_with_sso(
             workspace_data=auth_result["workspace"],
             account_status=auth_result.get("account_status")
         )
-        
+
         # Add IQ modules data
         login_response["iq_modules"] = iq_modules
-        
+
         # Step 7: Send welcome email (async, don't block on failure)
         # try:
         #     await email_service.send_welcome_email(
@@ -354,13 +355,13 @@ async def public_signup_with_sso(
             "message": "Signup completed successfully with email verification. Welcome to SynteraIQ!",
             **login_response  # Include all login response data (tokens, user, account, workspace, etc.)
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Unexpected error during enhanced signup: {str(e)}", exc_info=True)
         raise HTTPException(
-            status_code=500, 
+            status_code=500,
             detail={
                 "message": "Signup failed. Please try again.",
                 "code": "SIGNUP_ERROR"
@@ -469,21 +470,21 @@ async def list_accounts(
         status=status
     )
 
-    # Simple response following projects pattern
+    # Transform items
+    items = [AccountMapper.to_response_dict(account) for account in accounts]
     total_count = len(accounts)
-    total_pages = 1 if total_count == 0 else ((total_count - 1) // page_size + 1)
 
-    return handler.success_response(
-        data={
-            "items": [AccountMapper.to_response_dict(account) for account in accounts],
-            "total": total_count,
-            "page": page,
-            "page_size": page_size,
-            "total_pages": total_pages,
-            "has_next": len(accounts) == page_size,
-            "has_prev": page > 1
-        },
-        message="Accounts retrieved successfully"
+    return build_paginated_response(
+        handler=handler,
+        data=items,
+        message=f"Found {len(items)} accounts",
+        page=page,
+        page_size=page_size,
+        total=total_count,
+        filters_applied={
+            "search": search,
+            "status": status
+        }
     )
 
 # ============================================================================
