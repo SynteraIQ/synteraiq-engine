@@ -22,41 +22,13 @@ from api_gateway.contracts.v1.core.user import (
     AdminPasswordResetRequest,
     UserRoleUpdateRequest
 )
+from api_gateway.utils.pagination_helper import build_paginated_response
 
 from core_platform.services.core.user_service import UserService
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
 
-# ============================================================================
-# Helper Functions for Consistent Data Transformation
-# ============================================================================
-def transform_user_entity_to_response(user: Any) -> Dict[str, Any]:
-    """Transform user entity to response with consistent enrichment."""
-    return UserMapper.to_response_dict(user)
-
-
-def transform_user_entities_to_response(users: List[Any]) -> List[Dict[str, Any]]:
-    """Transform multiple user entities to response list."""
-    return [transform_user_entity_to_response(user) for user in users]
-
-
-def transform_role_to_response(role: Any) -> Dict[str, Any]:
-    """Transform role entity/dict to response."""
-    if isinstance(role, dict):
-        return {
-            "id": str(role.get("id")) if role.get("id") else None,
-            "name": role.get("name"),
-            "description": role.get("description"),
-            "permissions": role.get("permissions", [])
-        }
-    else:
-        return {
-            "id": str(role.id) if hasattr(role, 'id') else None,
-            "name": role.name if hasattr(role, 'name') else None,
-            "description": role.description if hasattr(role, 'description') else None,
-            "permissions": role.permissions if hasattr(role, 'permissions') else []
-        }
 
 
 # ============================================================================
@@ -126,7 +98,7 @@ async def update_current_user_profile(
 # List Users
 # ============================================================================
 @router.get("")
-async def list_users(
+async def search_users(
     search: Optional[str] = Query(None, description="Search by name or email"),
     role: Optional[str] = Query(None, description="Filter by role"),
     status: Optional[str] = Query(None, description="Filter by status"),
@@ -137,8 +109,16 @@ async def list_users(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """List users with pagination and filtering."""
+    """
+    Search and list users with pagination and filtering.
 
+    Supports:
+    - Text search by name or email
+    - Filter by role, status, workspace
+    - Pagination
+
+    Requires permission: user.read
+    """
     handler = ServiceHandler(session, current_user)
 
     filters = {}
@@ -160,41 +140,32 @@ async def list_users(
         account_id=current_user.account_id,
         limit=page_size,
         offset=offset,
-        # current_workspace_id removed - account-level access only
         **filters
     )
 
-    # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "LIST_ERROR",
+            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR",
             status_code=500
     )
 
     # Transform items using mapper
-    items = []
-    for user_data in service_result.data["items"]:
-        items.append(UserMapper.to_response_dict(user_data))
-
-    # Calculate pagination metadata
+    items = [UserMapper.to_response_dict(user_data) for user_data in service_result.data["items"]]
     total = service_result.data["total"]
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-    has_next = page < total_pages
-    has_prev = page > 1
 
-    return handler.success_response(
+    return build_paginated_response(
+        handler=handler,
         data=items,
         message=f"Found {len(items)} users",
-        meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": has_next,
-                "has_prev": has_prev
-            }
+        page=page,
+        page_size=page_size,
+        total=total,
+        filters_applied={
+            "search": search,
+            "role": role,
+            "status": status,
+            "workspace_id": str(workspace_id) if workspace_id else None
         }
     )
 

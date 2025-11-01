@@ -30,6 +30,7 @@ from api_gateway.contracts.v1.core.role import (
     AssignRoleRequest,
     PermissionCheckRequest
 )
+from api_gateway.utils.pagination_helper import build_paginated_response
 from core_platform.exceptions import (
     ResourceNotFoundException,
     DuplicateResourceException,
@@ -74,13 +75,8 @@ async def list_roles(
             include_user_counts=True
         )
 
-        # Calculate pagination
-        total = len(roles)
-        total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-        has_next = page < total_pages
-        has_prev = page > 1
-
         # Paginate roles
+        total = len(roles)
         start_idx = (page - 1) * page_size
         end_idx = start_idx + page_size
         paginated_roles = roles[start_idx:end_idx]
@@ -88,19 +84,14 @@ async def list_roles(
         # Transform to response format
         items = [RoleMapper.to_response_dict(role) for role in paginated_roles]
 
-        return handler.success_response(
+        return build_paginated_response(
+            handler=handler,
             data=items,
             message=f"Found {len(items)} roles",
-            meta={
-                "pagination": {
-                    "page": page,
-                    "page_size": page_size,
-                    "total": total,
-                    "total_pages": total_pages,
-                    "has_next": has_next,
-                    "has_prev": has_prev
-                }
-            }
+            page=page,
+            page_size=page_size,
+            total=total,
+            filters_applied={"include_system": include_system}
         )
 
     except Exception as e:
