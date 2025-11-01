@@ -148,7 +148,8 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
     async def bulk_upsert(
         self,
         project_id: UUID,
-        year_data: List[Dict[str, Any]]
+        year_data: List[Dict[str, Any]],
+        account_id: Optional[UUID] = None
     ) -> List[AOPProjectYear]:
         """
         Bulk upsert multiple years for a project.
@@ -170,21 +171,23 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
         from uuid import uuid4
         from datetime import datetime, timezone
 
+        # Get account_id from parameter or first year data
+        if not account_id:
+            account_id = year_data[0].get('account_id') if year_data else None
+        
         values = []
         for data in year_data:
             record = {
                 'id': data.get('id') or uuid4(),
+                'account_id': account_id,  # Required field from parameter
                 'project_id': project_id,
                 'fiscal_year': data['fiscal_year'],
-                'currency': data.get('currency', 'USD'),
-                'exchange_rate': data.get('exchange_rate', 1.0),
-                'amount_in_currency': data.get('amount_in_currency'),
-                'amount_in_base': data.get('amount_in_base'),
                 'planned': data.get('planned', 0),
                 'actuals_till_date': data.get('actuals_till_date', 0),
                 'estimate': data.get('estimate', 0),
                 'likely': data.get('likely', 0),
                 'approved': data.get('approved', 0),
+                'upload_unit': data.get('upload_unit', 'L'),  # Default to Lakhs
                 'created_at': datetime.now(timezone.utc),
                 'updated_at': datetime.now(timezone.utc)
             }
@@ -195,15 +198,12 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
 
         # On conflict, update all fields except id, project_id, fiscal_year
         update_dict = {
-            'currency': stmt.excluded.currency,
-            'exchange_rate': stmt.excluded.exchange_rate,
-            'amount_in_currency': stmt.excluded.amount_in_currency,
-            'amount_in_base': stmt.excluded.amount_in_base,
             'planned': stmt.excluded.planned,
             'actuals_till_date': stmt.excluded.actuals_till_date,
             'estimate': stmt.excluded.estimate,
             'likely': stmt.excluded.likely,
             'approved': stmt.excluded.approved,
+            'upload_unit': stmt.excluded.upload_unit,
             'updated_at': stmt.excluded.updated_at
         }
 

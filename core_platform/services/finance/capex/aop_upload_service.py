@@ -211,10 +211,14 @@ class BatchProcessor:
 
                             if update_result.success:
                                 batch_result.updated += 1
-                                self.logger.debug(f"Updated project {project_no} in batch {batch_num}")
+                                self.logger.info(f"✅ Updated project {project_no} in batch {batch_num}")
                             else:
-                                batch_result.errors.append(f"Failed to update {project_no}: {update_result.message}")
+                                error_msg = f"❌ Failed to update {project_no}: {update_result.message}"
+                                if update_result.errors:
+                                    error_msg += f" | Errors: {update_result.errors}"
+                                batch_result.errors.append(error_msg)
                                 batch_result.skipped += 1
+                                self.logger.warning(error_msg)
                         else:
                             # Create new project
                             create_result = await project_service.create_project(
