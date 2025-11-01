@@ -59,14 +59,14 @@ function useInfiniteProposals(filters: any) {
         page_size: '20',
         ...filters,
       });
-      
+
       const response = await fetch(`/api/v1/proposals?${params}`);
       return response.json() as Promise<PaginatedResponse<Proposal>>;
     },
     getNextPageParam: (lastPage) => {
       // Use has_next from our pagination helper
-      return lastPage.meta.pagination.has_next 
-        ? lastPage.meta.pagination.page + 1 
+      return lastPage.meta.pagination.has_next
+        ? lastPage.meta.pagination.page + 1
         : undefined;
     },
   });
@@ -74,7 +74,7 @@ function useInfiniteProposals(filters: any) {
 
 function ProposalList() {
   const { ref, inView } = useInView();
-  
+
   const {
     data,
     fetchNextPage,
@@ -101,12 +101,12 @@ function ProposalList() {
           ))}
         </React.Fragment>
       ))}
-      
+
       {/* Trigger element for loading more */}
       <div ref={ref} className="h-10 flex items-center justify-center">
         {isFetchingNextPage && <Spinner />}
       </div>
-      
+
       {!hasNextPage && (
         <div className="text-center text-gray-500 py-4">
           No more items
@@ -130,14 +130,14 @@ class InfiniteScroller {
     this.currentPage = 1;
     this.loading = false;
     this.hasMore = true;
-    
+
     this.init();
   }
-  
+
   init() {
     // Initial load
     this.loadMore();
-    
+
     // Setup scroll listener
     window.addEventListener('scroll', () => {
       if (this.shouldLoadMore()) {
@@ -145,33 +145,33 @@ class InfiniteScroller {
       }
     });
   }
-  
+
   shouldLoadMore() {
     const scrollPosition = window.innerHeight + window.scrollY;
     const threshold = document.body.offsetHeight - 500; // 500px before bottom
-    
+
     return !this.loading && this.hasMore && scrollPosition >= threshold;
   }
-  
+
   async loadMore() {
     if (this.loading || !this.hasMore) return;
-    
+
     this.loading = true;
     this.showLoader();
-    
+
     try {
       const response = await fetch(
         `${this.apiEndpoint}?page=${this.currentPage}&page_size=20`
       );
       const result = await response.json();
-      
+
       if (result.success) {
         // Render items
         result.data.forEach(item => {
           const element = this.renderItem(item);
           this.container.appendChild(element);
         });
-        
+
         // Update state from pagination meta
         this.hasMore = result.meta.pagination.has_next;
         this.currentPage++;
@@ -183,11 +183,11 @@ class InfiniteScroller {
       this.hideLoader();
     }
   }
-  
+
   showLoader() {
     // Add loading indicator
   }
-  
+
   hideLoader() {
     // Remove loading indicator
   }
@@ -347,7 +347,7 @@ def build_cursor_paginated_response(
 const { data, fetchNextPage } = useInfiniteQuery({
   queryKey: ['proposals'],
   queryFn: async ({ pageParam }) => {
-    const url = pageParam 
+    const url = pageParam
       ? `/api/v1/proposals?cursor=${pageParam}`
       : '/api/v1/proposals';
     return fetch(url).then(r => r.json());
@@ -366,24 +366,24 @@ async function testInfiniteScroll() {
   let page = 1;
   let hasMore = true;
   let totalItems = 0;
-  
+
   while (hasMore && page <= 5) { // Test first 5 pages
     const response = await fetch(
       `/api/v1/proposals?page=${page}&page_size=20`
     );
     const result = await response.json();
-    
+
     console.log(`Page ${page}:`, {
       items: result.data.length,
       has_next: result.meta.pagination.has_next,
       total: result.meta.pagination.total
     });
-    
+
     totalItems += result.data.length;
     hasMore = result.meta.pagination.has_next;
     page++;
   }
-  
+
   console.log('Total items loaded:', totalItems);
 }
 
@@ -394,11 +394,11 @@ testInfiniteScroll();
 
 ## Summary
 
-✅ **Backend is ready** - No changes needed!  
-✅ **Use `has_next` flag** - To know when to stop loading  
-✅ **Simple page-based** - Just increment page number  
-✅ **Consistent format** - All endpoints return same structure  
-✅ **Production ready** - Tested and optimized  
+✅ **Backend is ready** - No changes needed!
+✅ **Use `has_next` flag** - To know when to stop loading
+✅ **Simple page-based** - Just increment page number
+✅ **Consistent format** - All endpoints return same structure
+✅ **Production ready** - Tested and optimized
 
 Start building your infinite scroll UI today! 🚀
 
