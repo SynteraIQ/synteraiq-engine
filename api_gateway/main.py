@@ -60,7 +60,7 @@ from api_gateway.routers.finance.capex import (
     autofill_router,
     approval_router,
     attachment_router,
-    dashboard_router,
+    # dashboard_router,  # REMOVED - analytics should be on frontend
     capex_budget_router
 )
 from api_gateway.routers.finance.capex.cross_utilization import router as cross_utilization_router
@@ -583,7 +583,7 @@ app.include_router(aop_router,        prefix=API_V1_STR, tags=["AOP"])  # /playb
 app.include_router(autofill_router,   prefix=API_V1_STR, tags=["Autofill"])  # /playbooks/{playbook_slug}/autofill
 app.include_router(approval_router,   prefix=API_V1_STR, tags=["Approvals"])  # /playbooks/{playbook_slug}/approvals
 app.include_router(attachment_router, prefix=API_V1_STR, tags=["Attachments"])  # /playbooks/{playbook_slug}/attachments
-app.include_router(dashboard_router,  prefix=API_V1_STR, tags=["Dashboard"])  # /playbooks/{playbook_slug}/dashboard
+# app.include_router(dashboard_router,  prefix=API_V1_STR, tags=["Dashboard"])  # REMOVED - analytics on frontend
 app.include_router(capex_budget_router, prefix=API_V1_STR, tags=["CapEx Budget"])  # /playbooks/{playbook_slug}/budget
 app.include_router(cross_utilization_router, prefix=API_V1_STR, tags=["Cross-Utilization"])  # /playbooks/{playbook_slug}/cross-utilization
 app.include_router(approval_matrix_router, prefix=API_V1_STR, tags=["Approval Matrices"])  # /playbooks/{playbook_slug}/approval-matrices

@@ -18,7 +18,7 @@ from .aop import router as aop_router
 from .autofill import router as autofill_router
 from .approval import router as approval_router
 from .attachment import router as attachment_router
-from .dashboard import router as dashboard_router
+# REMOVED: dashboard router (316 lines) - analytics should be on frontend or dedicated service
 from .budget import router as capex_budget_router
 
 # Export all routers for main.py registration
@@ -28,6 +28,6 @@ __all__ = [
     "autofill_router",
     "approval_router",
     "attachment_router",
-    "dashboard_router",
+    # "dashboard_router",  # REMOVED
     "capex_budget_router"
 ]
