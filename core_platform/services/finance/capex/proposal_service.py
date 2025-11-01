@@ -219,88 +219,11 @@ class CapExProposalService(BaseService):
             # Don't re-raise the exception - let proposal creation continue
             # This is intentional - we want the proposal to succeed even if budget update fails
 
-    async def _update_budget_allocation_on_proposal_approval(
-        self,
-        session: AsyncSession,
-        account_id: UUID,
-        workspace_id: Optional[UUID],
-        department_id: Optional[UUID],
-        amount: Decimal,
-        fiscal_year: str,
-        category: str,
-        aop_project_id: Optional[UUID] = None
-    ) -> None:
-        """Update budget allocation when a proposal is approved - moves from allocated to committed."""
-        try:
-            # Convert fiscal_year string to integer if needed
-            fiscal_year_int = None
-            if fiscal_year:
-                try:
-                    # Handle both "2025" and "2025-2026" formats
-                    fiscal_year_int = int(fiscal_year.split('-')[0])
-                except (ValueError, IndexError):
-                    try:
-                        fiscal_year_int = int(fiscal_year) if fiscal_year.isdigit() else None
-                    except:
-                        fiscal_year_int = None
-
-            if not fiscal_year_int:
-                logger.debug(f"Invalid or missing fiscal year format: {fiscal_year}")
-                return
-
-            # Build filter conditions
-            filter_conditions = [
-                BudgetAllocation.account_id == account_id,
-                BudgetAllocation.fiscal_year == fiscal_year_int,
-                BudgetAllocation.is_active == True
-            ]
-
-            # Only filter by workspace if provided
-            if workspace_id is not None:
-                filter_conditions.append(BudgetAllocation.workspace_id == workspace_id)
-
-            # Find matching budget allocation using repository (clean architecture)
-            filter_kwargs = {
-                'account_id': account_id,
-                'fiscal_year': fiscal_year_int,
-                'is_active': True
-            }
-            if workspace_id is not None:
-                filter_kwargs['workspace_id'] = workspace_id
-            if department_id:
-                filter_kwargs['department_id'] = department_id
-            if aop_project_id:
-                filter_kwargs['project_id'] = aop_project_id
-
-            budget_allocation = await self._budget_repo.find_one(**filter_kwargs)
-
-            if budget_allocation:
-                # Move from allocated to committed (Proposal approved)
-                budget_allocation.allocated_amount -= amount  # Reduce allocated (no longer pending)
-                budget_allocation.committed_amount += amount  # Increase committed (approved)
-                # Flush the change but don't commit - let the main transaction handle it
-                await session.flush()
-                logger.info(
-                    f"Updated budget allocation {budget_allocation.id}: "
-                    f"moved {amount} from allocated to committed "
-                    f"(allocated: {budget_allocation.allocated_amount}, "
-                    f"committed: {budget_allocation.committed_amount})"
-                )
-            else:
-                logger.debug(
-                    f"No matching budget allocation found for proposal approval - "
-                    f"account_id={account_id}, workspace_id={workspace_id}, "
-                    f"department_id={department_id}, fiscal_year={fiscal_year_int}"
-                )
-                # This is not an error - budget allocation might not exist yet
-
-        except Exception as e:
-            # Log the error but don't raise it
-            logger.debug(
-                f"Budget allocation update skipped for approval: {str(e)}"
-            )
-            # Don't re-raise the exception - let proposal approval continue
-            # This is intentional - we want the approval to succeed even if budget update fails
+    # REMOVED: _update_budget_allocation_on_proposal_approval (82 lines)
+    # ❌ DEAD CODE - This method was never called anywhere in the codebase
+    # It was meant to move budget from allocated to committed on approval,
+    # but this logic is not currently implemented in the approval flow.
+    # If needed in future, should be implemented in CapExBudgetService
 
     # ========================================
     # Validation Methods
