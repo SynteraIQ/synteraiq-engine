@@ -16,6 +16,7 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.services.core.user_role_service import UserRoleService
 from core_platform.services.core.permission_service import PermissionService
+from api_gateway.utils.pagination_helper import build_paginated_response
 
 from core_platform.utils.logging import get_logger
 from core_platform.entities.core.rbac import UserRole, Role
