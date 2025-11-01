@@ -1,11 +1,13 @@
 """
-Workflow Initialization Service
+⚠️ DEPRECATED: Workflow Initialization Service
 
-Creates and seeds workflow templates and definitions during:
-1. Account provisioning
-2. Workspace creation  
-3. System initialization
-4. Template updates
+THIS SERVICE IS DEPRECATED - template functionality removed.
+
+Workflows should now be created via:
+1. WorkflowDefinitionService (directly)
+2. UI Workflow Builder
+
+Kept for reference only - may be deleted in future cleanup.
 """
 
 from typing import Any, Dict, List, Optional
@@ -15,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.entities.workflow import WorkflowTemplate, WorkflowDefinition
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
-from core_platform.services.workflow.management.template_service import WorkflowTemplateService
+# WorkflowTemplateService - DELETED (template functionality not supported)
 from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
 from core_platform.repositories.core.workspace import WorkspaceRepository
 from core_platform.utils.transaction import transactional
@@ -35,21 +37,21 @@ SYSTEM_USER_IDENTIFIER = "system"
 class WorkflowInitializationService(BaseService):
     """
     Service to initialize and seed workflow templates and definitions.
-    
+
     This ensures every account/workspace has the required workflows ready
     BEFORE any proposals are created.
     """
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(session)
-        self._template_service = WorkflowTemplateService(session)
+        # self._template_service = WorkflowTemplateService(session)  # DELETED
         self._definition_service = WorkflowDefinitionService(session)
         self._workspace_repository = WorkspaceRepository(session)
-    
+
     def get_service_name(self) -> str:
         """Required by BaseService"""
         return "WorkflowInitializationService"
-    
+
     @transactional()
     async def initialize_account_workflows(
         self,
@@ -58,15 +60,15 @@ class WorkflowInitializationService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Initialize all required workflows when a new account is created.
-        
+
         Called during:
         - Account provisioning
         - Account onboarding
-        
+
         Args:
             account_id: New account ID
             created_by: User creating the account
-            
+
         Returns:
             Summary of created workflows
         """
@@ -77,7 +79,7 @@ class WorkflowInitializationService(BaseService):
                 errors=["account_id and created_by are required"],
                 metadata={"validation_error": True}
             )
-        
+
         logger.info(
             "Starting account workflow initialization",
             extra={
@@ -86,14 +88,20 @@ class WorkflowInitializationService(BaseService):
                 "operation": "initialize_account_workflows"
             }
         )
-        
+
         try:
-            # Step 1: Create workflow templates for the account
-            templates_result = await self._template_service.create_core_templates(
-                account_id=account_id,
-                created_by=created_by
+            # REMOVED: Template creation - not supported
+            # Workflows must be created directly via WorkflowDefinitionService or UI
+            logger.warning("Template creation skipped - use WorkflowDefinitionService or UI instead")
+
+            return ServiceResult.success_result(
+                message="Template functionality disabled - create workflows via WorkflowDefinitionService",
+                data=[],
+                metadata={"account_id": str(account_id)}
             )
-            
+
+            if False:  # Disabled - template functionality removed
+                templates_result = None  # Would have been from template service
             if not templates_result.success:
                 logger.error(
                     "Template creation failed during account initialization",
@@ -111,7 +119,7 @@ class WorkflowInitializationService(BaseService):
                         "stage": "template_creation"
                     }
                 )
-            
+
             created_templates = templates_result.data
             logger.info(
                 "Successfully created workflow templates for account",
@@ -121,9 +129,9 @@ class WorkflowInitializationService(BaseService):
                     "template_names": [t.name for t in created_templates]
                 }
             )
-            
+
             # Note: Definitions will be created when workspace is set up
-            
+
             return ServiceResult.success_result(
                 message=f"Successfully initialized {len(created_templates)} workflow templates",
                 data={
@@ -137,7 +145,7 @@ class WorkflowInitializationService(BaseService):
                     "stage": "completed"
                 }
             )
-            
+
         except Exception as e:
             logger.error(
                 "Critical error during account workflow initialization",
@@ -157,7 +165,7 @@ class WorkflowInitializationService(BaseService):
                     "error_type": type(e).__name__
                 }
             )
-    
+
     @transactional()
     async def initialize_workspace_workflows(
         self,
@@ -168,17 +176,17 @@ class WorkflowInitializationService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Initialize workflow definitions when a new workspace is created.
-        
+
         Called during:
         - Workspace creation
         - Workspace provisioning
-        
+
         Args:
             account_id: Account ID
             workspace_id: New workspace ID
             created_by: User creating the workspace
             workspace_type: Type of workspace (default, finance, operations, etc.)
-            
+
         Returns:
             Summary of created definitions
         """
@@ -189,7 +197,7 @@ class WorkflowInitializationService(BaseService):
                 errors=["account_id, workspace_id, and created_by are required"],
                 metadata={"validation_error": True}
             )
-        
+
         # Validate workspace type exists in workspace table
         workspace = await self._workspace_repository.get_by_id(workspace_id)
         if not workspace:
@@ -198,7 +206,7 @@ class WorkflowInitializationService(BaseService):
                 errors=[f"Workspace {workspace_id} does not exist"],
                 metadata={"validation_error": True}
             )
-        
+
         logger.info(
             "Starting workspace workflow initialization",
             extra={
@@ -209,12 +217,13 @@ class WorkflowInitializationService(BaseService):
                 "operation": "initialize_workspace_workflows"
             }
         )
-        
+
         try:
-            # Get account templates
-            templates_result = await self._template_service.get_published_templates(account_id)
-            
-            if not templates_result.success or not templates_result.data:
+            # REMOVED: Template-based initialization - not supported
+            # Workflows must be created directly via WorkflowDefinitionService or UI
+            logger.warning("Template-based workflow creation skipped - use WorkflowDefinitionService or UI instead")
+
+            if False:  # Disabled - template functionality removed
                 # Create default templates if none exist
                 logger.warning(
                     "No templates found for account, creating defaults",
@@ -223,10 +232,11 @@ class WorkflowInitializationService(BaseService):
                         "workspace_id": str(workspace_id)
                     }
                 )
-                create_result = await self._template_service.create_core_templates(
-                    account_id=account_id,
-                    created_by=created_by
-                )
+                # create_result = await self._template_service.create_core_templates(  # DELETED
+                #     account_id=account_id,
+                #     created_by=created_by
+                # )
+                pass
                 if not create_result.success:
                     return ServiceResult.error_result(
                         message="Failed to create required templates",
@@ -240,7 +250,7 @@ class WorkflowInitializationService(BaseService):
                 templates = create_result.data
             else:
                 templates = templates_result.data
-            
+
             logger.info(
                 "Retrieved workflow templates for workspace initialization",
                 extra={
@@ -249,14 +259,14 @@ class WorkflowInitializationService(BaseService):
                     "template_count": len(templates)
                 }
             )
-            
+
             # Create default workflow definitions using the available method
             definitions_result = await self._definition_service.create_default_definitions(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 created_by=created_by
             )
-            
+
             if definitions_result.success:
                 created_definitions = definitions_result.data
                 logger.info(
@@ -279,7 +289,7 @@ class WorkflowInitializationService(BaseService):
                 )
                 # Don't raise exception - workspace can still function without workflows
                 created_definitions = []
-            
+
             return ServiceResult.success_result(
                 message=f"Successfully initialized workspace with {len(created_definitions)} workflow definitions",
                 data={
@@ -301,7 +311,7 @@ class WorkflowInitializationService(BaseService):
                     "stage": "completed"
                 }
             )
-            
+
         except Exception as e:
             logger.error(
                 "Critical error during workspace workflow initialization",
@@ -323,22 +333,22 @@ class WorkflowInitializationService(BaseService):
                     "error_type": type(e).__name__
                 }
             )
-    
+
     async def seed_system_workflows(
         self,
         system_user_id: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Seed the system with default workflow templates.
-        
+
         Called during:
         - System initialization
         - Database migration
         - Manual seed command
-        
+
         Args:
             system_user_id: Optional system user ID for template creation
-        
+
         Returns:
             Summary of seeded workflows
         """
@@ -349,12 +359,12 @@ class WorkflowInitializationService(BaseService):
                 "system_user_id": str(system_user_id) if system_user_id else SYSTEM_USER_IDENTIFIER
             }
         )
-        
+
         try:
-            # For MVP, this is a placeholder as system-level seeding 
+            # For MVP, this is a placeholder as system-level seeding
             # is not yet implemented. Templates are created per-account.
             logger.info("System workflow seeding completed (placeholder implementation)")
-            
+
             return ServiceResult.success_result(
                 message="System workflow seeding completed",
                 data={
@@ -366,7 +376,7 @@ class WorkflowInitializationService(BaseService):
                     "implementation_status": "placeholder"
                 }
             )
-            
+
         except Exception as e:
             logger.error(
                 "Error during system workflow seeding",
@@ -378,7 +388,7 @@ class WorkflowInitializationService(BaseService):
                 errors=[str(e)],
                 metadata={"error_type": type(e).__name__}
             )
-    
+
     @transactional()
     async def update_account_workflows(
         self,
@@ -388,12 +398,12 @@ class WorkflowInitializationService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Update workflows for an account when templates change.
-        
+
         Args:
             account_id: Account to update
             updated_by: User performing update
             force_update: Force update even if no changes detected
-            
+
         Returns:
             Summary of updates
         """
@@ -404,7 +414,7 @@ class WorkflowInitializationService(BaseService):
                 errors=["account_id and updated_by are required"],
                 metadata={"validation_error": True}
             )
-        
+
         logger.info(
             "Starting account workflow update",
             extra={
@@ -414,11 +424,11 @@ class WorkflowInitializationService(BaseService):
                 "operation": "update_account_workflows"
             }
         )
-        
+
         try:
             # Get all workspaces for account
             workspaces = await self._workspace_repository.find_by_account(account_id)
-            
+
             if not workspaces:
                 logger.warning(
                     "No workspaces found for account",
@@ -432,7 +442,7 @@ class WorkflowInitializationService(BaseService):
                         "workspaces_processed": 0
                     }
                 )
-            
+
             if len(workspaces) > MAX_WORKSPACES_PER_ACCOUNT:
                 logger.warning(
                     "Account has unusually high number of workspaces",
@@ -442,11 +452,11 @@ class WorkflowInitializationService(BaseService):
                         "max_allowed": MAX_WORKSPACES_PER_ACCOUNT
                     }
                 )
-            
+
             updated_count = 0
             processed_workspaces = 0
-            
-            # Note: The method calls to definition_service methods that don't exist 
+
+            # Note: The method calls to definition_service methods that don't exist
             # have been commented out for MVP. This is a placeholder implementation.
             logger.info(
                 "Workflow update is placeholder - individual definition updates not yet implemented",
@@ -455,9 +465,9 @@ class WorkflowInitializationService(BaseService):
                     "workspace_count": len(workspaces)
                 }
             )
-            
+
             processed_workspaces = len(workspaces)
-            
+
             logger.info(
                 "Account workflow update completed",
                 extra={
@@ -466,7 +476,7 @@ class WorkflowInitializationService(BaseService):
                     "workspaces_processed": processed_workspaces
                 }
             )
-            
+
             return ServiceResult.success_result(
                 message=f"Account workflow update completed - {updated_count} definitions updated",
                 data={
@@ -480,7 +490,7 @@ class WorkflowInitializationService(BaseService):
                     "implementation_status": "placeholder"
                 }
             )
-            
+
         except Exception as e:
             logger.error(
                 "Error during account workflow update",
@@ -500,21 +510,21 @@ class WorkflowInitializationService(BaseService):
                     "error_type": type(e).__name__
                 }
             )
-    
+
     async def _get_workspace_config(self, workspace: Any) -> Dict[str, Any]:
         """
         Get configuration for workspace based on workspace entity.
-        
+
         Args:
             workspace: Workspace entity
-            
+
         Returns:
             Configuration from workspace settings or defaults
         """
         # Use workspace-specific configuration if available
         if hasattr(workspace, 'workflow_config') and workspace.workflow_config:
             return workspace.workflow_config
-        
+
         # Default configuration for all workspaces
         return {
             "auto_escalation": True,
@@ -522,42 +532,42 @@ class WorkflowInitializationService(BaseService):
             "allow_delegation": True,
             "strict_hierarchy": True
         }
-    
+
     async def verify_workspace_workflows(
         self,
         workspace_id: UUID
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Verify that a workspace has all required workflows.
-        
+
         Args:
             workspace_id: Workspace to verify
-            
+
         Returns:
             ServiceResult with verification results
         """
         try:
             required_workflows = [
                 "Budgeted CapEx Approval",
-                "Unbudgeted CapEx Approval", 
+                "Unbudgeted CapEx Approval",
                 "Cross-Utilization Approval"
             ]
-            
+
             definitions_result = await self._definition_service.get_workspace_definitions(
                 workspace_id=workspace_id
             )
-            
+
             if not definitions_result.success:
                 return ServiceResult.error_result(
                     message="Failed to retrieve workspace definitions",
                     errors=definitions_result.errors,
                     metadata={"workspace_id": str(workspace_id)}
                 )
-            
+
             definitions = definitions_result.data or []
             existing_names = [d.name for d in definitions]
             missing = [w for w in required_workflows if w not in existing_names]
-            
+
             verification_data = {
                 "workspace_id": str(workspace_id),
                 "has_all_required": len(missing) == 0,
@@ -566,7 +576,7 @@ class WorkflowInitializationService(BaseService):
                 "missing_workflows": missing,
                 "existing_workflows": existing_names
             }
-            
+
             if missing:
                 return ServiceResult.success_result(
                     message=f"Workspace missing {len(missing)} required workflows",
@@ -579,7 +589,7 @@ class WorkflowInitializationService(BaseService):
                     data=verification_data,
                     metadata={"verification_status": "complete"}
                 )
-                
+
         except Exception as e:
             logger.error(
                 "Error verifying workspace workflows",

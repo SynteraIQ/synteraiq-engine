@@ -15,7 +15,7 @@ Structure:
 
 # Management Services
 from .management.definition_service import WorkflowDefinitionService
-from .management.template_service import WorkflowTemplateService  # DEPRECATED - not supported
+# WorkflowTemplateService - DELETED (template functionality not supported)
 from .management.authoring_service import WorkflowAuthoringService
 from .management.workflow_builder_service import WorkflowBuilderService
 
@@ -50,7 +50,7 @@ from .management.definition_service import WorkflowDefinitionService as Workflow
 __all__ = [
     # Management
     "WorkflowDefinitionService",
-    "WorkflowTemplateService",  # DEPRECATED - not supported
+    # "WorkflowTemplateService",  # DELETED - template functionality not supported
     "WorkflowAuthoringService",
     "WorkflowBuilderService",
 

@@ -41,7 +41,7 @@ from .finance.capex.capex_proposal import CapExProposalRepository
 from .workflow.definition import WorkflowDefinitionRepository
 from .workflow.run import WorkflowRunRepository
 from .workflow.step_run import StepRunRepository
-from .workflow.template import WorkflowTemplateRepository  # DEPRECATED - not supported
+# WorkflowTemplateRepository - DELETED (template functionality not supported)
 from .workflow.tracking_event import WorkflowTrackingRepository
 
 # KnowledgeIQ repositories
@@ -87,7 +87,7 @@ __all__ = [
     "WorkflowDefinitionRepository",
     "WorkflowRunRepository",
     "StepRunRepository",
-    "WorkflowTemplateRepository",  # DEPRECATED - not supported
+    # "WorkflowTemplateRepository",  # DELETED - template functionality not supported
 
     "WorkflowTrackingRepository",
 
