@@ -32,18 +32,10 @@ router = APIRouter(prefix="/playbooks/{playbook_slug}/cross-utilization", tags=[
 
 
 # ============================================================================
-# Helper Functions
+# REMOVED: Unnecessary wrapper functions (12 lines)
+# ❌ Just called mapper methods with no added logic
+# ✅ Use: CrossUtilizationMapper.request_to_response() directly
 # ============================================================================
-
-def transform_request_to_response(request: Any) -> CrossUtilizationRequestResponse:
-    """Transform request entity to response."""
-    return CrossUtilizationMapper.request_to_response(request)
-
-
-def transform_requests_to_list(requests: List[Any]) -> List[CrossUtilizationRequestResponse]:
-    """Transform multiple request entities to response list."""
-    return CrossUtilizationMapper.requests_to_list_response(requests)
-
 
 # ============================================================================
 # Cross-Utilization Request Endpoints
@@ -78,7 +70,7 @@ async def create_request(
             code=service_result.errors[0] if service_result.errors else "CREATE_ERROR"
         )
 
-    response = transform_request_to_response(service_result.data)
+    response = CrossUtilizationMapper.request_to_response(service_result.data)
     return handler.success_response(
         data=response.model_dump(mode='json'),
         message="Cross-utilization request created successfully"
@@ -104,7 +96,7 @@ async def get_request(
     service = CrossUtilizationService(session)
     request_entity, allocations = await service.get_request_with_allocations(request_id)
 
-    response = transform_request_to_response(request_entity)
+    response = CrossUtilizationMapper.request_to_response(request_entity)
 
     # Include allocations in response
     response_data = response.model_dump(mode='json')
@@ -167,7 +159,7 @@ async def get_request_by_proposal(
             detail=f"No cross-utilization request found for proposal {proposal_id}"
         )
 
-    response = transform_request_to_response(request_entity)
+    response = CrossUtilizationMapper.request_to_response(request_entity)
 
     return handler.success_response(
         data=response.model_dump(mode='json'),
@@ -264,7 +256,7 @@ async def allocate_budgets(
     )
 
     request_entity, _ = request_result.data
-    response = transform_request_to_response(request_entity)
+    response = CrossUtilizationMapper.request_to_response(request_entity)
 
     return handler.success_response(
         data=response.model_dump(mode='json'),
@@ -306,7 +298,7 @@ async def transfer_budget(
     )
 
     request_entity, _ = request_result.data
-    response = transform_request_to_response(request_entity)
+    response = CrossUtilizationMapper.request_to_response(request_entity)
 
     return handler.success_response(
         data=response.model_dump(mode='json'),
@@ -369,7 +361,7 @@ async def list_requests(
     paginated_requests = requests[start:end]
 
     # Transform
-    items = transform_requests_to_list(paginated_requests)
+    items = CrossUtilizationMapper.requests_to_list_response(paginated_requests)
 
     response = CrossUtilizationRequestListResponse(
         items=items,
@@ -468,7 +460,7 @@ async def approve_initiator_hod(
         )
 
     request_entity = service_result.data
-    response = transform_request_to_response(request_entity)
+    response = CrossUtilizationMapper.request_to_response(request_entity)
 
     return handler.success_response(
         data=response.model_dump(mode='json'),
