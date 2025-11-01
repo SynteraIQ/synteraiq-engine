@@ -415,3 +415,110 @@ class CapExProposalMapper(BaseDisplayMapper):
             ProposalResponse,
             "CapExProposalMapper"
         )
+
+    # ============================================================================
+    # Router Helper Methods (moved from router for clean architecture)
+    # ============================================================================
+
+    @staticmethod
+    def transform_entity_to_response_dict(entity: Any) -> Dict[str, Any]:
+        """
+        Transform a single proposal entity to response dict format.
+        Ensures consistency between get, list, and search endpoints.
+
+        Args:
+            entity: Either a raw CapExProposal entity or enriched data dict
+
+        Returns:
+            Response dictionary ready for JSON serialization
+        """
+        if entity is None:
+            return None
+
+        # Check if it's already enriched data (dict with 'proposal' key) or raw entity
+        if isinstance(entity, dict) and 'proposal' in entity:
+            # Already enriched from service - use directly
+            response = CapExProposalMapper.to_list_item_response(entity)
+        else:
+            # Raw entity - need to create enriched data structure for dual value pattern
+            enriched_data = {
+                'proposal': entity,
+                'department_name': getattr(entity, 'department_entity', {}).get('name', '') if hasattr(entity, 'department_entity') else '',
+                'workspace_name': getattr(entity, 'workspace_name', None),
+                'aop_project_name': None,
+                'workflow_progress': None,
+                'submitter_name': '',
+                'approver_name': None
+            }
+            response = CapExProposalMapper.to_list_item_response(enriched_data)
+
+        # Convert to dict if it's a Pydantic model
+        if hasattr(response, 'model_dump'):
+            response_dict = response.model_dump()
+            # Remove response metadata that shouldn't be in individual items
+            for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+                response_dict.pop(field, None)
+            return response_dict
+
+        return response
+
+    @staticmethod
+    def transform_entities_to_response_list(entities: List[Any]) -> List[Dict[str, Any]]:
+        """
+        Transform multiple proposal entities to response format.
+        Ensures consistency between list and search endpoints.
+
+        Args:
+            entities: List of CapExProposal entities or enriched data dicts
+
+        Returns:
+            List of response dictionaries
+        """
+        transformed_items = []
+
+        for entity in entities:
+            transformed = CapExProposalMapper.transform_entity_to_response_dict(entity)
+            if transformed:
+                transformed_items.append(transformed)
+
+        return transformed_items
+
+    @staticmethod
+    def ensure_json_serializable(obj):
+        """
+        Ensure an object is JSON serializable by converting SQLAlchemy objects to dicts.
+
+        Args:
+            obj: Object to convert
+
+        Returns:
+            JSON-serializable version of the object
+        """
+        if obj is None:
+            return None
+        elif hasattr(obj, '__dict__'):
+            # Convert SQLAlchemy objects to dict
+            # Filter out SQLAlchemy internal attributes
+            filtered_dict = {}
+            for key, value in obj.__dict__.items():
+                if not key.startswith('_'):
+                    filtered_dict[key] = CapExProposalMapper.ensure_json_serializable(value)
+            return filtered_dict
+        elif isinstance(obj, dict):
+            return {k: CapExProposalMapper.ensure_json_serializable(v) for k, v in obj.items()}
+        elif isinstance(obj, list):
+            return [CapExProposalMapper.ensure_json_serializable(item) for item in obj]
+        elif isinstance(obj, (str, int, float, bool)):
+            return obj
+        elif isinstance(obj, datetime):
+            return obj.isoformat()
+        elif hasattr(obj, '__class__') and obj.__class__.__name__ in ['Table', 'MetaData', 'Column', 'Engine', 'Session', 'Query']:
+            # Skip SQLAlchemy schema objects
+            return None
+        elif hasattr(obj, 'isoformat'):  # Handle date/datetime objects
+            return obj.isoformat()
+        elif hasattr(obj, '__str__'):  # Handle objects with string representation
+            return str(obj)
+        else:
+            # For any other type, convert to string
+            return str(obj)

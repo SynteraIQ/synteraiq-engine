@@ -45,92 +45,6 @@ router = APIRouter(prefix="/playbooks/{playbook_slug}/proposals", tags=["Proposa
 
 
 # ============================================================================
-# Helper Functions for Consistent Transformation
-# ============================================================================
-def transform_proposal_entity_to_response(entity: Any) -> Dict[str, Any]:
-    """
-    Transform a single proposal entity to response format using mapper.
-    Ensures consistency between get, list, and search endpoints.
-    """
-    if entity is None:
-        return None
-
-    # Check if it's already enriched data (dict with 'proposal' key) or raw entity
-    if isinstance(entity, dict) and 'proposal' in entity:
-        # Already enriched from service - use directly
-        response = CapExProposalMapper.to_list_item_response(entity)
-    else:
-        # Raw entity - need to create enriched data structure for dual value pattern
-        enriched_data = {
-            'proposal': entity,
-            'department_name': getattr(entity, 'department_entity', {}).get('name', '') if hasattr(entity, 'department_entity') else '',
-            'workspace_name': getattr(entity, 'workspace_name', None),
-            'aop_project_name': None,
-            'workflow_progress': None,
-            'submitter_name': '',
-            'approver_name': None
-        }
-        response = CapExProposalMapper.to_list_item_response(enriched_data)
-
-    # Convert to dict if it's a Pydantic model
-    if hasattr(response, 'model_dump'):
-        response_dict = response.model_dump()
-        # Remove response metadata that shouldn't be in individual items
-        for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
-            response_dict.pop(field, None)
-        return response_dict
-
-    return response
-
-
-def transform_proposal_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
-    """
-    Transform multiple proposal entities to response format using mapper.
-    Ensures consistency between list and search endpoints.
-    """
-    transformed_items = []
-
-    for entity in entities:
-        transformed = transform_proposal_entity_to_response(entity)
-        if transformed:
-            transformed_items.append(transformed)
-
-    return transformed_items
-
-
-def ensure_json_serializable(obj):
-    """Ensure an object is JSON serializable by converting SQLAlchemy objects to dicts"""
-    if obj is None:
-        return None
-    elif hasattr(obj, '__dict__'):
-        # Convert SQLAlchemy objects to dict
-        # Filter out SQLAlchemy internal attributes
-        filtered_dict = {}
-        for key, value in obj.__dict__.items():
-            if not key.startswith('_'):
-                filtered_dict[key] = ensure_json_serializable(value)
-        return filtered_dict
-    elif isinstance(obj, dict):
-        return {k: ensure_json_serializable(v) for k, v in obj.items()}
-    elif isinstance(obj, list):
-        return [ensure_json_serializable(item) for item in obj]
-    elif isinstance(obj, (str, int, float, bool)):
-        return obj
-    elif isinstance(obj, datetime):
-        return obj.isoformat()
-    elif hasattr(obj, '__class__') and obj.__class__.__name__ in ['Table', 'MetaData', 'Column', 'Engine', 'Session', 'Query']:
-        # Skip SQLAlchemy schema objects
-        return None
-    elif hasattr(obj, 'isoformat'):  # Handle date/datetime objects
-        return obj.isoformat()
-    elif hasattr(obj, '__str__'):  # Handle objects with string representation
-        return str(obj)
-    else:
-        # For any other type, convert to string
-        return str(obj)
-
-
-# ============================================================================
 # Search Proposals (GET) - Slug-based routing
 # ============================================================================
 @router.get("/search")
@@ -221,9 +135,9 @@ async def search_proposals_get(
             code="SEARCH_ERROR"
         )
 
-    # Transform results using common helper
+    # Transform results using mapper
     items = service_result.data.get("items", [])
-    transformed_items = transform_proposal_entities_to_response(items)
+    transformed_items = CapExProposalMapper.transform_entities_to_response_list(items)
 
     logger.info(f"[SEARCH_PROPOSALS] Found {len(transformed_items)} proposals")
 
@@ -286,8 +200,8 @@ async def get_proposal(
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
 
-    # Transform using common helper for consistency
-    transformed_data = transform_proposal_entity_to_response(service_result.data)
+    # Transform using mapper for consistency
+    transformed_data = CapExProposalMapper.transform_entity_to_response_dict(service_result.data)
 
     return handler.success_response(
         data=transformed_data,
@@ -443,7 +357,7 @@ async def create_proposal(
                 if attachment_result.success:
                     # Convert attachment entity to dictionary to avoid JSON serialization issues
                     attachment_dict = AttachmentMapper.to_attachment_dict(attachment_result.data)
-                    uploaded_attachments.append(ensure_json_serializable(attachment_dict))
+                    uploaded_attachments.append(CapExProposalMapper.ensure_json_serializable(attachment_dict))
                 else:
                     # Log error but don't fail the entire request
                     logger.warning(f"Failed to upload attachment {attachment.filename}: {attachment_result.message}")
@@ -467,7 +381,7 @@ async def create_proposal(
     # Create final response and ensure JSON serialization
     final_response = {
         "success": True,
-        "data": ensure_json_serializable(response_data),
+        "data": CapExProposalMapper.ensure_json_serializable(response_data),
         "message": f"Proposal created successfully with {len(uploaded_attachments)} attachment(s)",
         "timestamp": datetime.now().isoformat()
     }
@@ -568,8 +482,8 @@ async def update_proposal(
                 code=service_result.errors[0] if service_result.errors else "UPDATE_ERROR"
             )
 
-    # Transform using common helper for consistency
-    transformed_data = transform_proposal_entity_to_response(service_result.data)
+    # Transform using mapper for consistency
+    transformed_data = CapExProposalMapper.transform_entity_to_response_dict(service_result.data)
 
     return handler.success_response(
         data=transformed_data,
@@ -1038,53 +952,4 @@ async def get_workflow_status(
     return handler.success_response(
         data=service_result.data,
         message="Workflow status retrieved"
-    )
-
-
-# ============================================================================
-# Get Proposal Timeline
-# ============================================================================
-@router.get("/{proposal_id}/timeline")
-async def get_proposal_timeline(
-    proposal_id: UUID,
-    ctx: ResolvedContext = Depends(resolve_context),
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get visual timeline of proposal lifecycle events.
-
-    Uses path-based routing: /playbooks/{playbook_slug}/proposals/{proposal_id}/timeline
-    Playbook and workspace context automatically resolved from URL.
-
-    Returns chronological list of all significant events in the proposal's history:
-    - Creation
-    - Submission for approval
-    - Approval/rejection decisions
-    - Status changes
-    - Document uploads
-    - Comments and notes
-
-    Perfect for displaying a visual timeline in the frontend.
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    service_result = await handler.execute_service(
-        service_class=CapExProposalService,
-        method_name="get_proposal_timeline",
-        proposal_id=proposal_id,
-        account_id=current_user.account_id
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "TIMELINE_ERROR"
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message="Proposal timeline retrieved"
     )
