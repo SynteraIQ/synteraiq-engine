@@ -17,25 +17,35 @@ from api_gateway.contracts.v1.core.workspace import (
 )
 from core_platform.services.core.workspace_service import WorkspaceService
 from core_platform.utils.logging import get_logger
+from api_gateway.utils.pagination_helper import build_paginated_response
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 
 
 # ============================================================================
-# List Workspaces
+# Search and List Workspaces
 # ============================================================================
 @router.get("")
-async def list_workspaces(
+async def search_workspaces(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(15, ge=1, le=100, description="Items per page"),
-    search: Optional[str] = Query(None, description="Search term"),
+    search: Optional[str] = Query(None, description="Search by name or description"),
     status: Optional[str] = Query(None, description="Filter by status"),
     _: bool = Depends(PermissionChecker("workspace.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """List workspaces with pagination"""
+    """
+    Search and list workspaces with pagination and filtering.
+
+    Supports:
+    - Text search across name and description
+    - Filter by status
+    - Pagination
+
+    Requires permission: workspace.read
+    """
     handler = ServiceHandler(session, current_user)
 
     # Calculate offset
@@ -55,7 +65,7 @@ async def list_workspaces(
     if not service_result.success:
         return handler.error_response(
             message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "LIST_ERROR",
+            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR",
             status_code=500
         )
 
@@ -63,23 +73,18 @@ async def list_workspaces(
     items = service_result.data.get("items", [])
     total = service_result.data.get("total", 0)
 
-    # Calculate pagination
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-    has_next = page < total_pages
-    has_prev = page > 1
+    logger.info(f"Found {len(items)} workspaces (page {page})")
 
-    return handler.success_response(
+    return build_paginated_response(
+        handler=handler,
         data=items,
         message=f"Found {len(items)} workspaces",
-        meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": has_next,
-                "has_prev": has_prev
-            }
+        page=page,
+        page_size=page_size,
+        total=total,
+        filters_applied={
+            "search": search,
+            "status": status
         }
     )
 
