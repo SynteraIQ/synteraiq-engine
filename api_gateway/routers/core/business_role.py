@@ -19,6 +19,7 @@ from api_gateway.mappers.playbook import BusinessRoleMapper, RoleMapMapper
 from core_platform.repositories.core import BusinessRoleRepository
 from core_platform.repositories.playbook import RoleMapRepository
 from core_platform.services.playbook import RoleResolverService
+from api_gateway.utils.pagination_helper import build_paginated_response
 from api_gateway.contracts.v1.finance.capex.cross_utilization import (
     BusinessRoleCreateRequest,
     BusinessRoleUpdateRequest,
@@ -116,15 +117,19 @@ async def list_business_roles(
     roles = all_roles[start_idx:end_idx]
 
     response_list = BusinessRoleMapper.to_list(roles)
+    items = [r.model_dump(mode='json') for r in response_list]
 
-    return handler.success_response(
-        data={
-            'items': [r.model_dump(mode='json') for r in response_list],
-            'total': total,
-            'page': page,
-            'page_size': page_size,
-        },
-        message=f"Retrieved {len(roles)} of {total} roles"
+    return build_paginated_response(
+        handler=handler,
+        data=items,
+        message=f"Retrieved {len(roles)} business roles",
+        page=page,
+        page_size=page_size,
+        total=total,
+        filters_applied={
+            "playbook_id": str(playbook_id) if playbook_id else None,
+            "scope": scope
+        }
     )
 
 
