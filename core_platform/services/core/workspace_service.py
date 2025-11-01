@@ -784,40 +784,17 @@ class WorkspaceService(BaseService):
 
             account_id = workspace.account_id
 
-            # Create approval threshold configurations (flexible, configurable routing)
-            # These define workflow routing based on proposal amounts
-            # Actual approval authority is granted per-user through UserApprovalAuthority
-            await self._create_approval_thresholds(account_id, workspace_id)
+            # DEPRECATED: approval_thresholds replaced by approval_matrix
+            # Approval matrix should be configured via UI/API after workspace creation
 
-            logger.info(f"Successfully set up CapEx approval matrix for workspace {workspace_id}")
-            logger.info(f"Note: Approval roles and user authority should be configured via UI/API")
+            logger.info(f"Successfully set up CapEx configuration for workspace {workspace_id}")
+            logger.info(f"Note: Approval matrix and user authority should be configured via UI/API")
 
         except Exception as e:
             logger.error(f"Failed to set up approval matrix: {e}", exc_info=True)
 
-    async def _create_approval_thresholds(self, account_id: UUID, workspace_id: UUID) -> None:
-        """
-        Create CapEx approval threshold configurations using ApprovalThresholdService.
-
-        Uses the proper service layer to create approval thresholds instead of
-        directly creating entities, following the layered architecture pattern.
-        """
-        from core_platform.services.finance.capex.approval_threshold_service import ApprovalThresholdService
-
-        threshold_service = ApprovalThresholdService(self.session)
-
-        # Create default approval thresholds using the service
-        result = await threshold_service.create_default_thresholds(
-            account_id=account_id,
-            workspace_id=workspace_id,
-            created_by=workspace_id  # Use workspace_id as created_by for system-created thresholds
-        )
-
-        if not result.success:
-            logger.error(f"Failed to create approval thresholds: {result.errors}")
-            raise Exception(f"Failed to create approval thresholds: {result.errors[0] if result.errors else 'Unknown error'}")
-
-        logger.info(f"✅ Created approval thresholds for workspace")
+    # REMOVED: _create_approval_thresholds - approval_threshold system deprecated
+    # Use approval_matrix instead (configured via UI/API)
 
     async def _setup_audit_iq(self, workspace_id: UUID) -> None:
         """Set up Audit IQ module."""

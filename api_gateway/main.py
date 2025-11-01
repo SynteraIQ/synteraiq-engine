@@ -64,7 +64,6 @@ from api_gateway.routers.finance.capex import (
     capex_budget_router
 )
 from api_gateway.routers.finance.cross_utilization import router as cross_utilization_router
-from api_gateway.routers.finance.approval_threshold import router as approval_threshold_router
 from api_gateway.routers.finance.approval_matrix import router as approval_matrix_router
 
 # KnowledgeIQ routers
@@ -588,8 +587,6 @@ app.include_router(dashboard_router,  prefix=API_V1_STR, tags=["Dashboard"])  # 
 app.include_router(capex_budget_router, prefix=API_V1_STR, tags=["CapEx Budget"])  # /playbooks/{playbook_slug}/budget
 app.include_router(cross_utilization_router, prefix=API_V1_STR, tags=["Cross-Utilization"])  # /playbooks/{playbook_slug}/cross-utilization
 app.include_router(approval_matrix_router, prefix=API_V1_STR, tags=["Approval Matrices"])  # /playbooks/{playbook_slug}/approval-matrices
-# Legacy finance routers (kept for non-CapEx functionality)
-app.include_router(approval_threshold_router, prefix=f"{API_V1_STR}/finance")
 
 # KnowledgeIQ routers
 app.include_router(knowledge_router,  prefix=API_V1_STR, tags=["KnowledgeIQ"])

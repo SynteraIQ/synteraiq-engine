@@ -7,7 +7,7 @@ from .aop_upload_history import AOPUploadHistory
 from .capex_proposal import CapExProposal
 from .capex_attachment import CapExAttachment
 from .capex_approval_history import CapExApprovalHistory
-from .approval_threshold import ApprovalThreshold
+# ApprovalThreshold - DEPRECATED, use ApprovalMatrix instead
 from .approval_matrix import ApprovalMatrix, ApprovalLevel, ApprovalConditions
 from .budget_movement import CapExBudgetMovement
 
@@ -18,7 +18,7 @@ __all__ = [
     "CapExProposal",
     "CapExAttachment",
     "CapExApprovalHistory",
-    "ApprovalThreshold",
+    # "ApprovalThreshold",  # DEPRECATED - use ApprovalMatrix
     "ApprovalMatrix",
     "ApprovalLevel",
     "ApprovalConditions",

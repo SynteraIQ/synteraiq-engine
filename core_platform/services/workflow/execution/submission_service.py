@@ -109,58 +109,58 @@ class WorkflowSubmissionService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Submit a proposal using visual workflow (POC approach).
-        
+
         This method:
         1. Finds the default visual workflow for the workspace
         2. Executes it via VisualWorkflowExecutor
         3. Updates and locks the proposal
         4. Falls back to template-based workflow if no visual workflow exists
-        
+
         Args:
             proposal_id: Proposal ID to submit
             account_id: Account ID
             workspace_id: Workspace ID
             submitted_by: User ID who is submitting
             notes: Optional submission notes
-            
+
         Returns:
             ServiceResult with workflow execution results
         """
         logger.info("="*80)
         logger.info(f"🎨 VISUAL WORKFLOW SUBMISSION - Proposal ID: {proposal_id}")
         logger.info("="*80)
-        
+
         try:
             # 1. Get the proposal
             from core_platform.services.finance.capex.proposal_service import CapExProposalService
             proposal_service = CapExProposalService(self.session)
-            
+
             proposal = await proposal_service.get_proposal(proposal_id, workspace_id)
             if not proposal:
                 return ServiceResult.error_result(
                     message=f"Proposal {proposal_id} not found",
                     errors=["PROPOSAL_NOT_FOUND"]
                 )
-            
+
             logger.info(f"📄 Proposal: {proposal.proposal_no} - {proposal.name}")
             logger.info(f"💰 Amount: {proposal.amount}, Category: {proposal.category}")
-            
+
             # 2. Find default visual workflow for workspace
             logger.info(f"🔍 Looking for visual workflow in workspace {workspace_id}...")
-            
+
             from sqlalchemy import select, or_
             stmt = select(WorkflowDefinition).where(
                 WorkflowDefinition.workflow_flavor == 'visual',
                 WorkflowDefinition.is_active == True
             ).order_by(WorkflowDefinition.created_at.desc())
-            
+
             # Apply workspace filter if workspace_id is not None
             if workspace_id is not None:
                 stmt = stmt.where(WorkflowDefinition.workspace_id == workspace_id)
-            
+
             result = await self.session.execute(stmt)
             workflow_def = result.scalar_one_or_none()
-            
+
             if not workflow_def:
                 logger.warning("⚠️  No visual workflow found, falling back to template-based workflow")
                 # Fallback to template-based workflow for backward compatibility
@@ -171,9 +171,9 @@ class WorkflowSubmissionService(BaseService):
                     submitted_by=submitted_by,
                     notes=notes
                 )
-            
+
             logger.info(f"✅ Found visual workflow: {workflow_def.id} - {workflow_def.name}")
-            
+
             # 3. Prepare workflow inputs from proposal
             workflow_inputs = {
                 "proposal_id": str(proposal.id),
@@ -188,7 +188,7 @@ class WorkflowSubmissionService(BaseService):
                 "submitted_at": datetime.now(timezone.utc).isoformat(),
                 "notes": notes or ""
             }
-            
+
             # Get submitter email if available
             try:
                 from core_platform.entities.core.user import User
@@ -200,15 +200,15 @@ class WorkflowSubmissionService(BaseService):
             except Exception as e:
                 logger.warning(f"Could not fetch submitter email: {e}")
                 workflow_inputs["submitter_email"] = "unknown@example.com"
-            
+
             logger.info(f"📦 Prepared workflow inputs with {len(workflow_inputs)} fields")
-            
+
             # 4. Execute visual workflow via VisualWorkflowExecutor
             logger.info(f"🚀 Starting visual workflow execution via Temporal...")
-            
+
             from core_platform.services.workflow.execution.visual_workflow_executor import VisualWorkflowExecutor
             executor = VisualWorkflowExecutor(self.session)
-            
+
             execution_result = await executor.execute_visual_workflow(
                 workflow_id=workflow_def.id,
                 entity_type="proposal",
@@ -218,17 +218,17 @@ class WorkflowSubmissionService(BaseService):
                 workspace_id=workspace_id,
                 started_by=submitted_by
             )
-            
+
             if not execution_result.success:
                 logger.error(f"❌ Visual workflow execution failed: {execution_result.message}")
                 return execution_result
-            
+
             workflow_run_id = execution_result.data.get("workflow_run_id")
             logger.info(f"✅ Visual workflow started: WorkflowRun ID = {workflow_run_id}")
-            
+
             # 5. Update proposal with workflow information and lock it
             logger.info(f"🔒 Locking proposal and updating workflow information...")
-            
+
             proposal.status = 'pending_approval'
             proposal.is_locked = True
             proposal.locked_at = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -246,9 +246,9 @@ class WorkflowSubmissionService(BaseService):
             proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
             proposal.notes_for_approval = notes
             proposal.updated_by = submitted_by
-            
+
             await self.session.flush()
-            
+
             logger.info("="*80)
             logger.info(f"🎆 VISUAL WORKFLOW SUBMISSION COMPLETE")
             logger.info(f"🎨 Workflow: {workflow_def.name} ({workflow_def.id})")
@@ -257,7 +257,7 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"🔒 Locked: {proposal.is_locked}")
             logger.info(f"⏱️  Temporal is now executing the workflow automatically!")
             logger.info("="*80)
-            
+
             return ServiceResult.success_result(
                 message=f"Proposal {proposal.proposal_no} submitted with visual workflow successfully",
                 data={
@@ -275,10 +275,10 @@ class WorkflowSubmissionService(BaseService):
                     "submission_time": datetime.now(timezone.utc).isoformat()
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"❌ Failed to submit proposal with visual workflow: {e}", exc_info=True)
-            
+
             # Try to unlock the proposal on error
             try:
                 if proposal:
@@ -288,7 +288,7 @@ class WorkflowSubmissionService(BaseService):
                     await self.session.flush()
             except Exception as rollback_error:
                 logger.error(f"Failed to rollback proposal state: {rollback_error}")
-            
+
             return ServiceResult.error_result(
                 message="Failed to submit proposal with visual workflow",
                 errors=[str(e)],
@@ -874,42 +874,7 @@ class WorkflowSubmissionService(BaseService):
                 assigned_users = await _users_for_role_slug(role)
                 logger.info(f"Found {len(assigned_users)} users with role {role}: {assigned_users}")
 
-            # 2) If none found or role unknown, consult approval thresholds to derive role(s)
-            if not assigned_users:
-                try:
-                    from decimal import Decimal
-                    from core_platform.repositories.finance.approval_threshold_repository import ApprovalThresholdRepository
-                    # Derive candidate role slugs from thresholds for the proposal amount
-                    amount_dec = Decimal(str(proposal.amount))
-                    th_repo = ApprovalThresholdRepository(self.session)
-                    thresholds = await th_repo.get_thresholds_for_amount_range(workspace_id, amount_dec)
-
-                    def _slugify(title: str) -> str:
-                        import re
-                        return re.sub(r"[^a-z0-9_]+", "_", (title or "").strip().lower()).strip("_")
-
-                    candidate_slugs: List[str] = []
-                    for th in thresholds:
-                        th_role = getattr(th, 'approval_role', None)
-                        if th_role:
-                            candidate_slugs.append(_slugify(th_role))
-
-                    # Resolve users for each candidate slug until we get at least one
-                    resolved: List[str] = []
-                    seen = set()
-                    for slug in candidate_slugs:
-                        users = await _users_for_role_slug(slug)
-                        for uid in users:
-                            if uid not in seen:
-                                seen.add(uid)
-                                resolved.append(uid)
-                    if resolved:
-                        assigned_users = resolved
-                        logger.info(f"Resolved assignees from thresholds: {assigned_users}")
-                except Exception as ex:
-                    logger.warning(f"Threshold-based assignee resolution failed: {ex}")
-
-            # Fallback: if no users found, assign to proposal creator or admin
+            # 2) Fallback: if no users found, assign to proposal creator or admin
             if not assigned_users:
                 logger.warning(f"No users found for role {role}, falling back to proposal creator")
                 if proposal.created_by:

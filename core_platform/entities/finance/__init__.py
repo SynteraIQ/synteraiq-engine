@@ -5,7 +5,7 @@ Finance entities module.
 from .capex.capex_proposal import CapExProposal
 from .capex.aop_project import AOPProject, AOPProjectYear
 from .capex.aop_upload_history import AOPUploadHistory
-from .capex.approval_threshold import ApprovalThreshold
+# ApprovalThreshold - DEPRECATED, use approval_matrix.ApprovalMatrix instead
 from .capex.budget_movement import CapExBudgetMovement
 from .budget_allocation import BudgetAllocation
 from .budget_reservation import BudgetReservation
@@ -17,7 +17,7 @@ __all__ = [
     "AOPProject",
     "AOPProjectYear",
     "AOPUploadHistory",
-    "ApprovalThreshold",
+    # "ApprovalThreshold",  # DEPRECATED - use approval_matrix.ApprovalMatrix
     "BudgetAllocation",
     "BudgetReservation",
     "CapExBudgetMovement",

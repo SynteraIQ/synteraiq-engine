@@ -1,6 +1,14 @@
 """
-Approval Threshold Entity
+⚠️ DEPRECATED: Approval Threshold Entity
 
+THIS ENTITY IS DEPRECATED AND SHOULD NOT BE USED IN NEW CODE.
+Use ApprovalMatrix instead (core_platform.entities.finance.capex.approval_matrix).
+
+Kept for database migration history and backward compatibility only.
+The approval_thresholds table still exists in the database but is no longer
+actively used by the application.
+
+Legacy Description:
 Configures amount-based approval routing for CapEx proposals.
 Each workspace can define thresholds that determine approval requirements.
 """
@@ -20,23 +28,17 @@ from core_platform.entities.mixins import WorkspaceEntityMixin
 
 class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin):
     """
-    Configures approval requirements based on proposal amounts.
+    ⚠️ DEPRECATED: Use ApprovalMatrix instead.
 
+    This entity is kept for database migration history only.
+    DO NOT use in new code.
+
+    Replacement: core_platform.entities.finance.capex.approval_matrix.ApprovalMatrix
+
+    Legacy Description:
+    Configures approval requirements based on proposal amounts.
     Each workspace (department) can define approval thresholds that determine
     which roles need to approve proposals based on amount ranges.
-
-    Example Configuration:
-    - $0 - $10,000: Manager approval only
-    - $10,001 - $50,000: Manager + Director approval
-    - $50,001 - $100,000: Manager + Director + VP approval
-    - $100,001 - $500,000: All above + CFO approval
-    - $500,001+: All above + Board approval
-
-    Production Features:
-    - No overlapping ranges within workspace
-    - Auto-approval rules for small amounts
-    - Skip conditions for budgeted items
-    - Simple role-based approval requirements
     """
 
     __tablename__ = "approval_thresholds"
