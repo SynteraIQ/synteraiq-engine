@@ -25,6 +25,7 @@ from api_gateway.contracts.v1.common.pagination import (
     SearchParams,
     PaginationMeta
 )
+from api_gateway.utils.pagination_helper import build_paginated_response
 
 from core_platform.services.finance.capex.approval_service import ApprovalService
 from core_platform.services.finance.capex.approval_search_service import ApprovalSearchService
@@ -118,19 +119,16 @@ async def list_all_approvals(
 
     total = service_result.data.get("total_count", 0)
 
-    return handler.success_response(
+    return build_paginated_response(
+        handler=handler,
         data=items,
         message=f"Found {len(items)} approvals",
-        meta={
-            "pagination": PaginationMeta.from_request(
-                page=pagination.page,
-                page_size=pagination.page_size,
-                total=total
-            ).model_dump(),
-            "filters_applied": {
-                "status": status_filter,
-                "category": category
-            }
+        page=pagination.page,
+        page_size=pagination.page_size,
+        total=total,
+        filters_applied={
+            "status": status_filter,
+            "category": category
         }
     )
 
