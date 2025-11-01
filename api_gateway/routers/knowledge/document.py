@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.workspace import get_current_workspace, get_current_workspace_optional
 from core_platform.db.async_session import get_async_session
-from api_gateway.contracts.knowledge.document import (
+from api_gateway.contracts.v1.knowledge.document import (
     DocumentUploadInitRequest, DocumentUploadInitResponse,
     DocumentIngestRequest, DocumentIngestResponse,
     DocumentResponse, DocumentListResponse,

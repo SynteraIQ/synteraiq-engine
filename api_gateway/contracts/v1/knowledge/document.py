@@ -329,3 +329,4 @@ class DocumentListRequest(BaseModel):
     search_query: Optional[str] = Field(None, description="Search in title and summary")
     topics: Optional[List[str]] = Field(None, description="Filter by topics")
     tags: Optional[List[str]] = Field(None, description="Filter by tags")
+

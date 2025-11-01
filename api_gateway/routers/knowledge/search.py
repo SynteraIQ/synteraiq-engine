@@ -11,7 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
 from api_gateway.dependencies.auth import get_current_user
 from api_gateway.dependencies.workspace import get_current_workspace
-from api_gateway.contracts.knowledge.search import (
+from api_gateway.contracts.v1.knowledge.search import (
     SearchRequest, SearchResponse,
     QueryRequest, QueryResponse
 )
@@ -38,14 +38,14 @@ async def search_knowledge(
 ) -> SearchResponse:
     """
     Search knowledge items using hybrid search.
-    
+
     **Frontend Integration Guide:**
-    
+
     **Purpose:** Combines metadata filtering with vector similarity search for comprehensive results.
-    
+
     **Required Parameters:**
     - `q`: Search query string (1-500 characters)
-    
+
     **Optional Parameters:**
     - `filters`: JSON string with filter criteria:
       ```json
@@ -68,7 +68,7 @@ async def search_knowledge(
     - `sort_by`: Sort field ("relevance", "created_at", "updated_at", "title")
     - `sort_order`: Sort direction ("asc", "desc")
     - `include_content`: Include content snippets in results (default: false)
-    
+
     **Response Data:**
     - `results`: Array of search results with:
       - `id`: Knowledge item UUID
@@ -89,19 +89,19 @@ async def search_knowledge(
     - `has_next`: Whether there are more pages
     - `query_time_ms`: Query execution time
     - `suggestions`: Search suggestions (optional)
-    
+
     **Frontend Flow:**
     1. Implement search input with autocomplete
     2. Show search results with relevance scores
     3. Display content snippets for context
     4. Implement pagination and sorting
     5. Add filter UI for advanced search
-    
+
     **Example Usage:**
     ```
     GET /api/v1/knowledge/search?q=stop bar lighting&filters={"tags":["AGL"]}&include_content=true
     ```
-    
+
     **Rate Limit:** 100 requests per minute
     **Authentication:** Required (JWT token)
     **Permissions:** User must have access to workspace knowledge items
@@ -111,7 +111,7 @@ async def search_knowledge(
     # 2. Build search query with BM25 + vector search
     # 3. Apply RBAC permissions
     # 4. Return paginated results with relevance scores
-    
+
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Knowledge search not yet implemented"
@@ -128,7 +128,7 @@ async def search_knowledge_advanced(
 ) -> SearchResponse:
     """
     Advanced search with complex filters and options.
-    
+
     Supports complex filtering, sorting, and content inclusion.
     """
     # TODO: Implement advanced search
@@ -136,7 +136,7 @@ async def search_knowledge_advanced(
     # 2. Build complex search query
     # 3. Apply RBAC permissions
     # 4. Return results with metadata
-    
+
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Advanced knowledge search not yet implemented"
@@ -153,14 +153,14 @@ async def query_knowledge(
 ) -> QueryResponse:
     """
     Query knowledge using RAG (Retrieval-Augmented Generation).
-    
+
     **Frontend Integration Guide:**
-    
+
     **Purpose:** Retrieves relevant chunks and generates contextual answers using AI.
-    
+
     **Required Data:**
     - `query`: Question or query string (1-1000 characters)
-    
+
     **Optional Data:**
     - `scope`: Query scope object:
       ```json
@@ -185,7 +185,7 @@ async def query_knowledge(
         "previous_queries": ["query1", "query2"]
       }
       ```
-    
+
     **Response Data:**
     - `query_id`: Unique query ID for tracking
     - `answer`: Generated answer text
@@ -204,14 +204,14 @@ async def query_knowledge(
     - `token_count`: Number of tokens used
     - `model_used`: LLM model used for generation
     - `created_at`: Query timestamp
-    
+
     **Frontend Flow:**
     1. Implement chat-like interface for queries
     2. Show answer with confidence score
     3. Display citations with clickable page links
     4. Implement "Ask this document" functionality
     5. Show processing time and token usage
-    
+
     **Example Usage:**
     ```json
     POST /api/v1/knowledge/search/query
@@ -225,7 +225,7 @@ async def query_knowledge(
       "include_citations": true
     }
     ```
-    
+
     **Rate Limit:** 50 requests per minute
     **Authentication:** Required (JWT token)
     **Permissions:** User must have access to queried documents
@@ -235,7 +235,7 @@ async def query_knowledge(
     # 2. Rerank results if needed
     # 3. Generate answer using LLM
     # 4. Return answer with citations
-    
+
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="RAG query not yet implemented"
@@ -253,13 +253,13 @@ async def get_search_suggestions(
 ) -> dict:
     """
     Get search suggestions for autocomplete.
-    
+
     Returns suggestions based on existing content and queries.
     """
     # TODO: Implement search suggestions
     # 1. Search for similar queries and content
     # 2. Return top suggestions
-    
+
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Search suggestions not yet implemented"
@@ -273,13 +273,13 @@ async def get_search_filters(
 ) -> dict:
     """
     Get available search filters.
-    
+
     Returns available filter options for the workspace.
     """
     # TODO: Implement filter options
     # 1. Get available document types, statuses, tags
     # 2. Return filter options for UI
-    
+
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Search filters not yet implemented"

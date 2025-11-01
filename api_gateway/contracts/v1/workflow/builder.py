@@ -11,7 +11,7 @@ from uuid import UUID
 
 class NodeTypeResponse(BaseModel):
     """Available node type for React Flow palette"""
-    
+
     type: str = Field(..., description="Node type identifier (e.g., 'approval', 'notification')")
     label: str = Field(..., description="Human-readable label")
     description: str = Field(..., description="Description of what this node does")
@@ -19,7 +19,7 @@ class NodeTypeResponse(BaseModel):
     category: str = Field(..., description="Category for grouping (e.g., 'control', 'approval', 'notification')")
     color: Optional[str] = Field(None, description="Color code for visual distinction")
     default_config: Dict[str, Any] = Field(default_factory=dict, description="Default configuration for this node type")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -39,7 +39,7 @@ class NodeTypeResponse(BaseModel):
 
 class AgentTypeResponse(BaseModel):
     """Agent configuration for a specific node type"""
-    
+
     agent_type: str = Field(..., description="Agent identifier (e.g., 'approval', 'email_notification')")
     name: str = Field(..., description="Human-readable agent name")
     description: str = Field(..., description="What this agent does")
@@ -49,7 +49,7 @@ class AgentTypeResponse(BaseModel):
     required_inputs: List[str] = Field(default_factory=list, description="Required input fields")
     supports_retry: bool = Field(True, description="Whether this agent supports retries")
     default_timeout_seconds: int = Field(300, description="Default timeout in seconds")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -83,14 +83,14 @@ class AgentTypeResponse(BaseModel):
 
 class WorkspaceRoleResponse(BaseModel):
     """Role available for assignment in workflow"""
-    
+
     id: UUID = Field(..., description="Role UUID")
     name: str = Field(..., description="Role name")
     description: Optional[str] = Field(None, description="Role description")
     permissions: List[str] = Field(default_factory=list, description="List of permission keys")
     member_count: int = Field(0, description="Number of users with this role")
     is_system: bool = Field(False, description="Whether this is a system-defined role")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -106,7 +106,7 @@ class WorkspaceRoleResponse(BaseModel):
 
 class WorkspaceUserResponse(BaseModel):
     """User available for assignment in workflow"""
-    
+
     id: UUID = Field(..., description="User UUID")
     email: str = Field(..., description="User email")
     first_name: Optional[str] = Field(None, description="First name")
@@ -115,7 +115,7 @@ class WorkspaceUserResponse(BaseModel):
     roles: List[str] = Field(default_factory=list, description="Role names")
     is_active: bool = Field(True, description="Whether user is active")
     avatar_url: Optional[str] = Field(None, description="Avatar image URL")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -133,12 +133,12 @@ class WorkspaceUserResponse(BaseModel):
 
 class WorkflowValidationError(BaseModel):
     """Individual validation error"""
-    
+
     field: str = Field(..., description="Field or node that has the error")
     message: str = Field(..., description="Error message")
     severity: str = Field("error", description="Severity: error, warning, info")
     node_id: Optional[str] = Field(None, description="ID of the node with error (if applicable)")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -152,7 +152,7 @@ class WorkflowValidationError(BaseModel):
 
 class ValidationResponse(BaseModel):
     """Workflow validation result"""
-    
+
     valid: bool = Field(..., description="Whether the workflow is valid")
     errors: List[WorkflowValidationError] = Field(default_factory=list, description="Validation errors")
     warnings: List[WorkflowValidationError] = Field(default_factory=list, description="Validation warnings")
@@ -162,7 +162,7 @@ class ValidationResponse(BaseModel):
     has_end_node: bool = Field(False, description="Whether END node exists")
     has_cycles: bool = Field(False, description="Whether the workflow has cycles")
     unreachable_nodes: List[str] = Field(default_factory=list, description="IDs of unreachable nodes")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -181,7 +181,7 @@ class ValidationResponse(BaseModel):
 
 class WorkflowTemplateResponse(BaseModel):
     """Workflow template for React Flow"""
-    
+
     id: UUID = Field(..., description="Template UUID")
     name: str = Field(..., description="Template name")
     description: str = Field(..., description="Template description")
@@ -189,7 +189,7 @@ class WorkflowTemplateResponse(BaseModel):
     react_flow_json: Dict[str, Any] = Field(..., description="React Flow JSON structure")
     is_default: bool = Field(False, description="Whether this is a default template")
     created_at: str = Field(..., description="Creation timestamp")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -209,12 +209,12 @@ class WorkflowTemplateResponse(BaseModel):
 
 class WorkflowCreateRequest(BaseModel):
     """Request to create a new workflow"""
-    
+
     name: str = Field(..., description="Workflow name", min_length=1, max_length=255)
     description: Optional[str] = Field(None, description="Workflow description")
     react_flow: Dict[str, Any] = Field(..., description="React Flow JSON (nodes, edges, viewport)")
     workflow_type: str = Field(..., description="Type of workflow (e.g., 'capex_approval')")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -241,9 +241,9 @@ class WorkflowCreateRequest(BaseModel):
 
 class UpdateWorkflowRequest(BaseModel):
     """Request to update an existing workflow"""
-    
+
     react_flow: Dict[str, Any] = Field(..., description="Updated React Flow JSON (nodes, edges, viewport)")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -267,7 +267,7 @@ class UpdateWorkflowRequest(BaseModel):
 
 class WorkflowDefinitionResponse(BaseModel):
     """Workflow definition response with React Flow and executable format"""
-    
+
     id: UUID = Field(..., description="Workflow definition UUID")
     name: str = Field(..., description="Workflow name")
     description: Optional[str] = Field(None, description="Workflow description")
@@ -281,7 +281,7 @@ class WorkflowDefinitionResponse(BaseModel):
     updated_at: str = Field(..., description="Last update timestamp")
     created_by: Optional[UUID] = Field(None, description="User who created the workflow")
     updated_by: Optional[UUID] = Field(None, description="User who last updated the workflow")
-    
+
     class Config:
         json_schema_extra = {
             "example": {

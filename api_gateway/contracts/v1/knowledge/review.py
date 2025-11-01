@@ -77,3 +77,4 @@ class ReviewStatsResponse(BaseModel):
     rejected_reviews: int = Field(..., description="Number of rejected reviews")
     average_scores: Dict[str, float] = Field(default_factory=dict, description="Average scores by metric")
     review_turnaround_hours: Optional[float] = Field(None, description="Average review turnaround time in hours")
+

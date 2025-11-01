@@ -39,7 +39,7 @@ class BudgetStatus(str, Enum):
 
 class CreateBudgetAllocationRequest(BaseModel):
     """Request model for creating budget allocation."""
-    
+
     fiscal_year: constr(pattern=r'^\d{4}-\d{4}$') = Field(
         ...,
         description="Fiscal year in format YYYY-YYYY (e.g., 2024-2025)"
@@ -64,7 +64,7 @@ class CreateBudgetAllocationRequest(BaseModel):
         None,
         description="Additional notes or comments"
     )
-    
+
     @validator('fiscal_year')
     def validate_fiscal_year(cls, v):
         """Validate fiscal year format and range."""
@@ -72,19 +72,19 @@ class CreateBudgetAllocationRequest(BaseModel):
             years = v.split('-')
             if len(years) != 2:
                 raise ValueError("Fiscal year must be in format YYYY-YYYY")
-            
+
             start_year = int(years[0])
             end_year = int(years[1])
-            
+
             if end_year != start_year + 1:
                 raise ValueError("End year must be exactly one year after start year")
-            
+
             current_year = datetime.now().year
             if start_year < current_year - 5 or start_year > current_year + 2:
                 raise ValueError("Fiscal year must be within reasonable range")
-        
+
         return v
-    
+
     @validator('currency')
     def validate_currency(cls, v):
         """Validate currency code."""
@@ -96,7 +96,7 @@ class CreateBudgetAllocationRequest(BaseModel):
 
 class UpdateBudgetAllocationRequest(BaseModel):
     """Request model for updating budget allocation."""
-    
+
     total_budget: Optional[confloat(ge=0)] = Field(
         None,
         description="Updated total budget amount"
@@ -129,7 +129,7 @@ class UpdateBudgetAllocationRequest(BaseModel):
         None,
         description="Additional notes or comments"
     )
-    
+
     @validator('allocated_amount')
     def validate_allocated(cls, v, values):
         """Validate allocated amount against total budget."""
@@ -138,7 +138,7 @@ class UpdateBudgetAllocationRequest(BaseModel):
             if total and v > total:
                 raise ValueError("Allocated amount cannot exceed total budget")
         return v
-    
+
     @validator('committed_amount')
     def validate_committed(cls, v, values):
         """Validate committed amount against allocated."""
@@ -147,7 +147,7 @@ class UpdateBudgetAllocationRequest(BaseModel):
             if allocated and v > allocated:
                 raise ValueError("Committed amount cannot exceed allocated amount")
         return v
-    
+
     @validator('spent_amount')
     def validate_spent(cls, v, values):
         """Validate spent amount against committed."""
@@ -160,7 +160,7 @@ class UpdateBudgetAllocationRequest(BaseModel):
 
 class BudgetAllocationResponse(BaseModel):
     """Response model for budget allocation."""
-    
+
     id: UUID
     fiscal_year: str
     department_id: Optional[UUID]
@@ -183,14 +183,14 @@ class BudgetAllocationResponse(BaseModel):
     updated_at: datetime
     created_by: Optional[UUID]
     updated_by: Optional[UUID]
-    
+
     class Config:
         orm_mode = True
 
 
 class BudgetOverviewResponse(BaseModel):
     """Response model for budget overview."""
-    
+
     fiscal_year: str
     currency: str
     total_budget: float
@@ -205,7 +205,7 @@ class BudgetOverviewResponse(BaseModel):
     status: str
     alerts: List[Dict[str, Any]]
     metadata: Dict[str, Any]
-    
+
     class Config:
         schema_extra = {
             "example": {
@@ -229,7 +229,7 @@ class BudgetOverviewResponse(BaseModel):
 
 class BudgetInsightsResponse(BaseModel):
     """Response model for budget insights."""
-    
+
     fiscal_year: str
     summary: Dict[str, float]
     metrics: Dict[str, float]
@@ -238,7 +238,7 @@ class BudgetInsightsResponse(BaseModel):
     trends: Optional[List[Dict[str, Any]]]
     departments: Optional[List[Dict[str, Any]]]
     alerts: Optional[List[Dict[str, Any]]]
-    
+
     class Config:
         schema_extra = {
             "example": {
@@ -272,12 +272,12 @@ class BudgetInsightsResponse(BaseModel):
 
 class BudgetValidationError(BaseModel):
     """Model for budget validation errors."""
-    
+
     field: str
     message: str
     code: str
     suggestion: Optional[str]
-    
+
     class Config:
         schema_extra = {
             "example": {
@@ -287,3 +287,4 @@ class BudgetValidationError(BaseModel):
                 "suggestion": "Use format YYYY-YYYY (e.g., 2024-2025)"
             }
         }
+

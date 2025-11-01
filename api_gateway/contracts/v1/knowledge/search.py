@@ -100,3 +100,4 @@ class QueryResponse(BaseModel):
     token_count: Optional[int] = Field(None, description="Number of tokens used")
     model_used: Optional[str] = Field(None, description="LLM model used for generation")
     created_at: datetime = Field(..., description="Query timestamp")
+

@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
 from api_gateway.dependencies.auth import get_current_user
 from api_gateway.dependencies.workspace import get_current_workspace
-from api_gateway.contracts.knowledge.review import (
+from api_gateway.contracts.v1.knowledge.review import (
     ReviewSubmitRequest, ReviewSubmitResponse,
     ReviewResponse, ReviewListResponse,
     ReviewStatsResponse
@@ -35,15 +35,15 @@ async def submit_review(
 ) -> ReviewSubmitResponse:
     """
     Submit a review for a knowledge item.
-    
+
     **Frontend Integration Guide:**
-    
+
     **Purpose:** SME reviews that can approve, reject, or request changes to knowledge items.
-    
+
     **Required Data:**
     - `doc_id`: UUID of the document to review
     - `decision`: Review decision ("approve", "reject", "request_changes", "needs_more_info")
-    
+
     **Optional Data:**
     - `comments`: Review comments (max 2000 characters)
     - `scores`: Review scores object:
@@ -63,7 +63,7 @@ async def submit_review(
         "review_type": "technical"
       }
       ```
-    
+
     **Response Data:**
     - `review_id`: UUID of the created review
     - `knowledge_item_id`: UUID of the reviewed document
@@ -72,20 +72,20 @@ async def submit_review(
     - `reviewer_id`: UUID of the reviewer
     - `submitted_at`: Submission timestamp
     - `knowledge_item_status`: Updated document status (if approved/rejected)
-    
+
     **Frontend Flow:**
     1. Display document for review
     2. Show review form with decision options
     3. Allow scoring and comments
     4. Submit review and show confirmation
     5. Update document status based on decision
-    
+
     **Decision Impact:**
     - `approve`: Document status → "approved" or "published"
     - `reject`: Document status → "draft" (needs revision)
     - `request_changes`: Document status → "draft" (with comments)
     - `needs_more_info`: Document status unchanged (awaiting clarification)
-    
+
     **Example Usage:**
     ```json
     POST /api/v1/knowledge/reviews/{doc_id}/submit
@@ -99,7 +99,7 @@ async def submit_review(
       }
     }
     ```
-    
+
     **Rate Limit:** 20 requests per minute
     **Authentication:** Required (JWT token)
     **Permissions:** User must have review permissions for the document
@@ -108,7 +108,7 @@ async def submit_review(
         # Create KnowledgeIQ service
         from core_platform.services.knowledge.knowledge_iq import KnowledgeIQ
         knowledge_iq = KnowledgeIQ()
-        
+
         # Submit review using KnowledgeIQ
         result = await knowledge_iq.submit_review(
             doc_id=doc_id,
@@ -116,7 +116,7 @@ async def submit_review(
             scores=request_data.scores,
             comments=request_data.comments
         )
-        
+
         if result.success:
             return ReviewSubmitResponse(
                 review_id=result.data["review_id"],
@@ -130,7 +130,7 @@ async def submit_review(
                 status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-            
+
     except HTTPException:
         raise
     except Exception as e:
@@ -150,7 +150,7 @@ async def get_document_reviews(
 ) -> ReviewListResponse:
     """
     Get reviews for a specific document.
-    
+
     Returns paginated list of reviews for the document.
     """
     # TODO: Implement document reviews retrieval
@@ -158,7 +158,7 @@ async def get_document_reviews(
     # 2. Check RBAC permissions
     # 3. Get reviews for document
     # 4. Return paginated results
-    
+
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Document reviews retrieval not yet implemented"
@@ -173,14 +173,14 @@ async def get_review(
 ) -> ReviewResponse:
     """
     Get specific review details.
-    
+
     Returns detailed information about a review.
     """
     # TODO: Implement review retrieval
     # 1. Get review from database
     # 2. Check RBAC permissions
     # 3. Return review details
-    
+
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Review retrieval not yet implemented"
@@ -199,14 +199,14 @@ async def list_reviews(
 ) -> ReviewListResponse:
     """
     List reviews in workspace.
-    
+
     Returns paginated list of reviews with optional filtering.
     """
     # TODO: Implement reviews listing
     # 1. Build query with filters
     # 2. Apply RBAC permissions
     # 3. Return paginated results
-    
+
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Reviews listing not yet implemented"
@@ -220,7 +220,7 @@ async def get_review_statistics(
 ) -> ReviewStatsResponse:
     """
     Get review statistics for workspace.
-    
+
     Returns aggregated statistics about reviews.
     """
     # TODO: Implement review statistics
@@ -228,7 +228,7 @@ async def get_review_statistics(
     # 2. Calculate average scores
     # 3. Calculate turnaround times
     # 4. Return statistics
-    
+
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Review statistics not yet implemented"
@@ -244,15 +244,15 @@ async def get_pending_reviews(
 ) -> ReviewListResponse:
     """
     Get pending reviews for current user.
-    
+
     **Frontend Integration Guide:**
-    
+
     **Purpose:** Returns reviews that need attention from the current user.
-    
+
     **Query Parameters:**
     - `page`: Page number (default: 1)
     - `page_size`: Items per page (default: 20, max: 100)
-    
+
     **Response Data:**
     - `reviews`: Array of pending review objects with:
       - `id`: Review UUID
@@ -268,19 +268,19 @@ async def get_pending_reviews(
     - `page`: Current page number
     - `page_size`: Page size
     - `has_next`: Whether there are more pages
-    
+
     **Frontend Flow:**
     1. Display pending reviews dashboard
     2. Show review queue with document titles
     3. Allow users to start reviews
     4. Implement pagination for large queues
     5. Show review priorities and deadlines
-    
+
     **Example Usage:**
     ```
     GET /api/v1/knowledge/reviews/pending?page=1&page_size=10
     ```
-    
+
     **Authentication:** Required (JWT token)
     **Permissions:** User must have review permissions
     """
@@ -288,7 +288,7 @@ async def get_pending_reviews(
     # 1. Get reviews assigned to current user
     # 2. Filter by pending status
     # 3. Return paginated results
-    
+
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Pending reviews not yet implemented"
