@@ -20,6 +20,7 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex.attachment import AttachmentValidator
 from api_gateway.mappers.finance.capex.attachment import AttachmentMapper
 from api_gateway.middleware.authorization import PermissionChecker
+from api_gateway.utils.pagination_helper import build_paginated_response
 
 from core_platform.services.finance.capex.attachment_service import AttachmentService
 
@@ -172,21 +173,14 @@ async def list_attachments(
         items.append(transform_attachment_to_response(attachment))
 
     total = service_result.data.get("total", 0)
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
 
-    return handler.success_response(
+    return build_paginated_response(
+        handler=handler,
         data=items,
         message=f"Found {len(items)} attachments",
-        meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": page < total_pages,
-                "has_prev": page > 1
-            }
-        }
+        page=page,
+        page_size=page_size,
+        total=total
     )
 
 
