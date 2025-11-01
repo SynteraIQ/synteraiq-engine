@@ -111,14 +111,31 @@ async def list_projects(
 
             transformed_items.append(project_dict)
 
-        logger.info(f"✅ Retrieved {len(transformed_items)} AOP projects")
+        # Get pagination info from service result
+        total = result.data.get('total', 0)
+        total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
+
+        logger.info(f"✅ Retrieved {len(transformed_items)} AOP projects (page {page}/{total_pages})")
 
         return handler.success_response(
-            data={
-                "items": transformed_items,
-                "total": result.data.get('total', len(transformed_items))
-            },
-            message=f"Retrieved {len(transformed_items)} projects"
+            data=transformed_items,
+            message=f"Retrieved {len(transformed_items)} projects",
+            meta={
+                "pagination": {
+                    "page": page,
+                    "page_size": page_size,
+                    "total": total,
+                    "total_pages": total_pages,
+                    "has_next": page < total_pages,
+                    "has_prev": page > 1
+                },
+                "filters_applied": {
+                    "fiscal_year": fiscal_year,
+                    "department_id": str(department_id) if department_id else None,
+                    "status": status,
+                    "search_term": search_term
+                }
+            }
         )
 
     except Exception as e:
@@ -340,11 +357,31 @@ async def list_upload_history(
                 code="SEARCH_FAILED"
             )
 
-        logger.info(f"✅ Retrieved {len(result.data.get('items', []))} upload records")
+        # Get pagination info
+        items = result.data.get('items', [])
+        total = result.data.get('total', 0)
+        total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
+
+        logger.info(f"✅ Retrieved {len(items)} upload records (page {page}/{total_pages})")
 
         return handler.success_response(
-            data=result.data,
-            message=f"Retrieved {len(result.data.get('items', []))} uploads"
+            data=items,
+            message=f"Retrieved {len(items)} uploads",
+            meta={
+                "pagination": {
+                    "page": page,
+                    "page_size": page_size,
+                    "total": total,
+                    "total_pages": total_pages,
+                    "has_next": page < total_pages,
+                    "has_prev": page > 1
+                },
+                "filters_applied": {
+                    "fiscal_year": fiscal_year,
+                    "status": status,
+                    "uploaded_by": str(uploaded_by) if uploaded_by else None
+                }
+            }
         )
 
     except Exception as e:
