@@ -28,6 +28,7 @@ from core_platform.db.async_session import get_async_session
 from core_platform.repositories.finance.capex.approval_matrix_repository import ApprovalMatrixRepository
 from core_platform.repositories.core.business_role import BusinessRoleRepository
 from core_platform.services.finance.capex.approval_matrix_service import ApprovalMatrixService
+from api_gateway.utils.pagination_helper import build_paginated_response
 
 router = APIRouter(prefix="/playbooks/{playbook_slug}/approval-matrices", tags=["Approval Matrices"])
 
