@@ -24,6 +24,7 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
 from core_platform.repositories.playbook_repository import PlaybookRepository
 from core_platform.utils.logging import get_logger
+from api_gateway.utils.pagination_helper import build_paginated_response
 
 logger = get_logger(__name__)
 
@@ -111,30 +112,23 @@ async def list_projects(
 
             transformed_items.append(project_dict)
 
-        # Get pagination info from service result
+        # Get total from service result
         total = result.data.get('total', 0)
-        total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
 
-        logger.info(f"✅ Retrieved {len(transformed_items)} AOP projects (page {page}/{total_pages})")
+        logger.info(f"✅ Retrieved {len(transformed_items)} AOP projects (page {page})")
 
-        return handler.success_response(
+        return build_paginated_response(
+            handler=handler,
             data=transformed_items,
             message=f"Retrieved {len(transformed_items)} projects",
-            meta={
-                "pagination": {
-                    "page": page,
-                    "page_size": page_size,
-                    "total": total,
-                    "total_pages": total_pages,
-                    "has_next": page < total_pages,
-                    "has_prev": page > 1
-                },
-                "filters_applied": {
-                    "fiscal_year": fiscal_year,
-                    "department_id": str(department_id) if department_id else None,
-                    "status": status,
-                    "search_term": search_term
-                }
+            page=page,
+            page_size=page_size,
+            total=total,
+            filters_applied={
+                "fiscal_year": fiscal_year,
+                "department_id": str(department_id) if department_id else None,
+                "status": status,
+                "search_term": search_term
             }
         )
 
@@ -360,26 +354,19 @@ async def list_upload_history(
         # Get pagination info
         items = result.data.get('items', [])
         total = result.data.get('total', 0)
-        total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
 
-        logger.info(f"✅ Retrieved {len(items)} upload records (page {page}/{total_pages})")
+        logger.info(f"✅ Retrieved {len(items)} upload records (page {page})")
 
-        return handler.success_response(
+        return build_paginated_response(
+            handler=handler,
             data=items,
             message=f"Retrieved {len(items)} uploads",
-            meta={
-                "pagination": {
-                    "page": page,
-                    "page_size": page_size,
-                    "total": total,
-                    "total_pages": total_pages,
-                    "has_next": page < total_pages,
-                    "has_prev": page > 1
-                },
-                "filters_applied": {
-                    "fiscal_year": fiscal_year,
-                    "status": status
-                }
+            page=page,
+            page_size=page_size,
+            total=total,
+            filters_applied={
+                "fiscal_year": fiscal_year,
+                "status": status
             }
         )
 

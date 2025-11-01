@@ -144,24 +144,15 @@ async def list_matrices(
     # Transform to response dicts
     items = [ApprovalMatrixMapper.matrix_to_response(m).model_dump(mode='json') for m in matrices]
 
-    # Calculate pagination
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-
-    return handler.success_response(
+    return build_paginated_response(
+        handler=handler,
         data=items,
         message=f"Retrieved {len(items)} approval matrices",
-        meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": page < total_pages,
-                "has_prev": page > 1
-            },
-            "filters_applied": {
-                "is_active": is_active
-            }
+        page=page,
+        page_size=page_size,
+        total=total,
+        filters_applied={
+            "is_active": is_active
         }
     )
 
