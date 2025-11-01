@@ -16,9 +16,9 @@ from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
-from api_gateway.mappers.finance import CrossUtilizationMapper
-from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
-from api_gateway.contracts.v1.finance.cross_utilization import (
+from api_gateway.mappers.finance.capex.cross_utilization import CrossUtilizationMapper
+from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
+from api_gateway.contracts.v1.finance.capex.cross_utilization import (
     CrossUtilizationRequestCreate,
     CrossUtilizationAllocateRequest,
     CrossUtilizationUpdateRequest,
@@ -100,7 +100,7 @@ async def get_request(
     handler = ServiceHandler(session, current_user)
 
     # Call service directly (returns tuple, not ServiceResult)
-    from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
+    from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
     service = CrossUtilizationService(session)
     request_entity, allocations = await service.get_request_with_allocations(request_id)
 
@@ -148,7 +148,7 @@ async def get_request_by_proposal(
 
     # Find request where triggering_entity_type='CapExProposal' and triggering_entity_id=proposal_id
     from sqlalchemy import select, and_
-    from core_platform.entities.finance.cross_utilization_request import CrossUtilizationRequest
+    from core_platform.entities.finance.capex.cross_utilization_request import CrossUtilizationRequest
 
     stmt = select(CrossUtilizationRequest).where(
         and_(

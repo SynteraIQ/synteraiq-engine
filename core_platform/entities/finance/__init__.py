@@ -9,8 +9,8 @@ from .capex.approval_threshold import ApprovalThreshold  # DEPRECATED - use appr
 from .capex.budget_movement import CapExBudgetMovement
 from .budget_allocation import BudgetAllocation
 from .budget_reservation import BudgetReservation
-from .cross_utilization_request import CrossUtilizationRequest
-from .cross_utilization_allocation import CrossUtilizationAllocation
+from .capex.cross_utilization_request import CrossUtilizationRequest
+from .capex.cross_utilization_allocation import CrossUtilizationAllocation
 
 __all__ = [
     "CapExProposal",

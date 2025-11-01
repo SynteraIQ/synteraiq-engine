@@ -1007,7 +1007,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         """
         from core_platform.entities.finance.budget_allocation import BudgetAllocation
         from core_platform.entities.finance.capex.capex_proposal import CapExProposal
-        from core_platform.entities.finance.cross_utilization_allocation import CrossUtilizationAllocation
+        from core_platform.entities.finance.capex.cross_utilization_allocation import CrossUtilizationAllocation
         from sqlalchemy import select, and_, or_, func
         from sqlalchemy.orm import selectinload
 

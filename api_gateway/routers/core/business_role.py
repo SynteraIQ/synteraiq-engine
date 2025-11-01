@@ -19,7 +19,7 @@ from api_gateway.mappers.playbook import BusinessRoleMapper, RoleMapMapper
 from core_platform.repositories.core import BusinessRoleRepository
 from core_platform.repositories.playbook import RoleMapRepository
 from core_platform.services.playbook import RoleResolverService
-from api_gateway.contracts.v1.finance.cross_utilization import (
+from api_gateway.contracts.v1.finance.capex.cross_utilization import (
     BusinessRoleCreateRequest,
     BusinessRoleUpdateRequest,
     BusinessRoleResponse,

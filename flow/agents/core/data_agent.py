@@ -139,8 +139,8 @@ class DataAgent(BaseAgent):
 
     async def _create_crossutil_request(self, input: AgentExecutionInput) -> dict:
         """Create cross-utilization request"""
-        from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
-        from core_platform.entities.finance.cross_utilization import CrossUtilizationRequest
+        from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
+        from core_platform.entities.finance.capex.cross_utilization_request import CrossUtilizationRequest
 
         async with get_async_session_context() as session:
             service = CrossUtilizationService(session)
@@ -174,7 +174,7 @@ class DataAgent(BaseAgent):
                 created_by=proposal.created_by
             )
 
-            from core_platform.repositories.finance.cross_utilization_request import CrossUtilizationRequestRepository
+            from core_platform.repositories.finance.capex.cross_utilization_request import CrossUtilizationRequestRepository
             request_repo = CrossUtilizationRequestRepository(session)
             created_request = await request_repo.create(request)
             await session.commit()
@@ -189,8 +189,8 @@ class DataAgent(BaseAgent):
 
     async def _save_selections(self, input: AgentExecutionInput) -> dict:
         """Save cross-util project selections (from HOD or initiator)"""
-        from core_platform.repositories.finance.cross_utilization_allocation import CrossUtilizationAllocationRepository
-        from core_platform.entities.finance.cross_utilization import CrossUtilizationAllocation
+        from core_platform.repositories.finance.capex.cross_utilization_allocation import CrossUtilizationAllocationRepository
+        from core_platform.entities.finance.capex.cross_utilization_allocation import CrossUtilizationAllocation
 
         async with get_async_session_context() as session:
             allocation_repo = CrossUtilizationAllocationRepository(session)

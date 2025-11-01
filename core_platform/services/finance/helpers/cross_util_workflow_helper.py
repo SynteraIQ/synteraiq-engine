@@ -12,10 +12,11 @@ from typing import List, Dict, Any, Optional
 from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.repositories.finance.cross_utilization_request import CrossUtilizationRequestRepository
-from core_platform.repositories.finance.cross_utilization_allocation import CrossUtilizationAllocationRepository
+from core_platform.repositories.finance.capex.cross_utilization_request import CrossUtilizationRequestRepository
+from core_platform.repositories.finance.capex.cross_utilization_allocation import CrossUtilizationAllocationRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-from core_platform.entities.finance.cross_utilization import CrossUtilizationRequest, CrossUtilizationAllocation
+from core_platform.entities.finance.capex.cross_utilization_request import CrossUtilizationRequest
+from core_platform.entities.finance.capex.cross_utilization_allocation import CrossUtilizationAllocation
 from core_platform.exceptions import ResourceNotFoundException, BusinessException
 from core_platform.utils.logging import get_logger
 from core_platform.services.audit.decorators import audit_event

@@ -1597,7 +1597,7 @@ class CapExProposalService(BaseService):
             BusinessException: Validation or business rule failures
         """
         from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-        from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
+        from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
         from core_platform.services.finance.capex.helpers.budget_check_helper import BudgetCheckHelper
         from core_platform.services.finance.capex.workflow_resolution_service import WorkflowResolutionService
         from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
@@ -1729,7 +1729,7 @@ class CapExProposalService(BaseService):
         For internal: Creates request + allocations from initiator selections
         For external: Creates request with shortfall amount
         """
-        from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
+        from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
         from core_platform.services.finance.capex.helpers.budget_check_helper import BudgetCheckHelper
         from decimal import Decimal
 

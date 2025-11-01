@@ -79,7 +79,7 @@ class WorkflowResolutionService:
         # Get cross_util_request_id if it exists
         cross_util_request_id = None
         if needs_cross_util_steps:
-            from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
+            from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
 
             cross_util_service = CrossUtilizationService(self.session)
             cross_util_request_id = await cross_util_service.get_request_id_by_triggering_entity(

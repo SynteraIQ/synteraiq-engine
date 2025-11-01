@@ -13,7 +13,7 @@ from core_platform.entities.finance import (
     CrossUtilizationRequest,
     CrossUtilizationAllocation
 )
-from api_gateway.contracts.v1.finance.cross_utilization import (
+from api_gateway.contracts.v1.finance.capex.cross_utilization import (
     CrossUtilizationRequestResponse,
     AllocationResponse
 )
