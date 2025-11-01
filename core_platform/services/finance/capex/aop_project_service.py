@@ -603,7 +603,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         # Get account_id from project (needed for year records)
         project = await self._project_repo.get_by_id(project_id)
         account_id = project.account_id if project else None
-        
+
         # Use repository's bulk_upsert for clean insert/update handling
         # This uses PostgreSQL's ON CONFLICT to handle duplicates gracefully
         await self._year_repo.bulk_upsert(project_id, year_allocations, account_id)

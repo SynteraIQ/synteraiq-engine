@@ -174,7 +174,7 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
         # Get account_id from parameter or first year data
         if not account_id:
             account_id = year_data[0].get('account_id') if year_data else None
-        
+
         values = []
         for data in year_data:
             record = {
