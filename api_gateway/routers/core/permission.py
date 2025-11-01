@@ -18,6 +18,7 @@ from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.error_responses import APIErrorResponse, handle_service_result_error
 from core_platform.db.async_session import get_async_session
 from core_platform.services.core.permission_service import PermissionService
+from api_gateway.utils.pagination_helper import build_paginated_response
 from core_platform.configuration.permission_loader import (
     get_all_permissions,
     get_permission_categories,
@@ -168,11 +169,6 @@ async def list_permissions(
         items = result.data.get("permissions", [])
         total = result.data.get("total", 0)
 
-        # Calculate pagination metadata
-        total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-        has_next = page < total_pages
-        has_prev = page > 1
-
         # Transform items to response format
         permission_items = []
         for perm in items:
@@ -188,21 +184,20 @@ async def list_permissions(
 
         logger.info(f"Successfully retrieved {len(permission_items)} permissions for user {current_user.email}")
 
-        return {
-            "success": True,
-            "data": permission_items,
-            "message": f"Found {len(permission_items)} permissions",
-            "meta": {
-                "pagination": {
-                    "page": page,
-                    "page_size": page_size,
-                    "total": total,
-                    "total_pages": total_pages,
-                    "has_next": has_next,
-                    "has_prev": has_prev
-                }
+        handler = ServiceHandler(session, current_user)
+        return build_paginated_response(
+            handler=handler,
+            data=permission_items,
+            message=f"Found {len(permission_items)} permissions",
+            page=page,
+            page_size=page_size,
+            total=total,
+            filters_applied={
+                "category": category,
+                "is_system": is_system,
+                "search": search
             }
-        }
+        )
 
     except HTTPException:
         raise
