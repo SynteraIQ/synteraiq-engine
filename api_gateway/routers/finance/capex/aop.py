@@ -378,8 +378,7 @@ async def list_upload_history(
                 },
                 "filters_applied": {
                     "fiscal_year": fiscal_year,
-                    "status": status,
-                    "uploaded_by": str(uploaded_by) if uploaded_by else None
+                    "status": status
                 }
             }
         )
