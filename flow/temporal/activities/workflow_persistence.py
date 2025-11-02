@@ -6,7 +6,7 @@ using the immutable definition snapshot with SLA tracking.
 """
 
 from typing import Optional, Dict, Any, List
-from uuid import UUID
+from uuid import UUID, uuid4
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 import logging
@@ -71,6 +71,138 @@ class ExtendedWorkflowStatus(str, Enum):
 
 
 # Activity definitions
+
+@activity.defn(name="create_workflow_run_activity")
+async def create_workflow_run_activity(
+    workflow_definition: Dict[str, Any],
+    context: Dict[str, Any],
+    run_id: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Create a new workflow run record in the database.
+
+    Args:
+        workflow_definition: Workflow definition with id, name, version, etc.
+        context: Execution context with account_id, user_id, etc.
+        run_id: Optional workflow run ID (generated if not provided)
+
+    Returns:
+        Created workflow run record:
+            - id: Workflow run ID
+            - workflow_id: Workflow definition ID
+            - status: Initial status (running)
+            - created_at: Creation timestamp
+            - context: Stored context
+    """
+    from core_platform.constants import RUN_STATUS_RUNNING
+
+    run_id = run_id or str(uuid4())
+
+    # Extract workflow definition ID from context (most reliable source)
+    workflow_id = (
+        context.get("workflow", {}).get("definition_id") or  # From context.workflow.definition_id
+        workflow_definition.get("id") or                      # Fallback to definition.id
+        "unknown"
+    )
+    workflow_name = workflow_definition.get("name", workflow_id)
+
+    logger.info(
+        f"[Persistence] Initializing workflow run '{run_id}' "
+        f"for workflow '{workflow_name}' (def_id: {workflow_id})"
+    )
+
+    try:
+        async for session in get_async_session():
+            # Store workflow definition info in context
+            enriched_context = {
+                **context,
+                "workflow_id": workflow_id,
+                "workflow_name": workflow_name,
+                "workflow_version": workflow_definition.get("version", "1.0"),
+                "workflow_definition": workflow_definition
+            }
+
+            # Extract entity info from context
+            entity_info = context.get("entity", {})
+            entity_type = entity_info.get("type", context.get("entity_type", "workflow"))
+            entity_id = entity_info.get("id", context.get("entity_id", run_id))
+
+            # Get account_id and workspace_id
+            account_id = context.get("account_id")
+            workspace_id = context.get("workspace_id", account_id)  # Use account_id as fallback
+            user_id = context.get("user_id") or context.get("user", {}).get("id")
+
+            # Check if workflow run already exists (created by service layer)
+            run_uuid = UUID(run_id) if isinstance(run_id, str) else run_id
+            stmt = select(WorkflowRun).where(WorkflowRun.id == run_uuid)
+            result = await session.execute(stmt)
+            existing_run = result.scalar_one_or_none()
+
+            if existing_run:
+                # Update existing workflow run with enriched context
+                logger.info(f"[Persistence] Workflow run '{run_id}' already exists, updating context")
+                existing_run.context = enriched_context
+                existing_run.status = RUN_STATUS_RUNNING
+                if not existing_run.started_at:
+                    existing_run.started_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+                await session.commit()
+                await session.refresh(existing_run)
+
+                logger.info(f"[Persistence] Updated existing workflow run '{run_id}'")
+
+                return {
+                    "id": str(existing_run.id),
+                    "workflow_id": workflow_id,
+                    "workflow_name": workflow_name,
+                    "status": existing_run.status,
+                    "created_at": existing_run.created_at.isoformat(),
+                    "context": existing_run.context
+                }
+            else:
+                # Create new workflow run
+                logger.info(f"[Persistence] Creating new workflow run '{run_id}'")
+                workflow_run = WorkflowRun(
+                    id=run_uuid,
+                    workflow_definition_id=UUID(workflow_id) if workflow_id != "unknown" else run_uuid,
+                    entity_type=entity_type,
+                    entity_id=UUID(entity_id) if entity_id else run_uuid,
+                    run_number=run_id[:8],  # Use first 8 chars of run_id as run_number
+                    status=RUN_STATUS_RUNNING,
+                    account_id=UUID(account_id) if account_id else None,
+                    workspace_id=UUID(workspace_id) if workspace_id else None,
+                    started_by=UUID(user_id) if user_id else run_uuid,
+                    context=enriched_context,
+                    created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    started_at=datetime.now(timezone.utc).replace(tzinfo=None)
+                )
+
+                session.add(workflow_run)
+                await session.commit()
+                await session.refresh(workflow_run)
+
+                logger.info(f"[Persistence] Created workflow run '{run_id}' with status RUNNING")
+
+                return {
+                    "id": str(workflow_run.id),
+                    "workflow_id": workflow_id,
+                    "workflow_name": workflow_name,
+                    "status": workflow_run.status,
+                    "created_at": workflow_run.created_at.isoformat(),
+                    "context": workflow_run.context
+                }
+
+    except Exception as e:
+        logger.error(f"[Persistence] Failed to create workflow run: {str(e)}")
+        # Return minimal record on failure
+        return {
+            "id": run_id,
+            "workflow_id": workflow_id,
+            "status": "error",
+            "error": str(e),
+            "created_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        }
+
 
 @activity.defn(name="record_workflow_started")
 async def record_workflow_started(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -585,279 +717,6 @@ def _find_step_in_snapshot(snapshot: Dict[str, Any], step_id: str) -> Optional[D
                         return step
     
     return None
-
-
-# Additional activity for SLA monitoring
-
-@activity.defn(name="check_sla_violations")
-async def check_sla_violations(params: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Check for SLA violations and return overdue items.
-    
-    Args:
-        params: {
-            workflow_run_id: UUID (optional, check specific run),
-            check_all: bool (optional, check all active runs)
-        }
-    
-    Returns:
-        Dict with overdue workflows and steps
-    """
-    current_time = datetime.now(timezone.utc)
-    overdue_workflows = []
-    overdue_steps = []
-    
-    async for session in get_async_session():
-        try:
-            # Check specific workflow or all active
-            if params.get("workflow_run_id"):
-                workflow_filter = WorkflowRun.id == UUID(params["workflow_run_id"])
-            else:
-                workflow_filter = WorkflowRun.status.in_([
-                    "running",
-                    "pending"
-                ])
-            
-            # Check workflow timeouts
-            stmt = (
-                select(WorkflowRun)
-                .where(
-                    workflow_filter &
-                    (WorkflowRun.sla_deadline != None) &
-                    (WorkflowRun.sla_deadline < current_time)
-                )
-            )
-            
-            result = await session.execute(stmt)
-            for workflow in result.scalars():
-                overdue_workflows.append({
-                    "workflow_run_id": str(workflow.id),
-                    "sla_deadline": workflow.sla_deadline.isoformat(),
-                    "overdue_hours": round(
-                        (current_time - workflow.sla_deadline).total_seconds() / 3600,
-                        2
-                    )
-                })
-            
-            # Note: Step-level SLA tracking is not implemented in current schema
-            # Step timeout checking would require adding due_at field to StepRun
-            
-            return {
-                "success": True,
-                "overdue_workflows": overdue_workflows,
-                "overdue_steps": overdue_steps,
-                "checked_at": current_time.isoformat()
-            }
-            
-        except Exception as e:
-            logger.error(f"Error checking SLA violations: {e}")
-            return {
-                "success": False,
-                "error": str(e)
-            }
-    
-    return {"success": False, "error": "Unexpected code path"}
-
-
-@activity.defn(name="track_workflow_event")
-async def track_workflow_event_activity(event: Dict[str, Any]) -> None:
-    """Track workflow event for observability."""
-    try:
-        from core_platform.entities.workflow import WorkflowTrackingEvent
-        from core_platform.entities.workflow.workflow_tracking_event import TrackingEventType
-        from core_platform.db.async_session import get_async_session
-        
-        async for session in get_async_session():
-            # Create tracking event directly
-            # Handle timestamp conversion
-            timestamp = event.get("timestamp")
-            if timestamp:
-                if isinstance(timestamp, str):
-                    timestamp = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
-                # Convert to timezone-naive for database
-                if timestamp.tzinfo is not None:
-                    timestamp = timestamp.replace(tzinfo=None)
-            else:
-                timestamp = datetime.now(timezone.utc).replace(tzinfo=None)
-            
-            # Get workspace_id and account_id
-            # workspace_id is optional (can be None for account-level workflows)
-            # account_id is required
-            workspace_id = event.get("workspace_id")
-            account_id = event.get("account_id")
-            
-            if not account_id:
-                logger.warning(f"Missing account_id in event, skipping tracking")
-                return
-            
-            tracking_event = WorkflowTrackingEvent(
-                workflow_run_id=UUID(event["workflow_run_id"]),
-                event_type=TrackingEventType(event["event_type"]),
-                step_id=event.get("step_id"),
-                step_name=event.get("step_name"),
-                actor_id=UUID(event["actor_id"]) if event.get("actor_id") else None,
-                metadata=event.get("metadata", {}),
-                timestamp=timestamp,
-                workspace_id=UUID(workspace_id) if workspace_id else None,
-                account_id=UUID(account_id)
-            )
-            session.add(tracking_event)
-            await session.commit()
-    except Exception as e:
-        logger.error(f"Failed to track event: {e}")
-
-
-@activity.defn(name="update_workflow_state")
-async def update_workflow_state_activity(data: Dict[str, Any]) -> None:
-    """Update workflow state in database."""
-    try:
-        from core_platform.entities.workflow import WorkflowRun
-        from core_platform.db.async_session import get_async_session
-        from sqlalchemy import update
-        
-        workflow_run_id = UUID(data["workflow_run_id"])
-        state = data["state"]
-        
-        async for session in get_async_session():
-            # Update workflow run state directly
-            update_values = {
-                "updated_at": datetime.now(timezone.utc).replace(tzinfo=None)
-            }
-            
-            # Only update fields that are provided and exist in the table
-            if state.get("status"):
-                update_values["status"] = state.get("status")
-            if state.get("current_step_id"):
-                update_values["current_step"] = state.get("current_step_id")
-            if state.get("context"):
-                update_values["context"] = state.get("context")
-            if state.get("error"):
-                update_values["error_message"] = state.get("error")
-            
-            stmt = (
-                update(WorkflowRun)
-                .where(WorkflowRun.id == workflow_run_id)
-                .values(**update_values)
-            )
-            await session.execute(stmt)
-            await session.commit()
-    except Exception as e:
-        logger.error(f"Failed to update workflow state: {e}")
-
-
-@activity.defn(name="create_approval_request")
-async def create_approval_request_activity(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Create approval request for user tasks."""
-    try:
-        from core_platform.entities.workflow import ApprovalRequest
-        from core_platform.db.async_session import get_async_session
-        
-        workflow_run_id = UUID(data["workflow_run_id"])
-        step_id = data["step_id"]
-        title = data["title"]
-        assigned_to = data["assigned_to"]
-        account_id = data["account_id"]
-        workspace_id = data["workspace_id"]
-        
-        async for session in get_async_session():
-            # Create approval request directly
-            approval_request = ApprovalRequest(
-                workflow_run_id=workflow_run_id,
-                step_id=step_id,
-                title=title,
-                assigned_to=assigned_to,
-                account_id=account_id,
-                workspace_id=workspace_id,
-                description=data.get("description"),
-                priority=data.get("priority", "normal"),
-                timeout_at=data.get("timeout_at"),
-                entity_type=data.get("entity_type"),
-                entity_id=UUID(data["entity_id"]) if data.get("entity_id") else None,
-                metadata=data.get("metadata", {})
-            )
-            session.add(approval_request)
-            await session.commit()
-            
-            return {
-                "success": True,
-                "approval_request_id": str(approval_request.id),
-                "workflow_run_id": str(workflow_run_id),
-                "step_id": step_id
-            }
-    except Exception as e:
-        logger.error(f"Failed to create approval request: {e}")
-        return {"success": False, "error": str(e)}
-    
-    return {"success": False, "error": "Unexpected code path"}
-
-
-@activity.defn(name="update_approval_request")
-async def update_approval_request_activity(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Update approval request status and decision."""
-    try:
-        from core_platform.entities.workflow import ApprovalRequest
-        from core_platform.db.async_session import get_async_session
-        
-        workflow_run_id = UUID(data["workflow_run_id"])
-        step_id = data["step_id"]
-        decision = data.get("decision")  # approved or rejected
-        decided_by = data.get("decided_by")
-        decision_comment = data.get("decision_comment")
-        
-        # Validate decision
-        if not decision:
-            logger.error(f"No decision provided for approval request update")
-            return {
-                "success": False,
-                "error": "Decision is required"
-            }
-        
-        # Status should be same as decision for approval requests
-        status = decision
-        
-        async for session in get_async_session():
-            # Update all approval requests for this step
-            update_values = {
-                "status": status,
-                "decision": decision,
-                "decided_at": datetime.now(timezone.utc),
-                "updated_at": datetime.now(timezone.utc).replace(tzinfo=None)
-            }
-            
-            if decided_by:
-                update_values["decided_by"] = UUID(decided_by)
-            
-            if decision_comment:
-                update_values["comment"] = decision_comment
-            
-            stmt = (
-                update(ApprovalRequest)
-                .where(
-                    (ApprovalRequest.workflow_run_id == workflow_run_id) &
-                    (ApprovalRequest.step_id == step_id)
-                )
-                .values(**update_values)
-                .returning(ApprovalRequest.id)
-            )
-            
-            result = await session.execute(stmt)
-            updated_ids = result.scalars().all()
-            await session.commit()
-            
-            logger.info(f"Updated {len(updated_ids)} approval requests for step {step_id} to {status} (decision: {decision})")
-            
-            return {
-                "success": True,
-                "updated_count": len(updated_ids),
-                "workflow_run_id": str(workflow_run_id),
-                "step_id": step_id,
-                "status": status
-            }
-    except Exception as e:
-        logger.error(f"Failed to update approval request: {e}")
-        return {"success": False, "error": str(e)}
-    
-    return {"success": False, "error": "Unexpected code path"}
 
 
 @activity.defn(name="update_workflow_current_step")
