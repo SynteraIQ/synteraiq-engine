@@ -10,8 +10,9 @@ CQRS Pattern:
 
 from .execution_service import WorkflowExecutionService
 from .query_service import WorkflowQueryService
-# WorkflowSubmissionService - MOVED to services/finance/capex/ (CapEx-specific)
-# WorkflowApprovalService - TO BE DELETED (consolidated into ExecutionService)
+
+# Note: WorkflowSubmissionService is CapEx-specific and lives in:
+# core_platform/services/finance/capex/workflow/workflow_submission_service.py
 
 __all__ = [
     "WorkflowExecutionService",  # Commands: start, approve, reject, cancel
