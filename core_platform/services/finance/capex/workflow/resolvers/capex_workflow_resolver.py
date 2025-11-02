@@ -16,7 +16,7 @@ from uuid import UUID
 from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.repositories.finance.capex.approval_matrix_repository import ApprovalMatrixRepository
+from core_platform.repositories.finance.capex import ApprovalMatrixRepository
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
 from core_platform.exceptions.business import BusinessException
