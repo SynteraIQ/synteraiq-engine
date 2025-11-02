@@ -22,11 +22,27 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-from core_platform.entities.finance.capex.aop_project import AOPProject
+from core_platform.entities.finance.capex.aop_project import AOPProject, AOPProjectYear
 from core_platform.entities.core.department import Department
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+from core_platform.repositories.finance.capex.aop_project_year import AOPProjectYearRepository
+from core_platform.exceptions import ResourceNotFoundException
+from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class BudgetStatus:
+    """Budget availability status for a proposal."""
+    required: Decimal
+    available: Decimal
+    shortfall: Decimal
+    has_sufficient: bool
+    fiscal_year: int
+    department_id: Optional[UUID]
 
 
 class CapExBudgetService(BaseService):
@@ -48,6 +64,9 @@ class CapExBudgetService(BaseService):
     def __init__(self, session: AsyncSession):
         super().__init__(session)
         self._budget_repo = BudgetAllocationRepository(session)
+        self._proposal_repo = CapExProposalRepository(session)
+        self._aop_project_repo = AOPProjectRepository(session)
+        self._aop_year_repo = AOPProjectYearRepository(session)
 
     def get_service_name(self) -> str:
         return "CapExBudgetService"
@@ -522,4 +541,137 @@ class CapExBudgetService(BaseService):
             return f"₹{amount/100000:.2f} L"
         else:
             return f"₹{amount:,.2f}"
+
+    # ========== Budget Availability Check Methods ==========
+
+    async def check_proposal_budget(self, proposal_id: UUID) -> BudgetStatus:
+        """
+        Check if proposal has sufficient budget.
+
+        Business Logic:
+        1. Get proposal required amount
+        2. Get department available budget
+        3. Calculate shortfall
+        4. Return structured result
+
+        Args:
+            proposal_id: Proposal UUID
+
+        Returns:
+            BudgetStatus with all budget information
+
+        Raises:
+            ResourceNotFoundException: If proposal not found
+        """
+        logger.info(f"Checking budget for proposal {proposal_id}")
+
+        # 1. Get proposal
+        proposal = await self._proposal_repo.get_by_id(proposal_id)
+
+        if not proposal:
+            raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
+
+        required_amount = proposal.amount
+        fiscal_year = proposal.fiscal_year
+
+        # 2. Get available budget from AOP projects
+        available_amount = Decimal(0)
+
+        if proposal.department_id:
+            # Calculate from AOP project budgets for this department and fiscal year
+            available_amount = await self._calculate_department_budget_from_aop(
+                department_id=proposal.department_id,
+                fiscal_year=fiscal_year
+            )
+            logger.debug(
+                f"Department budget from AOP | "
+                f"dept={proposal.department_id} | "
+                f"fy={fiscal_year} | "
+                f"available=₹{available_amount}"
+            )
+        else:
+            # Account-level proposal (no department)
+            # TODO: Implement account-level budget check
+            logger.warning("Account-level budget check not yet implemented")
+            available_amount = Decimal(0)
+
+        # 3. Calculate shortfall
+        shortfall = max(Decimal(0), required_amount - available_amount)
+        has_sufficient = (shortfall == 0)
+
+        logger.info(
+            f"Budget check complete | "
+            f"required=₹{required_amount} | "
+            f"available=₹{available_amount} | "
+            f"shortfall=₹{shortfall} | "
+            f"sufficient={has_sufficient}"
+        )
+
+        return BudgetStatus(
+            required=required_amount,
+            available=available_amount,
+            shortfall=shortfall,
+            has_sufficient=has_sufficient,
+            fiscal_year=fiscal_year,
+            department_id=proposal.department_id
+        )
+
+    async def _calculate_department_budget_from_aop(
+        self,
+        department_id: UUID,
+        fiscal_year: int
+    ) -> Decimal:
+        """
+        Calculate available budget from AOP projects for a department.
+
+        Budget Available = SUM(aop_project_years.planned)
+        WHERE project.department_id = department_id
+        AND year.fiscal_year = fiscal_year
+
+        Args:
+            department_id: Department UUID
+            fiscal_year: Fiscal year
+
+        Returns:
+            Total planned budget from AOP projects
+        """
+        # Query: SUM planned amounts from AOP project years
+        # Join with projects to filter by department
+        stmt = (
+            select(func.coalesce(func.sum(AOPProjectYear.planned), 0))
+            .select_from(AOPProjectYear)
+            .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
+            .where(
+                and_(
+                    AOPProject.department_id == department_id,
+                    AOPProjectYear.fiscal_year == fiscal_year,
+                    AOPProject.deleted_at.is_(None)  # Not deleted
+                )
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        total_budget = result.scalar_one()
+
+        logger.info(
+            f"Calculated budget from AOP projects | "
+            f"dept={department_id} | "
+            f"fy={fiscal_year} | "
+            f"total=₹{total_budget}"
+        )
+
+        return Decimal(str(total_budget))
+
+    async def validate_budget_sufficient(self, proposal_id: UUID) -> bool:
+        """
+        Quick check if budget is sufficient.
+
+        Args:
+            proposal_id: Proposal UUID
+
+        Returns:
+            True if budget is sufficient, False otherwise
+        """
+        status = await self.check_proposal_budget(proposal_id)
+        return status.has_sufficient
 

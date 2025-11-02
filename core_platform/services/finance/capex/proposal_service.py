@@ -1263,7 +1263,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         """
         from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
         from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
-        from core_platform.services.finance.capex.budget_service import BudgetService
+        from core_platform.services.finance.capex.capex_budget_service import CapExBudgetService
         from core_platform.services.finance.capex.workflow_resolution_service import WorkflowResolutionService
         from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
         from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
@@ -1402,7 +1402,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         For external: Creates request with shortfall amount
         """
         from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
-        from core_platform.services.finance.capex.budget_service import BudgetService
+        from core_platform.services.finance.capex.capex_budget_service import CapExBudgetService
         from decimal import Decimal
 
         logger.info(
@@ -1413,7 +1413,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         )
 
         # Calculate shortfall
-        budget_service = BudgetService(self.session)
+        budget_service = CapExBudgetService(self.session)
         budget_status = await budget_service.check_proposal_budget(proposal.id)
 
         logger.info(
