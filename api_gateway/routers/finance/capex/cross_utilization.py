@@ -17,7 +17,7 @@ from api_gateway.dependencies.context_resolver import resolve_context, ResolvedC
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.finance.capex.cross_utilization import CrossUtilizationMapper
-from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
+from core_platform.services.finance.capex import CrossUtilizationService
 from api_gateway.contracts.v1.finance.capex.cross_utilization import (
     CrossUtilizationRequestCreate,
     CrossUtilizationAllocateRequest,
@@ -92,7 +92,7 @@ async def get_request(
     handler = ServiceHandler(session, current_user)
 
     # Call service directly (returns tuple, not ServiceResult)
-    from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
+    from core_platform.services.finance.capex import CrossUtilizationService
     service = CrossUtilizationService(session)
     request_entity, allocations = await service.get_request_with_allocations(request_id)
 

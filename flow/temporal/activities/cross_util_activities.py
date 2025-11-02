@@ -14,7 +14,7 @@ from typing import Dict, List, Optional, Any
 from decimal import Decimal
 
 from core_platform.db.async_session import get_async_session_context
-from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
+from core_platform.services.finance.capex import CrossUtilizationService
 from core_platform.services.workflow.approver_resolution_service import ApproverResolutionService
 from core_platform.utils.logging import get_logger
 

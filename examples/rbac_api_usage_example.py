@@ -11,8 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.middleware.rbac_access_middleware import RBACAccessMiddleware
-from core_platform.services.finance.capex.proposal_service import CapExProposalService
-from core_platform.services.finance.capex.aop_project_service import AOPProjectService
+from core_platform.services.finance.capex import CapExProposalService, AOPProjectService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 
 

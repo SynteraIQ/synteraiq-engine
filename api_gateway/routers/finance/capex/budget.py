@@ -21,7 +21,7 @@ from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.service_handler import ServiceHandler
-from core_platform.services.finance.capex.capex_budget_service import CapExBudgetService
+from core_platform.services.finance.capex import CapExBudgetService
 
 logger = logging.getLogger(__name__)
 

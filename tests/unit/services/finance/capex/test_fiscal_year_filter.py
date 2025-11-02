@@ -7,7 +7,7 @@ from decimal import Decimal
 from unittest.mock import Mock, AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
-from core_platform.services.finance.capex.aop_project_service import AOPProjectService
+from core_platform.services.finance.capex import AOPProjectService
 from core_platform.entities.finance.capex.aop_project import AOPProject, AOPProjectYear
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
 

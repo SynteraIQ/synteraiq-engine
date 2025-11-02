@@ -14,7 +14,7 @@ import logging
 from flow.agents.base_agent import BaseAgent
 from flow.temporal.models import AgentExecutionInput, AgentExecutionResult
 from core_platform.db.async_session import get_async_session_context
-from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
+from core_platform.services.finance.capex import CrossUtilizationService
 
 logger = logging.getLogger(__name__)
 
