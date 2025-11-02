@@ -660,7 +660,7 @@ class PermissionService(BaseService):
 
             if updated_by:
                 permission.updated_by = updated_by
-            
+
             # Clear cache for all users
             self.clear_cache()
 
@@ -728,7 +728,7 @@ class PermissionService(BaseService):
             # For now, we'll proceed with deletion
 
             await self.session.delete(permission)
-            
+
             # Clear cache for all users
             self.clear_cache()
 
