@@ -43,9 +43,10 @@ from .core.workspace_service import WorkspaceService
 from .core.membership_service import MembershipService
 from .core.permission_service import PermissionService
 
-# System service imports
-from .audit_service import AuditService, AuditSeverity, AuditMaintenanceService
-# from .cleanup_service import CleanupService  # Removed - will implement with entity-specific audit tables
+# System service imports - REMOVED (services moved to audit/ folder)
+# from .audit_service import AuditService, AuditSeverity, AuditMaintenanceService  # DELETED
+# from .cleanup_service import CleanupService  # DELETED
+# ✅ Use: from core_platform.services.audit import AuditQueryService, EventStoreService
 
 __all__ = [
     # Base class
@@ -63,10 +64,10 @@ __all__ = [
     # Membership management
     "MembershipService",
 
-    # System services
-    "AuditService",
-    "AuditSeverity",
-    "AuditMaintenanceService",
+    # System services - REMOVED (moved to audit/ folder)
+    # "AuditService",  # DELETED - use AuditQueryService from services.audit
+    # "AuditSeverity",  # DELETED
+    # "AuditMaintenanceService",  # DELETED
 ]
 
 # Version information
