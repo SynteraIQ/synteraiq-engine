@@ -269,7 +269,7 @@ class CrossUtilizationService:
             ResourceNotFoundException: If request not found
             BusinessException: If insufficient budget
         """
-        from core_platform.services.finance.capex.capex_budget_service import CapExBudgetService
+        from .capex_budget_service import CapExBudgetService
         from core_platform.exceptions import BusinessException
 
         logger.info(f"Executing budget transfers for request {request_id}")
