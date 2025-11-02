@@ -75,7 +75,8 @@ async def create_business_role(
         **request_body.model_dump()
     )
 
-    await session.commit()
+    # Commit is handled by FastAPI's session lifecycle
+    # No manual commit needed in router!
 
     response = BusinessRoleMapper.to_response(role)
     return handler.success_response(
@@ -195,7 +196,7 @@ async def update_business_role(
         )
 
     role = await repo.update(role_id, **update_data)
-    await session.commit()
+    # Commit handled by session lifecycle
 
     response = BusinessRoleMapper.to_response(role)
     return handler.success_response(
@@ -220,7 +221,7 @@ async def delete_business_role(
 
     repo = BusinessRoleRepository(session)
     await repo.delete_by_id(role_id, soft=True, current_user_id=current_user.id)
-    await session.commit()
+    # Commit handled by session lifecycle
 
     return handler.success_response(
         data={"id": str(role_id)},
@@ -253,7 +254,7 @@ async def create_role_mapping(
         **request_body.model_dump()
     )
 
-    await session.commit()
+    # Commit handled by session lifecycle
 
     response = RoleMapMapper.to_response(role_map)
     return handler.success_response(
@@ -380,7 +381,7 @@ async def delete_role_mapping(
 
     repo = RoleMapRepository(session)
     await repo.delete_by_id(role_map_id, soft=True, current_user_id=current_user.id)
-    await session.commit()
+    # Commit handled by session lifecycle
 
     return handler.success_response(
         data={"id": str(role_map_id)},
