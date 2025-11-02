@@ -139,7 +139,7 @@ class WorkflowWorker:
         self.worker = Worker(
             self.client,
             task_queue=self.task_queue,
-            workflows=[UniversalWorkflow],
+            workflows=[UniversalWorkflow],  # Universal orchestrator for all entity types
             activities=[
                 execute_step_activity,
                 # Persistence activities
