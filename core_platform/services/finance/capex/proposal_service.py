@@ -825,13 +825,15 @@ class CapExProposalService(BaseService):
         """
         Get a CapEx proposal by ID - ServiceResult wrapper for router use.
 
+        Returns enriched proposal with user names, department names, etc.
+
         Args:
             proposal_id: Proposal ID
             workspace_id: Optional workspace filter for security
             account_id: Optional account filter for security
 
         Returns:
-            ServiceResult with CapExProposal entity or error
+            ServiceResult with enriched CapExProposal entity or error
         """
         proposal = await self.get_proposal(proposal_id, workspace_id, None, account_id)
 
@@ -841,9 +843,14 @@ class CapExProposalService(BaseService):
                 errors=["PROPOSAL_NOT_FOUND"]
             )
 
+        # ✅ Enrich the single proposal using the same batch method
+        # This ensures consistent enrichment for both get and list operations
+        enriched_proposals = await self._enrich_proposals_batch([proposal])
+        enriched_proposal = enriched_proposals[0] if enriched_proposals else proposal
+
         return ServiceResult.success_result(
             message="Proposal retrieved successfully",
-            data=proposal
+            data=enriched_proposal
         )
 
     # REMOVED: Duplicate update_proposal method (unreachable - overridden by line 1123)
