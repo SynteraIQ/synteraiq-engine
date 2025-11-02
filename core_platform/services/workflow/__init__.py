@@ -3,15 +3,14 @@ Workflow Services
 
 Organized workflow services for definition management and execution.
 
-Current Structure:
-- definitions/: Workflow definitions and visual workflow builder
-- execution/: Workflow runs, querying, and execution
-- core/: Core workflow services (universal workflow, approver resolution)
+KISS Architecture (Simplified):
+- definitions/: Workflow definitions and visual workflow builder (ReactFlow)
+- execution/: Workflow runs, querying, and execution (CQRS pattern)
+- core/: Core workflow services (approver resolution)
 - validation/: Entity validation services
-- facade/: Unified workflow submission interface
 
-Note: Cleaned up orphaned directories (analytics, initialization, registry, search)
-      and duplicate submission_service.py as part of architecture reorganization.
+Note: Removed UniversalWorkflowService and unnecessary facade layer as part of KISS cleanup.
+      WorkflowExecutionService retained (still used by workflow execution router).
 """
 
 # Definition Services
@@ -24,11 +23,10 @@ from .execution import (
     WorkflowApprovalService,       # Commands: Approve, reject
     WorkflowQueryService,          # Queries: Get, list, search
     WorkflowStepTransitionService, # Queries: Get steps, transitions
-    WorkflowExecutionService       # Legacy (deprecated)
+    WorkflowExecutionService,      # Legacy - still used by workflow execution router
 )
 
 # Core Services
-from .core.universal_workflow_service import UniversalWorkflowService
 from .core.approver_resolution_service import ApproverResolutionService
 
 # Validation Services
@@ -47,10 +45,9 @@ __all__ = [
     "WorkflowApprovalService",
     "WorkflowQueryService",
     "WorkflowStepTransitionService",
-    "WorkflowExecutionService",  # Legacy (deprecated)
+    "WorkflowExecutionService",  # Legacy - still used
 
     # Core
-    "UniversalWorkflowService",
     "ApproverResolutionService",
 
     # Validation

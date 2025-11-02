@@ -11,25 +11,20 @@ CQRS Pattern & Clean Architecture:
   - WorkflowQueryService: Get, list, search workflow runs
   - WorkflowStepTransitionService: Get step runs and transitions
 
-Legacy (Deprecated):
-- WorkflowExecutionService: Monolithic service (will be removed)
+Legacy (Still Used):
+- WorkflowExecutionService: Used by workflow execution router (will migrate later)
 """
 
 from .orchestration_service import WorkflowOrchestrationService
 from .approval_service import WorkflowApprovalService
 from .step_transition_service import WorkflowStepTransitionService
 from .query_service import WorkflowQueryService
-
-# Legacy import (deprecated - will be removed)
-from .execution_service import WorkflowExecutionService
+from .execution_service import WorkflowExecutionService  # Legacy - still used by routers
 
 __all__ = [
-    # New focused services
     "WorkflowOrchestrationService",
     "WorkflowApprovalService",
     "WorkflowStepTransitionService",
     "WorkflowQueryService",
-
-    # Legacy (deprecated)
-    "WorkflowExecutionService",
+    "WorkflowExecutionService",  # Legacy - still used
 ]
