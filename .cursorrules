@@ -1,0 +1,194 @@
+# Cursor AI Rules for SynteraIQ Engine
+
+## Documentation Rules
+
+### CRITICAL: Do Not Create Excessive Documentation Files
+
+**Rule**: NEVER create temporary session/progress/summary markdown files unless explicitly requested.
+
+**Forbidden Documentation Patterns**:
+- ❌ Session summaries (SESSION_*.md, TODAY_*.md, TONIGHT_*.md, DAY_*.md)
+- ❌ Progress docs (PROGRESS_*.md, STATUS_*.md, COMPLETE_*.md, SUMMARY_*.md)
+- ❌ Review docs (REVIEW_*.md, AUDIT_*.md, ANALYSIS_*.md) - unless permanent reference
+- ❌ Todo/planning docs (TODO_*.md, PLAN_*.md, NEXT_STEPS_*.md) - use git issues instead
+- ❌ Temporary implementation guides (unless asked to create permanent guide)
+
+**When to Create Documentation**:
+- ✅ Permanent architecture documentation (in `docs/architecture/`)
+- ✅ API guides explicitly requested (in `docs/api/`)
+- ✅ Setup/deployment guides (in `docs/devops/`)
+- ✅ README files for new modules
+- ✅ Only when user explicitly says "document this" or "create a guide"
+
+**Where to Put Information Instead**:
+- ✅ Git commit messages (for what was done)
+- ✅ Code comments (for implementation details)
+- ✅ Update existing documentation (don't create new files)
+- ✅ GitHub issues/tickets (for todos and planning)
+
+**Documentation Organization**:
+- All docs must go in appropriate category folder:
+  - `docs/architecture/` - System architecture
+  - `docs/ai-governance/` - RBAC, audit, compliance
+  - `docs/ai-automation/` - Workflows, playbooks
+  - `docs/ai-integrations/` - Connectors, integrations
+  - `docs/api/` - API guides
+  - `docs/frontend/` - UI guides
+  - `docs/devops/` - Deployment, testing
+  - `docs/finance/` - Finance module
+
+**Examples**:
+
+❌ BAD:
+```
+Creating: SESSION_CLEANUP_COMPLETE.md
+Creating: TODAY_REFACTORING_SUMMARY.md
+Creating: ROUTER_REVIEW_ANALYSIS.md
+```
+
+✅ GOOD:
+```
+Updated git commit message with detailed changes
+Added comments to refactored code
+Updated existing docs/api/README.md
+```
+
+---
+
+## Code Rules
+
+### Python Code Quality
+
+**Type Hints**: Always use type hints
+```python
+# Good
+async def create_proposal(name: str, amount: Decimal) -> ServiceResult[Proposal]:
+    pass
+
+# Bad
+async def create_proposal(name, amount):
+    pass
+```
+
+**Async/Await**: Use async for I/O operations
+```python
+# Good
+async def get_user(user_id: UUID) -> User:
+    return await repository.get_by_id(user_id)
+
+# Bad
+def get_user(user_id: UUID) -> User:
+    return repository.get_by_id(user_id)  # Blocking!
+```
+
+**Error Handling**: Always handle exceptions properly
+```python
+# Good
+try:
+    result = await service.process()
+except ServiceException as e:
+    logger.error(f"Service failed: {e}", exc_info=True)
+    raise
+
+# Bad
+result = await service.process()  # No error handling
+```
+
+---
+
+## Commit Message Rules
+
+**Format**:
+```
+type: short description (max 72 chars)
+
+Detailed explanation of what and why (if needed).
+
+Changes:
+• Item 1
+• Item 2
+```
+
+**Types**: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`
+
+**Examples**:
+
+✅ Good:
+```
+refactor: consolidate pagination logic into helper
+
+Replaced duplicated pagination code across 12 routers with
+build_paginated_response() helper function.
+
+Benefits:
+• Zero duplication
+• Consistent format
+• Single source of truth
+```
+
+❌ Bad:
+```
+updated files
+```
+
+---
+
+## When to Create New Files
+
+### Python Files
+- ✅ New service/repository/mapper
+- ✅ New router endpoint file
+- ✅ Utility functions that are reusable
+- ❌ Temporary scripts (put in `/scripts` if needed)
+
+### Documentation Files
+- ✅ Major architecture docs (with approval)
+- ✅ Permanent guides (API, setup, deployment)
+- ✅ README files for new modules
+- ❌ Session summaries
+- ❌ Progress tracking
+- ❌ Temporary notes
+
+### Test Files
+- ✅ Test files for new features
+- ✅ Integration tests
+- ❌ Temporary test scripts
+
+---
+
+## Router Development Rules
+
+**Always use pagination helper**:
+```python
+from api_gateway.utils.pagination_helper import build_paginated_response
+
+return build_paginated_response(
+    handler=handler,
+    data=items,
+    message=f"Found {len(items)} items",
+    page=page,
+    page_size=page_size,
+    total=total,
+    filters_applied={...}
+)
+```
+
+**Always add filters_applied metadata**:
+```python
+filters_applied={
+    "search": search,
+    "status": status,
+    "department_id": str(department_id) if department_id else None
+}
+```
+
+---
+
+## Summary
+
+**Core Principle**: Be conservative with file creation. Update existing files when possible. Create new files only when explicitly needed or requested.
+
+**Documentation Philosophy**: Less is more. Git history and code comments are often sufficient.
+
+**Remember**: We just deleted 82 obsolete docs. Let's not create more! 😄
+
