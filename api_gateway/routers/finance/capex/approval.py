@@ -703,43 +703,6 @@ async def get_approval_analytics(
 # ============================================================================
 
 # ============================================================================
-# Health Check
+# REMOVED: Health Check Endpoint (44 lines) ❌ DELETED
+# ❌ Use centralized health check at /health instead
 # ============================================================================
-@router.get("/health")
-async def approval_service_health(
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Check approval service health and dependencies."""
-
-    handler = ServiceHandler(session, current_user)
-
-    health_status = {
-        "service": "healthy",
-        "database": "unknown",
-        "timestamp": datetime.now().isoformat()
-    }
-
-    # Check database
-    try:
-        # Simple query to check database connection
-        service_result = await handler.execute_service(
-            service_class=ApprovalService,
-            method_name="get_approval_metadata",
-            workspace_id=current_user.workspace_id
-        )
-
-        if service_result.success:
-            health_status["database"] = "healthy"
-        else:
-            health_status["database"] = "unhealthy"
-            health_status["service"] = "degraded"
-    except Exception as e:
-        health_status["database"] = "unhealthy"
-        health_status["service"] = "degraded"
-        health_status["error"] = str(e)
-
-    return handler.success_response(
-        data=health_status,
-        message=f"Service status: {health_status['service']}"
-    )
