@@ -96,7 +96,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
             'requester_name': requester_name,
             'requester_email': requester_email,
             'current_step_name': entity.current_step or "Pending Approval",
-            'workflow_run_id': str(proposal.workflow_run_id) if proposal and proposal.workflow_run_id else str(entity.id),  # Get from proposal (same as ProposalSearchService!)
+            'workflow_run_id': str(proposal.workflow_run_id) if proposal and proposal.workflow_run_id else str(entity.id),  # Get from proposal
             'attachment_count': attachment_count
         }
 

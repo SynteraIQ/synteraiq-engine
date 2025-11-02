@@ -116,7 +116,7 @@ async def search_proposals_get(
     # Get enriched items from service
     enriched_items = service_result.data.get("items", [])
     total = service_result.data.get("total", 0)
-    
+
     logger.info(f"[SEARCH_PROPOSALS] Got {len(enriched_items)} enriched proposals")
 
     # Transform enriched results using mapper
