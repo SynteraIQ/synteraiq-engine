@@ -200,6 +200,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         self,
         target_entity_type: str,
         target_entity_id: UUID,
+        account_id: Optional[UUID] = None,
         include_step_runs: bool = False,
         skip: int = 0,
         limit: int = 100
@@ -210,6 +211,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         Args:
             target_entity_type: Type of entity
             target_entity_id: ID of the target entity
+            account_id: Optional account ID for tenant isolation
             include_step_runs: Whether to eager load step runs
             skip: Pagination offset
             limit: Pagination limit
@@ -218,12 +220,15 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
             Tuple of (runs list, total count)
         """
         # Base query
-        query = select(WorkflowRun).where(
-            and_(
-                WorkflowRun.target_entity_type == target_entity_type,
-                WorkflowRun.target_entity_id == target_entity_id
-            )
-        )
+        filters = [
+            WorkflowRun.target_entity_type == target_entity_type,
+            WorkflowRun.target_entity_id == target_entity_id
+        ]
+
+        if account_id:
+            filters.append(WorkflowRun.account_id == account_id)
+
+        query = select(WorkflowRun).where(and_(*filters))
 
         # Optionally include step runs
         if include_step_runs:
@@ -264,6 +269,64 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
 
         result = await self.session.execute(query)
         return result.scalar_one_or_none()
+
+    async def get_by_id_with_steps(
+        self,
+        workflow_run_id: UUID
+    ) -> Optional[WorkflowRun]:
+        """
+        Get a workflow run by ID with steps preloaded.
+
+        Args:
+            workflow_run_id: ID of the workflow run
+
+        Returns:
+            WorkflowRun with steps relationship loaded or None
+        """
+        query = (
+            select(WorkflowRun)
+            .where(WorkflowRun.id == workflow_run_id)
+            .options(selectinload(WorkflowRun.steps))
+        )
+
+        result = await self.session.execute(query)
+        return result.scalar_one_or_none()
+
+    async def count_by_workspace_and_year(
+        self,
+        workspace_id: Optional[UUID],
+        year: int
+    ) -> int:
+        """
+        Count workflow runs for a specific workspace and year.
+
+        Used for generating sequential run numbers (e.g., WF-2025-000001).
+
+        Args:
+            workspace_id: Workspace ID (None for account-level workflows)
+            year: Year to filter by
+
+        Returns:
+            Count of existing workflow runs matching the criteria
+        """
+        # Build run number pattern for the year (e.g., "WF-2025-%")
+        pattern = f"WF-{year}-%"
+
+        if workspace_id:
+            # Count runs for specific workspace
+            stmt = select(func.count(WorkflowRun.id)).where(
+                WorkflowRun.workspace_id == workspace_id,
+                WorkflowRun.run_number.like(pattern)
+            )
+        else:
+            # Count account-level runs (workspace_id is NULL)
+            stmt = select(func.count(WorkflowRun.id)).where(
+                WorkflowRun.workspace_id.is_(None),
+                WorkflowRun.run_number.like(pattern)
+            )
+
+        result = await self.session.execute(stmt)
+        return result.scalar() or 0
 
     async def update_step_run(
         self,

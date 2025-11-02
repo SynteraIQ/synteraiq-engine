@@ -5,6 +5,7 @@ Represents a domain or module configuration container within AI Studio
 (e.g., CapEx, HR, Procurement).
 """
 
+from typing import Optional
 from uuid import UUID
 from sqlalchemy import String, Boolean, ForeignKey, Text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -25,10 +26,10 @@ class Playbook(BaseEntity, StandardEntityMixin):
     account_id: Mapped[UUID] = mapped_column(
         ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
     )
-    workspace_id: Mapped[UUID | None] = mapped_column(
+    workspace_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True
     )
-    department_id: Mapped[UUID | None] = mapped_column(
+    department_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
     )
 
@@ -36,8 +37,8 @@ class Playbook(BaseEntity, StandardEntityMixin):
     code: Mapped[str] = mapped_column(String(50), nullable=False, unique=True)
     slug: Mapped[str] = mapped_column(String(100), nullable=False, unique=True, index=True)
     version: Mapped[str] = mapped_column(String(20), nullable=False, default='1.0.0')
-    domain: Mapped[str | None] = mapped_column(String(50))   # finance, operations, procurement, hr, etc.
-    description: Mapped[str | None] = mapped_column(Text)
+    domain: Mapped[Optional[str]] = mapped_column(String(50))   # finance, operations, procurement, hr, etc.
+    description: Mapped[Optional[str]] = mapped_column(Text)
     is_custom: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default='active')
 

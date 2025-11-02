@@ -1,7 +1,22 @@
 """
-Workflow Execution Router - Migrated to ServiceHandler
+Workflow Execution Router - Partially Migrated to Focused Services
 
 Workflow execution management with ServiceHandler pattern.
+
+Migration Status:
+- start_workflow_run → WorkflowOrchestrationService ✓
+- cancel_workflow_with_reason → WorkflowOrchestrationService ✓
+- get_step_run → WorkflowQueryService ✓
+- list_workflow_runs → WorkflowExecutionService (legacy - not yet extracted)
+- get_workflow_run_with_steps → WorkflowExecutionService (legacy - not yet extracted)
+- get_workflow_detail → WorkflowExecutionService (legacy - not yet extracted)
+
+TODO: Extract remaining methods from WorkflowExecutionService:
+- retry_workflow_run (doesn't exist - endpoint will fail)
+- complete_manual_step (doesn't exist - endpoint will fail)
+- get_workflow_history (doesn't exist - endpoint will fail)
+- get_pending_actions (doesn't exist - endpoint will fail)
+- get_analytics (doesn't exist - endpoint will fail)
 """
 
 from typing import List, Optional, Dict, Any
@@ -18,7 +33,11 @@ from api_gateway.mappers.workflow.workflow import WorkflowMapper
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.pagination_helper import build_paginated_response
 
-from core_platform.services.workflow import WorkflowExecutionService
+from core_platform.services.workflow import (
+    WorkflowOrchestrationService,
+    WorkflowQueryService,
+    WorkflowExecutionService  # Legacy - still used for methods not yet extracted
+)
 from core_platform.services.finance.capex import CapExProposalService
 
 router = APIRouter(
@@ -133,7 +152,7 @@ async def start_workflow_run(
 
     # Execute service (session already manages transaction via dependency)
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowOrchestrationService,
         method_name="start_workflow_run",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
@@ -472,7 +491,7 @@ async def cancel_workflow_run(
 
     # Execute service (session already manages transaction via dependency)
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowOrchestrationService,
         method_name="cancel_workflow_with_reason",
         run_id=run_id,
         reason=reason,
@@ -584,10 +603,9 @@ async def get_step_run(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowQueryService,
         method_name="get_step_run",
-        run_id=run_id,
-        step_id=step_id,
+        step_run_id=step_id,
         account_id=current_user.account_id
     )
 

@@ -15,7 +15,6 @@ import re
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, or_
 from sqlalchemy.exc import IntegrityError
 
 from core_platform.entities.workflow import WorkflowDefinition
@@ -148,7 +147,9 @@ class WorkflowDefinitionService(BaseService):
                 approval_matrix=approval_matrix
             )
 
-            await self.session.commit()
+            # Use flush instead of commit (proper architecture!)
+            # Transaction commit should be handled by caller (router/API layer)
+            await self.session.flush()
 
             # Return definition and any warnings
             warnings = [e for e in validation_errors if e.startswith("WARNING")]
@@ -177,7 +178,8 @@ class WorkflowDefinitionService(BaseService):
                 approval_matrix=approval_matrix
             )
 
-            await self.session.commit()
+            # Use flush instead of commit (proper architecture!)
+            await self.session.flush()
             warnings = [e for e in validation_errors if e.startswith("WARNING")]
             return definition, warnings
 
@@ -269,57 +271,19 @@ class WorkflowDefinitionService(BaseService):
         Single method for both listing and searching definitions.
         """
         try:
-            # Build query filters
-            filters = [
-                WorkflowDefinition.account_id == account_id,
-                WorkflowDefinition.deleted_at.is_(None)
-            ]
-
-            if workspace_id:
-                filters.append(WorkflowDefinition.workspace_id == workspace_id)
-
-            if domain:
-                filters.append(WorkflowDefinition.domain == domain)
-
-            if is_active is not None:
-                filters.append(WorkflowDefinition.is_active == is_active)
-
-            if workflow_type:
-                filters.append(WorkflowDefinition.workflow_type == workflow_type)
-
-            # Text search
-            if search_term:
-                filters.append(
-                    or_(
-                        WorkflowDefinition.name.ilike(f"%{search_term}%"),
-                        WorkflowDefinition.slug.ilike(f"%{search_term}%"),
-                        WorkflowDefinition.description.ilike(f"%{search_term}%") if hasattr(WorkflowDefinition, 'description') else False
-                    )
-                )
-
-            # Count total
-            count_query = select(func.count()).select_from(WorkflowDefinition).where(and_(*filters))
-            total_result = await self.session.execute(count_query)
-            total = total_result.scalar() or 0
-
-            # Get paginated results with sorting
-            query = select(WorkflowDefinition).where(and_(*filters))
-
-            # Dynamic sorting
-            if hasattr(WorkflowDefinition, sort_by):
-                sort_column = getattr(WorkflowDefinition, sort_by)
-                if sort_order.lower() == "asc":
-                    query = query.order_by(sort_column.asc())
-                else:
-                    query = query.order_by(sort_column.desc())
-            else:
-                # Default sorting
-                query = query.order_by(WorkflowDefinition.updated_at.desc())
-
-            query = query.limit(limit).offset(offset)
-
-            result = await self.session.execute(query)
-            definitions = result.scalars().all()
+            # Use repository (proper architecture!)
+            definitions, total = await self._repository.list_with_filters(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                domain=domain,
+                is_active=is_active,
+                workflow_type=workflow_type,
+                search_term=search_term,
+                sort_by=sort_by,
+                sort_order=sort_order,
+                limit=limit,
+                offset=offset
+            )
 
             return ServiceResult.success_result(
                 message=f"Found {len(definitions)} workflow definitions",
@@ -448,7 +412,8 @@ class WorkflowDefinitionService(BaseService):
         if not definition:
             raise ValueError(f"Workflow definition {definition_id} not found")
 
-        await self.session.commit()
+        # Use flush instead of commit (proper architecture!)
+        await self.session.flush()
         return definition, warnings
 
     # ========================================================================

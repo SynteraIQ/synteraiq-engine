@@ -802,3 +802,20 @@ class UserRepository(BaseRepository[User]):
 
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def get_by_ids(self, user_ids: List[UUID]) -> List[User]:
+        """
+        Get multiple users by their IDs (batch operation).
+
+        Args:
+            user_ids: List of user IDs
+
+        Returns:
+            List of User entities
+        """
+        if not user_ids:
+            return []
+
+        stmt = select(User).where(User.id.in_(user_ids))
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())

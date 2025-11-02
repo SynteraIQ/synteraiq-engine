@@ -142,10 +142,10 @@ class StepRunRepository(BaseRepository[StepRun]):
     async def get_current_step(self, workflow_run_id: UUID) -> Optional[StepRun]:
         """
         Get the current active step for a workflow run.
-        
+
         Args:
             workflow_run_id: Workflow run UUID
-            
+
         Returns:
             Current StepRun entity or None if no active step
         """
@@ -155,6 +155,85 @@ class StepRunRepository(BaseRepository[StepRun]):
                 StepRun.status.in_(["pending", "running", "paused", "waiting"])
             )
         ).order_by(StepRun.created_at.asc()).limit(1)  # Get only the first/oldest active step
-        
+
         result = await self.session.execute(stmt)
         return result.scalars().first()
+
+    async def find_pending_actions(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        entity_type: Optional[str] = None,
+        user_id: Optional[UUID] = None,
+        limit: int = 50
+    ) -> List[tuple[StepRun, Any]]:
+        """
+        Find pending step runs requiring action with their workflow runs.
+
+        Returns step runs with status pending/waiting_approval/in_progress
+        that belong to active workflow runs.
+
+        Args:
+            account_id: Account UUID for tenant isolation
+            workspace_id: Optional workspace filter
+            entity_type: Optional entity type filter (e.g., 'capex_proposal')
+            user_id: Optional user filter (checks assigned_to in context)
+            limit: Maximum results
+
+        Returns:
+            List of tuples (StepRun, WorkflowRun)
+        """
+        from core_platform.entities.workflow import WorkflowRun
+
+        # Build filters for step runs
+        filters = [
+            StepRun.account_id == account_id,
+            StepRun.status.in_(['pending', 'waiting_approval', 'in_progress'])
+        ]
+
+        if workspace_id:
+            filters.append(StepRun.workspace_id == workspace_id)
+
+        # Join with workflow run
+        stmt = select(StepRun, WorkflowRun).join(
+            WorkflowRun, StepRun.workflow_run_id == WorkflowRun.id
+        ).where(and_(*filters))
+
+        # Filter by entity type if specified
+        if entity_type:
+            stmt = stmt.where(WorkflowRun.entity_type == entity_type)
+
+        # Only include active workflow runs
+        stmt = stmt.where(
+            WorkflowRun.status.in_(['running', 'pending', 'waiting_approval'])
+        )
+
+        # Order by creation date (oldest first - FIFO)
+        stmt = stmt.order_by(StepRun.created_at.asc()).limit(limit)
+
+        result = await self.session.execute(stmt)
+        return list(result.all())
+
+    async def get_by_id_with_workflow(
+        self,
+        step_run_id: UUID
+    ) -> Optional[StepRun]:
+        """
+        Get a step run by ID with workflow_run relationship preloaded.
+
+        Args:
+            step_run_id: Step run UUID
+
+        Returns:
+            StepRun with workflow_run loaded or None
+        """
+        from sqlalchemy.orm import selectinload
+
+        stmt = select(StepRun).where(
+            StepRun.id == step_run_id
+        ).options(
+            selectinload(StepRun.workflow_run)
+        )
+
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
