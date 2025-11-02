@@ -5,7 +5,7 @@
 This directory contains the unified AI platform that consolidates:
 - `/llm` - Enhanced LLM client
 - `/agents` - Domain agents
-- `/flow/tools` - Workflow tools  
+- `/flow/tools` - Workflow tools
 - `/core_ai` - Core AI capabilities
 - Various AI services
 
@@ -25,7 +25,28 @@ ai_platform/
 
 ## See Documentation
 
-- `docs/architecture/ai_platform/1. CURRENT_STATE_ANALYSIS.md` - Current state
-- `docs/architecture/ai_platform/2. VISION_AND_GOALS.md` - Vision
+### Architecture Series
+
+- `docs/architecture/ai_platform/1. CURRENT_STATE_ANALYSIS.md` - Current state analysis
+- `docs/architecture/ai_platform/2. VISION_AND_GOALS.md` - Vision and goals
 - `docs/architecture/ai_platform/3. ARCHITECTURE_BLUEPRINT.md` - Architecture design
+- `docs/architecture/ai_platform/4_MCP_UNIFIED_AGENT_DESIGN.md` - MCP Server & Unified Agents
+- `docs/architecture/ai_platform/5_AGENT_PATTERNS_BEST_PRACTICES.md` - Agent patterns & best practices
+
+### Implementation Status
+
+✅ **Implemented**:
+- Core AI (embeddings, vector DB, chunking)
+- LLM Gateway (routing, providers, streaming)
+- Tools Registry (MCP-compatible)
+- Context Management (RAG, memory)
+- Observability (metrics, tracing, audit)
+- Agent Framework (BaseAgent, specialized agents)
+- Orchestration Layer
+
+📋 **In Progress**:
+- MCP Server Protocol implementation
+- Enhanced chat extensions
+- Multi-agent collaboration
+- Advanced context strategies
 
