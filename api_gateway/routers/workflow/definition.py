@@ -20,8 +20,7 @@ from api_gateway.utils.pagination_helper import build_paginated_response
 
 from core_platform.services.workflow import (
     WorkflowAuthoringService,
-    WorkflowExecutionService,
-    WorkflowDefinitionSearchService
+    WorkflowExecutionService
 )
 
 router = APIRouter(
@@ -215,163 +214,60 @@ async def search_workflow_definitions_get(
 
     handler = ServiceHandler(session, current_user)
 
-    # Use service to build search request - no business logic in router
-    search_req = WorkflowDefinitionSearchService.build_search_request_from_params(
+    # ✅ Use WorkflowDefinitionService.list_definitions (SINGLE service)
+    service_result = await handler.execute_service(
+        service_class=WorkflowDefinitionService,
+        method_name="list_definitions",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        search=search,
-        status=status,
-        category=category,
         is_active=is_active,
-        version=version,
-        date_from=date_from,
-        date_to=date_to,
+        search_term=search,
         sort_by=sort_by,
         sort_order=sort_order,
+        limit=page_size,
+        offset=(page - 1) * page_size
+    )
+
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
+        )
+
+    # Get items and transform
+    items = service_result.data.get("items", [])
+    total = service_result.data.get("total", 0)
+    transformed_items = transform_definitions_to_response(items)
+
+    # Build filters_applied
+    filters_applied = {}
+    if is_active is not None:
+        filters_applied["is_active"] = is_active
+    if search:
+        filters_applied["search"] = search
+
+    return build_paginated_response(
+        handler=handler,
+        data=transformed_items,
+        message=f"Found {len(transformed_items)} workflow definitions",
         page=page,
-        page_size=page_size
-    )
-
-    # Execute search
-    search_service = WorkflowDefinitionSearchService(session)
-    service_result = await search_service.search(search_req)
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
-        )
-
-    # Transform results using common helper
-    items = transform_definitions_to_response(service_result.data.get("items", []))
-
-    # Build response with metadata
-    return handler.success_response(
-        data=items,
-        message=f"Found {len(items)} workflow definitions matching search criteria",
-        meta={
-            "pagination": {
-                "page": service_result.data.get("page", 1),
-                "page_size": service_result.data.get("page_size", 20),
-                "total": service_result.data.get("total", 0),
-                "total_pages": service_result.data.get("total_pages", 1)
-            },
-            "search": {
-                "term": search,
-                "filters": search_req.filters
-            }
-        }
+        page_size=page_size,
+        total=total,
+        filters_applied=filters_applied
     )
 
 
 # ============================================================================
-# Search Workflow Definitions (POST)
+# REMOVED: POST "/search" endpoint (~70 lines)
+# ❌ DUPLICATE of GET "/search" above
+# ✅ Use: GET "/search" instead
 # ============================================================================
-@router.post("/search")
-async def search_workflow_definitions(
-    search_request: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("workflow.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Search workflow definitions with advanced filtering and text search.
-
-    Request body example:
-    {
-        "search_term": "approval",
-        "filters": {
-            "status": "published",
-            "category": "finance",
-            "is_active": true
-        },
-        "sort_by": "created_at",
-        "sort_order": "desc",
-        "page": 1,
-        "page_size": 20
-    }
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    # Use service to build search request - no business logic in router
-    search_req = WorkflowDefinitionSearchService.build_search_request_from_body(
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
-        search_body=search_request
-    )
-
-    # Execute search
-    search_service = WorkflowDefinitionSearchService(session)
-    service_result = await search_service.search(search_req)
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
-        )
-
-    # Transform results using common helper
-    items = transform_definitions_to_response(service_result.data.get("items", []))
-
-    # Build response with metadata
-    return handler.success_response(
-        data=items,
-        message=f"Found {len(items)} workflow definitions matching search criteria",
-        meta={
-            "pagination": {
-                "page": service_result.data.get("page", 1),
-                "page_size": service_result.data.get("page_size", 20),
-                "total": service_result.data.get("total", 0),
-                "total_pages": service_result.data.get("total_pages", 1)
-            },
-            "search": {
-                "term": search_request.get("search_term"),
-                "filters": search_request.get("filters", {})
-            }
-        }
-    )
-
 
 # ============================================================================
-# Get Search Metadata
+# REMOVED: GET "/search/metadata" endpoint (~30 lines)
+# ❌ Was using WorkflowDefinitionSearchService (now deleted)
+# ✅ Can be re-added to WorkflowDefinitionService later if needed
 # ============================================================================
-@router.get("/search/metadata")
-async def get_workflow_definition_search_metadata(
-    _: bool = Depends(PermissionChecker("workflow.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get search metadata for workflow definitions.
-
-    Returns available filter options, field mappings, and statistics
-    that can be used to build search interfaces.
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    # Get metadata from search service
-    search_service = WorkflowDefinitionSearchService(session)
-    service_result = await search_service.get_search_metadata(
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message="Search metadata retrieved successfully",
-        meta={
-            "generated_at": datetime.now().isoformat(),
-            "workspace_id": str(current_user.workspace_id)
-        }
-    )
 
 
 # ============================================================================

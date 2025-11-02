@@ -738,14 +738,28 @@ class WorkflowExecutionService:
         self,
         account_id: UUID,
         workspace_id: Optional[UUID] = None,
+        # Filters
         status: Optional[str] = None,
         definition_id: Optional[UUID] = None,
         target_entity_id: Optional[UUID] = None,
+        entity_type: Optional[str] = None,
+        domain: Optional[str] = None,
+        # Search
+        search_term: Optional[str] = None,
+        # Date range
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        # Sorting
+        sort_by: str = "started_at",
+        sort_order: str = "desc",
+        # Pagination
         limit: int = 20,
         offset: int = 0
     ) -> ServiceResult:
         """
-        List workflow runs with filtering and pagination.
+        List/Search workflow runs with filtering, search, and pagination.
+
+        Single method for both listing and searching workflow runs.
 
         Args:
             account_id: Account ID
@@ -753,13 +767,20 @@ class WorkflowExecutionService:
             status: Optional status filter
             definition_id: Optional definition ID filter
             target_entity_id: Optional target entity ID filter
+            entity_type: Optional entity type filter
+            domain: Optional domain filter
+            search_term: Text search term
+            date_from: Start date filter
+            date_to: End date filter
+            sort_by: Sort field
+            sort_order: Sort order (asc/desc)
             limit: Number of results to return
             offset: Offset for pagination
 
         Returns:
             ServiceResult with data containing items and total count
         """
-        from sqlalchemy import select, func, and_
+        from sqlalchemy import select, func, and_, or_
         from core_platform.entities.workflow.workflow_run import WorkflowRun
 
         # Build query filters
@@ -777,19 +798,49 @@ class WorkflowExecutionService:
         if target_entity_id:
             filters.append(WorkflowRun.target_entity_id == target_entity_id)
 
+        if entity_type:
+            filters.append(WorkflowRun.entity_type == entity_type)
+
+        if domain:
+            filters.append(WorkflowRun.domain == domain)
+
+        # Date range filters
+        if date_from:
+            filters.append(WorkflowRun.started_at >= date_from)
+
+        if date_to:
+            filters.append(WorkflowRun.started_at <= date_to)
+
+        # Text search
+        if search_term:
+            filters.append(
+                or_(
+                    WorkflowRun.current_stage.ilike(f"%{search_term}%"),
+                    WorkflowRun.status.ilike(f"%{search_term}%"),
+                    WorkflowRun.error_message.ilike(f"%{search_term}%") if hasattr(WorkflowRun, 'error_message') else False
+                )
+            )
+
         # Count total
         count_query = select(func.count()).select_from(WorkflowRun).where(and_(*filters))
         total_result = await self.session.execute(count_query)
         total = total_result.scalar() or 0
 
-        # Get paginated results
-        query = (
-            select(WorkflowRun)
-            .where(and_(*filters))
-            .order_by(WorkflowRun.created_at.desc())
-            .limit(limit)
-            .offset(offset)
-        )
+        # Get paginated results with sorting
+        query = select(WorkflowRun).where(and_(*filters))
+
+        # Dynamic sorting
+        if hasattr(WorkflowRun, sort_by):
+            sort_column = getattr(WorkflowRun, sort_by)
+            if sort_order.lower() == "asc":
+                query = query.order_by(sort_column.asc())
+            else:
+                query = query.order_by(sort_column.desc())
+        else:
+            # Default sorting
+            query = query.order_by(WorkflowRun.started_at.desc())
+
+        query = query.limit(limit).offset(offset)
 
         result = await self.session.execute(query)
         runs = result.scalars().all()

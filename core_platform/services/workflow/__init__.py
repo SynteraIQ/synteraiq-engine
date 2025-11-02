@@ -31,9 +31,9 @@ from .execution.query_service import WorkflowQueryService
 # Initialization Services - DELETED (deprecated, used templates)
 # from .initialization.initialization_service import WorkflowInitializationService  # DELETED
 
-# Search Services
-from .search.workflow_search_service import WorkflowSearchService
-from .search.workflow_definition_search_service import WorkflowDefinitionSearchService
+# Search Services - DELETED (consolidated into main services)
+# from .search.workflow_search_service import WorkflowSearchService  # DELETED - use WorkflowExecutionService.list_workflow_runs()
+# from .search.workflow_definition_search_service import WorkflowDefinitionSearchService  # DELETED - use WorkflowDefinitionService.list_definitions()
 
 # Common Services
 # from .common.timeline_service import TimelineService  # REMOVED - router deleted
@@ -65,9 +65,9 @@ __all__ = [
     # Initialization - DELETED (deprecated, used templates)
     # "WorkflowInitializationService",  # DELETED
 
-    # Search
-    "WorkflowSearchService",
-    "WorkflowDefinitionSearchService",
+    # Search - DELETED (consolidated into main services)
+    # "WorkflowSearchService",  # DELETED - use WorkflowExecutionService.list_workflow_runs()
+    # "WorkflowDefinitionSearchService",  # DELETED - use WorkflowDefinitionService.list_definitions()
 
     # Entity Validation
     "EntityValidationService",
