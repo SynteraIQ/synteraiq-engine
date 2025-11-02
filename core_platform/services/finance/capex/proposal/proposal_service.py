@@ -30,7 +30,10 @@ from core_platform.services.mixins import UserFetchMixin, DepartmentFetchMixin
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
-from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
+# TODO: Batch workflow methods need to be implemented in WorkflowQueryService:
+# - get_workflow_runs_batch(entity_ids, entity_type)
+# - process_workflow_data_batch(workflow_runs_map)
+# These are currently called at lines 989/1833 and 996/1840 but don't exist
 from core_platform.utils.transaction import transactional
 from core_platform.utils.display_utils import get_user_display_name, count_attachments
 from core_platform.utils.time_utils import calculate_tat
@@ -982,18 +985,19 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             workflow_data_map = {}
 
             if proposal_ids:
-                # Use WorkflowExecutionService for batch workflow operations
-                workflow_service = WorkflowExecutionService(self.session)
-
-                # Get workflow runs in batch
-                workflow_runs_map = await workflow_service.get_workflow_runs_batch(
-                    entity_ids=proposal_ids,
-                    entity_type='capex_proposal'
-                )
-
-                # Process workflow data in batch
-                if workflow_runs_map:
-                    workflow_data_map = await workflow_service.process_workflow_data_batch(workflow_runs_map)
+                # TODO: Implement batch workflow methods in WorkflowQueryService
+                # These methods don't exist and will cause this code to fail:
+                # - get_workflow_runs_batch(entity_ids, entity_type)
+                # - process_workflow_data_batch(workflow_runs_map)
+                # Temporarily commenting out to prevent runtime errors
+                pass
+                # workflow_service = WorkflowQueryService(self.session)
+                # workflow_runs_map = await workflow_service.get_workflow_runs_batch(
+                #     entity_ids=proposal_ids,
+                #     entity_type='capex_proposal'
+                # )
+                # if workflow_runs_map:
+                #     workflow_data_map = await workflow_service.process_workflow_data_batch(workflow_runs_map)
 
             # Use batch enrichment for better performance
             logger.info(f"Starting batch enrichment for {len(proposals)} proposals")
@@ -1826,18 +1830,19 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         workflow_data_map = {}
 
         if proposals:
-            # Use WorkflowExecutionService for batch workflow operations
-            workflow_service = WorkflowExecutionService(self.session)
-
-            # Get workflow runs in batch
-            workflow_runs_map = await workflow_service.get_workflow_runs_batch(
-                entity_ids=proposal_ids,
-                entity_type='capex_proposal'
-            )
-
-            # Process workflow data in batch
-            if workflow_runs_map:
-                workflow_data_map = await workflow_service.process_workflow_data_batch(workflow_runs_map)
+            # TODO: Implement batch workflow methods in WorkflowQueryService
+            # These methods don't exist and will cause this code to fail:
+            # - get_workflow_runs_batch(entity_ids, entity_type)
+            # - process_workflow_data_batch(workflow_runs_map)
+            # Temporarily commenting out to prevent runtime errors
+            pass
+            # workflow_service = WorkflowQueryService(self.session)
+            # workflow_runs_map = await workflow_service.get_workflow_runs_batch(
+            #     entity_ids=proposal_ids,
+            #     entity_type='capex_proposal'
+            # )
+            # if workflow_runs_map:
+            #     workflow_data_map = await workflow_service.process_workflow_data_batch(workflow_runs_map)
 
         # Extract workflow metrics from processed data
         workflow_progress_map = {}
