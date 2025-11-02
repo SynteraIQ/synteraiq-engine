@@ -22,7 +22,7 @@ from api_gateway.mappers.finance.capex.attachment import AttachmentMapper
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.pagination_helper import build_paginated_response
 
-from core_platform.services.finance.capex.attachment_service import AttachmentService
+from core_platform.services.finance.capex import AttachmentService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/playbooks/{playbook_slug}/attachments", tags=["attachments"])

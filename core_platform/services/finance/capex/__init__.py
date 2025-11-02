@@ -1,22 +1,70 @@
 """
-CapEx services package.
+CapEx Services Package
+
+Organized into logical modules:
+- aop/: Annual Operating Plan services
+- proposal/: Proposal management services
+- approval/: Approval and approval matrix services
+- budget/: Budget and cross-utilization services
+- workflow/: CapEx workflow resolution services
 """
 
-from .proposal_service import CapExProposalService
-from .aop_dashboard_service import AOPDashboardService
-from .autofill_service import CapExAutofillService
-from .aop_project_service import AOPProjectService
-from .aop_upload_service import AOPUploadService
-from .approval_service import ApprovalService
-from .capex_budget_service import CapExBudgetService, BudgetStatus
+# AOP Services
+from .aop import (
+    AOPProjectService,
+    AOPDashboardService,
+    AOPUploadService,
+)
+
+# Proposal Services
+from .proposal import (
+    CapExProposalService,
+    AuthorizedProposalService,
+    CapExAutofillService,
+    AttachmentService,
+)
+
+# Approval Services
+from .approval import (
+    ApprovalService,
+    ApprovalMatrixService,
+)
+
+# Budget Services
+from .budget import (
+    CapExBudgetService,
+    BudgetStatus,
+    CrossUtilizationService,
+)
+
+# Workflow Services
+from .workflow import (
+    CapExWorkflowResolutionService,
+    WorkflowSubmissionService,
+)
 
 __all__ = [
-    "CapExProposalService",
-    "AOPDashboardService",
-    "CapExAutofillService",
+    # AOP
     "AOPProjectService",
+    "AOPDashboardService",
     "AOPUploadService",
+
+    # Proposal
+    "CapExProposalService",
+    "AuthorizedProposalService",
+    "CapExAutofillService",
+    "AttachmentService",
+    "WorkflowSubmissionService",
+
+    # Approval
     "ApprovalService",
+    "ApprovalMatrixService",
+
+    # Budget
     "CapExBudgetService",
-    "BudgetStatus"
+    "BudgetStatus",
+    "CrossUtilizationService",
+
+    # Workflow
+    "CapExWorkflowResolutionService",
 ]

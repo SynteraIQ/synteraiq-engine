@@ -18,7 +18,7 @@ from core_platform.entities.finance.capex import CapExProposal
 from core_platform.entities.workflow import WorkflowRun
 
 from core_platform.services.workflow import WorkflowQueryService, WorkflowExecutionService
-from core_platform.services.finance.capex.proposal_service import CapExProposalService
+from ..proposal import CapExProposalService
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
 from core_platform.services.core.workspace_service import WorkspaceService

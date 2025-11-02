@@ -1262,9 +1262,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             BusinessException: Validation or business rule failures
         """
         from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-        from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
-        from core_platform.services.finance.capex.capex_budget_service import CapExBudgetService
-        from core_platform.services.finance.capex.capex_workflow_resolution_service import CapExWorkflowResolutionService
+        from ..budget import CrossUtilizationService
+        from core_platform.services.finance.capex.budget import CapExBudgetService
+        from ..workflow import CapExWorkflowResolutionService
         from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
         from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
         from core_platform.exceptions import BusinessException
@@ -1401,8 +1401,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         For internal: Creates request + allocations from initiator selections
         For external: Creates request with shortfall amount
         """
-        from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
-        from core_platform.services.finance.capex.capex_budget_service import CapExBudgetService
+        from ..budget import CrossUtilizationService
+        from core_platform.services.finance.capex.budget import CapExBudgetService
         from decimal import Decimal
 
         logger.info(
@@ -1492,7 +1492,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         """
         Resolve workflow definition for proposal and create WorkflowDefinition entity.
         """
-        from core_platform.services.finance.capex.capex_workflow_resolution_service import CapExWorkflowResolutionService
+        from ..workflow import CapExWorkflowResolutionService
         from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
         from core_platform.exceptions import BusinessException
         from uuid import uuid4
@@ -2050,7 +2050,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             # Event 3: Approval History
             if proposal.workflow_run_id:
                 try:
-                    from core_platform.services.finance.capex.approval_service import ApprovalService
+                    from core_platform.services.finance.capex.approval import ApprovalService
                     approval_service = ApprovalService(self.session)
 
                     # Get approval history
@@ -2105,7 +2105,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
             # Event 5: Document Uploads (if we have attachment data)
             try:
-                from core_platform.services.finance.capex.attachment_service import AttachmentService
+                from .attachment_service import AttachmentService
                 attachment_service = AttachmentService(self.session)
 
                 attachments_result = await attachment_service.list_attachments(

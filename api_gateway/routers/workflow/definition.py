@@ -19,7 +19,7 @@ from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.pagination_helper import build_paginated_response
 
 from core_platform.services.workflow import (
-    WorkflowAuthoringService,
+    WorkflowDefinitionService,
     WorkflowExecutionService
 )
 
@@ -98,7 +98,7 @@ async def create_workflow_definition(
 
     # Execute service (session already manages transaction via dependency)
     service_result = await handler.execute_service(
-        service_class=WorkflowAuthoringService,
+        service_class=WorkflowDefinitionService,
         method_name="create_workflow_definition",
         **validated_data
     )
@@ -147,7 +147,7 @@ async def list_workflow_definitions(
     offset = (page - 1) * page_size
 
     service_result = await handler.execute_service(
-        service_class=WorkflowAuthoringService,
+        service_class=WorkflowDefinitionService,
         method_name="list_workflow_definitions",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
@@ -292,7 +292,7 @@ async def get_workflow_definition(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=WorkflowAuthoringService,
+        service_class=WorkflowDefinitionService,
         method_name="get_workflow_definition",
         definition_id=definition_id,
         account_id=current_user.account_id,
@@ -347,7 +347,7 @@ async def update_workflow_definition(
 
     # Execute service (session already manages transaction via dependency)
     service_result = await handler.execute_service(
-        service_class=WorkflowAuthoringService,
+        service_class=WorkflowDefinitionService,
         method_name="update_workflow_definition",
         definition_id=definition_id,
         account_id=current_user.account_id,
@@ -401,7 +401,7 @@ async def delete_workflow_definition(
 
     # Execute service (session already manages transaction via dependency)
     service_result = await handler.execute_service(
-        service_class=WorkflowAuthoringService,
+        service_class=WorkflowDefinitionService,
         method_name="delete_workflow_definition",
         definition_id=definition_id,
         account_id=current_user.account_id,
@@ -459,7 +459,7 @@ async def publish_workflow_definition(
     # Execute service (session already manages transaction via dependency)
 
     service_result = await handler.execute_service(
-            service_class=WorkflowAuthoringService,
+            service_class=WorkflowDefinitionService,
             method_name="publish_workflow_definition",
             definition_id=definition_id,
             account_id=current_user.account_id,
@@ -516,7 +516,7 @@ async def archive_workflow_definition(
     # Execute service (session already manages transaction via dependency)
 
     service_result = await handler.execute_service(
-            service_class=WorkflowAuthoringService,
+            service_class=WorkflowDefinitionService,
             method_name="archive_workflow_definition",
             definition_id=definition_id,
             account_id=current_user.account_id,
@@ -575,7 +575,7 @@ async def clone_workflow_definition(
     # Execute service (session already manages transaction via dependency)
 
     service_result = await handler.execute_service(
-            service_class=WorkflowAuthoringService,
+            service_class=WorkflowDefinitionService,
             method_name="clone_workflow_definition",
             definition_id=definition_id,
             account_id=current_user.account_id,
@@ -625,7 +625,7 @@ async def validate_workflow_schema(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=WorkflowAuthoringService,
+        service_class=WorkflowDefinitionService,
         method_name="validate_workflow_schema",
         schema=schema_data
     )
@@ -719,7 +719,7 @@ async def export_workflow_definition(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=WorkflowAuthoringService,
+        service_class=WorkflowDefinitionService,
         method_name="export_workflow_definition",
         definition_id=definition_id,
         account_id=current_user.account_id,
@@ -775,7 +775,7 @@ async def import_workflow_definition(
     # Execute service (session already manages transaction via dependency)
 
     service_result = await handler.execute_service(
-            service_class=WorkflowAuthoringService,
+            service_class=WorkflowDefinitionService,
             method_name="import_workflow_definition",
             **import_data
         )
