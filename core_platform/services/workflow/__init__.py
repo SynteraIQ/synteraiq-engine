@@ -17,7 +17,7 @@ Structure:
 from .management.definition_service import WorkflowDefinitionService
 # WorkflowTemplateService - DELETED (template functionality not supported)
 from .management.authoring_service import WorkflowAuthoringService
-from .management.workflow_builder_service import WorkflowBuilderService
+from .management.react_flow_workflow_service import ReactFlowWorkflowService
 
 # Execution Services
 from .execution.execution_service import WorkflowExecutionService
@@ -55,7 +55,7 @@ __all__ = [
     "WorkflowDefinitionService",
     # "WorkflowTemplateService",  # DELETED - template functionality not supported
     "WorkflowAuthoringService",
-    "WorkflowBuilderService",
+    "ReactFlowWorkflowService",
 
     # Execution
     "WorkflowExecutionService",

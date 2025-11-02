@@ -19,7 +19,7 @@ from api_gateway.contracts.v1.workflow.builder import (
     WorkflowDefinitionResponse
 )
 from core_platform.db.async_session import get_async_session
-from core_platform.services.workflow import WorkflowBuilderService
+from core_platform.services.workflow.management.react_flow_workflow_service import ReactFlowWorkflowService
 
 router = APIRouter(
     prefix="/workflows/builder",
@@ -66,7 +66,7 @@ async def get_agent_types(
 
     # Execute service
     service_result = await handler.execute_service(
-        service_class=WorkflowBuilderService,
+        service_class=ReactFlowWorkflowService,
         method_name="get_agent_types",
         workspace_id=current_user.workspace_id,
         domain=domain
@@ -129,7 +129,7 @@ async def validate_workflow(
 
     # Execute validation using existing method
     service_result = await handler.execute_service(
-        service_class=WorkflowBuilderService,
+        service_class=ReactFlowWorkflowService,
         method_name="validate_workflow_structure",
         react_flow_data=react_flow_data,
         workflow_name=workflow_name
@@ -185,7 +185,7 @@ async def get_latest_workflow_by_type(
 
     # Get latest workflow by type
     service_result = await handler.execute_service(
-        service_class=WorkflowBuilderService,
+        service_class=ReactFlowWorkflowService,
         method_name="get_latest_workflow_by_type",
         workspace_id=current_user.workspace_id,
         account_id=current_user.account_id,
@@ -256,7 +256,7 @@ async def get_workflow_by_id(
 
     # Get workflow by ID
     service_result = await handler.execute_service(
-        service_class=WorkflowBuilderService,
+        service_class=ReactFlowWorkflowService,
         method_name="get_workflow_by_id",
         workflow_id=workflow_id
     )
@@ -336,7 +336,7 @@ async def create_new_workflow(
 
     # Create workflow using builder service (validates + transforms + saves)
     service_result = await handler.execute_service(
-        service_class=WorkflowBuilderService,
+        service_class=ReactFlowWorkflowService,
         method_name="build_and_save_workflow",
         name=request.name,
         react_flow_data={"react_flow": request.react_flow},
@@ -426,7 +426,7 @@ async def update_workflow(
 
     # Update workflow using builder service (validates + transforms + updates)
     service_result = await handler.execute_service(
-        service_class=WorkflowBuilderService,
+        service_class=ReactFlowWorkflowService,
         method_name="update_workflow_from_builder",
         workflow_id=workflow_id,
         react_flow_data={"react_flow": request.react_flow},
