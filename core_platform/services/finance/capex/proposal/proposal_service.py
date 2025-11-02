@@ -9,7 +9,8 @@ from uuid import UUID
 from decimal import Decimal
 from datetime import datetime, timezone, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, func, update
+# Removed: from sqlalchemy import select, and_, or_, func, update
+# ✅ No direct DB access - all queries go through repositories
 from sqlalchemy.orm import joinedload, selectinload
 
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
@@ -1147,23 +1148,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             data=proposal
         )
 
-    # REMOVED: Duplicate submit_proposal method (unreachable - overridden by line 1524)
-    # This was 260 lines of dead code that could never be called
 
-    # @transactional()
-    # @audit_event(
-    #     event_type="proposal.approved",
-    #     entity_type="proposal",
-    #     extract_entity_id=lambda result: result.data.get('id') if result.data else None,
-    #     extract_payload=lambda args, kwargs, result: {
-    #         "name": result.data.get('name'),
-    #         "approved_amount": str(result.data.get('approved_amount')) if result.data.get('approved_amount') else None,
-    #         "requested_amount": str(result.data.get('amount')),
-    #         "status": result.data.get('status'),
-    #         "comments": kwargs.get("comments")
-    #     } if result.data else {},
-    #     extract_actor_id=lambda args, kwargs: kwargs.get("approved_by")
-    # )
     async def update_proposal_status(
         self,
         proposal_id: UUID,
@@ -1935,24 +1920,6 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         return enriched_proposals
 
-    # Helper methods for list_proposals enrichment
-    # Note: Workflow-specific methods have been moved to WorkflowExecutionService for better separation of concerns
-
-    # ========================================
-    # Lightweight Internal Methods for Service-to-Service Calls
-    # ========================================
-
-    # ============================================================================
-    # REMOVED: More duplicate workflow methods (172 lines)
-    # ============================================================================
-    # Deleted methods (moved to WorkflowSubmissionService):
-    # - _auto_start_workflow_for_proposal() → WorkflowSubmissionService._start_temporal_workflow()
-    # - _determine_workflow_for_proposal() → WorkflowSubmissionService._get_or_create_workflow_definition()
-    # ============================================================================
-
-    # ========================================
-    # Utility Methods
-    # ========================================
 
     async def _generate_proposal_number(
         self,
@@ -1973,7 +1940,6 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             Generated proposal number
         """
         from core_platform.repositories.core.department import DepartmentRepository
-        from sqlalchemy import select, func, and_
 
         # Get department to extract code
         dept_repo = DepartmentRepository(self.session)
@@ -1989,19 +1955,12 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         # Get fiscal year
         year = fiscal_year or datetime.now().year
 
-        # Get next sequence number for this department + year
-        # Find max sequence for proposals with pattern: {DEPT_CODE}-{YEAR}-{XXX}
+        # Get next sequence number for this department + year via repository
         pattern = f"{dept_code}-{year}-%"
-
-        stmt = select(func.count(CapExProposal.id)).where(
-            and_(
-                CapExProposal.proposal_no.like(pattern),
-                CapExProposal.department_id == department_id
-            )
+        count = await self._proposal_repo.count_by_pattern(
+            pattern=pattern,
+            department_id=department_id
         )
-
-        result = await self.session.execute(stmt)
-        count = result.scalar() or 0
 
         # Next sequence number
         sequence = count + 1
