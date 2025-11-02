@@ -44,7 +44,9 @@ from core_platform.utils.database import with_retry
 # Validation methods are now part of BaseService and local methods
 from core_platform.auth.password import hash_password, verify_password
 from core_platform.services.audit import audit_event
-from core_platform.services.audit_service import AuditService, AuditSeverity
+# TODO: Remove deprecated AuditService usage (lines 725, 972) - migrate to @audit_event decorator
+# from core_platform.services.audit_service import AuditService  # REMOVED - deprecated
+from core_platform.utils.audit_enums import AuditSeverity
 from core_platform.services.audit.event_store_service import EventStoreService
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus

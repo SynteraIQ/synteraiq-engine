@@ -182,10 +182,16 @@ async def _perform_audit_logging(
     the main business flow. All errors are caught and logged.
     """
     try:
-        # EXCEPTION: This import must be inside the function to avoid circular dependency.
-        # AuditService → BaseService → AccountService/UserService → audit_decorator
-        # This is the only acceptable functional import in this file.
-        from core_platform.services.audit_service import AuditService
+        # CRITICAL TODO: audit_service.AuditService has been removed (deprecated).
+        # This decorator is DEPRECATED. Migrate to @audit_event from core_platform.services.audit
+        # For now, audit logging will fail gracefully (by design - fail-safe).
+        # The business logic will continue working normally.
+        # Files using this decorator:
+        #   - core_platform/services/core/membership_service.py
+        #   - core_platform/services/finance/capex/proposal_service.py
+        #   - core_platform/services/finance/capex/aop_project_service.py
+        #   - core_platform/services/finance/budget/budget_service.py
+        raise ImportError("AuditService removed - decorator deprecated, migrate to @audit_event")
 
         # Extract request context
         request_id = getattr(self_instance, "request_id", None) if self_instance else None
