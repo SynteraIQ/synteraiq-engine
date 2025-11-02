@@ -2252,6 +2252,10 @@ class CapExProposalService(BaseService):
             user_repo = UserRepository(self.session)
             users = await user_repo.get_many_by_ids(list(user_ids))
 
+            logger.debug(f"🔍 Batch user fetch: requested {len(user_ids)} users, got {len(users)} users")
+            logger.debug(f"🔍 Requested user IDs: {user_ids}")
+            logger.debug(f"🔍 Fetched user IDs: {[u.id for u in users]}")
+
             for user in users:
                 users_map[user.id] = {
                     'id': user.id,
@@ -2261,6 +2265,12 @@ class CapExProposalService(BaseService):
                     'display_name': f"{user.first_name} {user.last_name}".strip() if user.first_name or user.last_name else user.email,
                     'full_name': f"{user.first_name} {user.last_name}".strip() if user.first_name and user.last_name else None
                 }
+                logger.debug(f"🔍 User {user.id}: display_name='{users_map[user.id]['display_name']}'")
+
+            # Log if any requested users were not found
+            missing_users = user_ids - {u.id for u in users}
+            if missing_users:
+                logger.warning(f"⚠️ Missing users in DB: {missing_users}")
 
         # Extract workflow metrics from processed data
         workflow_progress_map = {}
@@ -2280,6 +2290,14 @@ class CapExProposalService(BaseService):
             updater = users_map.get(proposal.updated_by) if proposal.updated_by else None
             submitter = users_map.get(proposal.submitted_by) if proposal.submitted_by else None
             approver = users_map.get(proposal.approved_by) if proposal.approved_by else None
+            
+            # Debug logging for this proposal
+            logger.debug(f"🔍 Proposal {proposal.id} ({proposal.proposal_no}):")
+            logger.debug(f"  created_by={proposal.created_by}, creator_found={creator is not None}")
+            if creator:
+                logger.debug(f"  creator_display_name={creator.get('display_name')}")
+            else:
+                logger.warning(f"  ⚠️ Creator not found in users_map! created_by={proposal.created_by}")
 
             # Get department name from batch-fetched departments
             department_name = None
