@@ -820,11 +820,9 @@ class WorkflowQueryService(BaseService):
             - workspace_info: Workspace and department information
         """
         try:
-            from sqlalchemy import select
-            from core_platform.entities.core.user import User
-            from core_platform.entities.core.workspace import Workspace
-            from core_platform.entities.core.department import Department
-            from core_platform.entities.core.user_department import UserDepartment
+            from core_platform.repositories.core.user import UserRepository
+            from core_platform.repositories.core.workspace import WorkspaceRepository
+            from core_platform.repositories.core.department_membership import DepartmentMembershipRepository
 
             logger.info(f"Getting workflow detail for run {run_id}")
 
@@ -863,12 +861,11 @@ class WorkflowQueryService(BaseService):
                                 except:
                                     pass
 
-            # Batch fetch all users
+            # Batch fetch all users via repository (proper architecture!)
             users_map = {}
             if user_ids:
-                stmt = select(User).where(User.id.in_(list(user_ids)))
-                result = await self.session.execute(stmt)
-                users = result.scalars().all()
+                user_repo = UserRepository(self.session)
+                users = await user_repo.get_by_ids(list(user_ids))
 
                 for user in users:
                     users_map[str(user.id)] = {
@@ -877,31 +874,27 @@ class WorkflowQueryService(BaseService):
                         'email': user.email
                     }
 
-            # Get workspace info
+            # Get workspace info via repository (proper architecture!)
             workspace_info = {}
             if workflow_run.workspace_id:
-                stmt = select(Workspace).where(Workspace.id == workflow_run.workspace_id)
-                result = await self.session.execute(stmt)
-                workspace = result.scalar_one_or_none()
+                workspace_repo = WorkspaceRepository(self.session)
+                workspace = await workspace_repo.get(workflow_run.workspace_id)
 
                 if workspace:
                     workspace_info['workspace_id'] = str(workspace.id)
                     workspace_info['workspace_name'] = workspace.name
 
-            # Get departments for the user who started the workflow
+            # Get departments for the user via repository (proper architecture!)
             department_info = []
             if workflow_run.started_by:
                 try:
-                    stmt = select(UserDepartment, Department).join(
-                        Department, UserDepartment.department_id == Department.id
-                    ).where(
-                        UserDepartment.user_id == workflow_run.started_by,
-                        UserDepartment.is_active == True
+                    dept_membership_repo = DepartmentMembershipRepository(self.session)
+                    dept_memberships = await dept_membership_repo.get_departments_with_details(
+                        user_id=workflow_run.started_by,
+                        active_only=True
                     )
-                    result = await self.session.execute(stmt)
-                    user_departments = result.all()
 
-                    for user_dept, dept in user_departments:
+                    for membership, dept in dept_memberships:
                         department_info.append({
                             'id': str(dept.id),
                             'name': dept.name
@@ -934,4 +927,193 @@ class WorkflowQueryService(BaseService):
                 message="Failed to get workflow detail",
                 errors=[f"System error: {str(e)}"],
                 metadata={"run_id": str(run_id), "error_type": type(e).__name__}
+            )
+
+    async def get_workflow_history(
+        self,
+        run_id: UUID,
+        account_id: UUID,
+        include_actor: bool = True
+    ) -> ServiceResult[List[Dict[str, Any]]]:
+        """
+        Get complete audit trail / history for a workflow run.
+
+        Returns chronological timeline of all events (workflow started, steps completed,
+        approvals, status changes, etc.).
+
+        Args:
+            run_id: Workflow run ID
+            account_id: Account ID for tenant isolation
+            include_actor: Whether to include actor/user information
+
+        Returns:
+            ServiceResult with list of timeline events
+        """
+        try:
+            from core_platform.repositories.workflow.tracking_event import WorkflowTrackingRepository
+
+            logger.info(f"Getting workflow history for run {run_id}")
+
+            # First verify the workflow run exists and belongs to account
+            run_result = await self.get_workflow_run(run_id, account_id)
+            if not run_result.success:
+                return run_result
+
+            # Get timeline from tracking repository
+            tracking_repo = WorkflowTrackingRepository(self.session)
+            events = await tracking_repo.get_workflow_timeline(
+                workflow_run_id=run_id,
+                include_actor=include_actor
+            )
+
+            # Transform events to API-friendly format
+            timeline = []
+            for event in events:
+                event_data = {
+                    'id': str(event.id),
+                    'event_type': event.event_type.value if hasattr(event.event_type, 'value') else str(event.event_type),
+                    'timestamp': event.timestamp.isoformat() if event.timestamp else None,
+                    'actor_type': event.actor_type,
+                    'step_id': event.step_id,
+                    'step_name': event.step_name,
+                    'previous_state': event.previous_state,
+                    'new_state': event.new_state,
+                    'metadata': event.event_metadata
+                }
+
+                # Add actor info if included
+                if include_actor and hasattr(event, 'actor') and event.actor:
+                    event_data['actor'] = {
+                        'id': str(event.actor.id),
+                        'name': f"{event.actor.first_name or ''} {event.actor.last_name or ''}".strip() or "Unknown",
+                        'email': event.actor.email
+                    }
+                elif event.actor_id:
+                    event_data['actor_id'] = str(event.actor_id)
+
+                timeline.append(event_data)
+
+            logger.info(f"Retrieved {len(timeline)} history events for workflow {run_id}")
+
+            return ServiceResult.success_result(
+                message=f"Retrieved {len(timeline)} history events",
+                data=timeline,
+                metadata={
+                    "run_id": str(run_id),
+                    "events_count": len(timeline)
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to get workflow history: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get workflow history",
+                errors=[f"System error: {str(e)}"],
+                metadata={"run_id": str(run_id), "error_type": type(e).__name__}
+            )
+
+    async def get_pending_actions(
+        self,
+        account_id: UUID,
+        user_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None,
+        entity_type: Optional[str] = None,
+        limit: int = 50
+    ) -> ServiceResult[List[Dict[str, Any]]]:
+        """
+        Get all pending actions requiring user attention.
+
+        Returns workflows and steps that are waiting for:
+        - Approvals
+        - Manual completions
+        - User decisions
+
+        Args:
+            account_id: Account ID for tenant isolation
+            user_id: Filter by specific user (if None, gets all pending for account)
+            workspace_id: Optional workspace filter
+            entity_type: Optional entity type filter (e.g., 'capex_proposal')
+            limit: Maximum number of actions to return
+
+        Returns:
+            ServiceResult with list of pending actions
+        """
+        try:
+            logger.info(
+                f"Getting pending actions for account {account_id}, "
+                f"user_id={user_id}, workspace_id={workspace_id}"
+            )
+
+            # Use repository to get pending actions (proper architecture!)
+            rows = await self._step_repo.find_pending_actions(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                entity_type=entity_type,
+                user_id=user_id,
+                limit=limit
+            )
+
+            # Transform to pending actions
+            pending_actions = []
+            for step_run, workflow_run in rows:
+                # Check if user is assigned (if user_id filter is specified)
+                if user_id:
+                    assigned_to = []
+                    if step_run.context and 'assigned_to' in step_run.context:
+                        assigned_to = step_run.context.get('assigned_to', [])
+                        # Convert to string UUIDs for comparison
+                        assigned_to = [str(uid) for uid in assigned_to]
+
+                    # Skip if user is not assigned
+                    if assigned_to and str(user_id) not in assigned_to:
+                        continue
+
+                action = {
+                    'id': str(step_run.id),
+                    'type': 'step_action',
+                    'step_id': step_run.step_id,
+                    'step_name': step_run.step_name,
+                    'step_type': step_run.step_type,
+                    'status': step_run.status,
+                    'workflow_run_id': str(workflow_run.id),
+                    'workflow_run_number': workflow_run.run_number if hasattr(workflow_run, 'run_number') else None,
+                    'entity_type': workflow_run.entity_type,
+                    'entity_id': str(workflow_run.entity_id),
+                    'created_at': step_run.created_at.isoformat() if step_run.created_at else None,
+                    'context': step_run.context or {}
+                }
+
+                # Add assigned users if available
+                if step_run.context and 'assigned_to' in step_run.context:
+                    action['assigned_to'] = step_run.context.get('assigned_to', [])
+
+                # Add workflow context for additional info
+                if workflow_run.context:
+                    action['workflow_context'] = {
+                        'proposal_id': workflow_run.context.get('proposal_id'),
+                        'proposal_title': workflow_run.context.get('proposal_title'),
+                        'amount': workflow_run.context.get('amount'),
+                        'department': workflow_run.context.get('department')
+                    }
+
+                pending_actions.append(action)
+
+            logger.info(f"Found {len(pending_actions)} pending actions")
+
+            return ServiceResult.success_result(
+                message=f"Found {len(pending_actions)} pending actions",
+                data=pending_actions,
+                metadata={
+                    "account_id": str(account_id),
+                    "user_id": str(user_id) if user_id else None,
+                    "count": len(pending_actions)
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to get pending actions: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get pending actions",
+                errors=[f"System error: {str(e)}"],
+                metadata={"account_id": str(account_id)}
             )
