@@ -3,9 +3,12 @@ Temporal activity definitions.
 
 Activities are the building blocks of workflows, organized by concern:
 - execution.py: Step execution and validation
-- persistence.py: Database operations for workflow state
+- workflow_persistence.py: Workflow and step state persistence
+- workflow_tracking.py: Event tracking and step status updates
 - notifications.py: Sending notifications via various channels
-- rules.py: Rule evaluation for conditional logic
+- approval_persistence.py: Approval request updates
+- entity_updates.py: Entity status updates
+- decision_handler.py: Post-approval business logic
 """
 
 # Execution activities
@@ -37,7 +40,6 @@ from flow.temporal.activities.approval_persistence import (
 # Workflow persistence activities
 from flow.temporal.activities.workflow_persistence import (
     track_workflow_event_activity,
-    update_workflow_state_activity
 )
 
 # Decision handler activities (post-approval business logic)
@@ -47,7 +49,6 @@ from flow.temporal.activities.decision_handler import (
 )
 
 # Backward compatibility aliases
-track_event_activity = track_workflow_event_activity
 send_approval_notification_activity = send_approval_request_activity
 
 # Placeholder for cleanup activity (if not implemented yet)
@@ -78,16 +79,14 @@ __all__ = [
     # Approval Persistence
     "update_approval_request_activity",
 
-    # Workflow Persistence
+    # Workflow Persistence & Tracking
     "track_workflow_event_activity",
-    "update_workflow_state_activity",
 
     # Decision Handlers
     "handle_approval_decision_activity",
     "handle_rejection_decision_activity",
 
     # Backward compatibility
-    "track_event_activity",
     "send_approval_notification_activity",
     "cleanup_workflow_resources_activity"
 ]

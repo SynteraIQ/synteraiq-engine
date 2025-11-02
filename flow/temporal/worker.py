@@ -21,18 +21,21 @@ from temporalio.worker import Worker
 from flow.temporal.workflows.universal_workflow import UniversalWorkflow
 from flow.temporal.activities import (
     execute_step_activity,
-    track_event_activity,
-    update_workflow_state_activity,
     send_approval_notification_activity,
     cleanup_workflow_resources_activity
 )
-from flow.temporal.activities.persistence import (
+from flow.temporal.activities.workflow_persistence import (
     create_workflow_run_activity,
-    # update_step_status_activity,
-    # complete_workflow_run_activity
+    record_workflow_started,
+    record_step_started,
+    record_step_completed,
+    record_workflow_completed,
+    update_workflow_current_step_activity,
 )
 from flow.temporal.activities.notifications import (
-    send_notification_activity
+    send_notification_activity,
+    send_approval_decision_notification_activity,
+    send_approval_timeout_notification_activity
 )
 from flow.temporal.activities.approval_persistence import (
     update_approval_request_activity
@@ -41,20 +44,9 @@ from flow.temporal.activities.entity_updates import (
     update_entity_status_activity
 )
 from flow.temporal.activities.workflow_tracking import (
-    track_workflow_event_activity as track_event_v2,
+    track_workflow_event_activity,
     update_step_status_activity,
     initialize_step_runs_activity
-)
-from flow.temporal.activities.notifications import (
-    send_approval_decision_notification_activity,
-    send_approval_timeout_notification_activity
-)
-from flow.temporal.activities.workflow_persistence import (
-    record_workflow_started,
-    record_step_started,
-    record_step_completed,
-    record_workflow_completed,
-    update_workflow_current_step_activity,
 )
 from flow.temporal.models import WorkerConfig
 
@@ -139,32 +131,32 @@ class WorkflowWorker:
         self.worker = Worker(
             self.client,
             task_queue=self.task_queue,
-            workflows=[UniversalWorkflow],
+            workflows=[UniversalWorkflow],  # Universal orchestrator for all entity types
             activities=[
+                # Step execution
                 execute_step_activity,
-                # Persistence activities
+                # Workflow persistence
                 create_workflow_run_activity,
-                # Workflow tracking activities
-                initialize_step_runs_activity,
-                update_step_status_activity,
-                track_event_v2,
-                # Workflow persistence activities (record_* functions)
                 record_workflow_started,
                 record_step_started,
                 record_step_completed,
                 record_workflow_completed,
                 update_workflow_current_step_activity,
-                # Notification activities
+                # Workflow tracking
+                track_workflow_event_activity,
+                initialize_step_runs_activity,
+                update_step_status_activity,
+                # Notifications
                 send_notification_activity,
                 send_approval_notification_activity,
                 send_approval_decision_notification_activity,
                 send_approval_timeout_notification_activity,
-                # Cleanup activities
-                cleanup_workflow_resources_activity,
                 # Approval persistence
                 update_approval_request_activity,
                 # Entity updates
                 update_entity_status_activity,
+                # Cleanup
+                cleanup_workflow_resources_activity,
             ],
             max_concurrent_activities=self.max_concurrent_activities,
             max_concurrent_workflow_tasks=self.max_concurrent_workflows,

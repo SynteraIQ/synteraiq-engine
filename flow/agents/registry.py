@@ -116,9 +116,11 @@ class AgentRegistry:
         from flow.agents.domain.finance.three_way_match import ThreewaymatchAgent
         from flow.agents.domain.finance.gl_posting import GlpostingAgent
         from flow.agents.domain.finance.budget_transfer import BudgetTransferAgent
+        from flow.agents.domain.finance.cross_utilization import CrossUtilizationAgent
 
         self.register_domain("budget_check_agent", BudgetCheckAgent)
         self.register_domain("budget_transfer_agent", BudgetTransferAgent)
+        self.register_domain("cross_utilization_agent", CrossUtilizationAgent)
         self.register_domain("roi_calculator_agent", RoicalculatorAgent)
         self.register_domain("three_way_match_agent", ThreewaymatchAgent)
         self.register_domain("gl_posting_agent", GlpostingAgent)
