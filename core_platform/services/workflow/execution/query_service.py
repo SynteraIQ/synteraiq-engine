@@ -643,3 +643,295 @@ class WorkflowQueryService(BaseService):
                 errors=[f"System error: {str(e)}"],
                 metadata={"account_id": str(account_id)}
             )
+
+    async def list_workflow_runs(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        # Filters
+        status: Optional[str] = None,
+        definition_id: Optional[UUID] = None,
+        target_entity_id: Optional[UUID] = None,
+        entity_type: Optional[str] = None,
+        domain: Optional[str] = None,
+        # Search
+        search_term: Optional[str] = None,
+        # Date range
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        # Sorting
+        sort_by: str = "started_at",
+        sort_order: str = "desc",
+        # Pagination
+        limit: int = 20,
+        offset: int = 0
+    ) -> ServiceResult:
+        """
+        List/Search workflow runs with filtering, search, and pagination.
+
+        Single method for both listing and searching workflow runs.
+
+        Args:
+            account_id: Account ID
+            workspace_id: Optional workspace ID for scoping
+            status: Optional status filter
+            definition_id: Optional definition ID filter
+            target_entity_id: Optional target entity ID filter
+            entity_type: Optional entity type filter
+            domain: Optional domain filter (not yet implemented in repository)
+            search_term: Text search term
+            date_from: Start date filter
+            date_to: End date filter
+            sort_by: Sort field
+            sort_order: Sort order (asc/desc)
+            limit: Number of results to return
+            offset: Offset for pagination
+
+        Returns:
+            ServiceResult with data containing items and total count
+        """
+        try:
+            logger.info(
+                f"Listing workflow runs for account {account_id}, "
+                f"filters: status={status}, entity_type={entity_type}, "
+                f"search_term={search_term}"
+            )
+
+            # Use repository's search method
+            runs, total = await self._run_repo.search_workflow_runs(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                entity_type=entity_type,
+                entity_id=target_entity_id,
+                status=status,
+                search_term=search_term,
+                date_from=date_from,
+                date_to=date_to,
+                sort_by=sort_by,
+                sort_order=sort_order,
+                limit=limit,
+                offset=offset
+            )
+
+            logger.info(f"Found {total} workflow runs, returning {len(runs)} items")
+
+            return ServiceResult.success_result(
+                message=f"Found {total} workflow runs",
+                data={
+                    "items": runs,
+                    "total": total,
+                    "limit": limit,
+                    "offset": offset
+                },
+                metadata={
+                    "account_id": str(account_id),
+                    "filters_applied": {
+                        "status": status,
+                        "entity_type": entity_type,
+                        "search_term": search_term is not None
+                    }
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to list workflow runs: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list workflow runs",
+                errors=[f"System error: {str(e)}"],
+                metadata={"account_id": str(account_id)}
+            )
+
+    async def get_workflow_run_with_steps(
+        self,
+        run_id: UUID,
+        account_id: UUID,
+        include_steps: bool = True
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get workflow run with its steps.
+
+        Args:
+            run_id: Workflow run ID
+            account_id: Account ID for tenant isolation
+            include_steps: Whether to include step runs
+
+        Returns:
+            ServiceResult with workflow run and steps
+        """
+        try:
+            logger.info(f"Getting workflow run {run_id} with steps={include_steps}")
+
+            # Get the workflow run
+            run_result = await self.get_workflow_run(run_id, account_id)
+            if not run_result.success:
+                return run_result
+
+            workflow_run = run_result.data
+
+            # Get steps conditionally
+            steps = []
+            if include_steps:
+                from core_platform.services.workflow.execution.step_transition_service import WorkflowStepTransitionService
+                step_service = WorkflowStepTransitionService(self.session)
+                steps = await step_service.get_steps_for_run(run_id)
+
+            return ServiceResult.success_result(
+                message="Workflow run retrieved successfully",
+                data={
+                    'workflow_run': workflow_run,
+                    'steps': steps
+                },
+                metadata={
+                    "run_id": str(run_id),
+                    "status": workflow_run.status if workflow_run else None,
+                    "steps_count": len(steps)
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to get workflow run with steps: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get workflow run",
+                errors=[f"System error: {str(e)}"],
+                metadata={"run_id": str(run_id), "error_type": type(e).__name__}
+            )
+
+    async def get_workflow_detail(
+        self,
+        run_id: UUID,
+        account_id: UUID,
+        current_user_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get workflow run detail with enriched data (users, workspace, departments).
+
+        This method returns structured data. API layer should handle presentation mapping.
+
+        Args:
+            run_id: The workflow run ID
+            account_id: Account ID for tenant isolation
+            current_user_id: Current user ID for permissions (optional)
+
+        Returns:
+            ServiceResult containing workflow detail with:
+            - workflow_run: The run entity
+            - steps: List of step runs
+            - users_map: Map of user IDs to user info
+            - workspace_info: Workspace and department information
+        """
+        try:
+            from sqlalchemy import select
+            from core_platform.entities.core.user import User
+            from core_platform.entities.core.workspace import Workspace
+            from core_platform.entities.core.department import Department
+            from core_platform.entities.core.user_department import UserDepartment
+
+            logger.info(f"Getting workflow detail for run {run_id}")
+
+            # Get the workflow run with steps
+            run_result = await self.get_workflow_run(run_id, account_id)
+            if not run_result.success:
+                return run_result
+
+            workflow_run = run_result.data
+
+            # Get all steps for the workflow
+            from core_platform.services.workflow.execution.step_transition_service import WorkflowStepTransitionService
+            step_service = WorkflowStepTransitionService(self.session)
+            steps = await step_service.get_steps_for_run(run_id)
+
+            # Collect all user IDs we need to resolve
+            user_ids = set()
+
+            # Add started_by user
+            if workflow_run.started_by:
+                user_ids.add(workflow_run.started_by)
+
+            # Add users from steps
+            for step in steps:
+                if hasattr(step, 'actor_id') and step.actor_id:
+                    user_ids.add(step.actor_id)
+
+                # Check context for assigned users
+                if hasattr(step, 'context') and step.context:
+                    assigned_to_list = step.context.get('assigned_to', [])
+                    if isinstance(assigned_to_list, list):
+                        for user_id in assigned_to_list:
+                            if isinstance(user_id, (str, UUID)):
+                                try:
+                                    user_ids.add(UUID(str(user_id)))
+                                except:
+                                    pass
+
+            # Batch fetch all users
+            users_map = {}
+            if user_ids:
+                stmt = select(User).where(User.id.in_(list(user_ids)))
+                result = await self.session.execute(stmt)
+                users = result.scalars().all()
+
+                for user in users:
+                    users_map[str(user.id)] = {
+                        'id': str(user.id),
+                        'name': f"{user.first_name or ''} {user.last_name or ''}".strip() or "Unknown",
+                        'email': user.email
+                    }
+
+            # Get workspace info
+            workspace_info = {}
+            if workflow_run.workspace_id:
+                stmt = select(Workspace).where(Workspace.id == workflow_run.workspace_id)
+                result = await self.session.execute(stmt)
+                workspace = result.scalar_one_or_none()
+
+                if workspace:
+                    workspace_info['workspace_id'] = str(workspace.id)
+                    workspace_info['workspace_name'] = workspace.name
+
+            # Get departments for the user who started the workflow
+            department_info = []
+            if workflow_run.started_by:
+                try:
+                    stmt = select(UserDepartment, Department).join(
+                        Department, UserDepartment.department_id == Department.id
+                    ).where(
+                        UserDepartment.user_id == workflow_run.started_by,
+                        UserDepartment.is_active == True
+                    )
+                    result = await self.session.execute(stmt)
+                    user_departments = result.all()
+
+                    for user_dept, dept in user_departments:
+                        department_info.append({
+                            'id': str(dept.id),
+                            'name': dept.name
+                        })
+                except Exception as dept_err:
+                    logger.warning(f"Could not fetch departments: {dept_err}")
+
+            workspace_info['departments'] = department_info
+
+            return ServiceResult.success_result(
+                message="Workflow detail retrieved successfully",
+                data={
+                    'workflow_run': workflow_run,
+                    'steps': steps,
+                    'users_map': users_map,
+                    'workspace_info': workspace_info,
+                    'current_user_id': str(current_user_id) if current_user_id else None
+                },
+                metadata={
+                    "run_id": str(run_id),
+                    "status": workflow_run.status,
+                    "steps_count": len(steps),
+                    "users_count": len(users_map)
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to get workflow detail: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get workflow detail",
+                errors=[f"System error: {str(e)}"],
+                metadata={"run_id": str(run_id), "error_type": type(e).__name__}
+            )
