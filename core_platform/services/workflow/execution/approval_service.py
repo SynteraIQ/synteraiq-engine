@@ -183,25 +183,26 @@ class WorkflowApprovalService:
             ServiceResult with step approval details
         """
         try:
-            # Get the current pending step
-            # Include 'waiting' for approval steps that are waiting for signals
-            # Order by sequence for sequential workflows (not created_at)
-            from core_platform.entities.workflow import StepRun
-            stmt = select(StepRun).where(
-                StepRun.workflow_run_id == workflow_run_id,
-                StepRun.status.in_(["pending", "running", "waiting"])
-            ).order_by(StepRun.sequence, StepRun.created_at)  # Use sequence first!
+            # Get the current pending step using repository (proper architecture!)
+            all_steps = await self._step_repo.find_by_workflow_run(
+                workflow_run_id=workflow_run_id,
+                status=None  # Get all steps
+            )
 
-            result = await self.session.execute(stmt)
-            current_step = result.first()
+            # Filter for pending/running/waiting steps and sort by sequence
+            pending_steps = [
+                step for step in all_steps
+                if step.status in ["pending", "running", "waiting"]
+            ]
+            pending_steps.sort(key=lambda s: (s.sequence, s.created_at))
 
-            if not current_step:
+            if not pending_steps:
                 return ServiceResult.error_result(
                     message="No pending approval step found",
                     errors=["NO_PENDING_STEP"]
                 )
 
-            step_run = current_step[0]
+            step_run = pending_steps[0]
             self.logger.info(f"Found pending step: {step_run.id} - {step_run.step_name}")
 
             # RBAC: Validate user can approve this step
@@ -272,21 +273,19 @@ class WorkflowApprovalService:
 
             await self.session.flush()
 
-            # Check if there are more steps (pending OR not_started)
-            stmt = select(StepRun).where(
-                StepRun.workflow_run_id == workflow_run_id,
-                StepRun.status.in_(["pending", "not_started"])
-            ).order_by(StepRun.sequence, StepRun.created_at)
-
-            result = await self.session.execute(stmt)
-            next_steps = result.all()
+            # Check if there are more steps (pending OR not_started) using repository (proper architecture!)
+            next_steps = [
+                step for step in all_steps
+                if step.status in ["pending", "not_started"] and step.id != step_run.id
+            ]
+            next_steps.sort(key=lambda s: (s.sequence, s.created_at))
 
             workflow_complete = len(next_steps) == 0
             next_step_name = None
 
             if not workflow_complete and next_steps:
                 # Activate the next step (not_started → pending, or keep pending)
-                next_step = next_steps[0][0]
+                next_step = next_steps[0]
                 next_step.status = "pending"  # Ready for approval
                 next_step.started_at = datetime.now() if not next_step.started_at else next_step.started_at
                 next_step_name = next_step.step_name
@@ -301,7 +300,24 @@ class WorkflowApprovalService:
                     workflow_run.completed_at = datetime.now()
                     await self.session.flush()
 
-                # Update proposal status to approved
+                # TODO: Phase 4 - Temporal Refactor (ARCHITECTURAL VIOLATION)
+                # Current: Direct database query for domain-specific CapEx update
+                # Target: Temporal workflow calls activity (see capex_activities.py:293)
+                #
+                # Migration Path:
+                #   1. Temporal workflow detects completion (workflow_complete == True)
+                #   2. Workflow calls update_capex_proposal_on_approval() activity
+                #   3. Activity delegates to CapExProposalService.mark_approved()
+                #   4. Service uses CapExProposalRepository (proper architecture)
+                #   5. Remove this domain logic from WorkflowApprovalService
+                #
+                # Benefits:
+                #   - Clean separation: Workflow service stays domain-agnostic
+                #   - Reusable: Same workflow service for all domains
+                #   - Visible: Temporal UI shows complete flow
+                #   - Reliable: Temporal handles retries and state
+                #
+                # Update proposal status to approved (TEMPORARY - will be removed in Phase 4)
                 from core_platform.entities.finance.capex import CapExProposal
                 stmt = select(CapExProposal).where(
                     CapExProposal.workflow_run_id == workflow_run_id
@@ -360,24 +376,26 @@ class WorkflowApprovalService:
             ServiceResult with step rejection details
         """
         try:
-            # Get the current pending step
-            # Order by sequence for sequential workflows (not created_at)
-            from core_platform.entities.workflow import StepRun
-            stmt = select(StepRun).where(
-                StepRun.workflow_run_id == workflow_run_id,
-                StepRun.status.in_(["pending", "running"])
-            ).order_by(StepRun.sequence, StepRun.created_at)  # Use sequence first!
+            # Get the current pending step using repository (proper architecture!)
+            all_steps = await self._step_repo.find_by_workflow_run(
+                workflow_run_id=workflow_run_id,
+                status=None  # Get all steps
+            )
 
-            result = await self.session.execute(stmt)
-            current_step = result.first()
+            # Filter for pending/running steps and sort by sequence
+            pending_steps = [
+                step for step in all_steps
+                if step.status in ["pending", "running"]
+            ]
+            pending_steps.sort(key=lambda s: (s.sequence, s.created_at))
 
-            if not current_step:
+            if not pending_steps:
                 return ServiceResult.error_result(
                     message="No pending approval step found",
                     errors=["NO_PENDING_STEP"]
                 )
 
-            step_run = current_step[0]
+            step_run = pending_steps[0]
             self.logger.info(f"Found pending step to reject: {step_run.id} - {step_run.step_name}")
 
             # RBAC: Validate user can reject this step
@@ -453,7 +471,18 @@ class WorkflowApprovalService:
                 workflow_run.completed_at = datetime.now()
                 await self.session.flush()
 
-            # Update proposal status to rejected
+            # TODO: Phase 4 - Temporal Refactor (ARCHITECTURAL VIOLATION)
+            # Current: Direct database query for domain-specific CapEx update
+            # Target: Temporal workflow calls activity (see capex_activities.py:354)
+            #
+            # Migration Path:
+            #   1. Temporal workflow detects rejection
+            #   2. Workflow calls update_capex_proposal_on_rejection() activity
+            #   3. Activity delegates to CapExProposalService.mark_rejected()
+            #   4. Service uses CapExProposalRepository (proper architecture)
+            #   5. Remove this domain logic from WorkflowApprovalService
+            #
+            # Update proposal status to rejected (TEMPORARY - will be removed in Phase 4)
             from core_platform.entities.finance.capex import CapExProposal
             stmt = select(CapExProposal).where(
                 CapExProposal.workflow_run_id == workflow_run_id
@@ -566,14 +595,14 @@ class WorkflowApprovalService:
 
         # Check 3: Previous Steps Completed
         if step_run.sequence > 1:
-            from core_platform.entities.workflow import StepRun as StepRunEntity
-
-            stmt = select(StepRunEntity).where(
-                StepRunEntity.workflow_run_id == workflow_run_id,
-                StepRunEntity.sequence < step_run.sequence
+            # Get all steps using repository (proper architecture!)
+            all_steps = await self._step_repo.find_by_workflow_run(
+                workflow_run_id=workflow_run_id,
+                status=None  # Get all steps
             )
-            result = await self.session.execute(stmt)
-            previous_steps = result.scalars().all()
+
+            # Filter for previous steps
+            previous_steps = [s for s in all_steps if s.sequence < step_run.sequence]
 
             incomplete_steps = [s for s in previous_steps if s.status != 'completed']
 
@@ -615,8 +644,19 @@ class WorkflowApprovalService:
         Returns:
             Tuple of (has_role: bool, error_message: Optional[str])
         """
-        from core_platform.repositories.core.user_business_role import UserBusinessRoleRepository
         from sqlalchemy import select, and_
+
+        # TODO: ARCHITECTURAL VIOLATION - Direct database query
+        # Missing Infrastructure (to be created in separate PR):
+        #   1. UserBusinessRole entity (many-to-many: User <-> BusinessRole)
+        #   2. UserBusinessRoleRepository with methods:
+        #      - get_user_business_roles(user_id, business_role_code, department_id)
+        #      - has_business_role(user_id, business_role_code, department_id)
+        #
+        # Note: BusinessRole entity and BusinessRoleRepository already exist
+        # Once UserBusinessRole is created, replace this query with:
+        #   user_role_repo = UserBusinessRoleRepository(self.session)
+        #   has_role = await user_role_repo.has_business_role(user_id, business_role_code, department_id)
         from core_platform.entities.core.user_business_role import UserBusinessRole
         from core_platform.entities.core.business_role import BusinessRole
 

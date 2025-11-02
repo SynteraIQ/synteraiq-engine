@@ -23,7 +23,6 @@ import jsonschema
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
 from core_platform.entities.workflow import (
     WorkflowDefinition,
@@ -483,23 +482,13 @@ class UniversalWorkflowService:
         """
         year = datetime.utcnow().year
 
-        # Count existing runs for this year and workspace (or account-level if None)
-        if workspace_id:
-            stmt = select(WorkflowRun).where(
-                WorkflowRun.workspace_id == workspace_id,
-                WorkflowRun.run_number.like(f"WF-{year}-%")
-            )
-        else:
-            # For account-level workflows, count all runs with NULL workspace_id
-            stmt = select(WorkflowRun).where(
-                WorkflowRun.workspace_id.is_(None),
-                WorkflowRun.run_number.like(f"WF-{year}-%")
-            )
+        # Use repository (proper architecture!)
+        existing_count = await self.run_repo.count_by_workspace_and_year(
+            workspace_id=workspace_id,
+            year=year
+        )
 
-        result = await self.session.execute(stmt)
-        existing_runs = result.scalars().all()
-
-        next_number = len(existing_runs) + 1
+        next_number = existing_count + 1
 
         return f"WF-{year}-{next_number:06d}"
 

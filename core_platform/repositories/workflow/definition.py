@@ -247,7 +247,166 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         
         result = await self.session.execute(query.limit(1))
         return result.scalar_one_or_none()
-    
+
+    async def list_with_filters(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        domain: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        workflow_type: Optional[str] = None,
+        search_term: Optional[str] = None,
+        sort_by: str = "updated_at",
+        sort_order: str = "desc",
+        limit: int = 20,
+        offset: int = 0
+    ) -> Tuple[List[WorkflowDefinition], int]:
+        """
+        List workflow definitions with comprehensive filtering, search, and pagination.
+
+        Args:
+            account_id: Account ID
+            workspace_id: Optional workspace filter
+            domain: Optional domain filter
+            is_active: Optional active status filter
+            workflow_type: Optional workflow type filter
+            search_term: Optional search term (searches name, slug, description)
+            sort_by: Column to sort by
+            sort_order: "asc" or "desc"
+            limit: Max results
+            offset: Pagination offset
+
+        Returns:
+            Tuple of (definitions list, total count)
+        """
+        # Build filters
+        filters = [
+            WorkflowDefinition.account_id == account_id,
+            WorkflowDefinition.deleted_at.is_(None)
+        ]
+
+        if workspace_id:
+            filters.append(WorkflowDefinition.workspace_id == workspace_id)
+
+        if domain:
+            filters.append(WorkflowDefinition.domain == domain)
+
+        if is_active is not None:
+            filters.append(WorkflowDefinition.is_active == is_active)
+
+        if workflow_type:
+            filters.append(WorkflowDefinition.workflow_type == workflow_type)
+
+        # Text search
+        if search_term:
+            filters.append(
+                or_(
+                    WorkflowDefinition.name.ilike(f"%{search_term}%"),
+                    WorkflowDefinition.slug.ilike(f"%{search_term}%"),
+                    WorkflowDefinition.description.ilike(f"%{search_term}%") if hasattr(WorkflowDefinition, 'description') else False
+                )
+            )
+
+        # Count total
+        count_query = select(func.count()).select_from(WorkflowDefinition).where(and_(*filters))
+        total_result = await self.session.execute(count_query)
+        total = total_result.scalar() or 0
+
+        # Get paginated results with sorting
+        query = select(WorkflowDefinition).where(and_(*filters))
+
+        # Dynamic sorting
+        if hasattr(WorkflowDefinition, sort_by):
+            sort_column = getattr(WorkflowDefinition, sort_by)
+            if sort_order.lower() == "asc":
+                query = query.order_by(sort_column.asc())
+            else:
+                query = query.order_by(sort_column.desc())
+        else:
+            # Default sorting
+            query = query.order_by(WorkflowDefinition.updated_at.desc())
+
+        query = query.limit(limit).offset(offset)
+
+        result = await self.session.execute(query)
+        definitions = list(result.scalars().all())
+
+        return definitions, total
+
+    async def list_visual_workflows(
+        self,
+        workspace_id: Optional[UUID] = None,
+        include_inactive: bool = False
+    ) -> List[WorkflowDefinition]:
+        """
+        List all visual workflows (React Flow) in a workspace.
+
+        Args:
+            workspace_id: Optional workspace filter (None for POC/all workspaces)
+            include_inactive: Whether to include inactive workflows
+
+        Returns:
+            List of WorkflowDefinition entities with workflow_flavor='visual'
+        """
+        filters = [WorkflowDefinition.workflow_flavor == 'visual']
+
+        if workspace_id is not None:
+            filters.append(WorkflowDefinition.workspace_id == workspace_id)
+
+        if not include_inactive:
+            filters.append(WorkflowDefinition.is_active == True)
+
+        query = select(WorkflowDefinition).where(and_(*filters))
+        result = await self.session.execute(query)
+
+        return list(result.scalars().all())
+
+    async def get_latest_by_type(
+        self,
+        workspace_id: UUID,
+        account_id: UUID,
+        workflow_type: str,
+        is_active: Optional[bool] = None
+    ) -> Optional[WorkflowDefinition]:
+        """
+        Get the latest workflow definition by type.
+
+        Returns the most recently updated workflow of the specified type.
+        If is_active is True, only returns active workflows.
+        If is_active is None, prefers active but falls back to inactive.
+
+        Args:
+            workspace_id: Workspace ID
+            account_id: Account ID
+            workflow_type: Type of workflow (e.g., 'capex_approval')
+            is_active: Optional active status filter
+
+        Returns:
+            Latest WorkflowDefinition or None
+        """
+        filters = [
+            WorkflowDefinition.workspace_id == workspace_id,
+            WorkflowDefinition.account_id == str(account_id),
+            WorkflowDefinition.workflow_type == workflow_type
+        ]
+
+        if is_active is True:
+            filters.append(WorkflowDefinition.is_active == True)
+        elif is_active is False:
+            filters.append(WorkflowDefinition.is_active == False)
+        # is_active=None means get any (prefer active, handled by ordering)
+
+        query = select(WorkflowDefinition).where(and_(*filters))
+
+        # Order by is_active DESC (active first), then updated_at DESC (newest first)
+        query = query.order_by(
+            WorkflowDefinition.is_active.desc(),
+            WorkflowDefinition.updated_at.desc()
+        ).limit(1)
+
+        result = await self.session.execute(query)
+        return result.scalar_one_or_none()
+
     async def activate(
         self,
         definition_id: UUID,

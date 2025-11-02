@@ -267,3 +267,153 @@ async def reject_proposal(proposal_id: str, reason: str):
             rejector_id=None,  # System rejection
             reason=reason
         )
+
+
+# ========== Workflow Completion Callbacks (Phase 4 - Temporal Refactor) ==========
+#
+# TODO: Phase 4 Implementation
+# These activities will be called by Temporal workflows after workflow step approval/rejection
+# to update domain-specific entities (CapEx proposals).
+#
+# Architecture Pattern (Service → Repository):
+#   Temporal Workflow → Activity → CapExProposalService → CapExProposalRepository → DB
+#
+# Current State (Phase 3):
+#   WorkflowApprovalService currently has direct CapEx update logic (architectural violation)
+#   Lines 306-317 and 458-472 in approval_service.py
+#
+# Phase 4 Changes:
+#   1. Implement these activities fully
+#   2. Update UniversalWorkflow to call these activities after step approval/rejection
+#   3. Remove domain-specific logic from WorkflowApprovalService
+#   4. WorkflowApprovalService remains purely workflow orchestration (domain-agnostic)
+
+
+@activity.defn
+async def update_capex_proposal_on_approval(
+    proposal_id: str,
+    workflow_run_id: str,
+    approved_by: str
+) -> Dict[str, Any]:
+    """
+    Domain activity: Update CapEx proposal when workflow is fully approved.
+
+    This activity is called by Temporal workflow after all approval steps complete.
+    It handles domain-specific business logic for marking proposals as approved.
+
+    TODO: Phase 4 Implementation
+    - Create CapExProposalService.mark_approved() method
+    - Create CapExProposalRepository.update_status() method
+    - Implement proper transaction handling
+    - Add audit trail logging
+
+    Args:
+        proposal_id: CapEx proposal UUID (string for Temporal serialization)
+        workflow_run_id: Workflow run UUID that completed
+        approved_by: User UUID who gave final approval
+
+    Returns:
+        Dict containing updated proposal status and metadata
+
+    Delegates to:
+        CapExProposalService.mark_approved() → CapExProposalRepository
+    """
+    activity.logger.info(
+        f"Updating CapEx proposal on workflow approval | "
+        f"proposal_id={proposal_id} | workflow_run_id={workflow_run_id} | "
+        f"approved_by={approved_by}"
+    )
+
+    # TODO: Phase 4 - Implement domain service call
+    # async with get_async_session_context() as session:
+    #     from core_platform.services.finance.capex import CapExProposalService
+    #
+    #     service = CapExProposalService(session)
+    #     result = await service.mark_approved(
+    #         proposal_id=UUID(proposal_id),
+    #         approved_by=UUID(approved_by),
+    #         workflow_run_id=UUID(workflow_run_id)
+    #     )
+    #
+    #     return {
+    #         "proposal_id": str(result.id),
+    #         "status": result.status,
+    #         "approved_at": result.approved_at.isoformat(),
+    #         "approved_by": str(result.approved_by)
+    #     }
+
+    # Placeholder for Phase 4
+    activity.logger.warning("Activity stub - Phase 4 implementation pending")
+    return {
+        "proposal_id": proposal_id,
+        "status": "pending_implementation",
+        "message": "Phase 4: Domain service integration needed"
+    }
+
+
+@activity.defn
+async def update_capex_proposal_on_rejection(
+    proposal_id: str,
+    workflow_run_id: str,
+    rejected_by: str,
+    reason: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Domain activity: Update CapEx proposal when workflow is rejected.
+
+    This activity is called by Temporal workflow when any approval step is rejected.
+    It handles domain-specific business logic for marking proposals as rejected.
+
+    TODO: Phase 4 Implementation
+    - Create CapExProposalService.mark_rejected() method
+    - Create CapExProposalRepository.update_status() method
+    - Implement proper transaction handling
+    - Add audit trail logging
+    - Handle rejection notifications
+
+    Args:
+        proposal_id: CapEx proposal UUID (string for Temporal serialization)
+        workflow_run_id: Workflow run UUID that was rejected
+        rejected_by: User UUID who rejected
+        reason: Optional rejection reason/comment
+
+    Returns:
+        Dict containing updated proposal status and metadata
+
+    Delegates to:
+        CapExProposalService.mark_rejected() → CapExProposalRepository
+    """
+    activity.logger.info(
+        f"Updating CapEx proposal on workflow rejection | "
+        f"proposal_id={proposal_id} | workflow_run_id={workflow_run_id} | "
+        f"rejected_by={rejected_by} | reason={reason}"
+    )
+
+    # TODO: Phase 4 - Implement domain service call
+    # async with get_async_session_context() as session:
+    #     from core_platform.services.finance.capex import CapExProposalService
+    #
+    #     service = CapExProposalService(session)
+    #     result = await service.mark_rejected(
+    #         proposal_id=UUID(proposal_id),
+    #         rejected_by=UUID(rejected_by),
+    #         rejection_reason=reason,
+    #         workflow_run_id=UUID(workflow_run_id)
+    #     )
+    #
+    #     return {
+    #         "proposal_id": str(result.id),
+    #         "status": result.status,
+    #         "rejected_at": result.rejected_at.isoformat(),
+    #         "rejected_by": str(result.rejected_by),
+    #         "rejection_reason": result.rejection_reason
+    #     }
+
+    # Placeholder for Phase 4
+    activity.logger.warning("Activity stub - Phase 4 implementation pending")
+    return {
+        "proposal_id": proposal_id,
+        "status": "pending_implementation",
+        "message": "Phase 4: Domain service integration needed",
+        "reason": reason
+    }

@@ -11,8 +11,6 @@ from datetime import datetime
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_
-from sqlalchemy.orm import selectinload
 
 from core_platform.entities.workflow import WorkflowRun, StepRun
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
@@ -43,7 +41,12 @@ class WorkflowQueryService(BaseService):
 
     def __init__(self, session: AsyncSession):
         super().__init__(session)
-    
+        # Initialize repositories for proper architecture
+        from core_platform.repositories.workflow.run import WorkflowRunRepository
+        from core_platform.repositories.workflow.step_run import StepRunRepository
+        self._run_repo = WorkflowRunRepository(session)
+        self._step_repo = StepRunRepository(session)
+
     def get_service_name(self) -> str:
         """Required by BaseService"""
         return "WorkflowQueryService"
@@ -67,21 +70,17 @@ class WorkflowQueryService(BaseService):
             ServiceResult containing Latest WorkflowRun if found
         """
         try:
-            stmt = select(WorkflowRun).where(
-                and_(
-                    WorkflowRun.target_type == target_type,
-                    WorkflowRun.target_id == target_id,
-                    WorkflowRun.account_id == account_id
-                )
-            ).options(
-                selectinload(WorkflowRun.steps)
-            ).order_by(
-                WorkflowRun.created_at.desc()
-            ).limit(1)
+            # Use repository (proper architecture!)
+            runs, total = await self._run_repo.list_runs_by_target(
+                target_entity_type=target_type,
+                target_entity_id=target_id,
+                account_id=account_id,
+                include_step_runs=True,
+                limit=1
+            )
 
-            result = await self.session.execute(stmt)
-            workflow_run = result.scalar_one_or_none()
-            
+            workflow_run = runs[0] if runs else None
+
             return ServiceResult.success_result(
                 message=f"Found workflow run for {target_type}" if workflow_run else f"No workflow run for {target_type}",
                 data=workflow_run,
@@ -116,18 +115,13 @@ class WorkflowQueryService(BaseService):
             ServiceResult containing WorkflowRun if found
         """
         try:
-            stmt = select(WorkflowRun).where(
-                and_(
-                    WorkflowRun.id == workflow_run_id,
-                    WorkflowRun.account_id == account_id
-                )
-            ).options(
-                selectinload(WorkflowRun.steps)
-            )
+            # Use repository (proper architecture!)
+            workflow_run = await self._run_repo.get_by_id_with_steps(workflow_run_id)
 
-            result = await self.session.execute(stmt)
-            workflow_run = result.scalar_one_or_none()
-            
+            # Validate account_id for security
+            if workflow_run and workflow_run.account_id != account_id:
+                workflow_run = None
+
             return ServiceResult.success_result(
                 message=f"Found workflow run" if workflow_run else "Workflow run not found",
                 data=workflow_run,
@@ -163,24 +157,26 @@ class WorkflowQueryService(BaseService):
             Current StepRun waiting for approval or None
         """
         try:
-            # Include 'waiting' for approval steps that are waiting for signals
-            stmt = select(StepRun).where(
-                and_(
-                    StepRun.workflow_run_id == workflow_run_id,
-                    StepRun.account_id == account_id,
-                    StepRun.step_type == 'approval',
-                    StepRun.status.in_(['pending', 'running', 'waiting'])
-                )
-            ).order_by(
-                StepRun.created_at
+            # Use repository (proper architecture!)
+            step_runs = await self._step_repo.find_by_workflow_run(
+                workflow_run_id=workflow_run_id,
+                status=None  # Get all, we'll filter manually
             )
 
-            result = await self.session.execute(stmt)
-            step_runs = list(result.scalars().all())
+            # Filter for approval steps with proper status
+            approval_steps = [
+                step for step in step_runs
+                if (step.account_id == account_id and
+                    step.step_type == 'approval' and
+                    step.status in ['pending', 'running', 'waiting'])
+            ]
+
+            # Sort by creation date (oldest first)
+            approval_steps.sort(key=lambda s: s.created_at)
 
             # Filter by assigned user if provided
-            if user_id and step_runs:
-                for step_run in step_runs:
+            if user_id and approval_steps:
+                for step_run in approval_steps:
                     assigned_to = step_run.context.get('assigned_to', []) if step_run.context else []
                     # If no assignment specified or user is in assigned list, return this step
                     if not assigned_to or str(user_id) in assigned_to:
@@ -188,8 +184,8 @@ class WorkflowQueryService(BaseService):
                 return None  # No step assigned to this user
 
             # Return first step if no user filter
-            return step_runs[0] if step_runs else None
-            
+            return approval_steps[0] if approval_steps else None
+
         except Exception as e:
             logger.error(f"Failed to get current approval step: {e}", exc_info=True)
             raise BusinessException(f"Failed to retrieve current approval step: {str(e)}")
@@ -248,18 +244,15 @@ class WorkflowQueryService(BaseService):
             StepRun if found, None otherwise
         """
         try:
-            stmt = select(StepRun).where(
-                and_(
-                    StepRun.id == step_run_id,
-                    StepRun.account_id == account_id
-                )
-            ).options(
-                selectinload(StepRun.workflow_run)
-            )
+            # Use repository (proper architecture!)
+            step_run = await self._step_repo.get_by_id_with_workflow(step_run_id)
 
-            result = await self.session.execute(stmt)
-            return result.scalar_one_or_none()
-            
+            # Validate account_id for security
+            if step_run and step_run.account_id != account_id:
+                return None
+
+            return step_run
+
         except Exception as e:
             logger.error(f"Failed to get step run: {e}", exc_info=True)
             raise BusinessException(f"Failed to retrieve step run: {str(e)}")
@@ -316,18 +309,17 @@ class WorkflowQueryService(BaseService):
             List of StepRuns
         """
         try:
-            stmt = select(StepRun).where(
-                and_(
-                    StepRun.workflow_run_id == workflow_run_id,
-                    StepRun.account_id == account_id
-                )
-            ).order_by(
-                StepRun.created_at
+            # Use repository (proper architecture!)
+            step_runs = await self._step_repo.find_by_workflow_run(
+                workflow_run_id=workflow_run_id,
+                status=None  # Get all steps
             )
 
-            result = await self.session.execute(stmt)
-            return list(result.scalars().all())
-            
+            # Filter by account_id for security
+            step_runs = [step for step in step_runs if step.account_id == account_id]
+
+            return step_runs
+
         except Exception as e:
             logger.error(f"Failed to get step runs for workflow: {e}", exc_info=True)
             raise BusinessException(f"Failed to retrieve step runs: {str(e)}")
@@ -434,15 +426,9 @@ class WorkflowQueryService(BaseService):
 
             # Note: Transaction handled by calling method's @transactional decorator
 
-            # Reload with workflow_run relationship
-            stmt = select(StepRun).where(
-                StepRun.id == step_run_id
-            ).options(
-                selectinload(StepRun.workflow_run)
-            )
-            result = await self.session.execute(stmt)
-            updated_step_run = result.scalar_one_or_none()
-            
+            # Reload with workflow_run relationship using repository (proper architecture!)
+            updated_step_run = await self._step_repo.get_by_id_with_workflow(step_run_id)
+
             return updated_step_run
             
         except Exception as e:
@@ -594,29 +580,19 @@ class WorkflowQueryService(BaseService):
             ServiceResult containing List of pending approval StepRuns
         """
         try:
-            stmt = select(StepRun).where(
-                and_(
-                    StepRun.account_id == account_id,
-                    StepRun.step_type == 'approval',
-                    StepRun.status.in_(['pending', 'running'])
-                )
+            # Use repository (proper architecture!)
+            step_runs = await self._step_repo.find_approval_steps(
+                account_id=account_id,
+                limit=MAX_PENDING_STEPS_QUERY,
+                offset=0
             )
 
-            # Filter by assigned user if provided
-            if user_id:
-                # Note: For JSON field filtering, we need to use JSON operators
-                # For now, we'll filter in Python after loading
-                pass
+            # Filter for pending/running status
+            step_runs = [
+                step for step in step_runs
+                if step.status in ['pending', 'running']
+            ]
 
-            stmt = stmt.options(
-                selectinload(StepRun.workflow_run)
-            ).order_by(
-                StepRun.created_at.desc()
-            ).limit(MAX_PENDING_STEPS_QUERY)
-
-            result = await self.session.execute(stmt)
-            step_runs = list(result.scalars().all())
-            
             # Filter by assigned user if provided (done in Python since we're using JSON field)
             if user_id:
                 filtered_steps = []
@@ -625,7 +601,7 @@ class WorkflowQueryService(BaseService):
                     if not assigned_to or str(user_id) in assigned_to:
                         filtered_steps.append(step_run)
                 step_runs = filtered_steps
-            
+
             return ServiceResult.success_result(
                 message=f"Found {len(step_runs)} pending approval steps",
                 data=step_runs,
@@ -635,7 +611,7 @@ class WorkflowQueryService(BaseService):
                     "count": len(step_runs)
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Failed to get pending approval steps: {e}", exc_info=True)
             return ServiceResult.error_result(

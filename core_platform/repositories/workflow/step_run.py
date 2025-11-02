@@ -213,3 +213,27 @@ class StepRunRepository(BaseRepository[StepRun]):
 
         result = await self.session.execute(stmt)
         return list(result.all())
+
+    async def get_by_id_with_workflow(
+        self,
+        step_run_id: UUID
+    ) -> Optional[StepRun]:
+        """
+        Get a step run by ID with workflow_run relationship preloaded.
+
+        Args:
+            step_run_id: Step run UUID
+
+        Returns:
+            StepRun with workflow_run loaded or None
+        """
+        from sqlalchemy.orm import selectinload
+
+        stmt = select(StepRun).where(
+            StepRun.id == step_run_id
+        ).options(
+            selectinload(StepRun.workflow_run)
+        )
+
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
