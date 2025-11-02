@@ -511,7 +511,7 @@ class WorkspaceService(BaseService):
                 user_id=user_id,
                 account_id=account_id
             )
-            
+
             workspace_id = user_workspaces[0].id if user_workspaces else None
 
             # If no membership, check if user is account admin and get default workspace
