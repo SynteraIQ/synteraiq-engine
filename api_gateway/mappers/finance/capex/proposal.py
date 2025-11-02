@@ -233,7 +233,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             submitted_by=str(proposal.submitted_by) if hasattr(proposal, 'submitted_by') and proposal.submitted_by else None,
             submitted_by_name=enriched_data.get('submitted_by_name') or enriched_data.get('submitter_name'),
             approver_name=enriched_data.get('approver_name'),
-            requester_name=enriched_data.get('requester_name') or 'System',  # Requester is the submitter/creator
+            requester_name=enriched_data.get('requester_name'),  # Will be None if not set
 
             # Dates - Raw timestamps (ISO format)
             created_at=proposal.created_at,

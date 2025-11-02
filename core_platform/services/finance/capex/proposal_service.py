@@ -2339,11 +2339,11 @@ class CapExProposalService(BaseService):
                 'currency': proposal.currency if hasattr(proposal, 'currency') else 'Lacs',
 
                 # User names (properly mapped to actual entity fields)
-                'creator_name': self._get_user_display_name(creator),           # created_by
-                'updater_name': self._get_user_display_name(updater),           # updated_by
-                'submitter_name': self._get_user_display_name(submitter),       # submitted_by
-                'requester_name': self._get_user_display_name(creator),         # Use creator as requester
-                'approver_name': self._get_user_display_name(approver),         # approved_by (final approver)
+                'creator_name': self._get_user_display_name(creator) if creator else None,           # created_by
+                'updater_name': self._get_user_display_name(updater) if updater else None,           # updated_by
+                'submitter_name': self._get_user_display_name(submitter) if submitter else None,       # submitted_by
+                'requester_name': self._get_user_display_name(creator) if creator else None,         # Use creator as requester
+                'approver_name': self._get_user_display_name(approver) if approver else None,         # approved_by (final approver)
 
                 # Workflow data (from WorkflowExecutionService)
                 'workflow_progress': workflow_progress_map.get(proposal.id),
