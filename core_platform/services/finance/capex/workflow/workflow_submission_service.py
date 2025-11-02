@@ -811,58 +811,72 @@ class WorkflowSubmissionService(BaseService):
         proposal: CapExProposal
     ) -> Optional[str]:
         """
-        Start the Temporal workflow for execution.
+        Start the Temporal workflow for execution using UniversalWorkflow.
 
         Returns:
             Temporal workflow ID if started, None if Temporal not available
         """
         try:
-            # Import Temporal client
+            # Import Temporal client and workflow
             from flow.temporal.client import get_temporal_client
-            from flow.temporal.workflows.conductor_workflow import ConductorWorkflow, ConductorInput
+            from flow.temporal.workflows.universal_workflow import UniversalWorkflow
+            from flow.temporal.models import WorkflowInput
+            from flow.core.models import WorkflowDefinition as FlowWorkflowDefinition
+            from uuid import UUID
 
             # Get Temporal client
             client = await get_temporal_client()
 
-            # Prepare workflow context
-            context = {
-                "workflow_run_id": str(workflow_run.id),
+            # Prepare entity data snapshot
+            entity_data = {
                 "proposal_id": str(proposal.id),
                 "proposal_no": proposal.proposal_no,
-                "account_id": str(proposal.account_id),
-                "workspace_id": str(proposal.workspace_id) if proposal.workspace_id else None,
+                "name": proposal.name,
                 "amount": float(proposal.amount),
                 "currency": proposal.currency or "INR",
-                "created_by": str(proposal.created_by) if proposal.created_by else None
+                "category": proposal.category,
+                "priority": proposal.priority,
+                "department": proposal.department,
+                "status": proposal.status
             }
+
+            # Convert database WorkflowDefinition to flow.core.models.WorkflowDefinition
+            # Note: workflow_def.definition should contain the step_groups structure
+            flow_workflow_def = FlowWorkflowDefinition(
+                name=workflow_def.name,
+                description=workflow_def.description or "",
+                version=workflow_def.version,
+                step_groups=workflow_def.definition.get('step_groups', []) if isinstance(workflow_def.definition, dict) else []
+            )
 
             # Workflow ID format
             temporal_workflow_id = f"capex-{proposal.proposal_no}-{workflow_run.id}"
 
-            # Create ConductorInput object
-            conductor_input = ConductorInput(
-                workflow_definition={
-                    "id": str(workflow_def.id),
-                    "name": workflow_def.name,
-                    "version": workflow_def.version,
-                    "description": workflow_def.description or "",
-                    "groups": []  # Will be loaded from step_runs
-                },
-                context=context,
-                workflow_run_id=str(workflow_run.id),
-                account_id=str(proposal.account_id),
-                user_id=str(proposal.created_by) if proposal.created_by else None
+            # Create WorkflowInput object
+            workflow_input = WorkflowInput(
+                workflow_run_id=workflow_run.id,
+                workflow_definition=flow_workflow_def,
+                entity_type="capex_proposal",
+                entity_id=proposal.id,
+                entity_data=entity_data,
+                workspace_id=proposal.workspace_id,
+                account_id=proposal.account_id,
+                started_by=proposal.created_by or workflow_run.started_by,
+                context={
+                    "run_number": workflow_run.run_number,
+                    "submission_notes": workflow_run.context.get('submission_notes') if workflow_run.context else None
+                }
             )
 
             # Start workflow in Temporal
             handle = await client.start_workflow(
-                ConductorWorkflow.run,
-                args=[conductor_input],
+                UniversalWorkflow.run,
+                args=[workflow_input],
                 id=temporal_workflow_id,
                 task_queue=TEMPORAL_TASK_QUEUE
             )
 
-            logger.info(f"Started Temporal workflow: {handle.id}")
+            logger.info(f"Started Temporal UniversalWorkflow: {handle.id}")
             return handle.id
 
         except ImportError as e:
