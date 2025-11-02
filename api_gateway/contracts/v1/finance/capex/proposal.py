@@ -667,8 +667,8 @@ class ProposalDetailResponse(BaseResponse):
     )
 
     # ========== People ==========
-    requester_name: str
-    requester_email: str
+    requester_name: Optional[str] = None
+    requester_email: Optional[str] = None
     requester_avatar: Optional[str] = None
 
     submitter_name: Optional[str] = None
@@ -1203,9 +1203,9 @@ class ProposalListItemResponse(BaseResponse):
         None,
         description="Name of the user who submitted the proposal"
     )
-    requester_name: str = Field(
-        ...,
-        description="Name of proposal creator"
+    requester_name: Optional[str] = Field(
+        None,
+        description="Name of proposal creator (None if user not found)"
     )
     approver_name: Optional[str] = None
 
