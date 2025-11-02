@@ -27,7 +27,7 @@ from api_gateway.contracts.v1.common.pagination import (
 )
 from api_gateway.utils.pagination_helper import build_paginated_response
 
-from core_platform.services.finance.capex.approval_service import ApprovalService
+from core_platform.services.finance.capex import ApprovalService
 router = APIRouter(prefix="/playbooks/{playbook_slug}/approvals", tags=["Approvals"])
 
 

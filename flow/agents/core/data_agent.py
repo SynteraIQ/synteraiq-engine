@@ -139,7 +139,7 @@ class DataAgent(BaseAgent):
 
     async def _create_crossutil_request(self, input: AgentExecutionInput) -> dict:
         """Create cross-utilization request"""
-        from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
+        from core_platform.services.finance.capex import CrossUtilizationService
         from core_platform.entities.finance.capex.cross_utilization_request import CrossUtilizationRequest
 
         async with get_async_session_context() as session:

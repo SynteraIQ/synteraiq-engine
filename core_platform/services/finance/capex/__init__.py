@@ -19,7 +19,6 @@ from .aop import (
 # Proposal Services
 from .proposal import (
     CapExProposalService,
-    AuthorizedProposalService,
     CapExAutofillService,
     AttachmentService,
 )
@@ -51,10 +50,8 @@ __all__ = [
 
     # Proposal
     "CapExProposalService",
-    "AuthorizedProposalService",
     "CapExAutofillService",
     "AttachmentService",
-    "WorkflowSubmissionService",
 
     # Approval
     "ApprovalService",
@@ -67,4 +64,5 @@ __all__ = [
 
     # Workflow
     "CapExWorkflowResolutionService",
+    "WorkflowSubmissionService",
 ]

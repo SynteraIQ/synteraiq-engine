@@ -7,10 +7,12 @@ from langchain.tools import BaseTool
 from .tools import BudgetTools
 from .tools.proposal_tools import ProposalTools
 from core_platform.utils.logging import get_logger
-from core_platform.services.finance.capex.aop_project_service import AOPProjectService
-from core_platform.services.finance.capex.aop_upload_service import AOPUploadService
-from core_platform.services.finance.capex.proposal_service import CapExProposalService
-from core_platform.services.finance.capex.approval_service import ApprovalService
+from core_platform.services.finance.capex import (
+    AOPProjectService,
+    AOPUploadService,
+    CapExProposalService,
+    ApprovalService
+)
 
 class ToolRegistry:
     """Central registry for all chat tools"""

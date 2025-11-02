@@ -157,7 +157,7 @@ class WorkflowAgent(BaseAgent):
 
     async def _match_approval_matrix(self, input: AgentExecutionInput) -> dict:
         """Match approval matrix using ApprovalMatrixService"""
-        from core_platform.services.finance.capex.approval_matrix_service import ApprovalMatrixService
+        from core_platform.services.finance.capex import ApprovalMatrixService
 
         async with get_async_session_context() as session:
             service = ApprovalMatrixService(session)

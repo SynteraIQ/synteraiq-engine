@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from sqlalchemy import select
 from core_platform.db.async_session import get_async_session
-from core_platform.services.finance.capex.proposal_service import CapExProposalService
+from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.role_service import RoleService
 from core_platform.entities.finance.capex.proposal import CapExProposal
