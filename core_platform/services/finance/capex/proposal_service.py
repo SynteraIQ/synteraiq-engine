@@ -23,9 +23,10 @@ from core_platform.repositories.finance.capex.capex_proposal import CapExProposa
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
 from core_platform.repositories.workflow import WorkflowRunRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-from core_platform.repositories import WorkspaceRepository, DepartmentRepository, UserRepository
+from core_platform.repositories import WorkspaceRepository
 
 from core_platform.services.base_service import BaseService
+from core_platform.services.mixins import UserFetchMixin, DepartmentFetchMixin
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
@@ -73,12 +74,16 @@ DEFAULT_SLA_HOURS = 72  # Default 3 days SLA
 MAX_PROPOSAL_AMOUNT = Decimal('10000000')  # 10 million max
 MIN_PROPOSAL_AMOUNT = Decimal('0.01')  # Minimum amount
 
-class CapExProposalService(BaseService):
+class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
     """
     Service for managing CapEx proposals.
 
     Handles creation, updates, approvals, and workflow integration
     for Capital Expenditure proposals.
+    
+    Mixins:
+        - UserFetchMixin: Provides batch_fetch_users()
+        - DepartmentFetchMixin: Provides batch_fetch_departments()
     """
 
     # Proposal Status State Machine
@@ -2248,36 +2253,9 @@ class CapExProposalService(BaseService):
         # Batch fetch all required data in parallel
         # ========================================
 
-        # Batch fetch users
-        users_map = {}
-        if user_ids:
-            user_repo = UserRepository(self.session)
-            users = await user_repo.get_many_by_ids(list(user_ids))
-            
-            logger.info(f"🔧 Batch user fetch: requested {len(user_ids)} users, got {len(users)} users")
-            
-            for user in users:
-                users_map[user.id] = {
-                    'id': user.id,
-                    'email': user.email,
-                    'first_name': user.first_name,
-                    'last_name': user.last_name,
-                    'display_name': f"{user.first_name} {user.last_name}".strip() if user.first_name or user.last_name else user.email,
-                    'full_name': f"{user.first_name} {user.last_name}".strip() if user.first_name and user.last_name else None
-                }
-            
-            # Log missing users
-            missing_users = user_ids - {u.id for u in users}
-            if missing_users:
-                logger.warning(f"⚠️ Missing users in DB: {missing_users}")
-        
-        # Batch fetch departments
-        departments_map = {}
-        if department_ids:
-            dept_repo = DepartmentRepository(self.session)
-            departments = await dept_repo.get_many_by_ids(list(department_ids))
-            departments_map = {d.id: d for d in departments}
-            logger.info(f"🔧 Fetched {len(departments_map)} departments")
+        # ✅ Use mixins for batch fetching (reusable across all services)
+        users_map = await self.batch_fetch_users(user_ids)
+        departments_map = await self.batch_fetch_departments(department_ids)
 
         # Always try to fetch workflow runs for proposals
         workflow_runs_map = {}
