@@ -30,6 +30,7 @@ from .approval import (
 from .budget import (
     CrossUtilizationRequestRepository,
     CrossUtilizationAllocationRepository,
+    CapExBudgetMovementRepository,
 )
 
 __all__ = [
@@ -48,4 +49,5 @@ __all__ = [
     # Budget
     "CrossUtilizationRequestRepository",
     "CrossUtilizationAllocationRepository",
+    "CapExBudgetMovementRepository",
 ]

@@ -684,3 +684,116 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         await self.session.commit()
 
         logger.info(f"✅ Added ₹{amount} to department {department_id}")
+
+    async def list_by_filters(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        playbook_id: Optional[UUID] = None,
+        entity_type: Optional[str] = None,
+        entity_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
+        budget_type: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        limit: int = 50,
+        offset: int = 0
+    ) -> Tuple[List[BudgetAllocation], int]:
+        """
+        List budget allocations with flexible filtering.
+
+        Args:
+            account_id: Account ID (required)
+            workspace_id: Filter by workspace
+            playbook_id: Filter by playbook
+            entity_type: Filter by entity type
+            entity_id: Filter by specific entity
+            fiscal_year: Filter by fiscal year
+            budget_type: Filter by budget type
+            is_active: Filter by active status
+            sort_by: Field to sort by
+            sort_order: Sort direction ('asc' or 'desc')
+            limit: Page size
+            offset: Page offset
+
+        Returns:
+            Tuple of (allocations list, total count)
+        """
+        # Build filters
+        filters = [BudgetAllocation.account_id == account_id]
+
+        if workspace_id:
+            filters.append(BudgetAllocation.workspace_id == workspace_id)
+        if playbook_id:
+            filters.append(BudgetAllocation.playbook_id == playbook_id)
+        if entity_type:
+            filters.append(BudgetAllocation.entity_type == entity_type)
+        if entity_id:
+            filters.append(BudgetAllocation.entity_id == entity_id)
+        if fiscal_year:
+            filters.append(BudgetAllocation.fiscal_year == fiscal_year)
+        if budget_type:
+            filters.append(BudgetAllocation.budget_type == budget_type)
+        if is_active is not None:
+            filters.append(BudgetAllocation.is_active == is_active)
+
+        # Build query
+        stmt = select(BudgetAllocation).where(and_(*filters))
+
+        # Eager load department
+        stmt = stmt.options(selectinload(BudgetAllocation.department))
+
+        # Count total
+        count_stmt = select(func.count()).select_from(
+            select(BudgetAllocation).where(and_(*filters)).subquery()
+        )
+        count_result = await self.session.execute(count_stmt)
+        total = count_result.scalar() or 0
+
+        # Sorting
+        if hasattr(BudgetAllocation, sort_by):
+            sort_column = getattr(BudgetAllocation, sort_by)
+            if sort_order.lower() == "asc":
+                stmt = stmt.order_by(sort_column.asc())
+            else:
+                stmt = stmt.order_by(sort_column.desc())
+        else:
+            stmt = stmt.order_by(BudgetAllocation.created_at.desc())
+
+        # Pagination
+        stmt = stmt.limit(limit).offset(offset)
+
+        # Execute
+        result = await self.session.execute(stmt)
+        allocations = list(result.scalars().all())
+
+        return allocations, total
+
+    async def get_by_id_with_details(
+        self,
+        allocation_id: UUID,
+        account_id: UUID
+    ) -> Optional[BudgetAllocation]:
+        """
+        Get a single budget allocation by ID with related data.
+
+        Args:
+            allocation_id: Allocation ID
+            account_id: Account ID for security
+
+        Returns:
+            BudgetAllocation or None
+        """
+        stmt = select(BudgetAllocation).where(
+            and_(
+                BudgetAllocation.id == allocation_id,
+                BudgetAllocation.account_id == account_id
+            )
+        )
+
+        # Eager load related data
+        stmt = stmt.options(selectinload(BudgetAllocation.department))
+
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
