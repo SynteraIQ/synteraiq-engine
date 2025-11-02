@@ -254,7 +254,7 @@ async def upload_document(
 
         # Create knowledge item using repository
         knowledge_item = await knowledge_iq.knowledge_item_repo.create_from_dict(knowledge_item_data)
-        await session.commit()
+        # Commit handled by session lifecycle
 
         # Generate S3 URL (without actually uploading yet)
         storage = await knowledge_iq._get_storage_instance()

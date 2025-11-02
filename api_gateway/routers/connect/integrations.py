@@ -346,7 +346,7 @@ async def disconnect_integration(
             revoke_tokens=True
         )
         
-        await session.commit()
+        # Commit handled by session lifecycle
         
         logger.info(
             f"Disconnected integration {integration_id} for user {current_user.id}",

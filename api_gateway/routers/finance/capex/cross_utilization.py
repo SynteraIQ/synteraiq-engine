@@ -410,7 +410,7 @@ async def delete_request(
         )
 
     await repo.soft_delete(request_id)
-    await session.commit()
+    # Commit handled by session lifecycle
 
     return handler.success_response(
         data={"id": str(request_id)},

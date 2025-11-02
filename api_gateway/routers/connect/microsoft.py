@@ -610,7 +610,7 @@ async def register_msal_integration(
                 scopes=body.scopes
             )
         
-        await session.commit()
+        # Commit handled by session lifecycle
         
         logger.info(
             f"Successfully registered Microsoft integration via MSAL for user {current_user.id}",
@@ -956,7 +956,7 @@ async def connect_microsoft_service(
                 scopes=list(new_scopes)
             )
         
-        await session.commit()
+        # Commit handled by session lifecycle
         
         logger.info(
             f"Connected {service_id} service for user {current_user.id}",
@@ -1205,7 +1205,7 @@ async def disconnect_microsoft_service(
             extra={"request_id": request_id}
         )
         
-        await session.commit()
+        # Commit handled by session lifecycle
         
         logger.info(
             f"Disconnected {service_id} service for user {current_user.id}. "
@@ -1406,7 +1406,7 @@ async def microsoft_oauth_callback(
         )
         
         # Commit transaction
-        await session.commit()
+        # Commit handled by session lifecycle
         
         logger.info(
             f"Microsoft integration completed for user {user_id}",
