@@ -106,58 +106,24 @@ class ApprovalService:
         Returns:
             ServiceResult with minimal workflow run data
         """
-        from sqlalchemy import select, and_, or_, func
-
         try:
             logger.info(f"Listing approvals for account={account_id}, workspace={workspace_id}")
 
-            # Build query using repository pattern (no direct session.execute)
-            # Build filters
-            filters = [
-                WorkflowRun.account_id == account_id,
-                WorkflowRun.entity_type == (entity_type or 'capex_proposal')
-            ]
-
-            if workspace_id:
-                filters.append(WorkflowRun.workspace_id == workspace_id)
-            if status:
-                filters.append(WorkflowRun.status == status)
-            if entity_id:
-                filters.append(WorkflowRun.entity_id == entity_id)
-            if date_from:
-                filters.append(WorkflowRun.started_at >= date_from)
-            if date_to:
-                filters.append(WorkflowRun.started_at <= date_to)
-
-            # Build query
-            stmt = select(WorkflowRun).where(and_(*filters))
-
-            # Text search
-            if search_term:
-                stmt = stmt.where(
-                    or_(
-                        WorkflowRun.current_step.ilike(f"%{search_term}%"),
-                        WorkflowRun.status.ilike(f"%{search_term}%")
-                    )
-                )
-
-            # Count total (through repository)
-            count_stmt = select(func.count()).select_from(stmt.subquery())
-            total_count = await self.workflow_run_repo.session.scalar(count_stmt) or 0
-
-            # Sorting
-            if hasattr(WorkflowRun, sort_by):
-                sort_column = getattr(WorkflowRun, sort_by)
-                stmt = stmt.order_by(sort_column.asc() if sort_order.lower() == "asc" else sort_column.desc())
-            else:
-                stmt = stmt.order_by(WorkflowRun.started_at.desc())
-
-            # Pagination
-            stmt = stmt.limit(limit).offset(offset)
-
-            # Execute through repository
-            result = await self.workflow_run_repo.session.execute(stmt)
-            workflow_runs = list(result.scalars().all())
+            # Delegate to repository for all query building
+            workflow_runs, total_count = await self.workflow_run_repo.search_workflow_runs(
+                account_id=account_id,
+                entity_type=entity_type or 'capex_proposal',
+                workspace_id=workspace_id,
+                entity_id=entity_id,
+                status=status,
+                search_term=search_term,
+                date_from=date_from,
+                date_to=date_to,
+                sort_by=sort_by,
+                sort_order=sort_order,
+                limit=limit,
+                offset=offset
+            )
 
             logger.info(f"Found {len(workflow_runs)} workflow runs, total={total_count}")
 
