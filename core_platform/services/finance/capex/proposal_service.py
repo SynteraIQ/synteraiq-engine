@@ -473,11 +473,18 @@ class CapExProposalService(BaseService):
             # Get the created proposal from result
             proposal = result.data
 
-            # Create audit trail for proposal creation
-            await self._create_proposal_creation_audit_trail(
-                proposal=proposal,
-                created_by=data['created_by']
-            )
+            # Create audit trail for proposal creation (non-blocking)
+            try:
+                await self._create_proposal_creation_audit_trail(
+                    proposal=proposal,
+                    created_by=data['created_by']
+                )
+            except Exception as e:
+                # ✅ Audit trail failure should NOT block proposal creation
+                logger.warning(
+                    f"Budget movement audit trail failed (proposal still created): {e}",
+                    exc_info=True
+                )
 
             logger.info(
                 f"═══════════════════════════════════════════════════════════\n"
@@ -1307,13 +1314,20 @@ class CapExProposalService(BaseService):
             submitted_by=submitted_by
         )
 
-        # Create audit trail
-        await self._create_submission_audit_trail(
-            proposal=proposal,
-            submitted_by=submitted_by,
-            workflow_run_id=workflow_run_id,
-            cross_util_request_id=cross_util_request_id
-        )
+        # Create audit trail (non-blocking)
+        try:
+            await self._create_submission_audit_trail(
+                proposal=proposal,
+                submitted_by=submitted_by,
+                workflow_run_id=workflow_run_id,
+                cross_util_request_id=cross_util_request_id
+            )
+        except Exception as e:
+            # ✅ Audit trail failure should NOT block proposal submission
+            logger.warning(
+                f"Budget movement audit trail failed (proposal still submitted): {e}",
+                exc_info=True
+            )
 
         await self.session.flush()
 
@@ -1691,6 +1705,7 @@ class CapExProposalService(BaseService):
 
         movement = CapExBudgetMovement(
             id=uuid4(),
+            account_id=proposal.account_id,  # FIX: Added missing account_id
             proposal_id=proposal.id,
             movement_type='create',
             from_entity_type=None,
@@ -1737,6 +1752,7 @@ class CapExProposalService(BaseService):
 
         movement = CapExBudgetMovement(
             id=uuid4(),
+            account_id=proposal.account_id,  # FIX: Added missing account_id
             proposal_id=proposal.id,
             movement_type='submit',
             from_entity_type='CapExProposal',
