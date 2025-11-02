@@ -20,7 +20,7 @@ from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.core.department import Department
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-from core_platform.utils.audit_decorator import audit_financial, audit_action
+# Removed deprecated audit_decorator imports - use @audit_event from core_platform.services.audit if needed
 from .fiscal_year_service import FiscalYearService
 from .currency_service import CurrencyService
 from .budget_calculator import BudgetCalculator
