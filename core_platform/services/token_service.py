@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 import jwt
 from jwt.exceptions import InvalidTokenError as JWTInvalidTokenError, ExpiredSignatureError
 
-from core_platform.auth.exceptions import TokenError
+from core_platform.auth.core.exceptions import TokenError
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.logging import get_logger
