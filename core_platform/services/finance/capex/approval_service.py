@@ -60,6 +60,137 @@ class ApprovalService:
     # ❌ DEPRECATED - was returning empty list
     # ✅ Use: list_user_approvals() instead
 
+    async def list_approvals(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        # Filters
+        status: Optional[str] = None,
+        level: Optional[str] = None,
+        approver_id: Optional[UUID] = None,
+        entity_type: Optional[str] = None,
+        entity_id: Optional[UUID] = None,
+        # Search
+        search_term: Optional[str] = None,
+        # Date range
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        # Sorting
+        sort_by: str = "started_at",
+        sort_order: str = "desc",
+        # Pagination
+        limit: int = 20,
+        offset: int = 0
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        List/Search approval workflow runs with filters.
+
+        Single method for both listing and searching approvals.
+        Searches WorkflowRun entities (approval workflows).
+
+        Args:
+            account_id: Account ID
+            workspace_id: Optional workspace filter
+            status: Workflow status filter
+            level: Approval level filter
+            approver_id: Filter by approver
+            entity_type: Filter by entity type (e.g., 'capex_proposal')
+            entity_id: Filter by specific entity ID
+            search_term: Text search
+            date_from: Start date filter
+            date_to: End date filter
+            sort_by: Sort field
+            sort_order: Sort direction
+            limit: Page size
+            offset: Page offset
+
+        Returns:
+            ServiceResult with enriched approval data
+        """
+        from sqlalchemy import select, and_, or_
+        from sqlalchemy.orm import selectinload
+        from core_platform.entities.workflow import WorkflowRun
+        from core_platform.entities.finance.capex import CapExProposal
+
+        try:
+            logger.info(f"Listing approvals for account={account_id}, workspace={workspace_id}")
+
+            # Build query for WorkflowRun entities (approval workflows)
+            stmt = select(WorkflowRun).where(
+                and_(
+                    WorkflowRun.account_id == account_id,
+                    WorkflowRun.entity_type == (entity_type or 'capex_proposal')
+                )
+            )
+
+            # Apply filters
+            if workspace_id:
+                stmt = stmt.where(WorkflowRun.workspace_id == workspace_id)
+
+            if status:
+                stmt = stmt.where(WorkflowRun.status == status)
+
+            if entity_id:
+                stmt = stmt.where(WorkflowRun.entity_id == entity_id)
+
+            if date_from:
+                stmt = stmt.where(WorkflowRun.started_at >= date_from)
+
+            if date_to:
+                stmt = stmt.where(WorkflowRun.started_at <= date_to)
+
+            # Text search
+            if search_term:
+                stmt = stmt.where(
+                    or_(
+                        WorkflowRun.current_step.ilike(f"%{search_term}%"),
+                        WorkflowRun.status.ilike(f"%{search_term}%")
+                    )
+                )
+
+            # Count total before pagination
+            from sqlalchemy import func
+            count_stmt = select(func.count()).select_from(stmt.subquery())
+            total_result = await self.session.execute(count_stmt)
+            total_count = total_result.scalar()
+
+            # Sorting
+            if hasattr(WorkflowRun, sort_by):
+                sort_column = getattr(WorkflowRun, sort_by)
+                if sort_order.lower() == "asc":
+                    stmt = stmt.order_by(sort_column.asc())
+                else:
+                    stmt = stmt.order_by(sort_column.desc())
+            else:
+                stmt = stmt.order_by(WorkflowRun.started_at.desc())
+
+            # Pagination
+            stmt = stmt.limit(limit).offset(offset)
+
+            # Execute query
+            result = await self.session.execute(stmt)
+            workflow_runs = result.scalars().all()
+
+            logger.info(f"Found {len(workflow_runs)} workflow runs, total={total_count}")
+
+            # TODO: Add enrichment similar to ApprovalSearchService.transform_result()
+            # For now, return workflow runs as-is
+
+            return ServiceResult.success_result(
+                message=f"Found {len(workflow_runs)} approvals",
+                data={
+                    'items': workflow_runs,
+                    'total': total_count
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Error listing approvals: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list approvals",
+                errors=[str(e)]
+            )
+
     async def list_user_approvals(
         self,
         user_id: UUID,

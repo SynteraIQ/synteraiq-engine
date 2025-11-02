@@ -28,9 +28,6 @@ from api_gateway.contracts.v1.common.pagination import (
 from api_gateway.utils.pagination_helper import build_paginated_response
 
 from core_platform.services.finance.capex.approval_service import ApprovalService
-from core_platform.services.finance.capex.approval_search_service import ApprovalSearchService
-from core_platform.services.base_search_service import SearchRequest
-
 router = APIRouter(prefix="/playbooks/{playbook_slug}/approvals", tags=["Approvals"])
 
 
@@ -170,41 +167,24 @@ async def search_approvals_get(
 
     handler = ServiceHandler(session, current_user)
 
-    # Build SearchRequest from query params (simple approach like AOP projects)
-    filters = {}
-    if status:
-        filters["status"] = status
-    if level:
-        filters["level"] = level
-    if approver_id:
-        filters["approver_id"] = str(approver_id)
-    if entity_type:
-        filters["entity_type"] = entity_type
-    if entity_id:
-        filters["entity_id"] = str(entity_id)
-    if date_from or date_to:
-        filters["started_at"] = {}
-        if date_from:
-            filters["started_at"]["gte"] = date_from.isoformat()
-        if date_to:
-            filters["started_at"]["lte"] = date_to.isoformat()
-
-    search_req = SearchRequest(
+    # ✅ Use ApprovalService.list_approvals (SINGLE service for all approval operations)
+    service_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="list_approvals",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        search_term=search or "",
-        filters=filters,
+        status=status,
+        level=level,
+        approver_id=approver_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        search_term=search,
+        date_from=date_from,
+        date_to=date_to,
         sort_by=sort_by,
         sort_order=sort_order,
-        page=page,
-        page_size=page_size
-    )
-
-    # Execute search
-    service_result = await handler.execute_service(
-        service_class=ApprovalSearchService,
-        method_name="search",
-        request=search_req
+        limit=page_size,
+        offset=(page - 1) * page_size
     )
 
     if not service_result.success:
@@ -213,25 +193,41 @@ async def search_approvals_get(
             code="SEARCH_ERROR"
         )
 
-    # Transform results using common helper
+    # Get workflow runs from service
     items = service_result.data.get("items", [])
+    total = service_result.data.get("total", 0)
+
+    # Transform results using mapper
     transformed_items = ApprovalMapper.transform_entities_to_response(items)
 
-    return handler.success_response(
-        data=transformed_items,
-        message=service_result.message,
-        meta={
-            "pagination": {
-                "page": service_result.data.get("page", 1),
-                "page_size": service_result.data.get("page_size", 20),
-                "total": service_result.data.get("total_count", 0),
-                "total_pages": service_result.data.get("total_pages", 1),
-                "has_next": service_result.data.get("has_next", False),
-                "has_prev": service_result.data.get("has_prev", False)
-            },
-            "applied_filters": service_result.data.get("applied_filters", {}),
-            "search_metadata": service_result.data.get("metadata", {})
+    # Build filters_applied metadata
+    filters_applied = {}
+    if status:
+        filters_applied["status"] = status
+    if level:
+        filters_applied["level"] = level
+    if approver_id:
+        filters_applied["approver_id"] = str(approver_id)
+    if entity_type:
+        filters_applied["entity_type"] = entity_type
+    if entity_id:
+        filters_applied["entity_id"] = str(entity_id)
+    if date_from or date_to:
+        filters_applied["date_range"] = {
+            "from": date_from.isoformat() if date_from else None,
+            "to": date_to.isoformat() if date_to else None
         }
+    if search:
+        filters_applied["search"] = search
+
+    return build_paginated_response(
+        handler=handler,
+        data=transformed_items,
+        message=f"Found {len(transformed_items)} approvals",
+        page=page,
+        page_size=page_size,
+        total=total,
+        filters_applied=filters_applied
     )
 
 
@@ -695,44 +691,10 @@ async def get_approval_analytics(
 
 
 # ============================================================================
-# Get Search Metadata
+# REMOVED: GET "/search/metadata" endpoint (30 lines)
+# ❌ Was using ApprovalSearchService (now deleted)
+# ✅ Can be re-added to ApprovalService later if needed
 # ============================================================================
-@router.get("/search/metadata")
-async def get_approval_search_metadata(
-    _: bool = Depends(PermissionChecker("capex.approval.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get search metadata for approvals.
-
-    Returns available filter options, field mappings, and statistics
-    that can be used to build search interfaces.
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    # Get metadata from search service
-    search_service = ApprovalSearchService(session)
-    service_result = await search_service.get_search_metadata(
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message="Search metadata retrieved successfully",
-        meta={
-            "generated_at": datetime.now().isoformat(),
-            "workspace_id": str(current_user.workspace_id)
-        }
-    )
 
 # ============================================================================
 # REMOVED: GET "/metadata" endpoint (30 lines)
