@@ -1705,7 +1705,6 @@ class CapExProposalService(BaseService):
 
         movement = CapExBudgetMovement(
             id=uuid4(),
-            account_id=proposal.account_id,  # FIX: Added missing account_id
             proposal_id=proposal.id,
             movement_type='create',
             from_entity_type=None,
@@ -1713,10 +1712,13 @@ class CapExProposalService(BaseService):
             to_entity_type='CapExProposal',
             to_entity_id=proposal.id,
             amount=proposal.amount,
+            currency=proposal.currency,
+            fiscal_year=proposal.fiscal_year,
             before_allocated=Decimal(0),
             after_allocated=Decimal(0),  # Just created, not allocated yet
             cross_util_request_id=None,
             performed_by=created_by,
+            performed_at=datetime.now(),
             reason="Proposal created as draft",
             context={
                 "proposal_no": proposal.proposal_no,
@@ -1752,7 +1754,6 @@ class CapExProposalService(BaseService):
 
         movement = CapExBudgetMovement(
             id=uuid4(),
-            account_id=proposal.account_id,  # FIX: Added missing account_id
             proposal_id=proposal.id,
             movement_type='submit',
             from_entity_type='CapExProposal',
@@ -1760,10 +1761,13 @@ class CapExProposalService(BaseService):
             to_entity_type='Workflow',
             to_entity_id=UUID(workflow_run_id) if workflow_run_id else None,
             amount=proposal.amount,
+            currency=proposal.currency,
+            fiscal_year=proposal.fiscal_year,
             before_allocated=Decimal(0),
             after_allocated=Decimal(0),  # Not yet allocated
             cross_util_request_id=cross_util_request_id,
             performed_by=submitted_by,
+            performed_at=datetime.now(),
             reason="Proposal submitted for approval",
             context={
                 "proposal_no": proposal.proposal_no,
