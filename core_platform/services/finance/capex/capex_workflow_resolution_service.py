@@ -1,7 +1,7 @@
 """
-Workflow Resolution Service
+CapEx Workflow Resolution Service
 
-Dynamically resolves and creates workflows based on proposal details,
+Dynamically resolves and creates workflows based on CapEx proposal details,
 approval thresholds, approval chains, and budget availability.
 
 This implements the Dynamic Workflow Resolution design from DYNAMIC_WORKFLOW_RESOLUTION.md
@@ -23,7 +23,7 @@ from core_platform.utils.logging import get_logger
 logger = get_logger(__name__)
 
 
-class WorkflowResolutionService:
+class CapExWorkflowResolutionService:
     """
     Service for dynamically resolving workflows based on proposal details.
 

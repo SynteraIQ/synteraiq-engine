@@ -1264,7 +1264,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
         from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
         from core_platform.services.finance.capex.capex_budget_service import CapExBudgetService
-        from core_platform.services.finance.capex.workflow_resolution_service import WorkflowResolutionService
+        from core_platform.services.finance.capex.capex_workflow_resolution_service import CapExWorkflowResolutionService
         from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
         from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
         from core_platform.exceptions import BusinessException
@@ -1492,7 +1492,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         """
         Resolve workflow definition for proposal and create WorkflowDefinition entity.
         """
-        from core_platform.services.finance.capex.workflow_resolution_service import WorkflowResolutionService
+        from core_platform.services.finance.capex.capex_workflow_resolution_service import CapExWorkflowResolutionService
         from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
         from core_platform.exceptions import BusinessException
         from uuid import uuid4
@@ -1507,7 +1507,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             return proposal.workflow_definition_id
 
         # Resolve workflow dynamically
-        resolution_service = WorkflowResolutionService(self.session)
+        resolution_service = CapExWorkflowResolutionService(self.session)
 
         try:
             workflow_def = await resolution_service.resolve_workflow_for_proposal(
@@ -1542,7 +1542,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     'created_from': 'capex_workflow_resolution',
                     'is_programmatic': True,
                     'cannot_edit_ui': True,
-                    'generated_by': 'WorkflowResolutionService',
+                    'generated_by': 'CapExWorkflowResolutionService',
                     'proposal_id': str(proposal.id),
                     'matched_matrix_id': str(workflow_def.get('matched_matrix_id')) if workflow_def.get('matched_matrix_id') else None,
                     'total_approval_levels': workflow_def.get('total_approval_levels', 0),
