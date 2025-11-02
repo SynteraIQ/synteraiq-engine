@@ -22,7 +22,6 @@ from .proposal import (
     AuthorizedProposalService,
     CapExAutofillService,
     AttachmentService,
-    WorkflowSubmissionService,
 )
 
 # Approval Services
@@ -41,6 +40,7 @@ from .budget import (
 # Workflow Services
 from .workflow import (
     CapExWorkflowResolutionService,
+    WorkflowSubmissionService,
 )
 
 __all__ = [
