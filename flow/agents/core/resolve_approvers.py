@@ -17,7 +17,7 @@ import logging
 from flow.agents.base_agent import BaseAgent
 from flow.temporal.models import AgentExecutionInput, AgentExecutionResult
 from core_platform.db.async_session import get_async_session_context
-from core_platform.services.workflow.approver_resolution_service import ApproverResolutionService
+from core_platform.services.workflow.common.approver_resolution_service import ApproverResolutionService
 
 logger = logging.getLogger(__name__)
 
