@@ -1066,7 +1066,13 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         # 🆕 Enhancement 2: Available Budget
                         "available_budget": float(budget_alloc.available_budget) if budget_alloc else 0.0,
                         "allocated_amount": float(budget_alloc.allocated_amount) if budget_alloc else 0.0,
-                        "reserved": float(budget_alloc.reserved) if budget_alloc else 0.0
+                        "reserved": float(budget_alloc.reserved) if budget_alloc else 0.0,
+                        # Display formats for UI
+                        "planned_display": self._format_inr(Decimal(str(year.planned))),
+                        "actuals_till_date_display": self._format_inr(Decimal(str(year.actuals_till_date))),
+                        "likely_display": self._format_inr(Decimal(str(year.likely))),
+                        "approved_display": self._format_inr(Decimal(str(year.approved))),
+                        "available_budget_display": self._format_inr(Decimal(str(budget_alloc.available_budget))) if budget_alloc else "₹0"
                     }
                     response["years"].append(year_data)
 
@@ -1112,6 +1118,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         "proposal_no": prop.proposal_no,
                         "name": prop.name,
                         "amount": float(prop.amount),
+                        "amount_display": self._format_inr(prop.amount),
                         "status": prop.status,
                         "link_type": "primary",
                         "created_at": prop.created_at.isoformat() if prop.created_at else None
