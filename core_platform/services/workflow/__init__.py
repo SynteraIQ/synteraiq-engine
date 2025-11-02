@@ -19,8 +19,13 @@ from .definitions.definition_service import WorkflowDefinitionService
 from .definitions.react_flow_workflow_service import ReactFlowWorkflowService
 
 # Execution Services (CQRS Pattern)
-from .execution.execution_service import WorkflowExecutionService  # Commands
-from .execution.query_service import WorkflowQueryService  # Queries
+from .execution import (
+    WorkflowOrchestrationService,  # Commands: Start, pause, resume, cancel
+    WorkflowApprovalService,       # Commands: Approve, reject
+    WorkflowQueryService,          # Queries: Get, list, search
+    WorkflowStepTransitionService, # Queries: Get steps, transitions
+    WorkflowExecutionService       # Legacy (deprecated)
+)
 
 # Core Services
 from .core.universal_workflow_service import UniversalWorkflowService
@@ -38,8 +43,11 @@ __all__ = [
     "ReactFlowWorkflowService",
 
     # Execution (CQRS)
-    "WorkflowExecutionService",
+    "WorkflowOrchestrationService",
+    "WorkflowApprovalService",
     "WorkflowQueryService",
+    "WorkflowStepTransitionService",
+    "WorkflowExecutionService",  # Legacy (deprecated)
 
     # Core
     "UniversalWorkflowService",
