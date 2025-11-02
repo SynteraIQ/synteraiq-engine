@@ -18,6 +18,7 @@ from core_platform.entities.finance.capex import CapExProposal
 from core_platform.entities.workflow import WorkflowRun
 
 from core_platform.services.workflow import WorkflowQueryService, WorkflowExecutionService
+from core_platform.repositories.workflow import WorkflowRunRepository
 from ..proposal import CapExProposalService
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
@@ -49,6 +50,7 @@ class ApprovalService:
         self.logger = logging.getLogger(__name__)
         self.workflow_query = WorkflowQueryService(session)
         self.workflow_execution = WorkflowExecutionService(session)
+        self.workflow_run_repo = WorkflowRunRepository(session)
         self.proposal_service = CapExProposalService(session)
         self.user_service = UserService(session)
         self.department_service = DepartmentService(session)
@@ -83,62 +85,56 @@ class ApprovalService:
         offset: int = 0
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        List/Search approval workflow runs with filters.
+        List/Search approval workflow runs with minimal data.
 
-        Single method for both listing and searching approvals.
-        Searches WorkflowRun entities (approval workflows).
+        Returns basic workflow run data - UI should fetch additional
+        details (proposal, user, department) separately as needed.
 
         Args:
             account_id: Account ID
             workspace_id: Optional workspace filter
             status: Workflow status filter
-            level: Approval level filter
-            approver_id: Filter by approver
+            level: Approval level filter (unused for now)
+            approver_id: Filter by approver (unused for now)
             entity_type: Filter by entity type (e.g., 'capex_proposal')
             entity_id: Filter by specific entity ID
-            search_term: Text search
+            search_term: Text search in workflow fields
             date_from: Start date filter
             date_to: End date filter
             sort_by: Sort field
-            sort_order: Sort direction
+            sort_order: Sort order (asc/desc)
             limit: Page size
             offset: Page offset
 
         Returns:
-            ServiceResult with enriched approval data
+            ServiceResult with minimal workflow run data
         """
-        from sqlalchemy import select, and_, or_
-        from sqlalchemy.orm import selectinload
-        from core_platform.entities.workflow import WorkflowRun
-        from core_platform.entities.finance.capex import CapExProposal
-
+        from sqlalchemy import select, and_, or_, func
+        
         try:
             logger.info(f"Listing approvals for account={account_id}, workspace={workspace_id}")
 
-            # Build query for WorkflowRun entities (approval workflows)
-            stmt = select(WorkflowRun).where(
-                and_(
-                    WorkflowRun.account_id == account_id,
-                    WorkflowRun.entity_type == (entity_type or 'capex_proposal')
-                )
-            )
-
-            # Apply filters
+            # Build query using repository pattern (no direct session.execute)
+            # Build filters
+            filters = [
+                WorkflowRun.account_id == account_id,
+                WorkflowRun.entity_type == (entity_type or 'capex_proposal')
+            ]
+            
             if workspace_id:
-                stmt = stmt.where(WorkflowRun.workspace_id == workspace_id)
-
+                filters.append(WorkflowRun.workspace_id == workspace_id)
             if status:
-                stmt = stmt.where(WorkflowRun.status == status)
-
+                filters.append(WorkflowRun.status == status)
             if entity_id:
-                stmt = stmt.where(WorkflowRun.entity_id == entity_id)
-
+                filters.append(WorkflowRun.entity_id == entity_id)
             if date_from:
-                stmt = stmt.where(WorkflowRun.started_at >= date_from)
-
+                filters.append(WorkflowRun.started_at >= date_from)
             if date_to:
-                stmt = stmt.where(WorkflowRun.started_at <= date_to)
-
+                filters.append(WorkflowRun.started_at <= date_to)
+            
+            # Build query
+            stmt = select(WorkflowRun).where(and_(*filters))
+            
             # Text search
             if search_term:
                 stmt = stmt.where(
@@ -147,34 +143,26 @@ class ApprovalService:
                         WorkflowRun.status.ilike(f"%{search_term}%")
                     )
                 )
-
-            # Count total before pagination
-            from sqlalchemy import func
+            
+            # Count total (through repository)
             count_stmt = select(func.count()).select_from(stmt.subquery())
-            total_result = await self.session.execute(count_stmt)
-            total_count = total_result.scalar()
-
+            total_count = await self.workflow_run_repo.session.scalar(count_stmt) or 0
+            
             # Sorting
             if hasattr(WorkflowRun, sort_by):
                 sort_column = getattr(WorkflowRun, sort_by)
-                if sort_order.lower() == "asc":
-                    stmt = stmt.order_by(sort_column.asc())
-                else:
-                    stmt = stmt.order_by(sort_column.desc())
+                stmt = stmt.order_by(sort_column.asc() if sort_order.lower() == "asc" else sort_column.desc())
             else:
                 stmt = stmt.order_by(WorkflowRun.started_at.desc())
-
+            
             # Pagination
             stmt = stmt.limit(limit).offset(offset)
-
-            # Execute query
-            result = await self.session.execute(stmt)
-            workflow_runs = result.scalars().all()
-
+            
+            # Execute through repository
+            result = await self.workflow_run_repo.session.execute(stmt)
+            workflow_runs = list(result.scalars().all())
+            
             logger.info(f"Found {len(workflow_runs)} workflow runs, total={total_count}")
-
-            # TODO: Add enrichment similar to ApprovalSearchService.transform_result()
-            # For now, return workflow runs as-is
 
             return ServiceResult.success_result(
                 message=f"Found {len(workflow_runs)} approvals",
