@@ -703,6 +703,9 @@ class CapExBudgetService(BaseService):
         logger.info(f"✅ Added ₹{amount} to department {to_department_id}")
 
         # 5. Create budget movement record (audit trail)
+        # Get currency from source budget allocation
+        source_currency = source_budget.currency if source_budget and source_budget.currency else "LACS"
+
         movement = CapExBudgetMovement(
             movement_type="cross_util_transfer",
             from_entity_type="AOPProject",
@@ -710,7 +713,7 @@ class CapExBudgetService(BaseService):
             to_entity_type="Department",
             to_entity_id=to_department_id,
             amount=amount,
-            currency="LACS",  # TODO: Get from source budget
+            currency=source_currency,
             cross_util_allocation_id=allocation_id,
             fiscal_year=fiscal_year,
             performed_by=performed_by,
