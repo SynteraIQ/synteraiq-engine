@@ -35,7 +35,7 @@ from .core.user_role import UserRoleRepository
 from .playbook_repository import PlaybookRepository
 
 # Finance repositories
-from .finance.capex.capex_proposal import CapExProposalRepository
+from .finance.capex import CapExProposalRepository
 
 # Workflow repositories
 from .workflow.definition import WorkflowDefinitionRepository

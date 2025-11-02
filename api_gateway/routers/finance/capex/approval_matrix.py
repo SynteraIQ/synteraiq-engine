@@ -25,7 +25,7 @@ from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
-from core_platform.repositories.finance.capex.approval_matrix_repository import ApprovalMatrixRepository
+from core_platform.repositories.finance.capex import ApprovalMatrixRepository
 from core_platform.repositories.core.business_role import BusinessRoleRepository
 from core_platform.services.finance.capex import ApprovalMatrixService
 from api_gateway.utils.pagination_helper import build_paginated_response

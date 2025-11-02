@@ -28,8 +28,7 @@ from core_platform.utils.logging import (
 )
 from core_platform.entities.finance import AOPProject, AOPProjectYear
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
-from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
-from core_platform.repositories.finance.capex.aop_project_year import AOPProjectYearRepository
+from core_platform.repositories.finance.capex import AOPProjectRepository, AOPProjectYearRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.exceptions import ValidationException, BusinessException
 from core_platform.services.mixins.safe_update_mixin import SafeUpdateMixin
@@ -1108,7 +1107,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 linked_proposals = []
 
                 # Direct proposals (use repository)
-                from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+                from core_platform.repositories.finance.capex import CapExProposalRepository
                 proposal_repo = CapExProposalRepository(self.session)
                 direct_proposals = await proposal_repo.find_by_aop_project(project.id)
 

@@ -19,7 +19,7 @@ from flow.agents.base_agent import BaseAgent
 from flow.temporal.models import AgentExecutionInput, AgentExecutionResult
 from core_platform.db.async_session import get_async_session_context
 from core_platform.services.finance.cross_utilization_service import CrossUtilizationService
-from core_platform.repositories.finance.capex.cross_utilization_request import CrossUtilizationRequestRepository
+from core_platform.repositories.finance.capex import CrossUtilizationRequestRepository
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +243,7 @@ class CrossUtilizationAgent(BaseAgent):
 
         async with get_async_session_context() as session:
             # Get proposal details
-            from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+            from core_platform.repositories.finance.capex import CapExProposalRepository
             proposal_repo = CapExProposalRepository(session)
             proposal = await proposal_repo.get_by_id(entity_id)
 

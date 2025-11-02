@@ -20,8 +20,7 @@ from core_platform.entities.core.user import User
 from core_platform.entities.core.department import Department
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 
-from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
-from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+from core_platform.repositories.finance.capex import CapExProposalRepository, AOPProjectRepository
 from core_platform.repositories.workflow import WorkflowRunRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.repositories import WorkspaceRepository

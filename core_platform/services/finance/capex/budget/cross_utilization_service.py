@@ -522,7 +522,7 @@ class CrossUtilizationService:
 
             # Get AOP project to get its details
             logger.info(f"    - Fetching AOP project: {aop_project_id}")
-            from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+            from core_platform.repositories.finance.capex import AOPProjectRepository
             aop_repo = AOPProjectRepository(self.session)
             aop_project = await aop_repo.get_by_id(aop_project_id)
 

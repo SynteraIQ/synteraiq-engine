@@ -21,8 +21,7 @@ from core_platform.exceptions.business import ValidationException, ResourceNotFo
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.services.base_service import BaseService
 from core_platform.utils.transaction import transactional
-from core_platform.repositories.finance.capex.attachment_repository import AttachmentRepository
-from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+from core_platform.repositories.finance.capex import AttachmentRepository, CapExProposalRepository
 
 from core_platform.entities.finance.capex.capex_attachment import CapExAttachment
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal

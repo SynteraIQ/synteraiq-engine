@@ -2,8 +2,10 @@
 
 # ApprovalThresholdRepository - DEPRECATED (deleted)
 from .budget_allocation_repository import BudgetAllocationRepository
-from .capex.cross_utilization_request import CrossUtilizationRequestRepository
-from .capex.cross_utilization_allocation import CrossUtilizationAllocationRepository
+from .capex import (
+    CrossUtilizationRequestRepository,
+    CrossUtilizationAllocationRepository,
+)
 
 __all__ = [
     # "ApprovalThresholdRepository",  # DEPRECATED - deleted

@@ -31,7 +31,7 @@ async def validate_proposal(proposal_id: str) -> Dict[str, Any]:
     """
     activity.logger.info(f"Validating proposal | id={proposal_id}")
 
-    from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+    from core_platform.repositories.finance.capex import CapExProposalRepository
 
     async with get_async_session_context() as session:
         repo = CapExProposalRepository(session)
@@ -92,7 +92,7 @@ async def match_approval_matrix(proposal_id: str) -> Optional[Dict[str, Any]]:
     """
     activity.logger.info(f"Matching approval matrix | proposal_id={proposal_id}")
 
-    from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+    from core_platform.repositories.finance.capex import CapExProposalRepository
 
     async with get_async_session_context() as session:
         proposal_repo = CapExProposalRepository(session)

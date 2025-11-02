@@ -25,9 +25,11 @@ from core_platform.entities.finance.capex.budget_movement import CapExBudgetMove
 from core_platform.entities.finance.capex.aop_project import AOPProject, AOPProjectYear
 from core_platform.entities.core.department import Department
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
-from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
-from core_platform.repositories.finance.capex.aop_project_year import AOPProjectYearRepository
+from core_platform.repositories.finance.capex import (
+    CapExProposalRepository,
+    AOPProjectRepository,
+    AOPProjectYearRepository
+)
 from core_platform.exceptions import ResourceNotFoundException
 from dataclasses import dataclass
 
