@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, text
+from sqlalchemy import select, text, or_
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
@@ -24,6 +24,11 @@ from core_platform.entities.workflow.workflow_run import WorkflowRun
 from core_platform.entities.workflow.step_run import StepRun
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.repositories.core.user import UserRepository
+from core_platform.services.finance.capex import CapExProposalService
+from core_platform.services.workflow.execution.visual_workflow_executor import VisualWorkflowExecutor
+from flow.temporal.client import get_temporal_client
+from flow.temporal.workflows.conductor_workflow import ConductorWorkflow, ConductorInput
+from flow.agents.registry import get_all_agent_types
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +79,6 @@ class WorkflowSubmissionService(BaseService):
         """
         try:
             # Get the proposal first
-            from core_platform.services.finance.capex import CapExProposalService
             proposal_service = CapExProposalService(self.session)
 
             proposal = await proposal_service.get_proposal(proposal_id, workspace_id)
@@ -133,7 +137,6 @@ class WorkflowSubmissionService(BaseService):
 
         try:
             # 1. Get the proposal
-            from core_platform.services.finance.capex import CapExProposalService
             proposal_service = CapExProposalService(self.session)
 
             proposal = await proposal_service.get_proposal(proposal_id, workspace_id)
@@ -149,7 +152,6 @@ class WorkflowSubmissionService(BaseService):
             # 2. Find default visual workflow for workspace
             logger.info(f"🔍 Looking for visual workflow in workspace {workspace_id}...")
 
-            from sqlalchemy import select, or_
             stmt = select(WorkflowDefinition).where(
                 WorkflowDefinition.workflow_flavor == 'visual',
                 WorkflowDefinition.is_active == True
@@ -207,7 +209,6 @@ class WorkflowSubmissionService(BaseService):
             # 4. Execute visual workflow via VisualWorkflowExecutor
             logger.info(f"🚀 Starting visual workflow execution via Temporal...")
 
-            from core_platform.services.workflow.execution.visual_workflow_executor import VisualWorkflowExecutor
             executor = VisualWorkflowExecutor(self.session)
 
             execution_result = await executor.execute_visual_workflow(
@@ -817,10 +818,6 @@ class WorkflowSubmissionService(BaseService):
             Temporal workflow ID if started, None if Temporal not available
         """
         try:
-            # Import Temporal client
-            from flow.temporal.client import get_temporal_client
-            from flow.temporal.workflows.conductor_workflow import ConductorWorkflow, ConductorInput
-
             # Get Temporal client
             client = await get_temporal_client()
 
