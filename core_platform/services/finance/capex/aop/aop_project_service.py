@@ -13,9 +13,7 @@ from typing import List, Optional, Dict, Any
 from uuid import UUID
 from decimal import Decimal
 from datetime import datetime
-from sqlalchemy.orm import selectinload, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, func, delete
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.utils.transaction import transactional
@@ -230,9 +228,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                             year_entity=year_entity,
                             user_id=user_id
                         )
-
-            # Commit the project first to ensure it's saved
-            await self.session.flush()  # Flush to get the project ID but stay in transaction
 
             logger.info(
                 f"✓ Created AOP project {project.project_no} with ID {project.id}\n"
@@ -660,136 +655,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         return True
 
 
-
-
-
-    # Private helper methods for metadata calculation
-
-    def _extract_departments(self, projects: List[AOPProject]) -> List[str]:
-        """Extract unique departments from projects."""
-        departments = set()
-        for project in projects:
-            if hasattr(project, 'department_entity') and project.department_entity:
-                departments.add(project.department_entity.name)
-            else:
-                departments.add('Unknown')
-        return sorted(list(departments))
-
-    def _calculate_status_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
-        """Calculate project counts by status."""
-        counts = {}
-        for project in projects:
-            status = project.status or 'unknown'
-            counts[status] = counts.get(status, 0) + 1
-        return counts
-
-    def _calculate_type_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
-        """Calculate project counts by type."""
-        counts = {}
-        for project in projects:
-            proj_type = project.type or 'unknown'
-            counts[proj_type] = counts.get(proj_type, 0) + 1
-        return counts
-
-    def _calculate_nature_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
-        """Calculate project counts by nature."""
-        counts = {}
-        for project in projects:
-            nature = project.nature or 'unknown'
-            counts[nature] = counts.get(nature, 0) + 1
-        return counts
-
-    def _calculate_priority_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
-        """Calculate project counts by priority."""
-        counts = {}
-        for project in projects:
-            priority = project.priority or 'unknown'
-            counts[priority] = counts.get(priority, 0) + 1
-        return counts
-
-    def _format_status_options(self, status_counts: Dict[str, int], total: int) -> List[Dict[str, Any]]:
-        """Format status options with counts."""
-        options = [
-            {"value": "all", "label": "All Status", "count": total}
-        ]
-        options.extend([
-            {"value": status, "label": status.replace('_', ' ').title(), "count": count}
-            for status, count in status_counts.items()
-        ])
-        return options
-
-    def _format_count_options(self, counts: Dict[str, int]) -> List[Dict[str, Any]]:
-        """Format count options for dropdowns."""
-        return [
-            {"value": key, "label": key.replace('_', ' ').title(), "count": count}
-            for key, count in counts.items()
-        ]
-
-    def _calculate_budget_metrics(self, projects: List[AOPProject]) -> Dict[str, Any]:
-        """Calculate budget-related metrics from projects."""
-        total_planned = Decimal("0")
-        total_actuals = Decimal("0")
-        min_budget = None
-        max_budget = None
-        fiscal_years = set()
-
-        for project in projects:
-            # Process year allocations
-            if hasattr(project, 'years') and project.years:
-                for year in project.years:
-                    fiscal_years.add(year.fiscal_year)
-
-                    planned = year.planned or Decimal("0")
-                    actuals = year.actuals_till_date or Decimal("0")
-
-                    total_planned += planned
-                    total_actuals += actuals
-
-                    # Track min/max
-                    if planned > 0:
-                        if min_budget is None or planned < min_budget:
-                            min_budget = planned
-                        if max_budget is None or planned > max_budget:
-                            max_budget = planned
-
-        return {
-            'total_planned': total_planned,
-            'total_actuals': total_actuals,
-            'min_budget': min_budget,
-            'max_budget': max_budget,
-            'fiscal_years': fiscal_years
-        }
-
-    def _get_time_range_options(self) -> List[Dict]:
-        """Get time range filter options."""
-        return [
-            {"value": "last7", "label": "Last 7 days"},
-            {"value": "last30", "label": "Last 30 days"},
-            {"value": "last90", "label": "Last 90 days"},
-            {"value": "quarter", "label": "This Quarter"},
-            {"value": "year", "label": "This Year"},
-            {"value": "all", "label": "All Time"}
-        ]
-
-    def _calculate_summary_statistics(
-        self,
-        projects: List[AOPProject],
-        status_counts: Dict[str, int],
-        budget_metrics: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Calculate summary statistics for dashboard."""
-        total_planned = budget_metrics['total_planned']
-        total_actuals = budget_metrics['total_actuals']
-
-        return {
-            "total_projects": len(projects),
-            "total_planned": float(total_planned),
-            "total_actuals": float(total_actuals),
-            "total_balance": float(total_planned - total_actuals),
-            "avg_completion_rate": float(total_actuals / total_planned * 100) if total_planned > 0 else 0,
-            "projects_by_status": status_counts
-        }
-
     @log_timing("get_projects_with_budget")
     async def get_projects_with_budget(
         self,
@@ -923,7 +788,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             user_id: User uploading the AOP
         """
         from core_platform.entities.finance.budget_allocation import BudgetAllocation
-        from sqlalchemy import select, and_
 
         logger.info(
             f"  🆕 Auto-creating budget allocation for project year:\n"
@@ -1007,8 +871,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         from core_platform.entities.finance.budget_allocation import BudgetAllocation
         from core_platform.entities.finance.capex.capex_proposal import CapExProposal
         from core_platform.entities.finance.capex.cross_utilization_allocation import CrossUtilizationAllocation
-        from sqlalchemy import select, and_, or_, func
-        from sqlalchemy.orm import selectinload
 
         try:
             # Get project with years
