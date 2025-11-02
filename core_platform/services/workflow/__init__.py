@@ -35,12 +35,10 @@ from .initialization.initialization_service import WorkflowInitializationService
 from .search.workflow_search_service import WorkflowSearchService
 from .search.workflow_definition_search_service import WorkflowDefinitionSearchService
 
-# Entity Validation (moved from registry/ - other registries were deleted)
-from .entity_validation_service import EntityValidationService
-
 # Common Services
 # from .common.timeline_service import TimelineService  # REMOVED - router deleted
 from .common.universal_workflow_service import UniversalWorkflowService
+from .common.entity_validation_service import EntityValidationService
 
 # Approver Resolution (moved from finance/ - it's workflow logic)
 from .approver_resolution_service import ApproverResolutionService

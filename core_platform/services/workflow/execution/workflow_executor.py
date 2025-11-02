@@ -26,7 +26,7 @@ from core_platform.entities.workflow.workflow_tracking_event import TrackingEven
 from core_platform.repositories import WorkflowDefinitionRepository, WorkflowRunRepository, WorkflowTrackingRepository
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.services.workflow.common.universal_workflow_service import UniversalWorkflowService
-from core_platform.services.workflow.entity_validation_service import EntityValidationService
+from core_platform.services.workflow.common.entity_validation_service import EntityValidationService
 from core_platform.utils.logging import get_logger
 from core_platform.constants import RUN_STATUS_RUNNING
 
