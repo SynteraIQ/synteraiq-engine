@@ -496,14 +496,18 @@ async def execute_workflow(
     """
     orchestration_service = WorkflowOrchestrationService(session)
 
+    # Build context with user info
+    workflow_context = request.inputs or {}
+    workflow_context['user_id'] = str(current_user.id)
+    workflow_context['initiated_by'] = current_user.email
+
     result = await orchestration_service.start_workflow_run(
-        workflow_definition_id=workflow_id,
-        entity_type=request.entity_type,
-        entity_id=request.entity_id,
-        context=request.inputs,
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id or current_user.account_id,
-        started_by=current_user.id
+        definition_id=workflow_id,
+        target_entity_type=request.entity_type,
+        target_entity_id=request.entity_id,
+        context=workflow_context
     )
 
     if not result.success:
@@ -562,7 +566,7 @@ async def get_workflow_run_status(
         data={
             "run_id": str(workflow_run.id),
             "status": workflow_run.status,
-            "current_stage": workflow_run.current_stage,
+            "current_step": workflow_run.current_step,
             "context": workflow_run.context
         }
     )
@@ -626,9 +630,10 @@ async def approve_workflow_step(
     #     }
 
     # Use approve_workflow_step from ApprovalService
+    # Note: ApprovalService automatically finds the current pending step
+    # The step_id from the URL is ignored as the service handles step resolution
     result = await approval_service.approve_workflow_step(
         workflow_run_id=workflow_run_id,
-        step_id=step_id,
         user_id=current_user.id,
         comment='Approved by user'
     )
@@ -678,8 +683,8 @@ async def get_pending_approvals(
     query_service = WorkflowQueryService(session)
 
     result = await query_service.get_pending_approval_steps(
-        user_id=current_user.id,
-        workspace_id=current_user.workspace_id
+        account_id=current_user.account_id,
+        user_id=current_user.id
     )
 
     if not result.success:
