@@ -73,7 +73,7 @@ from api_gateway.routers.engineering import router as engineering_router
 # Workflow routers
 from api_gateway.routers.workflow.execution import router as workflow_execution_router
 from api_gateway.routers.workflow.definition import router as workflow_definition_router
-from api_gateway.routers.workflow.workflows import router as workflows_router
+from api_gateway.routers.workflow.react_flow import router as react_flow_router
 from api_gateway.routers.workflow.builder import router as workflow_builder_router
 # from api_gateway.routers.workflow.approvals import router as workflow_approvals_router  # REMOVED - redundant
 from api_gateway.routers.workflow.signals import router as workflow_signals_router
@@ -595,7 +595,7 @@ app.include_router(engineering_router, prefix=f"{API_V1_STR}", tags=["Engineerin
 # Workflow routers
 app.include_router(workflow_execution_router,  prefix=API_V1_STR, tags=["Workflow Execution"])
 app.include_router(workflow_definition_router, prefix=API_V1_STR, tags=["Workflow Definition"])
-app.include_router(workflows_router,           prefix=API_V1_STR, tags=["Workflows"])
+app.include_router(react_flow_router,          prefix=API_V1_STR, tags=["React Flow Builder"])
 app.include_router(workflow_builder_router,    prefix=API_V1_STR, tags=["Workflow Builder"])
 # app.include_router(workflow_approvals_router,  prefix=API_V1_STR, tags=["Workflow Approvals"])  # REMOVED
 app.include_router(workflow_signals_router,    prefix=API_V1_STR, tags=["Workflow Signals"])
