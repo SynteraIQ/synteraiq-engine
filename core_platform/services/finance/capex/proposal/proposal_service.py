@@ -35,7 +35,7 @@ from core_platform.utils.transaction import transactional
 from core_platform.utils.display_utils import get_user_display_name, count_attachments
 from core_platform.utils.time_utils import calculate_tat
 from core_platform.utils.currency_utils import format_currency
-from core_platform.utils.audit_decorator import audit_financial
+# Removed deprecated audit_financial import - now using @audit_event below
 from core_platform.utils.logging import (
     get_logger,
     log_timing,

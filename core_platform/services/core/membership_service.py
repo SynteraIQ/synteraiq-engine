@@ -34,7 +34,7 @@ from core_platform.services.error_codes import (
 from core_platform.utils.database import TransactionManager, with_retry
 from core_platform.utils.logging import get_logger, LogContext, log_timing
 from core_platform.utils.transaction import transactional, TransactionMode
-from core_platform.utils.audit_decorator import audit_action, audit_security
+# Removed deprecated audit_decorator imports - use @audit_event from core_platform.services.audit if needed
 from ..base_service import BaseService
 from ..interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.services.audit.event_store_service import EventStoreService

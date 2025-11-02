@@ -525,25 +525,8 @@ class UserService(BaseService):
     # Original Methods (kept for backward compatibility)
     # ========================================================================
 
-    async def _async_audit_log(self, audit_service: AuditService, method_name: str, *args, **kwargs):
-        """
-        Fire-and-forget async audit logging.
-        Runs in background without blocking main operation.
-        Logs any errors but doesn't raise them.
-        """
-        try:
-            # Get the method from audit service
-            method = getattr(audit_service, method_name)
-            # Call it with provided arguments
-            await method(*args, **kwargs)
-            logger.debug(f"Async audit log successful: {method_name}")
-        except Exception as e:
-            # Log the error but don't propagate it
-            logger.error(
-                f"Async audit logging failed for {method_name}: {e}",
-                extra={'method': method_name, 'error': str(e)},
-                exc_info=True
-            )
+    # REMOVED: _async_audit_log method (deprecated AuditService)
+    # Audit events are now handled via @audit_event decorator from core_platform.services.audit
 
     def _check_rate_limit_internal(self, key: str) -> bool:
         """
@@ -724,7 +707,7 @@ class UserService(BaseService):
                 current_user_id=current_user_id,
                 request_id=request_id
             )
-            audit_service = AuditService(session)
+            # REMOVED: audit_service = AuditService(session) - deprecated, use @audit_event decorator
 
             try:
                 # Check for duplicate email with detailed logging
@@ -798,25 +781,8 @@ class UserService(BaseService):
                     settings=user_metadata  # User.settings is JSONB field
                 )
 
-                # Create audit log for user creation (async, non-blocking)
-                asyncio.create_task(
-                    self._async_audit_log(
-                        audit_service,
-                        'log_user_audit',
-                        user_id=user.id,
-                        action="USER_CREATED",
-                        performed_by=current_user_id,
-                        details={
-                            'email': email,
-                            'first_name': first_name,
-                            'last_name': last_name,
-                            'account_id': str(account_id) if account_id else None,
-                            'status': "active",
-                            'temp_password_generated': temp_password is not None,
-                            'welcome_email_sent': send_welcome_email
-                        }
-                    )
-                )
+                # REMOVED: Async audit log (deprecated AuditService)
+                # Audit events are handled by @audit_event decorator on create() method
 
                 logger.info(
                     f"User created successfully: {email}",
@@ -847,17 +813,8 @@ class UserService(BaseService):
                             }
                         )
 
-                        # Audit membership creation (async, non-blocking)
-                        asyncio.create_task(
-                            self._async_audit_log(
-                                audit_service,
-                                'log_account_audit',
-                                account_id=account_id,
-                                action="ACCOUNT_MEMBERSHIP_CREATED",
-                                performed_by=current_user_id,
-                                details={'user_id': str(user.id), 'account_id': str(account_id)}
-                            )
-                        )
+                        # REMOVED: Async audit log (deprecated AuditService)
+                        # Audit events are handled by @audit_event decorator on create() method
 
                     except Exception as e:
                         logger.error(
@@ -971,11 +928,7 @@ class UserService(BaseService):
 
             # Use injected session (clean architecture)
             user_repo = UserRepository(self.session)
-            audit_service = AuditService(
-                self.session,
-                request_id=request_id or self.request_id,
-                session_id=self.session_id
-            )
+            # REMOVED: audit_service - deprecated, authentication events should use @audit_event decorator
 
             # Get user by email
             user = await user_repo.get_by_email(email)
@@ -985,16 +938,8 @@ class UserService(BaseService):
                     extra={'email': email, 'reason': 'user_not_found'}
                 )
 
-                # Log failed attempt (without revealing user doesn't exist)
-                # Create a dummy user object for audit
-                from core_platform.entities.core.user import User as UserEntity
-                dummy_user = UserEntity(id=UUID('00000000-0000-0000-0000-000000000000'))
-                await audit_service.log_change(
-                    entity=dummy_user,
-                    action="LOGIN_FAILED",
-                    new_values={'email': email, 'reason': 'invalid_credentials'},
-                    severity=AuditSeverity.WARNING
-                )
+                # REMOVED: Audit log (deprecated AuditService)
+                # Authentication events should use @audit_event decorator
 
                 raise AuthenticationException("Invalid email or password")
 
@@ -1010,12 +955,7 @@ class UserService(BaseService):
                         }
                     )
 
-                    await audit_service.log_change(
-                        entity=user,
-                        action="LOGIN_BLOCKED_LOCKED",
-                        new_values={'reason': 'account_locked'},
-                        severity=AuditSeverity.SECURITY
-                    )
+                    # REMOVED: Audit log (deprecated AuditService)
 
                     raise AuthenticationException("Account is temporarily locked due to multiple failed login attempts")
 
@@ -1046,17 +986,7 @@ class UserService(BaseService):
 
                 await user_repo.update_by_id(user.id, **update_data)
 
-                # Audit failed login
-                await audit_service.log_change(
-                    entity=user,
-                    action="LOGIN_FAILED",
-                    new_values={
-                        'reason': 'invalid_password',
-                        'failed_attempts': failed_attempts,
-                        'locked': failed_attempts >= self.MAX_LOGIN_ATTEMPTS
-                    },
-                    severity=AuditSeverity.WARNING if failed_attempts < 3 else AuditSeverity.SECURITY
-                )
+                # REMOVED: Audit log (deprecated AuditService)
 
                 raise AuthenticationException("Invalid email or password")
 
@@ -1071,12 +1001,7 @@ class UserService(BaseService):
                     }
                 )
 
-                await audit_service.log_change(
-                    entity=user,
-                    action="LOGIN_BLOCKED_INACTIVE",
-                    new_values={'status': user.status},
-                    severity=AuditSeverity.WARNING
-                )
+                # REMOVED: Audit log (deprecated AuditService)
 
                 if user.status == UserStatus.SUSPENDED.value:
                     raise AuthenticationException("User account is suspended")
@@ -1117,20 +1042,8 @@ class UserService(BaseService):
 
             await user_repo.update_by_id(user.id, **update_data)
 
-            # Audit successful login
-            await audit_service.log_change(
-                entity=user,
-                action="LOGIN_SUCCESS",
-                new_values={
-                    'account_id': str(account_id) if account_id else None,
-                    'login_time': datetime.now(timezone.utc).isoformat()
-                },
-                metadata={
-                    'ip_address': self.log_context.get('ip_address'),
-                    'user_agent': self.log_context.get('user_agent')
-                },
-                severity=AuditSeverity.INFO
-            )
+            # REMOVED: Audit successful login (deprecated AuditService)
+            # Authentication events should use @audit_event decorator
 
             logger.info(
                 f"User authenticated successfully",
