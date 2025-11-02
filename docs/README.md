@@ -1,211 +1,245 @@
-# SynteraIQ Engine Documentation
+# SynteraIQ Documentation
 
-This directory contains comprehensive documentation for the SynteraIQ Engine architecture and planning.
+## 📚 Documentation Structure
 
----
+This documentation is organized into logical categories for easy navigation.
 
-## 📁 Documentation Structure
+### Quick Start
 
-### `/architecture` - System Architecture
-Complete architectural documentation for the platform:
-
-#### Core Architecture
-- **[ENTITY_ASSOCIATIONS.md](./architecture/ENTITY_ASSOCIATIONS.md)** - How entities are linked (account_id, workspace_id, playbook_id, department_id)
-- **[PLAYBOOK_ARCHITECTURE.md](./architecture/PLAYBOOK_ARCHITECTURE.md)** - Complete Playbook system architecture
-- **[WORKSPACE_VS_DEPARTMENT.md](./architecture/WORKSPACE_VS_DEPARTMENT.md)** - Distinction between Workspaces (data isolation) and Departments (budget tracking)
-
-#### Access Control & Security
-- **[ROLES_AT_ACCOUNT_LEVEL.md](./architecture/ROLES_AT_ACCOUNT_LEVEL.md)** - Roles and users are at Account level (not workspace)
-- **[RESOURCE_ACCESS_CONTROL.md](./architecture/RESOURCE_ACCESS_CONTROL.md)** - Resource-Level Access Control (RLAC) - which resources can user access
-- **[USER_MEMBERSHIP_MODEL.md](./architecture/USER_MEMBERSHIP_MODEL.md)** - User membership tables (Account, Workspace, Department)
-
-#### Deployment Models
-- **[SIMPLIFIED_DEPLOYMENT_MODELS.md](./architecture/SIMPLIFIED_DEPLOYMENT_MODELS.md)** - 3 deployment models: Solo → Growing → Enterprise
-
-### `/planning` - Implementation Plans
-Planning documents and implementation roadmaps:
-
-- **[RBAC_DATA_ISOLATION_PLAN.md](./planning/RBAC_DATA_ISOLATION_PLAN.md)** - RBAC implementation plan with data isolation
-- **[RBAC_STATUS.md](./planning/RBAC_STATUS.md)** - Current RBAC status and what needs to be added
-- **[ORG_UNITS_IMPLEMENTATION_PLAN.md](./planning/ORG_UNITS_IMPLEMENTATION_PLAN.md)** - Organization units implementation plan
+**New to SynteraIQ?**
+1. Start with `README.md` (this file)
+2. Read `architecture/ai_platform/README.md` for AI platform overview
+3. Check `DOCUMENTATION_STRUCTURE.md` for complete navigation guide
 
 ---
 
-## 🎯 Quick Reference
+## 📁 Main Categories
 
-### Key Concepts
+### 🏛️ Architecture (`architecture/`)
+**System design and architecture documentation**
 
-#### 1. **Account** (Tenant)
-- Top-level isolation boundary
-- Each customer = 1 account
-- Users and Roles are at Account level
+- `ai_platform/` - AI/LLM platform architecture (7 documents)
+- `playbook/` - Playbook system architecture
+- System architecture diagrams
 
-#### 2. **Workspace** (Data Isolation)
-- Subdivides data within an account
-- User must have workspace membership to see data
-- Enables playbooks (CapEx, Budget, Field Ops)
-
-#### 3. **Department** (Optional)
-- Budget tracking and ownership
-- Knowledge organization
-- Does NOT control data access
-
-#### 4. **Playbook** (Business Process)
-- Business process definition (CapEx, Budget, Field Ops)
-- Enabled per workspace
-- Contains workflows, templates, documents
-
-#### 5. **Roles** (Account-Level)
-- Defined at Account level
-- User gets roles via `user_roles` table
-- Roles grant:
-  - Permissions (RBAC - what actions?)
-  - Resource Access (RLAC - which resources?)
+**Start here if**: You're new to the codebase or planning major changes
 
 ---
 
-## 🔐 Access Control Model
+### 🔐 AI Governance (`ai-governance/`)
+**User management, access control, compliance**
 
-### Two-Layer Access Control
+Topics:
+- User and role management
+- RBAC (Role-Based Access Control)
+- Workspace and department organization
+- Permissions and policies
+- Audit trails and compliance
+- Data isolation strategies
+- Agent authorization
 
-#### Layer 1: RBAC (Role-Based Access Control)
-**What actions can user perform?**
-- Permissions: `capex.proposals.create`, `budget.allocations.update`, etc.
-- Assigned via Roles at Account level
-
-#### Layer 2: RLAC (Resource-Level Access Control)
-**Which resources can user access?**
-- Playbook Access: Which playbooks?
-- Department Access: Which departments?
-- Workflow Access: Which workflows?
-- Template Access: Which templates?
-- Document Category Access: Which document categories?
-
-### Access Check Flow
-```
-1. User has Account membership? → Tenant access
-2. User has Workspace membership? → Data access
-3. User has Role with Permission? → Action allowed
-4. User has Resource Access? → Resource accessible
-```
+**Start here if**: Working on security, compliance, or user management
 
 ---
 
-## 📊 Database Schema Overview
+### ⚙️ AI Automation (`ai-automation/`)
+**Workflow automation and playbook execution**
 
-### User & Membership Tables
-```sql
-users                       -- Global user identity
-├── account_memberships     -- User → Account (tenant)
-│   └── user_roles          -- User → Role (at account level)
-│       └── roles           -- Account-scoped roles
-│           ├── role_permissions      -- Role → Permissions (RBAC)
-│           └── role_resource_access  -- Role → Resources (RLAC)
-├── workspace_memberships   -- User → Workspace (data access)
-└── department_memberships  -- User → Department (optional)
-```
+Topics:
+- Playbook execution engine
+- Workflow definitions and triggers
+- Workflow builder
+- Dynamic entity system
+- Automation patterns
 
-### Entity Associations
-Every playbook entity has:
-- `account_id` (required) - Tenant boundary
-- `workspace_id` (optional) - Data isolation (NULL = account-level)
-- `playbook_id` (required) - Business process
-- `department_id` (optional) - Budget tracking (NULL = no dept)
+**Start here if**: Building workflows or automation features
 
 ---
 
-## 🚀 Deployment Models
+### 🔌 AI Integrations (`ai-integrations/`)
+**External connectors and playbook implementations**
 
-### Model 1: Solo User / Small Business
-- ✅ Account + User
-- ❌ No workspaces (use default)
-- ❌ No departments
-- Perfect for: Freelancers, consultants, small startups
+Structure:
+- `playbooks/` - Individual playbook implementations (12 playbooks)
+- `connectors/` - Integration frameworks (ConnectIQ, etc.)
 
-### Model 2: Growing Company
-- ✅ Account + User + Workspaces
-- ❌ No departments yet
-- Perfect for: Mid-size companies needing team isolation
-
-### Model 3: Enterprise
-- ✅ Account + User + Workspaces + Departments
-- Perfect for: Large orgs with formal budget process
+**Start here if**: Building integrations or new playbooks
 
 ---
 
-## 📖 Reading Order
+### 🌐 API Documentation (`api/`)
+**API design patterns and guides**
 
-### New to SynteraIQ?
-1. Start with [PLAYBOOK_ARCHITECTURE.md](./architecture/PLAYBOOK_ARCHITECTURE.md) - Understand the core concept
-2. Read [WORKSPACE_VS_DEPARTMENT.md](./architecture/WORKSPACE_VS_DEPARTMENT.md) - Understand data organization
-3. Read [SIMPLIFIED_DEPLOYMENT_MODELS.md](./architecture/SIMPLIFIED_DEPLOYMENT_MODELS.md) - See how it scales
+Topics:
+- Infinite scrolling implementation
+- Search and filter metadata system
+- API integration guides
+- API best practices
 
-### Implementing Access Control?
-1. Read [ROLES_AT_ACCOUNT_LEVEL.md](./architecture/ROLES_AT_ACCOUNT_LEVEL.md) - Understand where roles live
-2. Read [USER_MEMBERSHIP_MODEL.md](./architecture/USER_MEMBERSHIP_MODEL.md) - Understand user memberships
-3. Read [RESOURCE_ACCESS_CONTROL.md](./architecture/RESOURCE_ACCESS_CONTROL.md) - Implement resource-level access
-4. Check [RBAC_STATUS.md](./planning/RBAC_STATUS.md) - See what needs to be implemented
-
-### Understanding Entities?
-1. Read [ENTITY_ASSOCIATIONS.md](./architecture/ENTITY_ASSOCIATIONS.md) - Understand entity relationships
-2. Review specific playbook documentation
+**Start here if**: Building frontend or API clients
 
 ---
 
-## 🎯 Design Principles
+### 💰 Finance (`finance/`)
+**Finance module documentation**
 
-### 1. Progressive Complexity
-- Start simple (Solo user)
-- Grow as needed (Add workspaces)
-- Scale to enterprise (Add departments)
-- No breaking changes
+Structure:
+- `capex/` - CapEx module documentation
+  - `ai/` - CapEx AI features
 
-### 2. Clear Separation of Concerns
-- **Account** = Tenant boundary
-- **Workspace** = Data isolation
-- **Department** = Budget tracking (optional)
-- **Playbook** = Business process
-- **Role** = Permissions + Resource access
+Topics:
+- CapEx proposals and approvals
+- Budget management
+- Cross-utilization
+- AOP (Annual Operating Plan)
 
-### 3. Flexibility
-- Workspace is optional (can be NULL for account-level data)
-- Department is optional (can be NULL for no budget tracking)
-- Feature flags control UI visibility
-- Works for 1 user OR 10,000+ users
-
-### 4. Industry Standards
-- Follows Linear (workspace switching, account-level roles)
-- Follows GitHub (org-level permissions)
-- Follows Slack (workspace-based data isolation)
+**Start here if**: Working on financial features
 
 ---
 
-## 🛠️ Implementation Status
+### 🎨 Frontend (`frontend/`)
+**Frontend development guides**
 
-See [RBAC_STATUS.md](./planning/RBAC_STATUS.md) for current implementation status and roadmap.
+Topics:
+- UI implementation guides
+- Component documentation
+- Integration patterns
+- Design system usage
 
----
-
-## 📝 Contributing
-
-When adding new documentation:
-- Place architecture docs in `/architecture`
-- Place planning docs in `/planning`
-- Update this README with links
-- Use clear, descriptive filenames
-- Include examples and diagrams
+**Start here if**: Frontend development
 
 ---
 
-## ✅ Summary
+### 🚀 DevOps (`devops/`)
+**Deployment, operations, testing**
 
-**SynteraIQ** is a multi-tenant, playbook-driven platform with:
-- ✅ Account-level roles and users
-- ✅ Workspace-based data isolation
-- ✅ Optional department-based budget tracking
-- ✅ Two-layer access control (RBAC + RLAC)
-- ✅ Progressive complexity (Solo → Enterprise)
-- ✅ Industry-standard architecture
+Topics:
+- Production deployment guides
+- Testing strategies
+- Setup and configuration
+- Monitoring and alerting
 
-Perfect for SaaS applications that need to scale from 1 user to 10,000+ users! 🚀
+**Start here if**: DevOps, deployment, or testing
 
+---
+
+### 📋 Specifications (`specs/`)
+**Technical specifications and data models**
+
+Topics:
+- API specifications
+- Data models
+- Integration specs
+
+**Start here if**: Need technical specifications
+
+---
+
+### 📝 Planning (`planning/`)
+**Project planning and roadmaps**
+
+Topics:
+- Feature planning
+- Implementation plans
+- Vision documents
+
+**Start here if**: Planning new features
+
+---
+
+## 🎯 Common Tasks
+
+### "I want to implement infinite scrolling"
+→ Read: `api/INFINITE_SCROLLING_GUIDE.md`
+
+### "I need to understand the AI platform architecture"
+→ Read: `architecture/ai_platform/README.md` (start here!)
+
+### "I'm building a new playbook"
+→ Read: `architecture/playbook/playbook_architecture.md`  
+→ Examples: `ai-integrations/playbooks/`
+
+### "I need to add RBAC to a feature"
+→ Read: `ai-governance/RBAC_*.md`
+
+### "I'm setting up for production"
+→ Read: `devops/PRODUCTION_*.md`
+
+### "I want to build a workflow"
+→ Read: `ai-automation/WORKFLOW_*.md`
+
+### "I'm implementing dynamic filters"
+→ Read: `api/SEARCH_FILTER_METADATA_DESIGN.md`
+
+---
+
+## 📖 Architecture Documentation Series
+
+**Location**: `architecture/ai_platform/`
+
+**Complete series** (read in order):
+1. Current State Analysis
+2. Vision and Goals
+3. Architecture Blueprint
+4. MCP & Unified Agent Design
+5. Agent Patterns & Best Practices
+6. Go vs Python Analysis (Decision: Python ✅)
+7. Implementation Roadmap (8-week plan)
+
+**Total**: 6,000+ lines of architecture documentation
+
+---
+
+## 🆕 Recently Added (Nov 1, 2025)
+
+**API Infrastructure**:
+- `api/INFINITE_SCROLLING_GUIDE.md` - Infinite scrolling guide
+- `api/SEARCH_FILTER_METADATA_DESIGN.md` - Dynamic filtering system
+- `../scripts/check_pagination_pattern.py` - Validation tool
+
+**AI Platform Architecture**:
+- `architecture/ai_platform/4_MCP_UNIFIED_AGENT_DESIGN.md`
+- `architecture/ai_platform/5_AGENT_PATTERNS_BEST_PRACTICES.md`
+- `architecture/ai_platform/GO_VS_PYTHON_ANALYSIS.md`
+- `architecture/ai_platform/6_IMPLEMENTATION_ROADMAP.md`
+
+---
+
+## 🛠️ Tools and Scripts
+
+**Location**: `../scripts/`
+
+- `check_pagination_pattern.py` - Validate pagination compliance
+- `generate-all-types.sh` - Generate TypeScript types
+- Other utility scripts
+
+---
+
+## 📞 Getting Help
+
+**Can't find what you're looking for?**
+1. Check `DOCUMENTATION_STRUCTURE.md` for detailed navigation
+2. Use grep: `grep -r "keyword" .`
+3. Check git history: `git log --all --grep="keyword"`
+
+---
+
+## 🔄 Maintenance
+
+**Adding new docs?**
+1. Choose appropriate category folder
+2. Use clear, descriptive filename
+3. Add entry to category README if major doc
+4. Update this file if creating new category
+
+**Reorganizing docs?**
+1. Maintain git history (use `git mv`)
+2. Update references in other docs
+3. Test links after moving
+4. Commit with clear message
+
+---
+
+**Last Updated**: November 1, 2025  
+**Documentation Version**: 2.0  
+**Status**: ✅ Organized and Current
