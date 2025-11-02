@@ -244,3 +244,35 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
         await self.session.commit()
 
         return result.rowcount
+
+    async def sum_planned_budget(
+        self,
+        department_id: UUID,
+        fiscal_year: int
+    ) -> float:
+        """
+        Calculate total planned budget for a department in a fiscal year.
+
+        Args:
+            department_id: Department ID
+            fiscal_year: Fiscal year
+
+        Returns:
+            Total planned budget amount
+        """
+        from sqlalchemy import func
+
+        stmt = (
+            select(func.coalesce(func.sum(AOPProjectYear.planned), 0))
+            .where(
+                and_(
+                    AOPProjectYear.fiscal_year == fiscal_year,
+                    AOPProjectYear.department_id == department_id
+                )
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        total = result.scalar()
+
+        return float(total) if total else 0.0

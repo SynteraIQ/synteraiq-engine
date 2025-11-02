@@ -15,8 +15,6 @@ from uuid import UUID
 from datetime import datetime
 from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, desc, func
-from sqlalchemy.orm import joinedload, selectinload
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
@@ -28,7 +26,8 @@ from core_platform.repositories.finance.budget_allocation_repository import Budg
 from core_platform.repositories.finance.capex import (
     CapExProposalRepository,
     AOPProjectRepository,
-    AOPProjectYearRepository
+    AOPProjectYearRepository,
+    CapExBudgetMovementRepository,
 )
 from core_platform.exceptions import ResourceNotFoundException
 from dataclasses import dataclass
@@ -66,6 +65,7 @@ class CapExBudgetService(BaseService):
     def __init__(self, session: AsyncSession):
         super().__init__(session)
         self._budget_repo = BudgetAllocationRepository(session)
+        self._budget_movement_repo = CapExBudgetMovementRepository(session)
         self._proposal_repo = CapExProposalRepository(session)
         self._aop_project_repo = AOPProjectRepository(session)
         self._aop_year_repo = AOPProjectYearRepository(session)
@@ -96,28 +96,18 @@ class CapExBudgetService(BaseService):
                 f"  Budget Type: {budget_type}"
             )
 
-            # Build query
-            stmt = select(BudgetAllocation).where(
-                and_(
-                    BudgetAllocation.account_id == account_id,
-                    BudgetAllocation.fiscal_year == fiscal_year,
-                    BudgetAllocation.budget_type == budget_type,
-                    BudgetAllocation.is_active == True
-                )
-            ).options(
-                selectinload(BudgetAllocation.aop_project).selectinload(AOPProject.department_entity),
-                selectinload(BudgetAllocation.department)
+            # Delegate to repository
+            allocations, _ = await self._budget_repo.list_by_filters(
+                account_id=account_id,
+                fiscal_year=fiscal_year,
+                budget_type=budget_type,
+                is_active=True,
+                entity_id=department_id,  # department_id maps to entity_id filter
+                sort_by="department_id",
+                sort_order="asc",
+                limit=1000,  # Get all for summary
+                offset=0
             )
-
-            # Filter by department if provided
-            if department_id:
-                stmt = stmt.where(BudgetAllocation.department_id == department_id)
-
-            # Order by department, then project
-            stmt = stmt.order_by(BudgetAllocation.department_id, BudgetAllocation.aop_project_id)
-
-            result = await self.session.execute(stmt)
-            allocations = result.scalars().all()
 
             # Format response
             allocations_data = []
@@ -199,18 +189,11 @@ class CapExBudgetService(BaseService):
         Get detailed information about a specific budget allocation.
         """
         try:
-            stmt = select(BudgetAllocation).where(
-                and_(
-                    BudgetAllocation.id == allocation_id,
-                    BudgetAllocation.account_id == account_id
-                )
-            ).options(
-                selectinload(BudgetAllocation.aop_project),
-                selectinload(BudgetAllocation.department_entity)
+            # Delegate to repository
+            allocation = await self._budget_repo.get_by_id_with_details(
+                allocation_id=allocation_id,
+                account_id=account_id
             )
-
-            result = await self.session.execute(stmt)
-            allocation = result.scalar_one_or_none()
 
             if not allocation:
                 return ServiceResult.error_result(
@@ -287,52 +270,19 @@ class CapExBudgetService(BaseService):
                 f"  Limit: {limit}, Offset: {offset}"
             )
 
-            # Build query with join to filter by account
-            from core_platform.entities.finance.capex.capex_proposal import CapExProposal
-
-            stmt = select(CapExBudgetMovement).join(
-                CapExProposal,
-                CapExBudgetMovement.proposal_id == CapExProposal.id
-            ).where(
-                CapExProposal.account_id == account_id
+            # Delegate to repository
+            movements, total_count = await self._budget_movement_repo.list_movements(
+                account_id=account_id,
+                proposal_id=proposal_id,
+                movement_type=movement_type,
+                fiscal_year=fiscal_year,
+                date_from=start_date,
+                date_to=end_date,
+                sort_by="performed_at",
+                sort_order="desc",
+                limit=limit,
+                offset=offset
             )
-
-            # Apply filters
-            if proposal_id:
-                stmt = stmt.where(CapExBudgetMovement.proposal_id == proposal_id)
-
-            if movement_type:
-                stmt = stmt.where(CapExBudgetMovement.movement_type == movement_type)
-
-            if fiscal_year:
-                stmt = stmt.where(CapExBudgetMovement.fiscal_year == fiscal_year)
-
-            if start_date:
-                stmt = stmt.where(CapExBudgetMovement.performed_at >= start_date)
-
-            if end_date:
-                stmt = stmt.where(CapExBudgetMovement.performed_at <= end_date)
-
-            # Order by most recent first
-            stmt = stmt.order_by(desc(CapExBudgetMovement.performed_at))
-
-            # Get total count before pagination
-            count_stmt = select(func.count()).select_from(stmt.alias())
-            count_result = await self.session.execute(count_stmt)
-            total_count = count_result.scalar() or 0
-
-            # Apply pagination
-            stmt = stmt.limit(limit).offset(offset)
-
-            # Load relationships
-            stmt = stmt.options(
-                joinedload(CapExBudgetMovement.proposal),
-                joinedload(CapExBudgetMovement.performed_by_user)
-            )
-
-            # Execute
-            result = await self.session.execute(stmt)
-            movements = result.scalars().all()
 
             # Format response
             movements_data = []
@@ -400,18 +350,11 @@ class CapExBudgetService(BaseService):
         Get detailed information about a specific budget movement.
         """
         try:
-            stmt = select(CapExBudgetMovement).where(
-                and_(
-                    CapExBudgetMovement.id == movement_id,
-                    CapExBudgetMovement.account_id == account_id
-                )
-            ).options(
-                joinedload(CapExBudgetMovement.proposal),
-                joinedload(CapExBudgetMovement.performed_by_user)
+            # Delegate to repository
+            movement = await self._budget_movement_repo.get_by_id_with_details(
+                movement_id=movement_id,
+                account_id=account_id
             )
-
-            result = await self.session.execute(stmt)
-            movement = result.scalar_one_or_none()
 
             if not movement:
                 return ServiceResult.error_result(
@@ -637,23 +580,11 @@ class CapExBudgetService(BaseService):
         Returns:
             Total planned budget from AOP projects
         """
-        # Query: SUM planned amounts from AOP project years
-        # Join with projects to filter by department
-        stmt = (
-            select(func.coalesce(func.sum(AOPProjectYear.planned), 0))
-            .select_from(AOPProjectYear)
-            .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
-            .where(
-                and_(
-                    AOPProject.department_id == department_id,
-                    AOPProjectYear.fiscal_year == fiscal_year,
-                    AOPProject.deleted_at.is_(None)  # Not deleted
-                )
-            )
+        # Delegate to repository
+        total_budget = await self._aop_year_repo.sum_planned_budget(
+            department_id=department_id,
+            fiscal_year=fiscal_year
         )
-
-        result = await self.session.execute(stmt)
-        total_budget = result.scalar_one()
 
         logger.info(
             f"Calculated budget from AOP projects | "
