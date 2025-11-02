@@ -1265,7 +1265,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         from ..budget import CrossUtilizationService
         from core_platform.services.finance.capex.budget import CapExBudgetService
         from ..workflow import CapExWorkflowResolutionService
-        from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
+        from core_platform.services.workflow.execution import WorkflowExecutionService
         from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
         from core_platform.exceptions import BusinessException
         from uuid import uuid4
@@ -1580,20 +1580,20 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         """
         Execute workflow via Temporal.
         """
-        from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
+        from core_platform.services.workflow.execution import WorkflowExecutionService
 
         logger.info(f"┌─────────────────────────────────────────────────────────┐")
         logger.info(f"│ 🚀 EXECUTING WORKFLOW                                   │")
         logger.info(f"└─────────────────────────────────────────────────────────┘")
         logger.info(f"Workflow ID: {workflow_id}")
 
-        executor = WorkflowExecutor(self.session)
+        executor = WorkflowExecutionService(self.session)
 
-        workflow_result = await executor.execute_workflow(
-            workflow_id=workflow_id,
+        workflow_result = await executor.start_workflow_run(
+            workflow_definition_id=workflow_id,
             entity_type="capex_proposal",
             entity_id=proposal.id,
-            inputs={
+            context={
                 "submitter_id": str(submitted_by),
                 "amount": float(proposal.amount) if proposal.amount else 0,
                 **submission_data
@@ -2417,13 +2417,13 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 logger.error(f"Workflow definition not found: {workflow_name}")
                 return None
 
-            # Start workflow using WorkflowExecutor
+            # Start workflow using WorkflowExecutionService
             from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
 
             executor = WorkflowExecutionService(self.session)
 
-            # Prepare entity data for workflow
-            entity_data = {
+            # Prepare context data for workflow
+            context_data = {
                 "id": str(proposal.id),
                 "name": proposal.name,
                 "amount": float(proposal.amount),
@@ -2434,16 +2434,18 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 "cross_util_initiator_selections": proposal.cross_util_initiator_selections
             }
 
-            # Execute workflow
-            workflow_run_id = await executor.execute(
+            # Start workflow
+            result = await executor.start_workflow_run(
                 workflow_definition_id=workflow_def.id,
                 entity_type="CapExProposal",
                 entity_id=proposal.id,
-                entity_data=entity_data,
-                workspace_id=proposal.workspace_id,
+                context=context_data,
                 account_id=proposal.account_id,
-                triggered_by=submitter_id
+                workspace_id=proposal.workspace_id,
+                started_by=submitter_id
             )
+            
+            workflow_run_id = result.data.get("workflow_run_id") if result.success else None
 
             logger.info(
                 f"✅ Workflow started successfully | "
