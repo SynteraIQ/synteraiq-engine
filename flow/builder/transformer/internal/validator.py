@@ -10,7 +10,7 @@ Features:
 - Step connectivity checks
 """
 
-from typing import List, Set, Dict, Any
+from typing import List, Set, Dict, Any, Optional
 from collections import deque
 
 from flow.core.models import WorkflowDefinition, Step, StepGroup
@@ -21,13 +21,13 @@ logger = get_logger(__name__)
 
 class ValidationIssue:
     """Type-safe validation issue"""
-    
+
     def __init__(
         self,
         severity: str,  # 'error' or 'warning'
         code: str,
         message: str,
-        context: Dict[str, Any] | None = None
+        context: Optional[Dict[str, Any]] = None
     ):
         self.severity = severity
         self.code = code
@@ -405,12 +405,12 @@ class WorkflowValidator:
 
 class ValidationResult:
     """Type-safe validation result"""
-    
+
     def __init__(
         self,
         valid: bool,
-        errors: List[ValidationIssue] | None = None,
-        warnings: List[ValidationIssue] | None = None
+        errors: Optional[List[ValidationIssue]] = None,
+        warnings: Optional[List[ValidationIssue]] = None
     ):
         self.valid = valid
         self.errors = errors or []

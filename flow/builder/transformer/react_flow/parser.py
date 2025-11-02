@@ -10,7 +10,7 @@ Features:
 - Validation result aggregation
 """
 
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from pydantic import ValidationError
 
 from flow.builder.models import (
@@ -505,9 +505,9 @@ class ParseResult:
     def __init__(
         self,
         valid: bool,
-        workflow: ReactFlowWorkflow | None = None,
-        errors: List[WorkflowValidationError] | None = None,
-        warnings: List[str] | None = None
+        workflow: Optional[ReactFlowWorkflow] = None,
+        errors: Optional[List[WorkflowValidationError]] = None,
+        warnings: Optional[List[str]] = None
     ):
         self.valid = valid
         self.workflow = workflow
