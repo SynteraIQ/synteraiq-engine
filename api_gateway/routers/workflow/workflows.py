@@ -13,7 +13,7 @@ from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.dependencies.service_handler import ServiceHandler
 from core_platform.db.async_session import get_async_session
 
-from core_platform.services.workflow.management.react_flow_workflow_service import ReactFlowWorkflowService
+from core_platform.services.workflow.definitions.react_flow_workflow_service import ReactFlowWorkflowService
 from core_platform.services.workflow.execution import WorkflowExecutionService, WorkflowQueryService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 

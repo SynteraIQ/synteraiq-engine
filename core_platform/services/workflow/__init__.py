@@ -4,7 +4,7 @@ Workflow Services
 Organized workflow services for definition management and execution.
 
 Current Structure:
-- management/: Workflow definitions and visual workflow builder
+- definitions/: Workflow definitions and visual workflow builder
 - execution/: Workflow runs, querying, and execution
 - common/: Universal workflow service and approver resolution
 - validation/: Entity validation services
@@ -14,9 +14,9 @@ Note: Cleaned up orphaned directories (analytics, initialization, registry, sear
       and duplicate submission_service.py as part of architecture reorganization.
 """
 
-# Management Services
-from .management.definition_service import WorkflowDefinitionService
-from .management.react_flow_workflow_service import ReactFlowWorkflowService
+# Definition Services
+from .definitions.definition_service import WorkflowDefinitionService
+from .definitions.react_flow_workflow_service import ReactFlowWorkflowService
 
 # Execution Services (CQRS Pattern)
 from .execution.execution_service import WorkflowExecutionService  # Commands
@@ -30,10 +30,10 @@ from .common.approver_resolution_service import ApproverResolutionService
 from .validation.entity_validation_service import EntityValidationService
 
 # Backward compatibility
-from .management.definition_service import WorkflowDefinitionService as WorkflowService
+from .definitions.definition_service import WorkflowDefinitionService as WorkflowService
 
 __all__ = [
-    # Management
+    # Definitions
     "WorkflowDefinitionService",
     "ReactFlowWorkflowService",
 
