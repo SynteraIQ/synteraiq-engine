@@ -74,7 +74,7 @@ class WorkflowSubmissionService(BaseService):
         """
         try:
             # Get the proposal first
-            from core_platform.services.finance.capex.proposal_service import CapExProposalService
+            from ..proposal import CapExProposalService
             proposal_service = CapExProposalService(self.session)
 
             proposal = await proposal_service.get_proposal(proposal_id, workspace_id)
@@ -133,7 +133,7 @@ class WorkflowSubmissionService(BaseService):
 
         try:
             # 1. Get the proposal
-            from core_platform.services.finance.capex.proposal_service import CapExProposalService
+            from ..proposal import CapExProposalService
             proposal_service = CapExProposalService(self.session)
 
             proposal = await proposal_service.get_proposal(proposal_id, workspace_id)

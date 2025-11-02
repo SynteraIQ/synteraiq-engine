@@ -1262,9 +1262,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             BusinessException: Validation or business rule failures
         """
         from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-        from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
+        from ..budget import CrossUtilizationService
         from core_platform.services.finance.capex.budget import CapExBudgetService
-        from core_platform.services.finance.capex.capex_workflow_resolution_service import CapExWorkflowResolutionService
+        from ..workflow import CapExWorkflowResolutionService
         from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
         from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
         from core_platform.exceptions import BusinessException
@@ -1401,7 +1401,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         For internal: Creates request + allocations from initiator selections
         For external: Creates request with shortfall amount
         """
-        from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
+        from ..budget import CrossUtilizationService
         from core_platform.services.finance.capex.budget import CapExBudgetService
         from decimal import Decimal
 
@@ -1492,7 +1492,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         """
         Resolve workflow definition for proposal and create WorkflowDefinition entity.
         """
-        from core_platform.services.finance.capex.capex_workflow_resolution_service import CapExWorkflowResolutionService
+        from ..workflow import CapExWorkflowResolutionService
         from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
         from core_platform.exceptions import BusinessException
         from uuid import uuid4

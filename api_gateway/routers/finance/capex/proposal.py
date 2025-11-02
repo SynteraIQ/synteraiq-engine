@@ -33,8 +33,7 @@ from api_gateway.contracts.v1.common.pagination import (
     SearchParams,
     PaginationMeta
 )
-from core_platform.services.finance.capex import CapExProposalService, WorkflowSubmissionService
-from core_platform.services.finance.capex.attachment_service import AttachmentService
+from core_platform.services.finance.capex import CapExProposalService, WorkflowSubmissionService, AttachmentService
 
 logger = logging.getLogger(__name__)
 

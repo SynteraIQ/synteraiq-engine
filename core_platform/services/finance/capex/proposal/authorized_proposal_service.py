@@ -15,7 +15,7 @@ from core_platform.services.base_authorized_service import (
     BaseAuthorizedService,
     AuthorizationContext
 )
-from core_platform.services.finance.capex.proposal_service import CapExProposalService
+from .proposal_service import CapExProposalService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.exceptions.business import ValidationException
