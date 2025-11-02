@@ -19,7 +19,7 @@ from api_gateway.contracts.v1.workflow.builder import (
     WorkflowDefinitionResponse
 )
 from core_platform.db.async_session import get_async_session
-from core_platform.services.workflow.management.react_flow_workflow_service import ReactFlowWorkflowService
+from core_platform.services.workflow.definitions.react_flow_workflow_service import ReactFlowWorkflowService
 
 router = APIRouter(
     prefix="/workflows/builder",

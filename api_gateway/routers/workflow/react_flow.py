@@ -13,8 +13,12 @@ from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.dependencies.service_handler import ServiceHandler
 from core_platform.db.async_session import get_async_session
 
-from core_platform.services.workflow.management.react_flow_workflow_service import ReactFlowWorkflowService
-from core_platform.services.workflow.execution import WorkflowExecutionService, WorkflowQueryService
+from core_platform.services.workflow.definitions.react_flow_workflow_service import ReactFlowWorkflowService
+from core_platform.services.workflow import (
+    WorkflowOrchestrationService,
+    WorkflowApprovalService,
+    WorkflowQueryService
+)
 from core_platform.services.interfaces.service_protocols import ServiceResult
 
 from api_gateway.contracts.v1.workflow.workflow import (
@@ -490,16 +494,20 @@ async def execute_workflow(
     }
     ```
     """
-    execution_service = WorkflowExecutionService(session)
+    orchestration_service = WorkflowOrchestrationService(session)
 
-    result = await execution_service.start_workflow_run(
-        workflow_definition_id=workflow_id,
-        entity_type=request.entity_type,
-        entity_id=request.entity_id,
-        context=request.inputs,
+    # Build context with user info
+    workflow_context = request.inputs or {}
+    workflow_context['user_id'] = str(current_user.id)
+    workflow_context['initiated_by'] = current_user.email
+
+    result = await orchestration_service.start_workflow_run(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id or current_user.account_id,
-        started_by=current_user.id
+        definition_id=workflow_id,
+        target_entity_type=request.entity_type,
+        target_entity_id=request.entity_id,
+        context=workflow_context
     )
 
     if not result.success:
@@ -536,10 +544,14 @@ async def get_workflow_run_status(
     - Returns run status, progress, and context
     - Useful for tracking execution
     """
-    execution_service = WorkflowExecutionService(session)
+    query_service = WorkflowQueryService(session)
 
     # Get workflow run details
-    workflow_run = await execution_service.get_workflow_run_by_id(workflow_run_id)
+    run_result = await query_service.get_workflow_run(
+        workflow_run_id=workflow_run_id,
+        account_id=current_user.account_id
+    )
+    workflow_run = run_result.data if run_result.success else None
 
     if not workflow_run:
         return {
@@ -554,7 +566,7 @@ async def get_workflow_run_status(
         data={
             "run_id": str(workflow_run.id),
             "status": workflow_run.status,
-            "current_stage": workflow_run.current_stage,
+            "current_step": workflow_run.current_step,
             "context": workflow_run.context
         }
     )
@@ -606,7 +618,7 @@ async def approve_workflow_step(
     }
     ```
     """
-    execution_service = WorkflowExecutionService(session)
+    approval_service = WorkflowApprovalService(session)
 
     # Validate decision
     # if decision.lower() not in ['approved', 'rejected']:
@@ -617,10 +629,11 @@ async def approve_workflow_step(
     #         "data": None
     #     }
 
-    # Use approve_workflow_step from ExecutionService
-    result = await execution_service.approve_workflow_step(
+    # Use approve_workflow_step from ApprovalService
+    # Note: ApprovalService automatically finds the current pending step
+    # The step_id from the URL is ignored as the service handles step resolution
+    result = await approval_service.approve_workflow_step(
         workflow_run_id=workflow_run_id,
-        step_id=step_id,
         user_id=current_user.id,
         comment='Approved by user'
     )
@@ -670,8 +683,8 @@ async def get_pending_approvals(
     query_service = WorkflowQueryService(session)
 
     result = await query_service.get_pending_approval_steps(
-        user_id=current_user.id,
-        workspace_id=current_user.workspace_id
+        account_id=current_user.account_id,
+        user_id=current_user.id
     )
 
     if not result.success:

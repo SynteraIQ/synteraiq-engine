@@ -1,84 +1,61 @@
 """
 Workflow Services
 
-Organized workflow services for definition management, execution, analytics, and more.
+Organized workflow services for definition management and execution.
 
-Structure:
-- management/: Workflow definitions, templates, authoring, builder
-- execution/: Workflow runs, submission, querying, approval, executor
-- analytics/: TAT calculation, audit trails, workflow analytics
-- initialization/: Setup and seeding
-- registry/: Agent registry, domain registry, entity validation
-- search/: Workflow and workflow definition search
-- common/: Timeline, universal workflow service (shared utilities)
+Current Structure:
+- definitions/: Workflow definitions and visual workflow builder
+- execution/: Workflow runs, querying, and execution
+- core/: Core workflow services (universal workflow, approver resolution)
+- validation/: Entity validation services
+- facade/: Unified workflow submission interface
+
+Note: Cleaned up orphaned directories (analytics, initialization, registry, search)
+      and duplicate submission_service.py as part of architecture reorganization.
 """
 
-# Management Services
-from .management.definition_service import WorkflowDefinitionService
-from .management.react_flow_workflow_service import ReactFlowWorkflowService
-# WorkflowAuthoringService - DELETED (consolidated into WorkflowDefinitionService)
-# WorkflowTemplateService - DELETED (template functionality not supported)
+# Definition Services
+from .definitions.definition_service import WorkflowDefinitionService
+from .definitions.react_flow_workflow_service import ReactFlowWorkflowService
 
 # Execution Services (CQRS Pattern)
-from .execution.execution_service import WorkflowExecutionService  # Commands
-from .execution.query_service import WorkflowQueryService  # Queries
-# WorkflowSubmissionService - MOVED to services/finance/capex/ (CapEx-specific)
+from .execution import (
+    WorkflowOrchestrationService,  # Commands: Start, pause, resume, cancel
+    WorkflowApprovalService,       # Commands: Approve, reject
+    WorkflowQueryService,          # Queries: Get, list, search
+    WorkflowStepTransitionService, # Queries: Get steps, transitions
+    WorkflowExecutionService       # Legacy (deprecated)
+)
 
-# Analytics Services - REMOVED (routers never registered)
-# from .analytics.tat_service import TATCalculationService  # REMOVED
-# from .analytics.audit_service import WorkflowAuditService  # REMOVED
+# Core Services
+from .core.universal_workflow_service import UniversalWorkflowService
+from .core.approver_resolution_service import ApproverResolutionService
 
-# Initialization Services - DELETED (deprecated, used templates)
-# from .initialization.initialization_service import WorkflowInitializationService  # DELETED
+# Validation Services
+from .validation.entity_validation_service import EntityValidationService
 
-# Search Services - DELETED (consolidated into main services)
-# from .search.workflow_search_service import WorkflowSearchService  # DELETED - use WorkflowExecutionService.list_workflow_runs()
-# from .search.workflow_definition_search_service import WorkflowDefinitionSearchService  # DELETED - use WorkflowDefinitionService.list_definitions()
-
-# Common Services
-# from .common.timeline_service import TimelineService  # REMOVED - router deleted
-from .common.universal_workflow_service import UniversalWorkflowService
-from .common.entity_validation_service import EntityValidationService
-
-# Approver Resolution (moved from finance/ - it's workflow logic)
-from .approver_resolution_service import ApproverResolutionService
-
-# Backward compatibility - keep old import paths working
-from .management.definition_service import WorkflowDefinitionService as WorkflowService
+# Backward compatibility
+from .definitions.definition_service import WorkflowDefinitionService as WorkflowService
 
 __all__ = [
-    # Management
-    "WorkflowDefinitionService",  # Generic CRUD + lifecycle (consolidated from AuthoringService)
-    "ReactFlowWorkflowService",   # Visual workflow builder (React Flow)
-    # "WorkflowAuthoringService",  # DELETED - consolidated into WorkflowDefinitionService
-    # "WorkflowTemplateService",  # DELETED - template functionality not supported
+    # Definitions
+    "WorkflowDefinitionService",
+    "ReactFlowWorkflowService",
 
     # Execution (CQRS)
-    "WorkflowExecutionService",  # Commands
-    "WorkflowQueryService",      # Queries
-    # "WorkflowSubmissionService",  # MOVED to services/finance/capex/
+    "WorkflowOrchestrationService",
+    "WorkflowApprovalService",
+    "WorkflowQueryService",
+    "WorkflowStepTransitionService",
+    "WorkflowExecutionService",  # Legacy (deprecated)
 
-    # Analytics - REMOVED (routers never registered)
-    # "TATCalculationService",
-    # "WorkflowAuditService",
-
-    # Initialization - DELETED (deprecated, used templates)
-    # "WorkflowInitializationService",  # DELETED
-
-    # Search - DELETED (consolidated into main services)
-    # "WorkflowSearchService",  # DELETED - use WorkflowExecutionService.list_workflow_runs()
-    # "WorkflowDefinitionSearchService",  # DELETED - use WorkflowDefinitionService.list_definitions()
-
-    # Entity Validation
-    "EntityValidationService",
-
-    # Common
-    # "TimelineService",  # REMOVED
+    # Core
     "UniversalWorkflowService",
-
-    # Approver Resolution
     "ApproverResolutionService",
 
+    # Validation
+    "EntityValidationService",
+
     # Backward compatibility
-    "WorkflowService"
+    "WorkflowService",
 ]

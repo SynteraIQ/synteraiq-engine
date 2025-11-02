@@ -17,7 +17,11 @@ from core_platform.services.audit.decorators import audit_event
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.entities.workflow import WorkflowRun
 
-from core_platform.services.workflow import WorkflowQueryService, WorkflowExecutionService
+from core_platform.services.workflow import (
+    WorkflowQueryService,
+    WorkflowApprovalService,
+    WorkflowOrchestrationService
+)
 from core_platform.repositories.workflow import WorkflowRunRepository
 from ..proposal import CapExProposalService
 from core_platform.services.core.user_service import UserService
@@ -49,7 +53,8 @@ class ApprovalService:
         self.session = session
         self.logger = logging.getLogger(__name__)
         self.workflow_query = WorkflowQueryService(session)
-        self.workflow_execution = WorkflowExecutionService(session)
+        self.workflow_approval = WorkflowApprovalService(session)
+        self.workflow_orchestration = WorkflowOrchestrationService(session)
         self.workflow_run_repo = WorkflowRunRepository(session)
         self.proposal_service = CapExProposalService(session)
         self.user_service = UserService(session)
@@ -235,7 +240,7 @@ class ApprovalService:
         """
         Reject the current pending step in a workflow.
 
-        This method delegates to WorkflowExecutionService for the actual workflow operations.
+        This method delegates to WorkflowApprovalService for the actual workflow operations.
         ApprovalService handles business logic like permissions and proposal-specific concerns.
 
         Args:
@@ -273,8 +278,8 @@ class ApprovalService:
                     errors=["UNAUTHORIZED"]
                 )
 
-            # Delegate to WorkflowExecutionService for the actual rejection
-            result = await self.workflow_execution.reject_workflow_step(
+            # Delegate to WorkflowApprovalService for the actual rejection
+            result = await self.workflow_approval.reject_workflow_step(
                 workflow_run_id=workflow_run_id,
                 user_id=user_id,
                 reason=reason or "Rejected"
@@ -307,7 +312,7 @@ class ApprovalService:
         """
         Approve the current pending step in a workflow.
 
-        This method delegates to WorkflowExecutionService for the actual workflow operations.
+        This method delegates to WorkflowApprovalService for the actual workflow operations.
         ApprovalService handles business logic like permissions and proposal-specific concerns.
 
         Args:
@@ -363,8 +368,8 @@ class ApprovalService:
                     errors=["UNAUTHORIZED"]
                 )
 
-            # Delegate to WorkflowExecutionService for the actual approval
-            result = await self.workflow_execution.approve_workflow_step(
+            # Delegate to WorkflowApprovalService for the actual approval
+            result = await self.workflow_approval.approve_workflow_step(
                 workflow_run_id=workflow_run_id,
                 user_id=user_id,
                 comment=comment
@@ -546,14 +551,14 @@ class ApprovalService:
         """
         Put a workflow on hold (pause it).
 
-        This method delegates to WorkflowExecutionService to pause the workflow.
+        This method delegates to WorkflowOrchestrationService to pause the workflow.
         """
         try:
             logger.info(f"ApprovalService: Pausing workflow {workflow_run_id}")
 
-            # Delegate entirely to WorkflowExecutionService
+            # Delegate entirely to WorkflowOrchestrationService
             # It handles validation, permission checks, and state updates
-            success = await self.workflow_execution.pause_workflow(
+            success = await self.workflow_orchestration.pause_workflow(
                 workflow_run_id=workflow_run_id,
                 user_id=user_id,
                 reason=reason
@@ -607,14 +612,14 @@ class ApprovalService:
         """
         Release a workflow from hold (resume it).
 
-        This method delegates to WorkflowExecutionService to resume the workflow.
+        This method delegates to WorkflowOrchestrationService to resume the workflow.
         """
         try:
             logger.info(f"ApprovalService: Resuming workflow {workflow_run_id}")
 
-            # Delegate entirely to WorkflowExecutionService
+            # Delegate entirely to WorkflowOrchestrationService
             # It handles validation, permission checks, and state updates
-            success = await self.workflow_execution.resume_workflow(
+            success = await self.workflow_orchestration.resume_workflow(
                 workflow_run_id=workflow_run_id,
                 user_id=user_id
             )

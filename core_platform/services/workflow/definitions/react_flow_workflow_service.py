@@ -11,7 +11,6 @@ from datetime import datetime
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_
 
 from core_platform.entities.workflow import WorkflowDefinition, WorkflowRun
 from core_platform.repositories import WorkflowDefinitionRepository, WorkflowRunRepository
@@ -347,18 +346,11 @@ class ReactFlowWorkflowService:
             ServiceResult with list of workflows
         """
         try:
-            # Build query with optional workspace filter
-            filters = [WorkflowDefinition.workflow_flavor == 'visual']
-            if workspace_id is not None:
-                filters.append(WorkflowDefinition.workspace_id == workspace_id)
-
-            query = select(WorkflowDefinition).where(and_(*filters))
-
-            if not include_inactive:
-                query = query.where(WorkflowDefinition.is_active == True)
-
-            result = await self.session.execute(query)
-            workflows = result.scalars().all()
+            # Use repository (proper architecture!)
+            workflows = await self.definition_repository.list_visual_workflows(
+                workspace_id=workspace_id,
+                include_inactive=include_inactive
+            )
 
             # Convert to response format
             workflow_list = [
@@ -526,36 +518,14 @@ class ReactFlowWorkflowService:
             ServiceResult with WorkflowDefinition entity
         """
         try:
-            # Query for latest active workflow
-            stmt = select(WorkflowDefinition).where(
-                and_(
-                    WorkflowDefinition.workspace_id == workspace_id,
-                    WorkflowDefinition.account_id == str(account_id),
-                    WorkflowDefinition.workflow_type == workflow_type,
-                    WorkflowDefinition.is_active == True
-                )
-            ).order_by(WorkflowDefinition.updated_at.desc()).limit(1)
-
-            result = await self.session.execute(stmt)
-            workflow = result.scalar_one_or_none()
-
-            if workflow:
-                return ServiceResult.success_result(
-                    message=f"Found latest workflow of type {workflow_type}",
-                    data=workflow
-                )
-
-            # If no active workflow, try inactive
-            stmt = select(WorkflowDefinition).where(
-                and_(
-                    WorkflowDefinition.workspace_id == workspace_id,
-                    WorkflowDefinition.account_id == str(account_id),
-                    WorkflowDefinition.workflow_type == workflow_type
-                )
-            ).order_by(WorkflowDefinition.updated_at.desc()).limit(1)
-
-            result = await self.session.execute(stmt)
-            workflow = result.scalar_one_or_none()
+            # Use repository (proper architecture!)
+            # Repository handles preference for active over inactive
+            workflow = await self.definition_repository.get_latest_by_type(
+                workspace_id=workspace_id,
+                account_id=account_id,
+                workflow_type=workflow_type,
+                is_active=None  # None means prefer active, fall back to inactive
+            )
 
             if not workflow:
                 return ServiceResult.error_result(
@@ -563,8 +533,11 @@ class ReactFlowWorkflowService:
                     errors=["WORKFLOW_NOT_FOUND"]
                 )
 
+            # Determine if workflow is active or inactive
+            status_note = "" if workflow.is_active else " (inactive)"
+
             return ServiceResult.success_result(
-                message=f"Found latest workflow of type {workflow_type} (inactive)",
+                message=f"Found latest workflow of type {workflow_type}{status_note}",
                 data=workflow
             )
 

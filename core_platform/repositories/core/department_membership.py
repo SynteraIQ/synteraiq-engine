@@ -61,6 +61,32 @@ class DepartmentMembershipRepository:
         res = await self.session.execute(stmt)
         return list(res.scalars().all())
 
+    async def get_departments_with_details(self, user_id: UUID, active_only: bool = True) -> List[tuple[DepartmentMembership, Any]]:
+        """
+        Get departments for a user with full department details.
+
+        Returns tuples of (DepartmentMembership, Department).
+
+        Args:
+            user_id: User UUID
+            active_only: Only return active memberships
+
+        Returns:
+            List of (DepartmentMembership, Department) tuples
+        """
+        from core_platform.entities.core.department import Department
+        from sqlalchemy.orm import joinedload
+
+        stmt = select(DepartmentMembership, Department).join(
+            Department, DepartmentMembership.department_id == Department.id
+        ).where(DepartmentMembership.user_id == user_id)
+
+        if active_only:
+            stmt = stmt.where(DepartmentMembership.status == 'active')
+
+        res = await self.session.execute(stmt)
+        return list(res.all())
+
     async def list_users_by_role(self, department_id: UUID, role: str) -> List[DepartmentMembership]:
         """List all users in a department with a specific role."""
         stmt = (

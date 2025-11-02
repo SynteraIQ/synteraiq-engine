@@ -18,10 +18,7 @@ from api_gateway.mappers.workflow.workflow import WorkflowMapper
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.pagination_helper import build_paginated_response
 
-from core_platform.services.workflow import (
-    WorkflowDefinitionService,
-    WorkflowExecutionService
-)
+from core_platform.services.workflow import WorkflowDefinitionService
 
 router = APIRouter(
     prefix="/workflows/definitions",
@@ -666,34 +663,19 @@ async def get_workflow_statistics(
     - Success/failure rates
     - Average completion time
     - Step-level statistics
+
+    TODO: Implement get_workflow_statistics in WorkflowQueryService
+    This method was not extracted during the service split and needs to be implemented.
     """
 
     handler = ServiceHandler(session, current_user)
 
-    service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
-        method_name="get_workflow_statistics",
-        definition_id=definition_id,
-        account_id=current_user.account_id,
-        days=days
-    )
-
-    if not service_result.success:
-        if "not found" in service_result.message.lower():
-            handler.error_response(
-                message=f"Workflow definition {definition_id} not found",
-                code="NOT_FOUND",
-                status_code=404
-            )
-        else:
-            handler.error_response(
-                message=service_result.message,
-                code=service_result.errors[0] if service_result.errors else "STATS_ERROR"
-            )
-
-    return handler.success_response(
-        data=service_result.data,
-        message="Statistics retrieved successfully"
+    # TODO: Implement get_workflow_statistics in WorkflowQueryService
+    # This endpoint will fail until the method is implemented
+    handler.error_response(
+        message="Statistics endpoint not yet implemented. Method needs to be added to WorkflowQueryService.",
+        code="NOT_IMPLEMENTED",
+        status_code=501
     )
 
 

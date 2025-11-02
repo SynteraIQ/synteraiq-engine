@@ -217,7 +217,7 @@ class TransformationOrchestrator:
         self,
         stage: str,
         errors: list,
-        warnings: list | None = None,
+        warnings: Optional[list] = None,
         duration_ms: int = 0
     ) -> 'PipelineResult':
         """Create failure result"""
@@ -274,8 +274,8 @@ class PipelineResult:
         self,
         success: bool,
         workflow: Optional[WorkflowDefinition] = None,
-        errors: list | None = None,
-        warnings: list | None = None,
+        errors: Optional[list] = None,
+        warnings: Optional[list] = None,
         parse_result: Optional[ParseResult] = None,
         validation_result: Optional[ValidationResult] = None,
         failed_stage: Optional[str] = None,

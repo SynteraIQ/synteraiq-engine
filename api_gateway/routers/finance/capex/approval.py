@@ -259,11 +259,11 @@ async def approve_workflow_step(
     # Get comment from request body
     comment = request_body.get("reason") or request_body.get("comment", "Approved")
 
-    # Use WorkflowExecutionService directly
-    from core_platform.services.workflow.execution import WorkflowExecutionService
+    # Use WorkflowApprovalService directly
+    from core_platform.services.workflow.execution import WorkflowApprovalService
 
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowApprovalService,
         method_name="approve_workflow_step",
         workflow_run_id=workflow_run_id,
         user_id=current_user.id,
@@ -304,11 +304,11 @@ async def reject_workflow_step(
     # Get reason from request body (required for rejection)
     reason = request_body.get("reason") or request_body.get("comment", "Rejected")
 
-    # Use WorkflowExecutionService directly
-    from core_platform.services.workflow.execution import WorkflowExecutionService
+    # Use WorkflowApprovalService directly
+    from core_platform.services.workflow.execution import WorkflowApprovalService
 
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowApprovalService,
         method_name="reject_workflow_step",
         workflow_run_id=workflow_run_id,
         user_id=current_user.id,
@@ -396,11 +396,11 @@ async def hold_workflow(
     # Extract reason from request body
     reason = request.get("reason") if request else None
 
-    # Use WorkflowExecutionService directly
-    from core_platform.services.workflow.execution import WorkflowExecutionService
+    # Use WorkflowOrchestrationService directly
+    from core_platform.services.workflow.execution import WorkflowOrchestrationService
 
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowOrchestrationService,
         method_name="pause_workflow",
         workflow_run_id=workflow_run_id,
         user_id=current_user.id,
@@ -437,11 +437,11 @@ async def release_workflow(
     """
     handler = ServiceHandler(session, current_user)
 
-    # Use WorkflowExecutionService directly
-    from core_platform.services.workflow.execution import WorkflowExecutionService
+    # Use WorkflowOrchestrationService directly
+    from core_platform.services.workflow.execution import WorkflowOrchestrationService
 
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowOrchestrationService,
         method_name="resume_workflow",
         workflow_run_id=workflow_run_id,
         user_id=current_user.id
