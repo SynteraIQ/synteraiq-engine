@@ -146,6 +146,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         category: Optional[str] = None,
         priority: Optional[str] = None,
         created_by: Optional[UUID] = None,
+        department_id: Optional[UUID] = None,
         aop_project_id: Optional[UUID] = None,
         submitted_by: Optional[UUID] = None,
         min_budget: Optional[Decimal] = None,
@@ -154,6 +155,8 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         to_date: Optional[datetime] = None,
         search_term: Optional[str] = None,
         search_fields: Optional[List[str]] = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
         limit: int = 100,
         offset: int = 0
     ) -> List[CapExProposal]:
@@ -220,6 +223,9 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         if created_by:
             stmt = stmt.where(CapExProposal.created_by == created_by)
 
+        if department_id:
+            stmt = stmt.where(CapExProposal.department_id == department_id)
+
         if aop_project_id:
             stmt = stmt.where(CapExProposal.aop_project_id == aop_project_id)
 
@@ -233,13 +239,21 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             stmt = stmt.where(CapExProposal.amount <= max_budget)
 
         if from_date:
-            stmt = stmt.where(CapExProposal.submitted_at >= from_date)
+            stmt = stmt.where(CapExProposal.created_at >= from_date)
 
         if to_date:
-            stmt = stmt.where(CapExProposal.submitted_at <= to_date)
+            stmt = stmt.where(CapExProposal.created_at <= to_date)
 
-        # Order by created_at desc (to match service behavior)
-        stmt = stmt.order_by(CapExProposal.created_at.desc())
+        # Dynamic sorting
+        if hasattr(CapExProposal, sort_by):
+            sort_column = getattr(CapExProposal, sort_by)
+            if sort_order.lower() == "asc":
+                stmt = stmt.order_by(sort_column.asc())
+            else:
+                stmt = stmt.order_by(sort_column.desc())
+        else:
+            # Default sorting
+            stmt = stmt.order_by(CapExProposal.created_at.desc())
 
         # Apply pagination
         stmt = stmt.limit(limit).offset(offset)
@@ -511,11 +525,11 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     ) -> List[CapExProposal]:
         """
         Find all proposals linked to an AOP project.
-        
+
         Args:
             aop_project_id: AOP Project UUID
             account_id: Optional account filter
-            
+
         Returns:
             List of CapExProposal entities
         """
@@ -525,9 +539,9 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
                 CapExProposal.deleted_at.is_(None)
             )
         ).options(selectinload(CapExProposal.department_entity))
-        
+
         if account_id:
             stmt = stmt.where(CapExProposal.account_id == account_id)
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

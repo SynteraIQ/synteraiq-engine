@@ -36,84 +36,15 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
         return "CapExProposal"
 
     async def transform_result(self, entity: CapExProposal) -> Any:
-        """Transform CapExProposal to enriched data with department and user details"""
-        from sqlalchemy import and_
-        from core_platform.entities.core.department import Department
-        from core_platform.entities.core.user import User
-        from core_platform.entities.workflow import WorkflowRun
-        from datetime import datetime, timezone
-        
-        # Fetch department information
-        department_name = None
-        if entity.department_id:
-            dept_stmt = select(Department).where(Department.id == entity.department_id)
-            dept_result = await self.session.execute(dept_stmt)
-            department = dept_result.scalar_one_or_none()
-            if department:
-                department_name = department.name
-        
-        # Fetch submitter (user) information
-        submitted_by_name = None
-        if entity.submitted_by:
-            user_stmt = select(User).where(User.id == entity.submitted_by)
-            user_result = await self.session.execute(user_stmt)
-            user = user_result.scalar_one_or_none()
-            if user:
-                # Get display name (full name or email)
-                if user.first_name or user.last_name:
-                    submitted_by_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
-                if not submitted_by_name:
-                    submitted_by_name = user.email
-            else:
-                logger.warning(f"User not found for submitted_by ID: {entity.submitted_by}")
-        
-        # Fetch workflow run information if exists
-        workflow_run = None
-        if entity.id:
-            workflow_stmt = select(WorkflowRun).where(
-                and_(
-                    WorkflowRun.entity_type == "capex_proposal",
-                    WorkflowRun.entity_id == entity.id
-                )
-            ).order_by(WorkflowRun.created_at.desc()).limit(1)
-            workflow_result = await self.session.execute(workflow_stmt)
-            workflow_run = workflow_result.scalar_one_or_none()
-        
-        # Calculate TAT (Turn Around Time)
-        tat_display = None
-        if entity.submitted_at:
-            now = datetime.now(timezone.utc)
-            submitted_at = entity.submitted_at
-            if submitted_at.tzinfo is None:
-                submitted_at = submitted_at.replace(tzinfo=timezone.utc)
-            time_diff = now - submitted_at
-            days = time_diff.days
-            hours = time_diff.seconds // 3600
-            if days > 0:
-                tat_display = f"{days}d {hours}h"
-            else:
-                minutes = (time_diff.seconds % 3600) // 60
-                if hours > 0:
-                    tat_display = f"{hours}h {minutes}m"
-                else:
-                    tat_display = f"{minutes}m"
-        
-        # Count attachments
-        attachment_count = len(entity.attachments) if hasattr(entity, 'attachments') and entity.attachments else 0
-        
-        # Build enriched data structure
-        enriched_data = {
-            'proposal': entity,
-            'department_id': str(entity.department_id) if entity.department_id else None,
-            'department_name': department_name,
-            'submitted_by_name': submitted_by_name,
-            'workflow_run_id': str(workflow_run.id) if workflow_run else None,
-            'workflow_run': workflow_run,
-            'tat_display': tat_display,
-            'attachment_count': attachment_count
-        }
-        
-        return enriched_data
+        """
+        Transform CapExProposal to enriched data.
+
+        NOTE: Individual enrichment is inefficient (N+1 queries).
+        Use enrich_results() for batch enrichment instead.
+        This method is kept for backward compatibility.
+        """
+        # Just return the entity - batch enrichment happens in enrich_results()
+        return entity
 
     def get_base_query(self, account_id: UUID, workspace_id: Optional[UUID] = None):
         """Get base query with eager loading"""
@@ -190,13 +121,13 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
                 CapExProposal.deleted_at.is_(None)
             )
         )
-        
+
         if workspace_id:
             amount_query = amount_query.where(CapExProposal.workspace_id == workspace_id)
-        
+
         result = await self.session.execute(amount_query)
         amount_range = result.one()
-        
+
         metadata["amount_range"] = {
             "min": float(amount_range.min or 0),
             "max": float(amount_range.max or 0)
@@ -206,7 +137,7 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
             message="Search metadata retrieved successfully",
             data=metadata
         )
-    
+
     @staticmethod
     def build_search_request_from_params(
         account_id: UUID,
@@ -231,7 +162,7 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
     ) -> SearchRequest:
         """Build SearchRequest from query parameters (GET endpoint)"""
         filters = {}
-        
+
         if status:
             filters["status"] = status
         if priority:
@@ -250,7 +181,7 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
                 filters["created_at"]["gte"] = date_from.isoformat()
             if date_to:
                 filters["created_at"]["lte"] = date_to.isoformat()
-        
+
         return SearchRequest(
             account_id=account_id,
             workspace_id=workspace_id,
@@ -261,7 +192,7 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
             page=page,
             page_size=page_size
         )
-    
+
     @staticmethod
     def build_search_request_from_body(
         account_id: UUID,
@@ -271,7 +202,7 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
         """Build SearchRequest from request body (POST endpoint)"""
         if not search_body:
             search_body = {}
-        
+
         return SearchRequest(
             account_id=account_id,
             workspace_id=workspace_id,
@@ -303,15 +234,15 @@ def build_search_request(
 ) -> Dict[str, Any]:
     """
     Build search request for CapEx proposals.
-    
+
     This helper function constructs the search request dict
     that can be passed to the search service.
     """
     from datetime import datetime
     from core_platform.services.base_search_service import SearchRequest
-    
+
     filters = {}
-    
+
     if status:
         filters["status"] = status
     if priority:
@@ -330,12 +261,12 @@ def build_search_request(
             filters["created_at"]["gte"] = date_from.isoformat()
         if date_to:
             filters["created_at"]["lte"] = date_to.isoformat()
-    
+
     # Add any additional filters from kwargs
     for key, value in kwargs.items():
         if value is not None and key not in filters:
             filters[key] = value
-    
+
     return SearchRequest(
         account_id=account_id,
         workspace_id=workspace_id,

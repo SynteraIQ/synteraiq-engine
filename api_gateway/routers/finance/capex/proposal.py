@@ -33,9 +33,6 @@ from api_gateway.contracts.v1.common.pagination import (
     SearchParams,
     PaginationMeta
 )
-from core_platform.services.finance.capex.proposal_search_service import ProposalSearchService
-from core_platform.services.base_search_service import SearchRequest
-
 from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.finance.capex.attachment_service import AttachmentService
 from core_platform.services.workflow.execution.submission_service import WorkflowSubmissionService
@@ -85,47 +82,27 @@ async def search_proposals_get(
 
     # Log search context
     logger.info(f"[SEARCH_PROPOSALS] Context - playbook_slug: {ctx.playbook_slug}, playbook_id: {ctx.playbook_id}, workspace_id: {ctx.workspace_id}")
-    logger.info(f"[SEARCH_PROPOSALS] Filters - status: {status}, priority: {priority}, page: {page}, page_size: {page_size}")
+    logger.info(f"[SEARCH_PROPOSALS] Filters - status: {status}, priority: {priority}, department_id: {department_id}, page: {page}, page_size: {page_size}")
 
-    # Build SearchRequest from query params (simple approach like AOP projects)
-    filters = {}
-    if status:
-        filters["status"] = status
-    if priority:
-        filters["priority"] = priority
-    if department_id:
-        filters["department_id"] = str(department_id)
-    if amount_min or amount_max:
-        filters["amount"] = {}
-        if amount_min:
-            filters["amount"]["gte"] = amount_min
-        if amount_max:
-            filters["amount"]["lte"] = amount_max
-    if date_from or date_to:
-        filters["created_at"] = {}
-        if date_from:
-            filters["created_at"]["gte"] = date_from.isoformat()
-        if date_to:
-            filters["created_at"]["lte"] = date_to.isoformat()
-
-    search_req = SearchRequest(
+    # ✅ Use CapExProposalService.list_proposals (SINGLE service for all proposal operations)
+    # This ensures consistent enrichment for both list and search
+    service_result = await handler.execute_service(
+        service_class=CapExProposalService,
+        method_name="list_proposals",
         account_id=current_user.account_id,
-        workspace_id=ctx.workspace_id,  # From resolved context
-        search_term=search or "",
-        filters=filters,
+        workspace_id=ctx.workspace_id,
+        status=status,
+        priority=priority,
+        search_term=search,
+        department_id=department_id,
+        amount_min=amount_min,
+        amount_max=amount_max,
+        date_from=date_from,
+        date_to=date_to,
         sort_by=sort_by,
         sort_order=sort_order,
-        page=page,
-        page_size=page_size
-    )
-
-    logger.info(f"[SEARCH_PROPOSALS] Built filters: {filters}")
-
-    # Execute search
-    service_result = await handler.execute_service(
-        service_class=ProposalSearchService,
-        method_name="search",
-        request=search_req
+        limit=page_size,
+        offset=(page - 1) * page_size
     )
 
     logger.info(f"[SEARCH_PROPOSALS] Search result success: {service_result.success}")
@@ -136,23 +113,46 @@ async def search_proposals_get(
             code="SEARCH_ERROR"
         )
 
-    # Transform results using mapper
-    items = service_result.data.get("items", [])
-    transformed_items = CapExProposalMapper.transform_entities_to_response_list(items)
+    # Get enriched items from service
+    enriched_items = service_result.data.get("items", [])
+    total = service_result.data.get("total", 0)
+    
+    logger.info(f"[SEARCH_PROPOSALS] Got {len(enriched_items)} enriched proposals")
 
-    logger.info(f"[SEARCH_PROPOSALS] Found {len(transformed_items)} proposals")
+    # Transform enriched results using mapper
+    transformed_items = CapExProposalMapper.transform_entities_to_response_list(enriched_items)
+
+    logger.info(f"[SEARCH_PROPOSALS] Transformed {len(transformed_items)} proposals")
+
+    # Build filters_applied metadata
+    filters_applied = {}
+    if status:
+        filters_applied["status"] = status
+    if priority:
+        filters_applied["priority"] = priority
+    if department_id:
+        filters_applied["department_id"] = str(department_id)
+    if amount_min or amount_max:
+        filters_applied["amount_range"] = {
+            "min": amount_min,
+            "max": amount_max
+        }
+    if date_from or date_to:
+        filters_applied["date_range"] = {
+            "from": date_from.isoformat() if date_from else None,
+            "to": date_to.isoformat() if date_to else None
+        }
+    if search:
+        filters_applied["search"] = search
 
     return build_paginated_response(
         handler=handler,
         data=transformed_items,
-        message=service_result.message,
-        page=service_result.data.get("page", 1),
-        page_size=service_result.data.get("page_size", 20),
-        total=service_result.data.get("total_count", 0),
-        filters_applied=service_result.data.get("applied_filters", {}),
-        additional_meta={
-            "search_metadata": service_result.data.get("metadata", {})
-        }
+        message=f"Found {len(transformed_items)} proposals",
+        page=page,
+        page_size=page_size,
+        total=total,
+        filters_applied=filters_applied
     )
 
 

@@ -875,17 +875,34 @@ class CapExProposalService(BaseService):
     async def list_proposals(
         self,
         account_id: UUID,
-        workspace_id: Optional[UUID] = None,  # Made optional for KISS approach
+        workspace_id: Optional[UUID] = None,
+        # Status and category filters
         status: Optional[str] = None,
         category: Optional[str] = None,
         priority: Optional[str] = None,
         created_by: Optional[UUID] = None,
+        # Search
         search_term: Optional[str] = None,
         search_fields: Optional[List[str]] = None,
+        # Additional filters
+        department_id: Optional[UUID] = None,
+        amount_min: Optional[float] = None,
+        amount_max: Optional[float] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        # Sorting
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        # Pagination
         limit: int = 50,
         offset: int = 0
     ) -> ServiceResult[Dict[str, Any]]:
-        """List CapEx proposals with complete data including workflow progress"""
+        """
+        List/Search CapEx proposals with complete data including workflow progress.
+
+        This is the SINGLE method for both listing and searching proposals.
+        Supports filtering, text search, sorting, and pagination.
+        """
         # Handle string "None" being passed as workspace_id
         if isinstance(workspace_id, str):
             if workspace_id.lower() == "none":
@@ -910,8 +927,15 @@ class CapExProposalService(BaseService):
                 category=category,
                 priority=priority,
                 created_by=created_by,
+                department_id=department_id,
+                min_budget=Decimal(str(amount_min)) if amount_min is not None else None,
+                max_budget=Decimal(str(amount_max)) if amount_max is not None else None,
+                from_date=date_from,
+                to_date=date_to,
                 search_term=search_term,
                 search_fields=search_fields,
+                sort_by=sort_by,
+                sort_order=sort_order,
                 limit=limit,
                 offset=offset
             )
@@ -2252,9 +2276,9 @@ class CapExProposalService(BaseService):
             user_repo = UserRepository(self.session)
             users = await user_repo.get_many_by_ids(list(user_ids))
 
-            logger.debug(f"🔍 Batch user fetch: requested {len(user_ids)} users, got {len(users)} users")
-            logger.debug(f"🔍 Requested user IDs: {user_ids}")
-            logger.debug(f"🔍 Fetched user IDs: {[u.id for u in users]}")
+            logger.info(f"🔍 Batch user fetch: requested {len(user_ids)} users, got {len(users)} users")
+            logger.info(f"🔍 Requested user IDs: {user_ids}")
+            logger.info(f"🔍 Fetched user IDs: {[u.id for u in users]}")
 
             for user in users:
                 users_map[user.id] = {
@@ -2265,7 +2289,7 @@ class CapExProposalService(BaseService):
                     'display_name': f"{user.first_name} {user.last_name}".strip() if user.first_name or user.last_name else user.email,
                     'full_name': f"{user.first_name} {user.last_name}".strip() if user.first_name and user.last_name else None
                 }
-                logger.debug(f"🔍 User {user.id}: display_name='{users_map[user.id]['display_name']}'")
+                logger.info(f"🔍 User {user.id}: display_name='{users_map[user.id]['display_name']}'")
 
             # Log if any requested users were not found
             missing_users = user_ids - {u.id for u in users}
@@ -2290,12 +2314,12 @@ class CapExProposalService(BaseService):
             updater = users_map.get(proposal.updated_by) if proposal.updated_by else None
             submitter = users_map.get(proposal.submitted_by) if proposal.submitted_by else None
             approver = users_map.get(proposal.approved_by) if proposal.approved_by else None
-            
+
             # Debug logging for this proposal
-            logger.debug(f"🔍 Proposal {proposal.id} ({proposal.proposal_no}):")
-            logger.debug(f"  created_by={proposal.created_by}, creator_found={creator is not None}")
+            logger.info(f"🔍 Proposal {proposal.id} ({proposal.proposal_no}):")
+            logger.info(f"  created_by={proposal.created_by}, creator_found={creator is not None}")
             if creator:
-                logger.debug(f"  creator_display_name={creator.get('display_name')}")
+                logger.info(f"  creator_display_name={creator.get('display_name')}")
             else:
                 logger.warning(f"  ⚠️ Creator not found in users_map! created_by={proposal.created_by}")
 
