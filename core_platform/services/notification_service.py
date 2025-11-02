@@ -9,11 +9,11 @@ from typing import List, Optional, Dict, Any
 from uuid import UUID
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update, delete, and_, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.core.notification import Notification
 from core_platform.services.base_service import BaseService
+from core_platform.repositories.core.notification import NotificationRepository
 
 logger = logging.getLogger(__name__)
 
@@ -21,15 +21,25 @@ logger = logging.getLogger(__name__)
 class NotificationService(BaseService):
     """
     Service for managing notifications.
-    
+
     Provides methods for creating, reading, updating, and deleting notifications.
     Integrates with WebSocket manager for real-time delivery.
     """
-    
+
+    def __init__(
+        self,
+        session: Optional[AsyncSession] = None,
+        current_user_id: Optional[UUID] = None,
+        request_id: Optional[str] = None,
+        session_id: Optional[str] = None
+    ):
+        super().__init__(session, current_user_id, request_id, session_id)
+        self._notification_repo = NotificationRepository(session)
+
     def get_service_name(self) -> str:
         """Return service name for logging."""
         return "NotificationService"
-    
+
     async def create_notification(
         self,
         user_id: UUID,
@@ -44,7 +54,7 @@ class NotificationService(BaseService):
     ) -> Notification:
         """
         Create a new notification.
-        
+
         Args:
             user_id: User ID to send notification to
             notification_type: Type (info, success, warning, error, etc.)
@@ -55,7 +65,7 @@ class NotificationService(BaseService):
             metadata: Additional metadata
             expires_at: Optional expiration datetime
             send_realtime: Whether to send via WebSocket immediately
-            
+
         Returns:
             Created notification
         """
@@ -70,18 +80,17 @@ class NotificationService(BaseService):
             read=False,
             expires_at=expires_at
         )
-        
-        self.session.add(notification)
-        await self.session.commit()
-        await self.session.refresh(notification)
-        
+
+        # Use repository to create notification
+        notification = await self._notification_repo.create(notification)
+
         logger.info(f"Created notification {notification.id} for user {user_id}")
-        
+
         # Note: Real-time delivery is handled by polling on the client side
         # No need for WebSocket anymore
-        
+
         return notification
-    
+
     async def create_bulk_notifications(
         self,
         user_ids: List[UUID],
@@ -95,7 +104,7 @@ class NotificationService(BaseService):
     ) -> List[Notification]:
         """
         Create notifications for multiple users.
-        
+
         Args:
             user_ids: List of user IDs
             notification_type: Type of notification
@@ -105,12 +114,12 @@ class NotificationService(BaseService):
             priority: Priority level
             metadata: Additional metadata
             send_realtime: Whether to send via WebSocket
-            
+
         Returns:
             List of created notifications
         """
         notifications = []
-        
+
         for user_id in user_ids:
             notification = Notification(
                 user_id=user_id,
@@ -123,17 +132,18 @@ class NotificationService(BaseService):
                 read=False
             )
             notifications.append(notification)
+
+        # Use repository to create notifications in bulk
+        for notification in notifications:
             self.session.add(notification)
-        
-        await self.session.commit()
-        
+
         logger.info(f"Created {len(notifications)} bulk notifications")
-        
+
         # Note: Real-time delivery is handled by polling on the client side
         # Notifications will be picked up within 10 seconds
-        
+
         return notifications
-    
+
     async def get_user_notifications(
         self,
         user_id: UUID,
@@ -144,38 +154,27 @@ class NotificationService(BaseService):
     ) -> List[Notification]:
         """
         Get notifications for a user.
-        
+
         Args:
             user_id: User ID
             unread_only: Whether to return only unread notifications
             category: Optional category filter
             limit: Maximum number of results
             offset: Offset for pagination
-            
+
         Returns:
             List of notifications
         """
-        query = select(Notification).where(Notification.user_id == user_id)
-        
-        if unread_only:
-            query = query.where(Notification.read == False)
-        
-        if category:
-            query = query.where(Notification.category == category)
-        
-        # Order by priority and creation time
-        query = query.order_by(
-            Notification.read.asc(),  # Unread first
-            Notification.created_at.desc()
+        # Use repository to get user notifications
+        read_filter = False if unread_only else None
+        return await self._notification_repo.get_by_user(
+            user_id=user_id,
+            read=read_filter,
+            category=category,
+            limit=limit,
+            offset=offset
         )
-        
-        query = query.limit(limit).offset(offset)
-        
-        result = await self.session.execute(query)
-        notifications = result.scalars().all()
-        
-        return list(notifications)
-    
+
     async def get_notification_by_id(
         self,
         notification_id: UUID,
@@ -183,22 +182,21 @@ class NotificationService(BaseService):
     ) -> Optional[Notification]:
         """
         Get a notification by ID.
-        
+
         Args:
             notification_id: Notification ID
             user_id: Optional user ID to verify ownership
-            
+
         Returns:
             Notification or None
         """
-        query = select(Notification).where(Notification.id == notification_id)
-        
         if user_id:
-            query = query.where(Notification.user_id == user_id)
-        
-        result = await self.session.execute(query)
-        return result.scalar_one_or_none()
-    
+            # Use repository method with user verification
+            return await self._notification_repo.get_by_id_for_user(notification_id, user_id)
+        else:
+            # Use base repository method
+            return await self._notification_repo.get_by_id(notification_id)
+
     async def mark_as_read(
         self,
         notification_id: UUID,
@@ -206,55 +204,41 @@ class NotificationService(BaseService):
     ) -> Optional[Notification]:
         """
         Mark a notification as read.
-        
+
         Args:
             notification_id: Notification ID
             user_id: User ID (for verification)
-            
+
         Returns:
             Updated notification or None
         """
-        notification = await self.get_notification_by_id(notification_id, user_id)
-        
-        if not notification:
+        # Use repository to mark as read
+        success = await self._notification_repo.mark_as_read(notification_id, user_id)
+
+        if not success:
             logger.warning(f"Notification {notification_id} not found for user {user_id}")
             return None
-        
-        notification.read = True
-        notification.read_at = datetime.utcnow()
-        
-        await self.session.commit()
-        await self.session.refresh(notification)
-        
+
         logger.info(f"Marked notification {notification_id} as read")
-        return notification
-    
+
+        # Fetch and return the updated notification
+        return await self.get_notification_by_id(notification_id, user_id)
+
     async def mark_all_as_read(self, user_id: UUID) -> int:
         """
         Mark all notifications as read for a user.
-        
+
         Args:
             user_id: User ID
-            
+
         Returns:
             Number of notifications marked as read
         """
-        stmt = (
-            update(Notification)
-            .where(and_(
-                Notification.user_id == user_id,
-                Notification.read == False
-            ))
-            .values(read=True, read_at=datetime.utcnow())
-        )
-        
-        result = await self.session.execute(stmt)
-        await self.session.commit()
-        
-        count = result.rowcount or 0
+        # Use repository to mark all as read
+        count = await self._notification_repo.mark_all_as_read(user_id)
         logger.info(f"Marked {count} notifications as read for user {user_id}")
         return count
-    
+
     async def delete_notification(
         self,
         notification_id: UUID,
@@ -262,126 +246,83 @@ class NotificationService(BaseService):
     ) -> bool:
         """
         Delete a notification.
-        
+
         Args:
             notification_id: Notification ID
             user_id: User ID (for verification)
-            
+
         Returns:
             True if deleted, False otherwise
         """
-        stmt = delete(Notification).where(and_(
-            Notification.id == notification_id,
-            Notification.user_id == user_id
-        ))
-        
-        result = await self.session.execute(stmt)
-        await self.session.commit()
-        
-        deleted = (result.rowcount or 0) > 0
+        # Use repository to delete notification
+        deleted = await self._notification_repo.delete_by_id_for_user(notification_id, user_id)
+
         if deleted:
             logger.info(f"Deleted notification {notification_id}")
         else:
             logger.warning(f"Failed to delete notification {notification_id}")
-        
+
         return deleted
-    
+
     async def delete_all_read(self, user_id: UUID) -> int:
         """
         Delete all read notifications for a user.
-        
+
         Args:
             user_id: User ID
-            
+
         Returns:
             Number of notifications deleted
         """
-        stmt = delete(Notification).where(and_(
-            Notification.user_id == user_id,
-            Notification.read == True
-        ))
-        
-        result = await self.session.execute(stmt)
-        await self.session.commit()
-        
-        count = result.rowcount or 0
+        # Use repository to delete all read notifications
+        count = await self._notification_repo.delete_all_read(user_id)
         logger.info(f"Deleted {count} read notifications for user {user_id}")
         return count
-    
+
     async def get_unread_count(self, user_id: UUID) -> int:
         """
         Get count of unread notifications for a user.
-        
+
         Args:
             user_id: User ID
-            
+
         Returns:
             Count of unread notifications
         """
-        query = select(func.count()).select_from(Notification).where(
-            and_(
-                Notification.user_id == user_id,
-                Notification.read == False
-            )
-        )
-        
-        result = await self.session.execute(query)
-        count = result.scalar() or 0
-        return count
-    
+        # Use repository to get unread count
+        return await self._notification_repo.get_unread_count(user_id)
+
     async def cleanup_expired_notifications(self) -> int:
         """
         Delete expired notifications.
-        
+
         Returns:
             Number of notifications deleted
         """
-        now = datetime.utcnow()
-        
-        stmt = delete(Notification).where(
-            and_(
-                Notification.expires_at.isnot(None),
-                Notification.expires_at < now
-            )
-        )
-        
-        result = await self.session.execute(stmt)
-        await self.session.commit()
-        
-        count = result.rowcount or 0
+        # Use repository to cleanup expired notifications
+        count = await self._notification_repo.cleanup_expired()
         if count > 0:
             logger.info(f"Cleaned up {count} expired notifications")
-        
+
         return count
-    
+
     async def cleanup_old_read_notifications(
         self,
         days_old: int = 30
     ) -> int:
         """
         Delete old read notifications.
-        
+
         Args:
             days_old: Delete notifications read more than this many days ago
-            
+
         Returns:
             Number of notifications deleted
         """
-        cutoff_date = datetime.utcnow() - timedelta(days=days_old)
-        
-        stmt = delete(Notification).where(
-            and_(
-                Notification.read == True,
-                Notification.read_at < cutoff_date
-            )
-        )
-        
-        result = await self.session.execute(stmt)
-        await self.session.commit()
-        
-        count = result.rowcount or 0
+        # Use repository to cleanup old read notifications
+        count = await self._notification_repo.cleanup_old_read(days_old)
         if count > 0:
             logger.info(f"Cleaned up {count} old read notifications")
-        
+
         return count
 
