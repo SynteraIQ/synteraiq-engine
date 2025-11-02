@@ -40,7 +40,7 @@ from core_platform.exceptions.business import (
 )
 
 from core_platform.services.token_service import create_access_token
-from core_platform.auth.core.token_helpers import create_refresh_token
+from core_platform.utils.token_utils import create_refresh_token
 from core_platform.services.base_service import BaseService
 from core_platform.services.core.account_service import AccountService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
@@ -692,7 +692,7 @@ class AzureSSOService(BaseService):
         except Exception as e:
             logger.error(f"[AUTH_CONTEXT] Error getting auth context for user {user.email}: {str(e)}", exc_info=True)
             return None
-    
+
     async def _store_token_in_connect_iq(
         self,
         user: User,
@@ -702,10 +702,10 @@ class AzureSSOService(BaseService):
     ) -> None:
         """
         Store Azure authentication token in Connect IQ for future use.
-        
+
         This creates or updates a Microsoft 365 integration for the user
         and stores the token in the Connect IQ token management system.
-        
+
         Args:
             user: User entity
             account_id: Account ID
@@ -715,34 +715,34 @@ class AzureSSOService(BaseService):
         if not settings.CONNECT_IQ_ENABLED:
             logger.debug("Connect IQ disabled, skipping token storage")
             return
-        
+
         try:
             # Initialize Connect IQ managers
             if not self.session:
                 logger.warning("No session available for Connect IQ integration")
                 return
-            
+
             integration_manager = IntegrationManager(self.session)
             token_manager = TokenManager(self.session)
-            
+
             # Get or create Microsoft 365 provider
             provider = await integration_manager.get_provider_by_name("microsoft_365")
             if not provider:
                 logger.info("Microsoft 365 provider not found. Auto-seeding during Azure SSO signup...")
-                
+
                 # Automatically seed the Microsoft 365 provider
                 from scripts.connect_iq.seed_microsoft_provider import ensure_microsoft_provider_exists
                 provider = await ensure_microsoft_provider_exists(self.session)
-                
+
                 logger.info(f"✅ Microsoft 365 provider auto-created (ID: {provider.id}) during Azure SSO signup")
                 # Note: Session will be committed by the caller, so provider will be persisted
-            
+
             # Get or create user integration
             integration = await integration_manager.get_user_integration(
                 user.id,
                 "microsoft_365"
             )
-            
+
             if not integration:
                 # Create new integration
                 logger.info(f"Creating Connect IQ integration for user {user.email}")
@@ -766,13 +766,13 @@ class AzureSSOService(BaseService):
                     integration.id,
                     status="connected"
                 )
-            
+
             # Store token in Connect IQ (encrypted in PostgreSQL, cached in Redis)
             # Note: For authentication, we primarily validate the token rather than store it
             # The token will be stored if we need to make Graph API calls on behalf of the user
             # For now, we just create/update the integration record
             logger.info(f"Connect IQ integration ready for user {user.email}")
-            
+
         except Exception as e:
             logger.error(f"Failed to store token in Connect IQ: {str(e)}", exc_info=True)
             # Don't fail authentication if Connect IQ storage fails

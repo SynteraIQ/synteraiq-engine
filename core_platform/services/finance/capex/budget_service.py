@@ -1,18 +1,22 @@
 """
-Budget Check Helper
+Budget Service
 
-Helper for checking budget availability for proposals.
-Clean separation from main proposal service.
+Service for budget availability checks and calculations.
+Handles budget validation for proposals and cross-utilization.
 """
 
 from uuid import UUID
 from decimal import Decimal
 from dataclasses import dataclass
 from typing import Optional
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func, and_
 
+from core_platform.services.base_service import BaseService
 from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+from core_platform.repositories.finance.capex.aop_project_year import AOPProjectYearRepository
+from core_platform.entities.finance.capex.aop_project import AOPProject, AOPProjectYear
 from core_platform.exceptions import ResourceNotFoundException
 from core_platform.utils.logging import get_logger
 
@@ -30,9 +34,9 @@ class BudgetStatus:
     department_id: Optional[UUID]
 
 
-class BudgetCheckHelper:
+class BudgetService(BaseService):
     """
-    Helper for budget availability checks.
+    Service for budget availability checks.
 
     Responsibilities:
     - Calculate department available budget
@@ -40,15 +44,16 @@ class BudgetCheckHelper:
     - Calculate shortfall for cross-utilization
     """
 
-    def __init__(self, session: AsyncSession):
-        self.session = session
+    def __init__(self, session, current_user_id=None, request_id=None):
+        super().__init__(session, current_user_id, request_id)
         self.proposal_repo = CapExProposalRepository(session)
         self.budget_repo = BudgetAllocationRepository(session)
-        # Import AOP repositories for direct budget calculation
-        from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
-        from core_platform.repositories.finance.capex.aop_project_year import AOPProjectYearRepository
         self.aop_project_repo = AOPProjectRepository(session)
         self.aop_year_repo = AOPProjectYearRepository(session)
+
+    def get_service_name(self) -> str:
+        """Get service name for BaseService."""
+        return "BudgetService"
 
     async def check_proposal_budget(self, proposal_id: UUID) -> BudgetStatus:
         """
@@ -80,7 +85,7 @@ class BudgetCheckHelper:
         required_amount = proposal.amount
         fiscal_year = proposal.fiscal_year
 
-        # 2. Get available budget from AOP projects (Option A: Direct calculation)
+        # 2. Get available budget from AOP projects
         available_amount = Decimal(0)
 
         if proposal.department_id:
@@ -141,9 +146,6 @@ class BudgetCheckHelper:
         Returns:
             Total planned budget from AOP projects
         """
-        from sqlalchemy import select, func, and_
-        from core_platform.entities.finance.capex.aop_project import AOPProject, AOPProjectYear
-
         # Query: SUM planned amounts from AOP project years
         # Join with projects to filter by department
         stmt = (

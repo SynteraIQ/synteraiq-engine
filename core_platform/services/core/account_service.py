@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, select
 
-from core_platform.auth.core.token_helpers import create_refresh_token
+from core_platform.utils.token_utils import create_refresh_token
 from core_platform.constants import ACCOUNT_STATUS_ACTIVE
 from core_platform.entities.core.account import Account
 from core_platform.exceptions.business import (

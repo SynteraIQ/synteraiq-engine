@@ -1,5 +1,8 @@
 """
-Token helper functions for extended authentication.
+Token Utilities
+
+Pure functions for JWT token creation and verification.
+Used for authentication, password reset, email verification, etc.
 """
 
 import jwt
@@ -14,17 +17,19 @@ def create_refresh_token(
     user_id: str,
     email: str,
     username: str,
-    roles: List[Any]= None
+    roles: List[Any] = None
 ) -> str:
     """
     Create a refresh token with longer expiration.
-    
+
+    Pure function - just encodes JWT.
+
     Args:
         user_id: User's UUID
         email: User's email
         username: User's username
         roles: List of user roles
-    
+
     Returns:
         JWT refresh token
     """
@@ -38,7 +43,7 @@ def create_refresh_token(
         "type": "refresh",
         "jti": secrets.token_hex(16)  # JWT ID for tracking
     }
-    
+
     return jwt.encode(
         payload,
         settings.SECRET_KEY,
@@ -49,10 +54,12 @@ def create_refresh_token(
 def verify_refresh_token(token: str) -> Optional[Dict[str, Any]]:
     """
     Verify and decode a refresh token.
-    
+
+    Pure function - just decodes JWT.
+
     Args:
         token: JWT refresh token
-    
+
     Returns:
         Token payload if valid, None otherwise
     """
@@ -62,13 +69,13 @@ def verify_refresh_token(token: str) -> Optional[Dict[str, Any]]:
             settings.SECRET_KEY,
             algorithms=[settings.JWT_ALGORITHM]
         )
-        
+
         # Check if it's a refresh token
         if payload.get("type") != "refresh":
             return None
-        
+
         return payload
-        
+
     except jwt.ExpiredSignatureError:
         return None
     except jwt.InvalidTokenError:
@@ -80,11 +87,13 @@ def verify_refresh_token(token: str) -> Optional[Dict[str, Any]]:
 def create_password_reset_token(user_id: str, email: str) -> str:
     """
     Create a password reset token.
-    
+
+    Pure function - just encodes JWT.
+
     Args:
         user_id: User's UUID
         email: User's email
-    
+
     Returns:
         JWT password reset token
     """
@@ -96,7 +105,7 @@ def create_password_reset_token(user_id: str, email: str) -> str:
         "type": "password_reset",
         "jti": secrets.token_hex(16)
     }
-    
+
     return jwt.encode(
         payload,
         settings.SECRET_KEY,
@@ -107,10 +116,12 @@ def create_password_reset_token(user_id: str, email: str) -> str:
 def verify_password_reset_token(token: str) -> Optional[Dict[str, Any]]:
     """
     Verify and decode a password reset token.
-    
+
+    Pure function - just decodes JWT.
+
     Args:
         token: JWT password reset token
-    
+
     Returns:
         Token payload if valid, None otherwise
     """
@@ -120,13 +131,13 @@ def verify_password_reset_token(token: str) -> Optional[Dict[str, Any]]:
             settings.SECRET_KEY,
             algorithms=[settings.JWT_ALGORITHM]
         )
-        
+
         # Check if it's a password reset token
         if payload.get("type") != "password_reset":
             return None
-        
+
         return payload
-        
+
     except jwt.ExpiredSignatureError:
         return None
     except jwt.InvalidTokenError:
@@ -138,11 +149,13 @@ def verify_password_reset_token(token: str) -> Optional[Dict[str, Any]]:
 def create_email_verification_token(user_id: str, email: str) -> str:
     """
     Create an email verification token.
-    
+
+    Pure function - just encodes JWT.
+
     Args:
         user_id: User's UUID
         email: User's email
-    
+
     Returns:
         JWT email verification token
     """
@@ -154,7 +167,7 @@ def create_email_verification_token(user_id: str, email: str) -> str:
         "type": "email_verification",
         "jti": secrets.token_hex(16)
     }
-    
+
     return jwt.encode(
         payload,
         settings.SECRET_KEY,
@@ -165,10 +178,12 @@ def create_email_verification_token(user_id: str, email: str) -> str:
 def verify_email_verification_token(token: str) -> Optional[Dict[str, Any]]:
     """
     Verify and decode an email verification token.
-    
+
+    Pure function - just decodes JWT.
+
     Args:
         token: JWT email verification token
-    
+
     Returns:
         Token payload if valid, None otherwise
     """
@@ -178,16 +193,17 @@ def verify_email_verification_token(token: str) -> Optional[Dict[str, Any]]:
             settings.SECRET_KEY,
             algorithms=[settings.JWT_ALGORITHM]
         )
-        
+
         # Check if it's an email verification token
         if payload.get("type") != "email_verification":
             return None
-        
+
         return payload
-        
+
     except jwt.ExpiredSignatureError:
         return None
     except jwt.InvalidTokenError:
         return None
     except Exception:
         return None
+

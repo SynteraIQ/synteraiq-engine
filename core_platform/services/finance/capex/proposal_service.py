@@ -80,7 +80,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
     Handles creation, updates, approvals, and workflow integration
     for Capital Expenditure proposals.
-    
+
     Mixins:
         - UserFetchMixin: Provides batch_fetch_users()
         - DepartmentFetchMixin: Provides batch_fetch_departments()
@@ -1263,7 +1263,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         """
         from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
         from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
-        from core_platform.services.finance.capex.helpers.budget_check_helper import BudgetCheckHelper
+        from core_platform.services.finance.capex.budget_service import BudgetService
         from core_platform.services.finance.capex.workflow_resolution_service import WorkflowResolutionService
         from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
         from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
@@ -1402,7 +1402,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         For external: Creates request with shortfall amount
         """
         from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
-        from core_platform.services.finance.capex.helpers.budget_check_helper import BudgetCheckHelper
+        from core_platform.services.finance.capex.budget_service import BudgetService
         from decimal import Decimal
 
         logger.info(
@@ -1413,8 +1413,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         )
 
         # Calculate shortfall
-        budget_checker = BudgetCheckHelper(self.session)
-        budget_status = await budget_checker.check_proposal_budget(proposal.id)
+        budget_service = BudgetService(self.session)
+        budget_status = await budget_service.check_proposal_budget(proposal.id)
 
         logger.info(
             f"  💰 Budget Status:\n"

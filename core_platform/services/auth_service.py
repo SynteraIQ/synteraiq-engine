@@ -34,7 +34,7 @@ from core_platform.exceptions.business import (
 )
 
 from core_platform.services.token_service import create_access_token
-from core_platform.auth.core.token_helpers import create_refresh_token, verify_refresh_token
+from core_platform.utils.token_utils import create_refresh_token, verify_refresh_token
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
