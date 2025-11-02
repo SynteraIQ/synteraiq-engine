@@ -137,3 +137,30 @@ class CrossUtilizationRequestRepository(BaseRepository[CrossUtilizationRequest])
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
+
+    async def get_id_by_triggering_entity(
+        self,
+        triggering_entity_type: str,
+        triggering_entity_id: UUID
+    ) -> Optional[UUID]:
+        """
+        Get request ID by triggering entity (lightweight query).
+
+        Args:
+            triggering_entity_type: Type of triggering entity
+            triggering_entity_id: ID of triggering entity
+
+        Returns:
+            Request ID or None
+        """
+        stmt = select(CrossUtilizationRequest.id).where(
+            and_(
+                CrossUtilizationRequest.triggering_entity_type == triggering_entity_type,
+                CrossUtilizationRequest.triggering_entity_id == triggering_entity_id
+            )
+        )
+        stmt = self._apply_soft_delete_filter(stmt)
+        stmt = stmt.order_by(CrossUtilizationRequest.created_at.desc()).limit(1)
+
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()

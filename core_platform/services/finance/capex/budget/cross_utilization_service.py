@@ -75,15 +75,11 @@ class CrossUtilizationService:
         Returns:
             CrossUtilizationRequest ID or None if not found
         """
-        from sqlalchemy import select
-
-        result = await self.session.execute(
-            select(CrossUtilizationRequest.id).where(
-                CrossUtilizationRequest.triggering_entity_type == triggering_entity_type,
-                CrossUtilizationRequest.triggering_entity_id == triggering_entity_id
-            )
+        # Delegate to repository
+        return await self._request_repo.get_id_by_triggering_entity(
+            triggering_entity_type=triggering_entity_type,
+            triggering_entity_id=triggering_entity_id
         )
-        return result.scalar_one_or_none()
 
     async def create_request(
         self,
@@ -395,47 +391,6 @@ class CrossUtilizationService:
 
         return True, None
 
-    async def _complete_spg_workflow_step(
-        self,
-        request_id: UUID,
-        completed_by: UUID
-    ) -> None:
-        """
-        Complete the SPG workflow step after allocations are saved.
-
-        Finds the workflow step by cross_util_request_id in metadata
-        and marks it as completed.
-        """
-        from sqlalchemy import select, and_
-        from core_platform.entities.workflow.workflow_step import WorkflowStep
-
-        # Find SPG step for this cross-util request
-        # The step has: step_id='cross_util_spg' AND context.metadata.cross_util_request_id=request_id
-        stmt = select(WorkflowStep).where(
-            and_(
-                WorkflowStep.step_id == 'cross_util_spg',
-                WorkflowStep.context['metadata']['cross_util_request_id'].astext == str(request_id)
-            )
-        )
-
-        result = await self.session.execute(stmt)
-        spg_step = result.scalar_one_or_none()
-
-        if not spg_step:
-            logger.warning(f"SPG workflow step not found for request {request_id}")
-            return
-
-        # Complete the step
-        spg_step.status = 'completed'
-        spg_step.completed_by = completed_by
-        spg_step.completed_at = datetime.utcnow()
-        spg_step.result = {
-            'action': 'allocated_budget_sources',
-            'auto_completed': True
-        }
-
-        await self.session.flush()
-        logger.info(f"✅ Completed SPG workflow step {spg_step.id}")
 
     async def allocate_from_projects(
         self,
@@ -448,16 +403,16 @@ class CrossUtilizationService:
         HOD allocates budget from department's AOP projects.
 
         Allows partial or full allocation.
-        If total >= requested: should_auto_complete_spg = True
+        If total >= requested: allocation_complete = True
 
         Args:
             request_id: CrossUtilizationRequest ID
             account_id: Account ID for validation
             project_allocations: List of {aop_project_id: UUID, allocated_amount: Decimal}
-            allocated_by: User making the allocation (HOD)
+            allocated_by: User making the allocation
 
         Returns:
-            Dict with total_allocated, should_auto_complete_spg, shortfall
+            ServiceResult with total_allocated, allocation_complete, shortfall
 
         Raises:
             ResourceNotFoundException: If request not found
@@ -533,19 +488,21 @@ class CrossUtilizationService:
 
             # Get budget allocation for this AOP project
             # Budget allocations are now auto-created when AOP is uploaded!
-            from core_platform.entities.finance.budget_allocation import BudgetAllocation
-            from sqlalchemy import select, and_
+            from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 
-            stmt = select(BudgetAllocation).where(
-                and_(
-                    BudgetAllocation.aop_project_id == aop_project_id,
-                    BudgetAllocation.fiscal_year == fiscal_year,
-                    BudgetAllocation.budget_type == 'capex',
-                    BudgetAllocation.is_active == True
-                )
+            budget_repo = BudgetAllocationRepository(self.session)
+            allocations, _ = await budget_repo.list_by_filters(
+                account_id=account_id,
+                entity_type='AOPProject',
+                entity_id=aop_project_id,
+                fiscal_year=fiscal_year,
+                budget_type='capex',
+                is_active=True,
+                limit=1,
+                offset=0
             )
-            result = await self.session.execute(stmt)
-            budget_alloc = result.scalar_one_or_none()
+
+            budget_alloc = allocations[0] if allocations else None
 
             if not budget_alloc:
                 raise ResourceNotFoundException(
@@ -617,7 +574,8 @@ class CrossUtilizationService:
         # Update request total
         request.total_allocated = total_allocated
 
-        await self.session.flush()
+        # REMOVED: await self.session.flush() ❌
+        # FastAPI dependency injection handles session management
 
         # ========== PHASE 1: Dynamic Injection Preparation ==========
         # Identify unique donor departments for dynamic workflow injection
@@ -680,41 +638,34 @@ class CrossUtilizationService:
         # 5. Renumber subsequent steps
         # 6. Activate first donor HOD
 
-        # Calculate shortfall and auto-complete flag
+        # Calculate allocation completion
         shortfall = max(Decimal("0"), request.requested_amount - total_allocated)
-        should_auto_complete_spg = total_allocated >= request.requested_amount
+        allocation_complete = total_allocated >= request.requested_amount
 
         logger.info(
             f"\n  Allocation Summary:\n"
             f"    - Requested: ₹{request.requested_amount:,.2f}\n"
             f"    - Total Allocated: ₹{total_allocated:,.2f}\n"
             f"    - Shortfall: ₹{shortfall:,.2f}\n"
-            f"    - Fully Allocated: {should_auto_complete_spg}\n"
+            f"    - Fully Allocated: {allocation_complete}\n"
             f"    - Allocations Created: {len(created_allocations)}"
         )
 
-        # PHASE 1: Auto-complete SPG workflow step if fully allocated
-        # See: docs/CROSS_UTIL_SPG_ALLOCATION_INTEGRATION.md
-        step_completed = False
-        if should_auto_complete_spg:
+        # Update request status based on allocation completion
+        # Workflow engine will detect status change and advance workflow accordingly
+        if allocation_complete:
             logger.info(
                 f"\n┌─────────────────────────────────────────────────────────┐\n"
                 f"│ ✅ FULL ALLOCATION ACHIEVED!                            │\n"
-                f"│ Auto-completing SPG workflow step...                    │\n"
+                f"│ Status: allocated (workflow will auto-advance)          │\n"
                 f"└─────────────────────────────────────────────────────────┘"
             )
-            try:
-                await self._complete_spg_workflow_step(request_id, allocated_by)
-                request.status = 'allocated'
-                step_completed = True
-                logger.info(f"  ✓ SPG step completed, request status: allocated")
-            except Exception as e:
-                logger.warning(f"  ⚠️  Could not auto-complete SPG step: {e}")
-                # Continue anyway - allocation is saved
+            request.status = 'allocated'
+            logger.info(f"  ✓ Request status updated to 'allocated'")
         else:
             logger.info(
                 f"\n  ⚠️  Partial allocation: ₹{shortfall:,.2f} shortfall remaining\n"
-                f"    SPG workflow step will remain pending for additional allocation"
+                f"    Workflow will remain pending for additional allocation"
             )
 
         logger.info(
@@ -729,21 +680,13 @@ class CrossUtilizationService:
                 "total_allocated": float(total_allocated),
                 "requested_amount": float(request.requested_amount),
                 "allocations_count": len(created_allocations),
-                "should_auto_complete_spg": should_auto_complete_spg,
+                "allocation_complete": allocation_complete,
                 "shortfall": float(shortfall),
-                "step_completed": step_completed,
                 "status": request.status,
-                "dynamic_injection": {
-                    "donor_departments_count": len(donor_depts),
-                    "estimated_donor_hod_steps": len(donor_depts),
-                    "estimated_senior_steps": "1-4",
-                    "phase": "logged_only",
-                    "will_inject_in_phase_2": True
-                }
+                "donor_departments_count": len(donor_depts)
             },
             message=f"Allocated ₹{total_allocated:,.2f} from {len(created_allocations)} projects" +
-                   (" - SPG step completed" if step_completed else "") +
-                   f" | {len(donor_depts)} donor dept(s) identified for injection"
+                   (f" - Status: {request.status}" if allocation_complete else f" - Shortfall: ₹{shortfall:,.2f}")
         )
 
     async def approve_initiator_hod(
@@ -807,14 +750,14 @@ class CrossUtilizationService:
         request.approved_by_initiator_hod_at = datetime.utcnow()
         request.initiator_hod_notes = notes
         request.initiator_hod_context = context or {}
-        request.status = 'pending_spg'  # Move to SPG allocation
+        request.status = 'pending_allocation'  # Ready for budget allocation
 
         await self.request_repo.update_entity(request)
 
         logger.info(
             f"  ✓ Initiator HOD approval recorded\n"
             f"    Status: {request.status}\n"
-            f"    Next: SPG allocation"
+            f"    Next: Budget allocation"
         )
 
         return request
@@ -929,16 +872,10 @@ class CrossUtilizationService:
         Returns:
             List of pending CrossUtilizationAllocations
         """
-        from sqlalchemy import select, and_
-
-        conditions = [CrossUtilizationAllocation.status == 'pending']
-
-        if department_id:
-            conditions.append(CrossUtilizationAllocation.donor_department_id == department_id)
-
-        stmt = select(CrossUtilizationAllocation).where(and_(*conditions))
-        result = await self.session.execute(stmt)
-        allocations = result.scalars().all()
+        # Delegate to repository
+        allocations = await self._allocation_repo.list_pending(
+            department_id=department_id
+        )
 
         logger.info(
             f"Found {len(allocations)} pending allocation(s)" +
@@ -958,7 +895,7 @@ class CrossUtilizationService:
         """
         Reject cross-utilization allocation by donor department's HOD.
 
-        This releases the budget reservation and may trigger re-allocation by SPG.
+        This releases the budget reservation and may trigger re-allocation.
 
         Args:
             allocation_id: CrossUtilizationAllocation ID
@@ -1032,7 +969,7 @@ class CrossUtilizationService:
 
         logger.info(
             f"  ⚠️  Request {request_id} status: partially_rejected\n"
-            f"    SPG may need to re-allocate from different projects"
+            f"    May need re-allocation from different projects"
         )
 
         return allocation
