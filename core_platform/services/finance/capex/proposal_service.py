@@ -31,6 +31,9 @@ from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
 from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
 from core_platform.utils.transaction import transactional
+from core_platform.utils.display_utils import get_user_display_name, count_attachments
+from core_platform.utils.time_utils import calculate_tat
+from core_platform.utils.currency_utils import format_currency
 from core_platform.utils.audit_decorator import audit_financial
 from core_platform.utils.logging import (
     get_logger,
@@ -2245,12 +2248,36 @@ class CapExProposalService(BaseService):
         # Batch fetch all required data in parallel
         # ========================================
 
-        # Fetch departments in batch using repository (clean architecture)
+        # Batch fetch users
+        users_map = {}
+        if user_ids:
+            user_repo = UserRepository(self.session)
+            users = await user_repo.get_many_by_ids(list(user_ids))
+            
+            logger.info(f"🔧 Batch user fetch: requested {len(user_ids)} users, got {len(users)} users")
+            
+            for user in users:
+                users_map[user.id] = {
+                    'id': user.id,
+                    'email': user.email,
+                    'first_name': user.first_name,
+                    'last_name': user.last_name,
+                    'display_name': f"{user.first_name} {user.last_name}".strip() if user.first_name or user.last_name else user.email,
+                    'full_name': f"{user.first_name} {user.last_name}".strip() if user.first_name and user.last_name else None
+                }
+            
+            # Log missing users
+            missing_users = user_ids - {u.id for u in users}
+            if missing_users:
+                logger.warning(f"⚠️ Missing users in DB: {missing_users}")
+        
+        # Batch fetch departments
         departments_map = {}
         if department_ids:
             dept_repo = DepartmentRepository(self.session)
             departments = await dept_repo.get_many_by_ids(list(department_ids))
             departments_map = {d.id: d for d in departments}
+            logger.info(f"🔧 Fetched {len(departments_map)} departments")
 
         # Always try to fetch workflow runs for proposals
         workflow_runs_map = {}
@@ -2269,32 +2296,6 @@ class CapExProposalService(BaseService):
             # Process workflow data in batch
             if workflow_runs_map:
                 workflow_data_map = await workflow_service.process_workflow_data_batch(workflow_runs_map)
-
-        # Fetch users using repository (clean architecture)
-        users_map = {}
-        if user_ids:
-            user_repo = UserRepository(self.session)
-            users = await user_repo.get_many_by_ids(list(user_ids))
-
-            logger.info(f"🔍 Batch user fetch: requested {len(user_ids)} users, got {len(users)} users")
-            logger.info(f"🔍 Requested user IDs: {user_ids}")
-            logger.info(f"🔍 Fetched user IDs: {[u.id for u in users]}")
-
-            for user in users:
-                users_map[user.id] = {
-                    'id': user.id,
-                    'email': user.email,
-                    'first_name': user.first_name,
-                    'last_name': user.last_name,
-                    'display_name': f"{user.first_name} {user.last_name}".strip() if user.first_name or user.last_name else user.email,
-                    'full_name': f"{user.first_name} {user.last_name}".strip() if user.first_name and user.last_name else None
-                }
-                logger.info(f"🔍 User {user.id}: display_name='{users_map[user.id]['display_name']}'")
-
-            # Log if any requested users were not found
-            missing_users = user_ids - {u.id for u in users}
-            if missing_users:
-                logger.warning(f"⚠️ Missing users in DB: {missing_users}")
 
         # Extract workflow metrics from processed data
         workflow_progress_map = {}
@@ -2333,47 +2334,13 @@ class CapExProposalService(BaseService):
                 department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
 
 
-            # Calculate TAT (Turn Around Time)
-            tat_display = None
-            if proposal.submitted_at:
-                from datetime import datetime, timezone
-
-                # Make sure we have timezone-aware datetime for now
-                now = datetime.now(timezone.utc)
-
-                # Ensure submitted_at is timezone-aware
-                submitted_at = proposal.submitted_at
-                if submitted_at.tzinfo is None:
-                    # If naive, assume UTC
-                    submitted_at = submitted_at.replace(tzinfo=timezone.utc)
-
-                if proposal.approved_at:
-                    # Calculate from submission to approval
-                    approved_at = proposal.approved_at
-                    if approved_at.tzinfo is None:
-                        approved_at = approved_at.replace(tzinfo=timezone.utc)
-                    time_diff = approved_at - submitted_at
-                elif proposal.status == 'rejected' and proposal.updated_at:
-                    # Calculate from submission to rejection
-                    updated_at = proposal.updated_at
-                    if updated_at.tzinfo is None:
-                        updated_at = updated_at.replace(tzinfo=timezone.utc)
-                    time_diff = updated_at - submitted_at
-                else:
-                    # Calculate from submission to now (for pending proposals)
-                    time_diff = now - submitted_at
-
-                # Format TAT display
-                days = time_diff.days
-                hours = time_diff.seconds // 3600
-
-                if days > 0:
-                    tat_display = f"{days}d {hours}h"
-                elif hours > 0:
-                    tat_display = f"{hours}h"
-                else:
-                    minutes = time_diff.seconds // 60
-                    tat_display = f"{minutes}m"
+            # ✅ Calculate TAT using common utility
+            tat_display = calculate_tat(
+                submitted_at=proposal.submitted_at,
+                approved_at=proposal.approved_at,
+                rejected_at=proposal.updated_at if proposal.status == 'rejected' else None,
+                status=proposal.status
+            )
 
             # Build enriched data using pre-calculated values
             enriched = {
@@ -2387,12 +2354,12 @@ class CapExProposalService(BaseService):
                 'aop_project_currency': proposal.aop_project.currency if proposal.aop_project else None,
                 'currency': proposal.currency if hasattr(proposal, 'currency') else 'Lacs',
 
-                # User names (properly mapped to actual entity fields)
-                'creator_name': self._get_user_display_name(creator) if creator else None,           # created_by
-                'updater_name': self._get_user_display_name(updater) if updater else None,           # updated_by
-                'submitter_name': self._get_user_display_name(submitter) if submitter else None,       # submitted_by
-                'requester_name': self._get_user_display_name(creator) if creator else None,         # Use creator as requester
-                'approver_name': self._get_user_display_name(approver) if approver else None,         # approved_by (final approver)
+                # ✅ User names (using common utility)
+                'creator_name': get_user_display_name(creator),           # created_by
+                'updater_name': get_user_display_name(updater),           # updated_by
+                'submitter_name': get_user_display_name(submitter),       # submitted_by
+                'requester_name': get_user_display_name(creator),         # Use creator as requester
+                'approver_name': get_user_display_name(approver),         # approved_by (final approver)
 
                 # Workflow data (from WorkflowExecutionService)
                 'workflow_progress': workflow_progress_map.get(proposal.id),
@@ -2412,55 +2379,6 @@ class CapExProposalService(BaseService):
 
     # Helper methods for list_proposals enrichment
     # Note: Workflow-specific methods have been moved to WorkflowExecutionService for better separation of concerns
-
-    def _get_user_display_name(self, user: Optional[Dict[str, Any]]) -> Optional[str]:
-        """Get user display name (full name or email fallback) from User entity or dict."""
-        if not user:
-            return None
-
-        try:
-            # Handle dict data (from UserService batch method)
-            if isinstance(user, dict):
-                # Try display_name first (computed in UserService)
-                if user.get('display_name'):
-                    return user['display_name']
-
-                # Try full_name
-                if user.get('full_name'):
-                    return user['full_name']
-
-                # Try first + last name
-                first_name = user.get('first_name')
-                last_name = user.get('last_name')
-                if first_name and last_name:
-                    return f"{first_name} {last_name}"
-                elif first_name:
-                    return first_name
-
-                # Fallback to email
-                return user.get('email', 'Unknown User')
-
-            # Handle User entity (legacy support)
-            # Try full name first
-            if hasattr(user, 'full_name') and user.full_name:
-                return user.full_name
-
-            # Try first + last name
-            if hasattr(user, 'first_name') and hasattr(user, 'last_name'):
-                if user.first_name and user.last_name:
-                    return f"{user.first_name} {user.last_name}"
-                elif user.first_name:
-                    return user.first_name
-
-            # Fallback to email
-            if hasattr(user, 'email') and user.email:
-                return user.email
-
-            return None
-
-        except Exception as e:
-            logger.warning(f"Error getting user display name: {e}")
-            return None
 
     # ========================================
     # Lightweight Internal Methods for Service-to-Service Calls
