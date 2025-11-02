@@ -6,7 +6,8 @@ Organized workflow services for definition management and execution.
 Current Structure:
 - management/: Workflow definitions and visual workflow builder
 - execution/: Workflow runs, querying, and execution
-- common/: Universal workflow service, entity validation, and approver resolution
+- common/: Universal workflow service and approver resolution
+- validation/: Entity validation services
 - facade/: Unified workflow submission interface (NEW)
 
 Note: Cleaned up orphaned directories (analytics, initialization, registry, search)
@@ -23,8 +24,10 @@ from .execution.query_service import WorkflowQueryService  # Queries
 
 # Common Services
 from .common.universal_workflow_service import UniversalWorkflowService
-from .common.entity_validation_service import EntityValidationService
 from .common.approver_resolution_service import ApproverResolutionService
+
+# Validation Services
+from .validation.entity_validation_service import EntityValidationService
 
 # Backward compatibility
 from .management.definition_service import WorkflowDefinitionService as WorkflowService
