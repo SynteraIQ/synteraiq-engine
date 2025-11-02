@@ -1,7 +1,7 @@
 """
-Common Workflow Services
+Core Workflow Services
 
-Shared services used across workflow features.
+Core workflow services used across workflow features.
 """
 
 from .universal_workflow_service import UniversalWorkflowService

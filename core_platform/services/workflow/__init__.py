@@ -6,9 +6,9 @@ Organized workflow services for definition management and execution.
 Current Structure:
 - definitions/: Workflow definitions and visual workflow builder
 - execution/: Workflow runs, querying, and execution
-- common/: Universal workflow service and approver resolution
+- core/: Core workflow services (universal workflow, approver resolution)
 - validation/: Entity validation services
-- facade/: Unified workflow submission interface (NEW)
+- facade/: Unified workflow submission interface
 
 Note: Cleaned up orphaned directories (analytics, initialization, registry, search)
       and duplicate submission_service.py as part of architecture reorganization.
@@ -22,9 +22,9 @@ from .definitions.react_flow_workflow_service import ReactFlowWorkflowService
 from .execution.execution_service import WorkflowExecutionService  # Commands
 from .execution.query_service import WorkflowQueryService  # Queries
 
-# Common Services
-from .common.universal_workflow_service import UniversalWorkflowService
-from .common.approver_resolution_service import ApproverResolutionService
+# Core Services
+from .core.universal_workflow_service import UniversalWorkflowService
+from .core.approver_resolution_service import ApproverResolutionService
 
 # Validation Services
 from .validation.entity_validation_service import EntityValidationService
@@ -41,10 +41,12 @@ __all__ = [
     "WorkflowExecutionService",
     "WorkflowQueryService",
 
-    # Common
-    "EntityValidationService",
+    # Core
     "UniversalWorkflowService",
     "ApproverResolutionService",
+
+    # Validation
+    "EntityValidationService",
 
     # Backward compatibility
     "WorkflowService",
