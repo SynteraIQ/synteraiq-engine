@@ -15,14 +15,14 @@ Structure:
 
 # Management Services
 from .management.definition_service import WorkflowDefinitionService
-# WorkflowTemplateService - DELETED (template functionality not supported)
-from .management.authoring_service import WorkflowAuthoringService
 from .management.react_flow_workflow_service import ReactFlowWorkflowService
+# WorkflowAuthoringService - DELETED (consolidated into WorkflowDefinitionService)
+# WorkflowTemplateService - DELETED (template functionality not supported)
 
-# Execution Services
-from .execution.execution_service import WorkflowExecutionService
-from .execution.submission_service import WorkflowSubmissionService
-from .execution.query_service import WorkflowQueryService
+# Execution Services (CQRS Pattern)
+from .execution.execution_service import WorkflowExecutionService  # Commands
+from .execution.query_service import WorkflowQueryService  # Queries
+# WorkflowSubmissionService - MOVED to services/finance/capex/ (CapEx-specific)
 
 # Analytics Services - REMOVED (routers never registered)
 # from .analytics.tat_service import TATCalculationService  # REMOVED
@@ -48,15 +48,15 @@ from .management.definition_service import WorkflowDefinitionService as Workflow
 
 __all__ = [
     # Management
-    "WorkflowDefinitionService",
+    "WorkflowDefinitionService",  # Generic CRUD + lifecycle (consolidated from AuthoringService)
+    "ReactFlowWorkflowService",   # Visual workflow builder (React Flow)
+    # "WorkflowAuthoringService",  # DELETED - consolidated into WorkflowDefinitionService
     # "WorkflowTemplateService",  # DELETED - template functionality not supported
-    "WorkflowAuthoringService",
-    "ReactFlowWorkflowService",
 
-    # Execution
-    "WorkflowExecutionService",
-    "WorkflowSubmissionService",
-    "WorkflowQueryService",
+    # Execution (CQRS)
+    "WorkflowExecutionService",  # Commands
+    "WorkflowQueryService",      # Queries
+    # "WorkflowSubmissionService",  # MOVED to services/finance/capex/
 
     # Analytics - REMOVED (routers never registered)
     # "TATCalculationService",

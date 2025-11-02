@@ -14,8 +14,8 @@ from api_gateway.dependencies.service_handler import ServiceHandler
 from core_platform.db.async_session import get_async_session
 
 from core_platform.services.workflow.management.react_flow_workflow_service import ReactFlowWorkflowService
-from core_platform.services.workflow.execution.workflow_executor import WorkflowExecutor
-from core_platform.services.workflow.execution import WorkflowApprovalService
+from core_platform.services.workflow.execution import WorkflowExecutionService, WorkflowQueryService
+from core_platform.services.interfaces.service_protocols import ServiceResult
 
 from api_gateway.contracts.v1.workflow.workflow import (
     CreateWorkflowFromBuilderRequest,
@@ -409,18 +409,18 @@ async def validate_workflow(
 ) -> Dict[str, Any]:
     """
     Validate React Flow JSON without saving to database.
-    
+
     - Checks structure validity
     - Tests transformation to executable format
     - Returns validation results and summary
     - Does not persist data
     """
     service = ReactFlowWorkflowService(session)
-    
+
     result = await service.validate_visual_workflow(
         react_flow_data=request.react_flow_data
     )
-    
+
     if not result.success:
         return {
             "success": False,
@@ -436,7 +436,7 @@ async def validate_workflow(
                 "total_steps": 0
             }
         }
-    
+
     validation_data = result.data or {}
     return {
         "success": True,
@@ -470,14 +470,14 @@ async def execute_workflow(
 ) -> Dict[str, Any]:
     """
     Manually execute a workflow for a specific entity.
-    
+
     This endpoint allows manual workflow execution:
     - For testing workflows
     - For re-running failed workflows
     - For triggering workflows outside of automatic triggers
-    
+
     Note: Workflows are also auto-triggered on proposal submission.
-    
+
     Request body:
     ```json
     {
@@ -490,18 +490,18 @@ async def execute_workflow(
     }
     ```
     """
-    executor = WorkflowExecutor(session)
-    
-    result = await executor.execute_workflow(
-        workflow_id=workflow_id,
+    execution_service = WorkflowExecutionService(session)
+
+    result = await execution_service.start_workflow_run(
+        workflow_definition_id=workflow_id,
         entity_type=request.entity_type,
         entity_id=request.entity_id,
-        inputs=request.inputs,
+        context=request.inputs,
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id or current_user.account_id,
         started_by=current_user.id
     )
-    
+
     if not result.success:
         return {
             "success": False,
@@ -509,7 +509,7 @@ async def execute_workflow(
             "errors": result.errors,
             "data": None
         }
-    
+
     return {
         "success": True,
         "message": result.message,
@@ -532,14 +532,33 @@ async def get_workflow_run_status(
 ) -> Dict[str, Any]:
     """
     Get the current status of a workflow run.
-    
+
     - Returns run status, progress, and context
     - Useful for tracking execution
     """
-    executor = WorkflowExecutor(session)
-    
-    result = await executor.get_workflow_run_status(workflow_run_id=workflow_run_id)
-    
+    execution_service = WorkflowExecutionService(session)
+
+    # Get workflow run details
+    workflow_run = await execution_service.get_workflow_run_by_id(workflow_run_id)
+
+    if not workflow_run:
+        return {
+            "success": False,
+            "message": "Workflow run not found",
+            "errors": ["Workflow run not found"],
+            "data": None
+        }
+
+    result = ServiceResult.success_result(
+        message="Workflow run status retrieved",
+        data={
+            "run_id": str(workflow_run.id),
+            "status": workflow_run.status,
+            "current_stage": workflow_run.current_stage,
+            "context": workflow_run.context
+        }
+    )
+
     if not result.success:
         return {
             "success": False,
@@ -547,7 +566,7 @@ async def get_workflow_run_status(
             "errors": result.errors,
             "data": None
         }
-    
+
     return {
         "success": True,
         "message": result.message,
@@ -573,12 +592,12 @@ async def approve_workflow_step(
 ) -> Dict[str, Any]:
     """
     Approve or reject a workflow step.
-    
+
     - Records the approval decision
     - Progresses workflow to next step (if approved)
     - Completes workflow if this was the last step
     - Fails workflow if rejected
-    
+
     Request body:
     ```json
     {
@@ -587,8 +606,8 @@ async def approve_workflow_step(
     }
     ```
     """
-    approval_service = WorkflowApprovalService(session)
-    
+    execution_service = WorkflowExecutionService(session)
+
     # Validate decision
     # if decision.lower() not in ['approved', 'rejected']:
     #     return {
@@ -597,15 +616,15 @@ async def approve_workflow_step(
     #         "errors": ["Invalid decision value"],
     #         "data": None
     #     }
-    
-    result = await approval_service.approve_step(
+
+    # Use approve_workflow_step from ExecutionService
+    result = await execution_service.approve_workflow_step(
         workflow_run_id=workflow_run_id,
         step_id=step_id,
         user_id=current_user.id,
-        decision='approved',
         comment='Approved by user'
     )
-    
+
     if not result.success:
         # Return appropriate HTTP status based on error type
         status_code = 400  # Bad Request
@@ -615,7 +634,7 @@ async def approve_workflow_step(
             status_code = 404  # Not Found
         elif "not in approvable state" in result.message.lower():
             status_code = 422  # Unprocessable Entity
-        
+
         return {
             "success": False,
             "message": result.message,
@@ -623,7 +642,7 @@ async def approve_workflow_step(
             "data": None,
             "status_code": status_code
         }
-    
+
     return {
         "success": True,
         "message": result.message,
@@ -645,16 +664,16 @@ async def get_pending_approvals(
 ) -> Dict[str, Any]:
     """
     Get list of pending approvals for the current user.
-    
+
     Returns workflows waiting for approval where the user has permission to approve.
     """
-    approval_service = WorkflowApprovalService(session)
-    
-    result = await approval_service.get_pending_approvals(
+    query_service = WorkflowQueryService(session)
+
+    result = await query_service.get_pending_approval_steps(
         user_id=current_user.id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not result.success:
         return {
             "success": False,
@@ -662,7 +681,7 @@ async def get_pending_approvals(
             "errors": result.errors,
             "data": None
         }
-    
+
     return {
         "success": True,
         "message": result.message,

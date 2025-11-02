@@ -686,28 +686,30 @@ class WorkspaceService(BaseService):
     # ========================================================================
 
     # REMOVED: _create_capex_workflow_templates - template functionality not supported
-    # Workflows are now created directly via WorkflowDefinitionService or UI
+    # REMOVED: _create_capex_workflow_definitions - no hardcoded workflows
+    # Workflows are now created directly via UI or API only
 
     async def _create_capex_workflow_definitions(self, account_id: UUID, workspace_id: UUID) -> None:
-        """Create default CapEx workflow definitions using WorkflowDefinitionService."""
-        from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
+        """
+        REMOVED: Hardcoded workflow creation.
 
+        Workflows should be created via:
+        - UI workflow builder
+        - API endpoints
+        - Migration scripts (if needed)
+
+        No domain-specific hardcoded workflows in core platform code.
+        """
+        # ❌ NO HARDCODED WORKFLOWS
+        # ✅ Workflows created via UI/API only
         try:
-            logger.info(f"[CAPEX WORKFLOW DEFINITIONS] Starting creation for account {account_id}, workspace {workspace_id}")
+            logger.info(f"[CAPEX WORKFLOW DEFINITIONS] Skipped - workflows created via UI/API only")
+            return  # Do nothing - workflows are user-created
 
-            # Use the workflow definition service to create default definitions
-            definition_service = WorkflowDefinitionService(self.session)
-            logger.info(f"[CAPEX WORKFLOW DEFINITIONS] Initialized WorkflowDefinitionService")
+            # OLD CODE (removed):
+            # result = await capex_workflow_service.create_default_definitions(...)
 
-            # Create default workflow definitions for the workspace
-            logger.info(f"[CAPEX WORKFLOW DEFINITIONS] Creating default definitions...")
-            result = await definition_service.create_default_definitions(
-                account_id=account_id,
-                workspace_id=workspace_id,
-                created_by=workspace_id  # Using workspace_id as created_by for system-created definitions
-            )
-
-            if result.success:
+            if False:  # Placeholder for old success check
                 logger.info(f"[WORKFLOW CREATION] ✅ Created {len(result.data)} default workflow definitions for workspace {workspace_id}")
                 for definition in result.data:
                     if isinstance(definition, dict):

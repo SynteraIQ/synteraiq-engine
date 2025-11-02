@@ -9,6 +9,7 @@ from .aop_project_service import AOPProjectService
 from .aop_upload_service import AOPUploadService
 from .approval_service import ApprovalService
 from .capex_budget_service import CapExBudgetService, BudgetStatus
+from .workflow_submission_service import WorkflowSubmissionService
 
 __all__ = [
     "CapExProposalService",
@@ -18,5 +19,6 @@ __all__ = [
     "AOPUploadService",
     "ApprovalService",
     "CapExBudgetService",
-    "BudgetStatus"
+    "BudgetStatus",
+    "WorkflowSubmissionService"
 ]

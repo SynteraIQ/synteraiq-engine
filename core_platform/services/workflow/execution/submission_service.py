@@ -11,6 +11,7 @@ import logging
 from typing import Dict, Any, Optional, List
 from uuid import UUID, uuid4
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, text
@@ -640,13 +641,10 @@ class WorkflowSubmissionService(BaseService):
 
                 logger.info(f"  Generated {len(workflow_steps)} steps from approval matrix")
 
-        # If still no steps, try using the service to extract approval levels
+        # If still no steps, try extracting from workflow definition JSON
         if not workflow_steps:
-            logger.info(f"  Using service to extract approval levels...")
-            from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
-
-            workflow_service = WorkflowDefinitionService(self.session)
-            approval_levels = workflow_service.extract_approval_levels(workflow_def, proposal.amount)
+            logger.info(f"  Extracting approval levels from workflow definition JSON...")
+            approval_levels = self._extract_approval_levels_from_workflow(workflow_def, proposal.amount)
             logger.info(f"  Amount: {proposal.amount} Lacs, found {len(approval_levels)} approval levels")
 
             # Convert approval levels to step format
@@ -877,3 +875,45 @@ class WorkflowSubmissionService(BaseService):
         except Exception as e:
             logger.error(f"Failed to start Temporal workflow: {e}", exc_info=True)
             return None
+
+    def _extract_approval_levels_from_workflow(
+        self,
+        workflow_def: WorkflowDefinition,
+        amount: Decimal
+    ) -> List[Dict[str, Any]]:
+        """
+        Extract approval levels from workflow definition based on amount thresholds.
+
+        This is a generic helper that parses workflow definition JSON.
+        """
+        if not workflow_def or not workflow_def.definition:
+            return []
+
+        steps = workflow_def.definition.get("steps", [])
+        approval_levels = []
+
+        for step in steps:
+            # Skip non-approval steps
+            if step.get("type") != "approval":
+                continue
+
+            # Check threshold - include step if amount meets or exceeds threshold
+            threshold = step.get("threshold", {})
+            threshold_amount = threshold.get("amount", 0)
+
+            if amount >= Decimal(str(threshold_amount)):
+                approval_level = {
+                    "role": step.get("role_requirements", ["unknown"])[0] if step.get("role_requirements") else "unknown",
+                    "name": step.get("name", "Unknown Approval"),
+                    "id": step.get("id", "unknown"),
+                    "timeout_hours": step.get("timeout_hours", 48),
+                    "threshold_amount": threshold_amount,
+                    "currency": threshold.get("currency", "USD"),
+                    "required": step.get("required", True)
+                }
+                approval_levels.append(approval_level)
+
+        # Sort by threshold amount to ensure proper order
+        approval_levels.sort(key=lambda x: x["threshold_amount"])
+
+        return approval_levels
