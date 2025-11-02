@@ -35,10 +35,8 @@ from .initialization.initialization_service import WorkflowInitializationService
 from .search.workflow_search_service import WorkflowSearchService
 from .search.workflow_definition_search_service import WorkflowDefinitionSearchService
 
-# Registry Services
-# from .registry.agent_registry_service import AgentRegistryService  # REMOVED - router deleted
-# from .registry.domain_registry_service import DomainRegistryService  # REMOVED - router deleted
-from .registry.entity_validation_service import EntityValidationService
+# Entity Validation (moved from registry/ - other registries were deleted)
+from .entity_validation_service import EntityValidationService
 
 # Common Services
 # from .common.timeline_service import TimelineService  # REMOVED - router deleted
@@ -73,9 +71,7 @@ __all__ = [
     "WorkflowSearchService",
     "WorkflowDefinitionSearchService",
 
-    # Registry
-    # "AgentRegistryService",  # REMOVED
-    # "DomainRegistryService",  # REMOVED
+    # Entity Validation
     "EntityValidationService",
 
     # Common
