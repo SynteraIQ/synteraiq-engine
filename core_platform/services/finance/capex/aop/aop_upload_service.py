@@ -29,7 +29,6 @@ from enum import Enum
 
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from core_platform.services.base_service import BaseService
@@ -38,6 +37,8 @@ from core_platform.entities.finance import AOPProject, AOPProjectYear, AOPUpload
 from core_platform.entities.core import Account, Workspace
 from core_platform.repositories.finance.capex import AOPProjectRepository, AOPUploadHistoryRepository
 from core_platform.repositories.core.workspace import WorkspaceRepository
+from core_platform.repositories.core.account import AccountRepository
+from core_platform.repositories.core.user import UserRepository
 from core_platform.services.core.department_service import DepartmentService
 from core_platform.configuration.finance.column_mapping_loader import ColumnMappingLoader
 from core_platform.utils.transaction import Transactional, TransactionMode
@@ -273,6 +274,8 @@ class AOPUploadService(BaseService):
         self._project_repo = AOPProjectRepository(session)
         self._history_repo = AOPUploadHistoryRepository(session)
         self._workspace_repo = WorkspaceRepository(session)
+        self._account_repo = AccountRepository(session)
+        self._user_repo = UserRepository(session)
 
         # Processing components
         self.batch_processor = BatchProcessor(session, batch_size)
@@ -623,9 +626,7 @@ class AOPUploadService(BaseService):
         """Load account-specific configuration"""
 
         # Load base currency
-        account_stmt = select(Account).where(Account.id == account_id)
-        account_result = await self.session.execute(account_stmt)
-        account = account_result.scalar_one_or_none()
+        account = await self._account_repo.get_by_id(account_id)
 
         if account:
             self._base_currency = account.currency or "INR"
@@ -640,17 +641,8 @@ class AOPUploadService(BaseService):
 
     async def _load_existing_projects(self, account_id: UUID) -> None:
         """Load existing projects for duplicate checking"""
-        from sqlalchemy.orm import selectinload
-
-        stmt = select(AOPProject).where(
-            and_(
-                AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None)
-            )
-        ).options(selectinload(AOPProject.department_entity))
-
-        result = await self.session.execute(stmt)
-        projects = result.scalars().all()
+        # Use repository to get all projects for the account
+        projects = await self._project_repo.list_by_account(account_id=account_id)
 
         self._existing_projects = set()
         self._existing_project_numbers = {}
@@ -1101,22 +1093,16 @@ class AOPUploadService(BaseService):
         Returns:
             Dict mapping user_id (str) to display name
         """
-        from core_platform.entities.core import User
-        from sqlalchemy import select
-
         user_ids = {record.uploaded_by for record in records if record.uploaded_by}
         user_lookup = {}
 
         if user_ids:
-            user_query = select(User.id, User.email, User.first_name, User.last_name).where(
-                User.id.in_(list(user_ids))
-            )
-            user_result = await self.session.execute(user_query)
-            for row in user_result:
-                user_name = row.email
-                if row.first_name:
-                    user_name = f"{row.first_name} {row.last_name or ''}".strip()
-                user_lookup[str(row.id)] = user_name
+            users = await self._user_repo.get_by_ids(list(user_ids))
+            for user in users:
+                user_name = user.email
+                if user.first_name:
+                    user_name = f"{user.first_name} {user.last_name or ''}".strip()
+                user_lookup[str(user.id)] = user_name
 
         return user_lookup
 
