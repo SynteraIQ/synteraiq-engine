@@ -240,7 +240,7 @@ class ApprovalService:
         """
         Reject the current pending step in a workflow.
 
-        This method delegates to WorkflowExecutionService for the actual workflow operations.
+        This method delegates to WorkflowApprovalService for the actual workflow operations.
         ApprovalService handles business logic like permissions and proposal-specific concerns.
 
         Args:
@@ -312,7 +312,7 @@ class ApprovalService:
         """
         Approve the current pending step in a workflow.
 
-        This method delegates to WorkflowExecutionService for the actual workflow operations.
+        This method delegates to WorkflowApprovalService for the actual workflow operations.
         ApprovalService handles business logic like permissions and proposal-specific concerns.
 
         Args:
