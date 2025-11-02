@@ -44,6 +44,9 @@ from .registry.entity_validation_service import EntityValidationService
 # from .common.timeline_service import TimelineService  # REMOVED - router deleted
 from .common.universal_workflow_service import UniversalWorkflowService
 
+# Approver Resolution (moved from finance/ - it's workflow logic)
+from .approver_resolution_service import ApproverResolutionService
+
 # Backward compatibility - keep old import paths working
 from .management.definition_service import WorkflowDefinitionService as WorkflowService
 
@@ -78,6 +81,9 @@ __all__ = [
     # Common
     # "TimelineService",  # REMOVED
     "UniversalWorkflowService",
+    
+    # Approver Resolution
+    "ApproverResolutionService",
 
     # Backward compatibility
     "WorkflowService"

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories.finance.capex.approval_matrix_repository import ApprovalMatrixRepository
 from core_platform.repositories.core.business_role import BusinessRoleRepository
-from core_platform.services.finance.approver_resolution_service import ApproverResolutionService
+from core_platform.services.workflow.approver_resolution_service import ApproverResolutionService
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
