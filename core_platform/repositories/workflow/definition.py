@@ -422,6 +422,67 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
             query = query.where(WorkflowDefinition.is_active == True)
         
         query = query.order_by(WorkflowDefinition.updated_at.desc())
-        
+
         result = await self.session.execute(query)
         return list(result.scalars().all())
+
+    async def get_active_visual_workflow(
+        self,
+        workspace_id: Optional[UUID] = None
+    ) -> Optional[WorkflowDefinition]:
+        """
+        Get the most recent active visual workflow for a workspace.
+
+        Args:
+            workspace_id: Optional workspace ID (None for account-level)
+
+        Returns:
+            WorkflowDefinition or None
+        """
+        query = select(WorkflowDefinition).where(
+            and_(
+                WorkflowDefinition.workflow_flavor == 'visual',
+                WorkflowDefinition.is_active == True
+            )
+        ).order_by(WorkflowDefinition.created_at.desc())
+
+        # Apply workspace filter if workspace_id is not None
+        if workspace_id is not None:
+            query = query.where(WorkflowDefinition.workspace_id == workspace_id)
+
+        result = await self.session.execute(query)
+        return result.scalar_one_or_none()
+
+    async def get_active_by_name_and_type(
+        self,
+        account_id: UUID,
+        name: str,
+        workflow_type: str,
+        workspace_id: Optional[UUID] = None
+    ) -> Optional[WorkflowDefinition]:
+        """
+        Get active workflow definition by name and type.
+
+        Args:
+            account_id: Account ID
+            name: Workflow name
+            workflow_type: Workflow type
+            workspace_id: Optional workspace ID
+
+        Returns:
+            WorkflowDefinition or None
+        """
+        filter_conditions = [
+            WorkflowDefinition.account_id == account_id,
+            WorkflowDefinition.workflow_type == workflow_type,
+            WorkflowDefinition.name == name,
+            WorkflowDefinition.is_active == True
+        ]
+
+        # Only filter by workspace if provided
+        if workspace_id is not None:
+            filter_conditions.append(WorkflowDefinition.workspace_id == workspace_id)
+
+        stmt = select(WorkflowDefinition).where(*filter_conditions)
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
