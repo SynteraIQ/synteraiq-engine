@@ -453,17 +453,14 @@ class WorkspaceService(BaseService):
         try:
             membership_repo = await self._get_workspace_membership_repo()
 
-            # Find and delete the membership
-            from sqlalchemy import delete
-            stmt = delete(WorkspaceMembership).where(
-                WorkspaceMembership.workspace_id == workspace_id,
-                WorkspaceMembership.user_id == user_id
+            # Remove the membership using repository
+            removed = await membership_repo.remove_member(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                reason="Removed by admin"
             )
 
-            result = await self.session.execute(stmt)
-            await self.session.flush()
-
-            if result.rowcount == 0:
+            if not removed:
                 return ServiceResult.error_result(
                     message=f"User {user_id} is not a member of workspace {workspace_id}",
                     errors=["MEMBER_NOT_FOUND"]
@@ -506,21 +503,16 @@ class WorkspaceService(BaseService):
         logger.debug(f"Selecting default workspace for user {user_id} in account {account_id}")
 
         try:
-            from sqlalchemy import select
             membership_repo = await self._get_workspace_membership_repo()
             workspace_repo = await self._get_workspace_repo()
 
             # Try to get workspace through membership
-            stmt = select(WorkspaceMembership.workspace_id).join(
-                Workspace, WorkspaceMembership.workspace_id == Workspace.id
-            ).where(
-                WorkspaceMembership.user_id == user_id,
-                Workspace.account_id == account_id
-            ).order_by(WorkspaceMembership.created_at).limit(1)
+            user_workspaces = await membership_repo.get_user_workspaces(
+                user_id=user_id,
+                account_id=account_id
+            )
 
-            result = await self.session.execute(stmt)
-            first_result = result.first()
-            workspace_id = first_result[0] if first_result else None
+            workspace_id = user_workspaces[0].id if user_workspaces else None
 
             # If no membership, check if user is account admin and get default workspace
             if not workspace_id and user_roles:
@@ -528,13 +520,12 @@ class WorkspaceService(BaseService):
 
                 if is_account_admin:
                     # Get the first/oldest workspace for the account
-                    stmt = select(Workspace.id).where(
-                        Workspace.account_id == account_id
-                    ).order_by(Workspace.created_at).limit(1)
-
-                    result = await self.session.execute(stmt)
-                    first_result = result.first()
-                    workspace_id = first_result[0] if first_result else None
+                    workspaces = await workspace_repo.find_many(
+                        filters={'account_id': account_id},
+                        order_by='created_at',
+                        limit=1
+                    )
+                    workspace_id = workspaces[0].id if workspaces else None
 
             logger.info(f"Selected default workspace {workspace_id} for user {user_id}")
 
@@ -628,15 +619,14 @@ class WorkspaceService(BaseService):
             from core_platform.repositories.workflow.definition import WorkflowDefinitionRepository
             workflow_def_repo = WorkflowDefinitionRepository(self.session)
 
-            from sqlalchemy import select, and_, func
-            stmt = select(func.count()).select_from(workflow_def_repo.model).where(
-                and_(
-                    workflow_def_repo.model.workspace_id == workspace_id,
-                    workflow_def_repo.model.workflow_type.in_(['capex_budgeted', 'capex_unbudgeted'])
-                )
+            # Check if CapEx workflows already exist using repository
+            existing_workflows = await workflow_def_repo.find_many(
+                filters={
+                    'workspace_id': workspace_id,
+                    'workflow_type': ['capex_budgeted', 'capex_unbudgeted']
+                }
             )
-            result = await self.session.execute(stmt)
-            existing_count = result.scalar() or 0
+            existing_count = len(existing_workflows)
 
             if existing_count > 0:
                 logger.info(f"[CAPEX SETUP] CapEx workflows already exist for workspace {workspace_id} (found {existing_count}). Skipping setup.")

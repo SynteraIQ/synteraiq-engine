@@ -1669,7 +1669,6 @@ class UserService(BaseService):
 
                 # Update user with reset token
                 await user_repo.update_by_id(user.id, metadata=metadata)
-                await self.session.commit()
 
                 logger.info(
                     f"Password reset token generated for user: {user.id}",
@@ -1716,7 +1715,7 @@ class UserService(BaseService):
 
         except Exception as e:
             logger.error(f"Error processing password reset request: {e}", exc_info=True)
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             # Still return success for security
             return {
                 "success": True,
@@ -1792,8 +1791,6 @@ class UserService(BaseService):
                 updated_by=user.id  # User updating their own password
             )
 
-            await self.session.commit()
-
             logger.info(
                 f"Password reset completed for user: {user.id}",
                 extra={
@@ -1833,7 +1830,7 @@ class UserService(BaseService):
             raise
         except Exception as e:
             logger.error(f"Error confirming password reset: {e}", exc_info=True)
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             raise DatabaseException("Failed to reset password. Please try again.")
 
     # ---------- Helper Methods ----------

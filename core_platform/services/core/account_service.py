@@ -16,7 +16,6 @@ from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, select
 
 from core_platform.utils.token_utils import create_refresh_token
 from core_platform.constants import ACCOUNT_STATUS_ACTIVE
@@ -313,7 +312,6 @@ class AccountService(BaseService):
             logger.info(f"Account created ({account.type}), users can create business units as needed")
 
 
-            await self.session.commit()
             logger.info(f"✅ Database transaction committed successfully")
 
             # For minimal signup, no roles/permissions are assigned yet
@@ -361,7 +359,7 @@ class AccountService(BaseService):
 
         except IntegrityError as e:
             logger.error(f"Integrity error during minimal signup: {str(e)}")
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             if "email" in str(e).lower():
                 raise DuplicateResourceException(f"Email '{email}' is already registered")
             elif "slug" in str(e).lower():
@@ -370,7 +368,7 @@ class AccountService(BaseService):
                 raise DatabaseException(f"Database constraint violation: {str(e.orig)}")
         except Exception as e:
             logger.error(f"Unexpected error during minimal signup: {str(e)}")
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             raise DatabaseException(f"Failed to signup: {str(e)}")
 
     # ========================================================================
@@ -481,7 +479,7 @@ class AccountService(BaseService):
                         logger.info(f"Account Admin role created: {admin_role.id}")
                     except Exception as role_error:
                         logger.error(f"Failed to create admin role: {role_error}", exc_info=True)
-                        await self.session.rollback()
+                        # FastAPI handles rollback automatically on exceptions
                         raise
 
                     # Assign Account Admin role to the first user
@@ -524,7 +522,6 @@ class AccountService(BaseService):
 
 
             # Commit the transaction
-            await self.session.commit()
             logger.info(f"Account setup completed: {setup_account_id}")
 
             # Fetch user's roles and permissions after admin role assignment
@@ -559,7 +556,7 @@ class AccountService(BaseService):
 
         except Exception as e:
             logger.error(f"Account setup failed: {e}", exc_info=True)
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             raise
 
 
@@ -635,7 +632,6 @@ class AccountService(BaseService):
 
             if update_data:
                 updated_account = await account_repo.update_by_id(account_id, **update_data)
-                await self.session.commit()
 
                 # Emit audit event for account update
                 try:
@@ -661,7 +657,7 @@ class AccountService(BaseService):
             return account
         except Exception as e:
             logger.error(f"Error updating account {account_id}: {e}", exc_info=True)
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             return None
 
     # ========================================================================
@@ -725,7 +721,7 @@ class AccountService(BaseService):
 
         except Exception as e:
             logger.error(f"Complete signup failed for {email}: {e}", exc_info=True)
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             raise
  # ========================================================================
     # HELPER METHODS

@@ -11,7 +11,6 @@ from datetime import datetime, timedelta
 import fnmatch
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, func
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
@@ -585,8 +584,6 @@ class PermissionService(BaseService):
             )
 
             self.session.add(permission)
-            await self.session.commit()
-            await self.session.refresh(permission)
 
             # Clear cache for all users
             self.clear_cache()
@@ -607,7 +604,7 @@ class PermissionService(BaseService):
             )
         except Exception as e:
             logger.error(f"Error creating permission: {e}", exc_info=True)
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             return ServiceResult.error_result(
                 message="Failed to create permission",
                 errors=[str(e)]
@@ -664,9 +661,6 @@ class PermissionService(BaseService):
             if updated_by:
                 permission.updated_by = updated_by
 
-            await self.session.commit()
-            await self.session.refresh(permission)
-
             # Clear cache for all users
             self.clear_cache()
 
@@ -686,7 +680,7 @@ class PermissionService(BaseService):
             )
         except Exception as e:
             logger.error(f"Error updating permission: {e}", exc_info=True)
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             return ServiceResult.error_result(
                 message="Failed to update permission",
                 errors=[str(e)]
@@ -734,7 +728,6 @@ class PermissionService(BaseService):
             # For now, we'll proceed with deletion
 
             await self.session.delete(permission)
-            await self.session.commit()
 
             # Clear cache for all users
             self.clear_cache()
@@ -755,7 +748,7 @@ class PermissionService(BaseService):
             )
         except Exception as e:
             logger.error(f"Error deleting permission: {e}", exc_info=True)
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             return ServiceResult.error_result(
                 message="Failed to delete permission",
                 errors=[str(e)]

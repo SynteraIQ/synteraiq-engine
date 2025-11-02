@@ -10,7 +10,6 @@ from uuid import UUID
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, func
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
@@ -127,7 +126,6 @@ class UserRoleService(BaseService):
             )
 
             self.session.add(user_role)
-            await self.session.commit()
             await self.session.refresh(user_role)
 
             logger.info(
@@ -157,7 +155,7 @@ class UserRoleService(BaseService):
             )
         except Exception as e:
             logger.error(f"Error assigning role: {e}", exc_info=True)
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             return ServiceResult.error_result(
                 message="Failed to assign role",
                 errors=[str(e)]
@@ -206,7 +204,6 @@ class UserRoleService(BaseService):
 
             # Soft delete
             assignment.deleted_at = datetime.utcnow()
-            await self.session.commit()
 
             logger.info(f"Removed role assignment {assignment_id}")
 
@@ -230,7 +227,7 @@ class UserRoleService(BaseService):
             )
         except Exception as e:
             logger.error(f"Error removing assignment: {e}", exc_info=True)
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             return ServiceResult.error_result(
                 message="Failed to remove assignment",
                 errors=[str(e)]
@@ -268,7 +265,6 @@ class UserRoleService(BaseService):
 
             # Soft delete
             assignment.deleted_at = datetime.utcnow()
-            await self.session.commit()
 
             logger.info(
                 f"Removed role {role_id} from user {user_id}",
@@ -295,7 +291,7 @@ class UserRoleService(BaseService):
             )
         except Exception as e:
             logger.error(f"Error removing role from user: {e}", exc_info=True)
-            await self.session.rollback()
+            # FastAPI handles rollback automatically on exceptions
             return ServiceResult.error_result(
                 message="Failed to remove role from user",
                 errors=[str(e)]

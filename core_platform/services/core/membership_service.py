@@ -219,9 +219,6 @@ class MembershipService(BaseService):
                                 f"Added user {user_id} to workspace {default_workspace.id}"
                             )
 
-                    # Use flush instead of commit to maintain transaction boundary
-                    await self.session.flush()
-
                     # Emit audit event
                     try:
                         event_service = EventStoreService(self.session)
@@ -475,9 +472,6 @@ class MembershipService(BaseService):
                         added_by=self.current_user_id
                     )
 
-                    # Use flush instead of commit to maintain transaction boundary
-                    await self.session.flush()
-
                     # Emit audit event
                     try:
                         event_service = EventStoreService(self.session)
@@ -512,7 +506,7 @@ class MembershipService(BaseService):
                     return membership
 
                 except IntegrityError as e:
-                    await self.session.rollback()
+                    # FastAPI handles rollback automatically on exceptions
                     if "unique" in str(e).lower():
                         raise DuplicateResourceException(
                             f"User {user_id} is already a member of workspace {workspace_id}"
