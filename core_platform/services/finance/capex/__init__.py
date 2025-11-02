@@ -19,7 +19,7 @@ from .aop import (
 # Proposal Services
 from .proposal import (
     CapExProposalService,
-    AuthorizedProposalService,
+    AuthorizedCapExProposalService,
     CapExAutofillService,
     AttachmentService,
 )
@@ -51,7 +51,7 @@ __all__ = [
 
     # Proposal
     "CapExProposalService",
-    "AuthorizedProposalService",
+    "AuthorizedCapExProposalService",
     "CapExAutofillService",
     "AttachmentService",
     "WorkflowSubmissionService",
