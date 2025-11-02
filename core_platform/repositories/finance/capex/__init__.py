@@ -1,17 +1,51 @@
 """
-Finance Domain Repositories
+CapEx Repositories
 
-Database access layer for finance entities.
+Organized into logical modules:
+- aop/: Annual Operating Plan repositories
+- proposal/: Proposal and attachment repositories
+- approval/: Approval matrix repository
+- budget/: Cross-utilization repositories
 """
 
-from .aop_project import AOPProjectRepository
-from .aop_project_year import AOPProjectYearRepository
-from .capex_proposal import CapExProposalRepository
-from .attachment_repository import AttachmentRepository
+# AOP Repositories
+from .aop import (
+    AOPProjectRepository,
+    AOPProjectYearRepository,
+    AOPUploadHistoryRepository,
+)
+
+# Proposal Repositories
+from .proposal import (
+    CapExProposalRepository,
+    AttachmentRepository,
+)
+
+# Approval Repositories
+from .approval import (
+    ApprovalMatrixRepository,
+)
+
+# Budget Repositories
+from .budget import (
+    CrossUtilizationRequestRepository,
+    CrossUtilizationAllocationRepository,
+)
 
 __all__ = [
+    # AOP
     "AOPProjectRepository",
-    "AOPProjectYearRepository", 
+    "AOPProjectYearRepository",
+    "AOPUploadHistoryRepository",
+
+    # Proposal
     "CapExProposalRepository",
-    "AttachmentRepository"
+    "AttachmentRepository",
+
+    # Approval
+    "ApprovalMatrixRepository",
+
+    # Budget
+    "CrossUtilizationRequestRepository",
+    "CrossUtilizationAllocationRepository",
 ]

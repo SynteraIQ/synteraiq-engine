@@ -109,7 +109,7 @@ async def save_hod_selections(
     """
     activity.logger.info(f"Saving HOD selections | request={request_id}")
 
-    from core_platform.repositories.finance.capex.cross_utilization_allocation import CrossUtilizationAllocationRepository
+    from core_platform.repositories.finance.capex import CrossUtilizationAllocationRepository
     from core_platform.entities.finance.capex.cross_utilization_allocation import CrossUtilizationAllocation
 
     async with get_async_session_context() as session:
@@ -274,7 +274,7 @@ async def update_cross_util_status(request_id: str, status: str):
     """Update request status - thin wrapper."""
     activity.logger.info(f"Updating status | request={request_id} | status={status}")
 
-    from core_platform.repositories.finance.capex.cross_utilization_request import CrossUtilizationRequestRepository
+    from core_platform.repositories.finance.capex import CrossUtilizationRequestRepository
 
     async with get_async_session_context() as session:
         repo = CrossUtilizationRequestRepository(session)
@@ -295,7 +295,7 @@ async def mark_cross_util_rejected(request_id: str, reason: str):
     """Mark request as rejected - thin wrapper."""
     activity.logger.info(f"Rejecting request | id={request_id} | reason={reason}")
 
-    from core_platform.repositories.finance.capex.cross_utilization_request import CrossUtilizationRequestRepository
+    from core_platform.repositories.finance.capex import CrossUtilizationRequestRepository
     from datetime import datetime, timezone
 
     async with get_async_session_context() as session:

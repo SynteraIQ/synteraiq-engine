@@ -302,6 +302,31 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         result = await self.session.execute(stmt)
         return result.scalar() or 0
 
+    async def count_by_pattern(
+        self,
+        pattern: str,
+        department_id: Optional[UUID] = None
+    ) -> int:
+        """
+        Count proposals matching a proposal_no pattern.
+
+        Args:
+            pattern: SQL LIKE pattern (e.g., "AR-2025-%")
+            department_id: Optional department filter
+
+        Returns:
+            Count of matching proposals
+        """
+        stmt = select(func.count(CapExProposal.id)).where(
+            CapExProposal.proposal_no.like(pattern)
+        )
+
+        if department_id:
+            stmt = stmt.where(CapExProposal.department_id == department_id)
+
+        result = await self.session.execute(stmt)
+        return result.scalar() or 0
+
     async def get_total_budget_by_status(
         self,
         account_id: UUID,

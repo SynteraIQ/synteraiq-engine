@@ -152,7 +152,7 @@ class DataAgent(BaseAgent):
             initiator_selections = input.inputs.get("initiator_selections")
 
             # Get proposal to extract data
-            from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+            from core_platform.repositories.finance.capex import CapExProposalRepository
             proposal_repo = CapExProposalRepository(session)
             proposal = await proposal_repo.get_by_id(UUID(proposal_id))
 
@@ -174,7 +174,7 @@ class DataAgent(BaseAgent):
                 created_by=proposal.created_by
             )
 
-            from core_platform.repositories.finance.capex.cross_utilization_request import CrossUtilizationRequestRepository
+            from core_platform.repositories.finance.capex import CrossUtilizationRequestRepository
             request_repo = CrossUtilizationRequestRepository(session)
             created_request = await request_repo.create(request)
             await session.commit()
@@ -189,7 +189,7 @@ class DataAgent(BaseAgent):
 
     async def _save_selections(self, input: AgentExecutionInput) -> dict:
         """Save cross-util project selections (from HOD or initiator)"""
-        from core_platform.repositories.finance.capex.cross_utilization_allocation import CrossUtilizationAllocationRepository
+        from core_platform.repositories.finance.capex import CrossUtilizationAllocationRepository
         from core_platform.entities.finance.capex.cross_utilization_allocation import CrossUtilizationAllocation
 
         async with get_async_session_context() as session:

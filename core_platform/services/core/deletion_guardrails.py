@@ -16,11 +16,11 @@ from sqlalchemy import select, func, and_
 from core_platform.utils.logging import get_logger
 from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
 from core_platform.repositories.core.workspace import WorkspaceRepository
-from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+from core_platform.repositories.finance.capex import CapExProposalRepository
 from core_platform.repositories.core.account import AccountRepository
 from core_platform.repositories.core.workspace import WorkspaceRepository
 from core_platform.repositories.core.user import UserRepository
-from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+from core_platform.repositories.finance.capex import CapExProposalRepository
 import secrets
 import json
 from datetime import datetime, timezone, timedelta

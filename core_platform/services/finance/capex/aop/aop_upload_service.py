@@ -36,8 +36,7 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.entities.finance import AOPProject, AOPProjectYear, AOPUploadHistory
 from core_platform.entities.core import Account, Workspace
-from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
-from core_platform.repositories.finance.capex.aop_upload_history import AOPUploadHistoryRepository
+from core_platform.repositories.finance.capex import AOPProjectRepository, AOPUploadHistoryRepository
 from core_platform.repositories.core.workspace import WorkspaceRepository
 from core_platform.services.core.department_service import DepartmentService
 from core_platform.configuration.finance.column_mapping_loader import ColumnMappingLoader

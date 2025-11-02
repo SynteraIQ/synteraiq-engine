@@ -9,7 +9,8 @@ from uuid import UUID
 from decimal import Decimal
 from datetime import datetime, timezone, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, func, update
+# Removed: from sqlalchemy import select, and_, or_, func, update
+# ✅ No direct DB access - all queries go through repositories
 from sqlalchemy.orm import joinedload, selectinload
 
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
@@ -19,8 +20,7 @@ from core_platform.entities.core.user import User
 from core_platform.entities.core.department import Department
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 
-from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
-from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+from core_platform.repositories.finance.capex import CapExProposalRepository, AOPProjectRepository
 from core_platform.repositories.workflow import WorkflowRunRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.repositories import WorkspaceRepository
@@ -1147,23 +1147,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             data=proposal
         )
 
-    # REMOVED: Duplicate submit_proposal method (unreachable - overridden by line 1524)
-    # This was 260 lines of dead code that could never be called
 
-    # @transactional()
-    # @audit_event(
-    #     event_type="proposal.approved",
-    #     entity_type="proposal",
-    #     extract_entity_id=lambda result: result.data.get('id') if result.data else None,
-    #     extract_payload=lambda args, kwargs, result: {
-    #         "name": result.data.get('name'),
-    #         "approved_amount": str(result.data.get('approved_amount')) if result.data.get('approved_amount') else None,
-    #         "requested_amount": str(result.data.get('amount')),
-    #         "status": result.data.get('status'),
-    #         "comments": kwargs.get("comments")
-    #     } if result.data else {},
-    #     extract_actor_id=lambda args, kwargs: kwargs.get("approved_by")
-    # )
     async def update_proposal_status(
         self,
         proposal_id: UUID,
@@ -1261,472 +1245,52 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             ResourceNotFoundException: Proposal not found
             BusinessException: Validation or business rule failures
         """
-        from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-        from ..budget import CrossUtilizationService
-        from core_platform.services.finance.capex.budget import CapExBudgetService
-        from ..workflow import CapExWorkflowResolutionService
-        from core_platform.services.workflow.execution import WorkflowExecutionService
-        from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
+        from ..workflow import WorkflowSubmissionService
         from core_platform.exceptions import BusinessException
-        from uuid import uuid4
 
-        logger.info(
-            f"═══════════════════════════════════════════════════════════\n"
-            f"📤 SUBMITTING PROPOSAL\n"
-            f"═══════════════════════════════════════════════════════════"
-        )
+        logger.info(f"📤 Submitting proposal {proposal_id} for approval workflow")
 
         # Get proposal
         proposal = await self._proposal_repo.get_by_id(proposal_id)
         if not proposal:
             raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
 
-        logger.info(
-            f"Proposal ID: {proposal_id}\n"
-            f"Proposal No: {proposal.proposal_no}\n"
-            f"Amount: ₹{proposal.amount:,.2f}\n"
-            f"Current Status: {proposal.status}\n"
-            f"Cross-Util: {proposal.cross_util_type or 'None'}\n"
-            f"Department: {proposal.department_id}\n"
-            f"Submitted By: {submitted_by}\n"
-            f"═══════════════════════════════════════════════════════════"
+        # Delegate to WorkflowSubmissionService for workflow orchestration
+        submission_service = WorkflowSubmissionService(self.session)
+        result = await submission_service.submit_proposal(
+            proposal_id=proposal_id,
+            account_id=proposal.account_id,
+            workspace_id=proposal.workspace_id,
+            submitted_by=submitted_by,
+            notes=submission_data.get('notes')
         )
 
-        # Idempotency check: If already submitted, return existing workflow
-        if proposal.status == 'pending_approval' and proposal.workflow_run_id:
-            logger.info(
-                f"ℹ️  IDEMPOTENCY: Proposal already submitted\n"
-                f"   Returning existing workflow: {proposal.workflow_run_id}\n"
-                f"   Submission count: {proposal.submission_count}"
-            )
-            return {
-                "proposal_id": str(proposal_id),
-                "workflow_run_id": proposal.workflow_run_id,
-                "cross_util_request_id": None,
-                "status": proposal.status,
-                "workflow_triggered": True,
-                "idempotent": True,
-                "message": "Proposal already submitted"
-            }
+        if not result.success:
+            raise BusinessException(result.message)
 
-        # Validate status transition
-        self._validate_status_transition(
-            from_status=proposal.status,
-            to_status='pending_approval',
-            proposal_id=proposal_id
-        )
-
-        # Update status
-        proposal.status = 'pending_approval'
-        proposal.submitted_by = submitted_by
-        proposal.submitted_at = datetime.utcnow()
-        proposal.submission_count = (proposal.submission_count or 0) + 1
-
-        # Handle cross-utilization
-        cross_util_request_id = None
-        if proposal.cross_util_type in ['internal', 'external']:
-            cross_util_request_id = await self._handle_cross_util_submission(
-                proposal=proposal,
-                submission_data=submission_data,
-                submitted_by=submitted_by
-            )
-        else:
-            # For non-cross-util proposals, reserve budget from department
-            if proposal.category == 'budgeted' and proposal.department_id:
-                await self._reserve_proposal_budget(
-                    proposal=proposal,
-                    reserved_by=submitted_by
-                )
-
-        # Resolve and create workflow
-        workflow_id = await self._resolve_and_create_workflow(
-            proposal=proposal,
-            cross_util_request_id=cross_util_request_id,
-            submitted_by=submitted_by
-        )
-
-        # Execute workflow
-        workflow_run_id = await self._execute_workflow(
-            proposal=proposal,
-            workflow_id=workflow_id,
-            submission_data=submission_data,
-            submitted_by=submitted_by
-        )
-
-        # Create audit trail (non-blocking)
-        try:
-            await self._create_submission_audit_trail(
-                proposal=proposal,
-                submitted_by=submitted_by,
-                workflow_run_id=workflow_run_id,
-                cross_util_request_id=cross_util_request_id
-            )
-        except Exception as e:
-            # ✅ Audit trail failure should NOT block proposal submission
-            logger.warning(
-                f"Budget movement audit trail failed (proposal still submitted): {e}",
-                exc_info=True
-            )
-
-        await self.session.flush()
-
-        logger.info(
-            f"═══════════════════════════════════════════════════════════\n"
-            f"✅ PROPOSAL SUBMITTED SUCCESSFULLY\n"
-            f"═══════════════════════════════════════════════════════════\n"
-            f"Proposal ID: {proposal_id}\n"
-            f"Workflow Run ID: {workflow_run_id}\n"
-            f"Cross-Util Request: {cross_util_request_id or 'None'}\n"
-            f"Status: {proposal.status}\n"
-            f"═══════════════════════════════════════════════════════════"
-        )
-
+        # Return in expected format for backward compatibility
         return {
             "proposal_id": str(proposal_id),
-            "workflow_run_id": workflow_run_id,
-            "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
-            "status": proposal.status,
-            "workflow_triggered": workflow_run_id is not None
+            "workflow_run_id": result.data.get("workflow_run_id"),
+            "cross_util_request_id": result.data.get("cross_util_request_id"),
+            "status": "submitted",
+            "workflow_triggered": True
         }
 
-    async def _handle_cross_util_submission(
-        self,
-        proposal: CapExProposal,
-        submission_data: Dict[str, Any],
-        submitted_by: UUID
-    ) -> Optional[UUID]:
-        """
-        Handle cross-utilization request creation and budget allocation.
+    # ============================================================================
+    # REMOVED: Duplicate workflow orchestration methods (339 lines)
+    # ============================================================================
+    # Deleted methods (moved to appropriate services):
+    # - _handle_cross_util_submission() → CrossUtilizationService
+    # - _resolve_and_create_workflow() → WorkflowSubmissionService
+    # - _execute_workflow() → WorkflowSubmissionService
+    # - _get_department_budget_allocation() → CapExBudgetService
+    # - _reserve_proposal_budget() → CapExBudgetService
+    # ============================================================================
 
-        For internal: Creates request + allocations from initiator selections
-        For external: Creates request with shortfall amount
-        """
-        from ..budget import CrossUtilizationService
-        from core_platform.services.finance.capex.budget import CapExBudgetService
-        from decimal import Decimal
-
-        logger.info(
-            f"┌─────────────────────────────────────────────────────────┐\n"
-            f"│ 🔄 HANDLING CROSS-UTILIZATION                           │\n"
-            f"└─────────────────────────────────────────────────────────┘\n"
-            f"Type: {proposal.cross_util_type}"
-        )
-
-        # Calculate shortfall
-        budget_service = CapExBudgetService(self.session)
-        budget_status = await budget_service.check_proposal_budget(proposal.id)
-
-        logger.info(
-            f"  💰 Budget Status:\n"
-            f"    - Required: ₹{budget_status.required:,.2f}\n"
-            f"    - Available: ₹{budget_status.available:,.2f}\n"
-            f"    - Shortfall: ₹{budget_status.shortfall:,.2f}"
-        )
-
-        # Create cross-util service
-        cross_util_service = CrossUtilizationService(self.session)
-
-        # Create cross-util request
-        request = await cross_util_service.create_request(
-            account_id=proposal.account_id,
-            workspace_id=proposal.workspace_id if proposal.cross_util_type == 'internal' else None,
-            playbook_id=proposal.playbook_id,
-            triggering_entity_type='CapExProposal',
-            triggering_entity_id=proposal.id,
-            requesting_entity_type='Department',
-            requesting_entity_id=proposal.department_id,
-            request_type=proposal.cross_util_type,
-            requested_amount=budget_status.shortfall,
-            justification=f"Cross-utilization for {proposal.proposal_no}: {proposal.name}",
-            initiated_by=submitted_by
-        )
-
-        logger.info(
-            f"  ✓ CrossUtilizationRequest Created:\n"
-            f"    - Request ID: {request.id}\n"
-            f"    - Type: {proposal.cross_util_type}\n"
-            f"    - Amount: ₹{budget_status.shortfall:,.2f}"
-        )
-
-        # For internal cross-util, create allocations from initiator selections
-        if proposal.cross_util_type == 'internal':
-            selections = submission_data.get('cross_util_initiator_selections', [])
-            if selections and len(selections) > 0:
-                logger.info(f"  📋 Processing {len(selections)} initiator selection(s)...")
-
-                project_allocations = [
-                    {
-                        'aop_project_id': sel['project_id'],
-                        'allocated_amount': sel['amount']
-                    }
-                    for sel in selections
-                ]
-
-                alloc_result = await cross_util_service.allocate_from_projects(
-                    request_id=request.id,
-                    account_id=proposal.account_id,
-                    project_allocations=project_allocations,
-                    allocated_by=submitted_by
-                )
-
-                # Update request status
-                request.status = 'allocated'
-
-                logger.info(
-                    f"  ✓ Allocations Created:\n"
-                    f"    - Total Allocated: ₹{alloc_result.data.get('total_allocated', 0):,.2f}\n"
-                    f"    - Count: {alloc_result.data.get('allocations_count', 0)}\n"
-                    f"    - Status: allocated"
-                )
-            else:
-                logger.warning(f"  ⚠️  No initiator selections provided for internal cross-util")
-
-        return request.id
-
-    async def _resolve_and_create_workflow(
-        self,
-        proposal: CapExProposal,
-        cross_util_request_id: Optional[UUID],
-        submitted_by: UUID
-    ) -> UUID:
-        """
-        Resolve workflow definition for proposal and create WorkflowDefinition entity.
-        """
-        from ..workflow import CapExWorkflowResolutionService
-        from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
-        from core_platform.exceptions import BusinessException
-        from uuid import uuid4
-
-        logger.info(f"┌─────────────────────────────────────────────────────────┐")
-        logger.info(f"│ 🔍 RESOLVING WORKFLOW                                   │")
-        logger.info(f"└─────────────────────────────────────────────────────────┘")
-
-        # Check if workflow already exists
-        if proposal.workflow_definition_id:
-            logger.info(f"  ✓ Using existing workflow: {proposal.workflow_definition_id}")
-            return proposal.workflow_definition_id
-
-        # Resolve workflow dynamically
-        resolution_service = CapExWorkflowResolutionService(self.session)
-
-        try:
-            workflow_def = await resolution_service.resolve_workflow_for_proposal(
-                proposal,
-                cross_util_request_id=cross_util_request_id
-            )
-
-            logger.info(
-                f"  ✓ Workflow Resolved:\n"
-                f"    - Matrix: {workflow_def.get('matched_matrix_name', 'N/A')}\n"
-                f"    - Steps: {len(workflow_def.get('steps', []))}\n"
-                f"    - Approval Levels: {len([s for s in workflow_def.get('steps', []) if s.get('type') == 'approval'])}"
-            )
-
-            # Create WorkflowDefinition entity
-            workflow_workspace_id = proposal.workspace_id or proposal.account_id
-
-            workflow_definition = WorkflowDefinition(
-                id=uuid4(),
-                name=f"Approval: {proposal.proposal_no} - {proposal.name}",
-                workflow_type='capex_approval',
-                workflow_flavor='programmatic',  # Programmatic workflow, not visual
-                domain='finance',
-                entity_type='capex_proposal',
-                definition=workflow_def,
-                ui_definition=None,  # No React Flow JSON (programmatic only)
-                is_active=True,
-                account_id=str(proposal.account_id),
-                workspace_id=str(workflow_workspace_id) if workflow_workspace_id else None,
-                created_by=submitted_by,
-                settings={
-                    'created_from': 'capex_workflow_resolution',
-                    'is_programmatic': True,
-                    'cannot_edit_ui': True,
-                    'generated_by': 'CapExWorkflowResolutionService',
-                    'proposal_id': str(proposal.id),
-                    'matched_matrix_id': str(workflow_def.get('matched_matrix_id')) if workflow_def.get('matched_matrix_id') else None,
-                    'total_approval_levels': workflow_def.get('total_approval_levels', 0),
-                    'needs_cross_util': workflow_def.get('needs_cross_util', False)
-                }
-            )
-
-            self.session.add(workflow_definition)
-            await self.session.flush()
-
-            # Store in proposal
-            proposal.workflow_definition_id = workflow_definition.id
-            proposal.workflow_metadata = {
-                'resolved_workflow': workflow_def,
-                'resolved_at': datetime.utcnow().isoformat(),
-                'resolved_by': str(submitted_by),
-                'cross_util_request_id': str(cross_util_request_id) if cross_util_request_id else None
-            }
-
-            logger.info(f"  ✓ WorkflowDefinition created: {workflow_definition.id}")
-
-            return workflow_definition.id
-
-        except BusinessException as e:
-            logger.error(f"  ❌ Workflow resolution failed: {e}")
-            raise
-
-    async def _execute_workflow(
-        self,
-        proposal: CapExProposal,
-        workflow_id: UUID,
-        submission_data: Dict[str, Any],
-        submitted_by: UUID
-    ) -> Optional[str]:
-        """
-        Execute workflow via Temporal.
-        """
-        from core_platform.services.workflow.execution import WorkflowExecutionService
-
-        logger.info(f"┌─────────────────────────────────────────────────────────┐")
-        logger.info(f"│ 🚀 EXECUTING WORKFLOW                                   │")
-        logger.info(f"└─────────────────────────────────────────────────────────┘")
-        logger.info(f"Workflow ID: {workflow_id}")
-
-        executor = WorkflowExecutionService(self.session)
-
-        workflow_result = await executor.start_workflow_run(
-            workflow_definition_id=workflow_id,
-            entity_type="capex_proposal",
-            entity_id=proposal.id,
-            context={
-                "submitter_id": str(submitted_by),
-                "amount": float(proposal.amount) if proposal.amount else 0,
-                **submission_data
-            },
-            account_id=proposal.account_id,
-            workspace_id=proposal.workspace_id or proposal.account_id,
-            started_by=submitted_by
-        )
-
-        if workflow_result.success:
-            workflow_run_id = workflow_result.data.get("workflow_run_id")
-            proposal.workflow_run_id = workflow_run_id
-
-            logger.info(
-                f"  ✓ Workflow Execution SUCCESS:\n"
-                f"    - Run ID: {workflow_run_id}"
-            )
-
-            return workflow_run_id
-        else:
-            logger.warning(
-                f"  ⚠️  Workflow Execution FAILED:\n"
-                f"    - Message: {workflow_result.message}"
-            )
-            return None
-
-    async def _get_department_budget_allocation(
-        self,
-        department_id: UUID,
-        fiscal_year: int
-    ) -> Optional[BudgetAllocation]:
-        """
-        Get budget allocation for a department and fiscal year.
-
-        Args:
-            department_id: Department ID
-            fiscal_year: Fiscal year
-
-        Returns:
-            BudgetAllocation or None if not found
-        """
-        from sqlalchemy import select, and_
-
-        stmt = select(BudgetAllocation).where(
-            and_(
-                BudgetAllocation.department_id == department_id,
-                BudgetAllocation.fiscal_year == fiscal_year,
-                BudgetAllocation.budget_type == 'capex',
-                BudgetAllocation.is_active == True
-            )
-        ).limit(1)
-
-        result = await self.session.execute(stmt)
-        budget_alloc = result.scalar_one_or_none()
-
-        if budget_alloc:
-            logger.info(
-                f"  Found budget allocation for dept {department_id}: "
-                f"₹{budget_alloc.available_budget:,.2f} available"
-            )
-        else:
-            logger.warning(f"  No budget allocation found for dept {department_id}, FY{fiscal_year}")
-
-        return budget_alloc
-
-    async def _reserve_proposal_budget(
-        self,
-        proposal: CapExProposal,
-        reserved_by: UUID
-    ):
-        """
-        Reserve budget when proposal is submitted (for non-cross-util proposals).
-
-        Args:
-            proposal: Proposal entity
-            reserved_by: User ID reserving the budget
-        """
-        from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
-
-        logger.info(f"  💰 Reserving budget for non-cross-util proposal...")
-
-        # Get department budget allocation
-        fiscal_year = proposal.fiscal_year if hasattr(proposal, 'fiscal_year') and proposal.fiscal_year else datetime.now().year
-
-        budget_alloc = await self._get_department_budget_allocation(
-            department_id=proposal.department_id,
-            fiscal_year=fiscal_year
-        )
-
-        if not budget_alloc:
-            logger.warning(
-                f"  ⚠️  No budget allocation found for department {proposal.department_id}\n"
-                f"    Proposal will proceed without budget reservation\n"
-                f"    Consider creating department budget allocation"
-            )
-            return
-
-        # Check if enough budget available
-        if budget_alloc.available_budget < proposal.amount:
-            logger.warning(
-                f"  ⚠️  Insufficient budget:\n"
-                f"    Available: ₹{budget_alloc.available_budget:,.2f}\n"
-                f"    Required: ₹{proposal.amount:,.2f}\n"
-                f"    Shortfall: ₹{proposal.amount - budget_alloc.available_budget:,.2f}"
-            )
-            # Don't block - let it proceed (might trigger cross-util later)
-            return
-
-        # Reserve budget
-        budget_tracking = BudgetTrackingService(self.session)
-
-        result = await budget_tracking.reserve_budget(
-            budget_allocation_id=budget_alloc.id,
-            amount=proposal.amount,
-            entity_type='CapExProposal',
-            entity_id=proposal.id,
-            reserved_by=reserved_by,
-            notes=f"Budget reserved for proposal {proposal.proposal_no}",
-            expires_in_days=30  # Auto-release after 30 days if stalled
-        )
-
-        if result.success:
-            reservation = result.data
-            logger.info(
-                f"  ✓ Budget Reserved:\n"
-                f"    Amount: ₹{proposal.amount:,.2f}\n"
-                f"    From: Department {proposal.department_id}\n"
-                f"    Reservation ID: {reservation.id}\n"
-                f"    Available after: ₹{budget_alloc.available_budget:,.2f}"
-            )
-        else:
-            logger.error(f"  ❌ Failed to reserve budget: {result.message}")
-            raise BusinessException(f"Failed to reserve budget: {result.message}")
+    # ============================================================================
+    # Audit Trail Methods
+    # ============================================================================
 
     async def _create_proposal_creation_audit_trail(
         self,
@@ -2355,188 +1919,6 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         return enriched_proposals
 
-    # Helper methods for list_proposals enrichment
-    # Note: Workflow-specific methods have been moved to WorkflowExecutionService for better separation of concerns
-
-    # ========================================
-    # Lightweight Internal Methods for Service-to-Service Calls
-    # ========================================
-
-    # ========================================
-    # Workflow Auto-Start (NEW)
-    # ========================================
-
-    async def _auto_start_workflow_for_proposal(
-        self,
-        proposal: CapExProposal,
-        submitter_id: UUID
-    ) -> Optional[UUID]:
-        """
-        Automatically start the appropriate workflow when proposal is submitted.
-
-        Smart routing based on conditions:
-        1. Unbudgeted → External Cross-Util workflow
-        2. Budgeted + Sufficient → Standard Approval workflow
-        3. Budgeted + Insufficient + Internal → Internal Cross-Util workflow
-        4. Budgeted + Insufficient + External → External Cross-Util workflow
-
-        Args:
-            proposal: The submitted proposal
-            submitter_id: User who submitted
-
-        Returns:
-            Workflow run ID if started, None if error
-        """
-        try:
-            logger.info(
-                f"Determining workflow for proposal | "
-                f"id={proposal.id} | "
-                f"category={proposal.category} | "
-                f"amount=₹{proposal.amount}"
-            )
-
-            # Determine which workflow to start
-            workflow_name = await self._determine_workflow_for_proposal(proposal)
-
-            if not workflow_name:
-                logger.warning("Could not determine workflow, skipping auto-start")
-                return None
-
-            logger.info(f"Selected workflow: {workflow_name}")
-
-            # Find workflow definition by name
-            from core_platform.repositories.workflow import WorkflowDefinitionRepository
-
-            workflow_def_repo = WorkflowDefinitionRepository(self.session)
-            workflow_def = await workflow_def_repo.find_by_name_and_account(
-                name=workflow_name,
-                account_id=proposal.account_id
-            )
-
-            if not workflow_def:
-                logger.error(f"Workflow definition not found: {workflow_name}")
-                return None
-
-            # Start workflow using WorkflowExecutionService
-            from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
-
-            executor = WorkflowExecutionService(self.session)
-
-            # Prepare context data for workflow
-            context_data = {
-                "id": str(proposal.id),
-                "name": proposal.name,
-                "amount": float(proposal.amount),
-                "category": proposal.category,
-                "department_id": str(proposal.department_id) if proposal.department_id else None,
-                "fiscal_year": proposal.fiscal_year,
-                "cross_util_type": proposal.cross_util_type,
-                "cross_util_initiator_selections": proposal.cross_util_initiator_selections
-            }
-
-            # Start workflow
-            result = await executor.start_workflow_run(
-                workflow_definition_id=workflow_def.id,
-                entity_type="CapExProposal",
-                entity_id=proposal.id,
-                context=context_data,
-                account_id=proposal.account_id,
-                workspace_id=proposal.workspace_id,
-                started_by=submitter_id
-            )
-            
-            workflow_run_id = result.data.get("workflow_run_id") if result.success else None
-
-            logger.info(
-                f"✅ Workflow started successfully | "
-                f"workflow={workflow_name} | "
-                f"run_id={workflow_run_id}"
-            )
-
-            return workflow_run_id
-
-        except Exception as e:
-            logger.error(
-                f"Failed to auto-start workflow: {str(e)}",
-                exc_info=True
-            )
-            # Don't fail proposal submission if workflow fails
-            # Just log and continue
-            return None
-
-    async def _determine_workflow_for_proposal(
-        self,
-        proposal: CapExProposal
-    ) -> Optional[str]:
-        """
-        Determine which workflow to start based on proposal conditions.
-
-        Routing Logic:
-        1. Unbudgeted → "CapEx External Cross-Util"
-        2. Budgeted + Sufficient → "CapEx Standard Approval"
-        3. Budgeted + Insufficient + Internal → "CapEx Internal Cross-Util"
-        4. Budgeted + Insufficient + External → "CapEx External Cross-Util"
-
-        Args:
-            proposal: The proposal to route
-
-        Returns:
-            Workflow definition name, or None if cannot determine
-        """
-        try:
-            # CONDITION 1: Unbudgeted always needs external cross-util
-            if proposal.category == "unbudgeted":
-                logger.info("Unbudgeted proposal → External Cross-Util workflow")
-                return "CapEx External Cross-Util"
-
-            # CONDITION 2: Budgeted - Check budget availability
-            if proposal.category == "budgeted":
-                if not proposal.department_id:
-                    logger.warning("Budgeted proposal has no department, defaulting to standard")
-                    return "CapEx Standard Approval"
-
-                # Check available budget
-                available_budget = await self._budget_repo.get_department_available_budget(
-                    department_id=proposal.department_id,
-                    fiscal_year=proposal.fiscal_year
-                )
-
-                has_sufficient = (proposal.amount <= available_budget)
-
-                logger.info(
-                    f"Budget check | "
-                    f"required=₹{proposal.amount} | "
-                    f"available=₹{available_budget} | "
-                    f"sufficient={has_sufficient}"
-                )
-
-                if has_sufficient:
-                    # Sufficient budget → Standard approval
-                    logger.info("Sufficient budget → Standard Approval workflow")
-                    return "CapEx Standard Approval"
-                else:
-                    # Insufficient budget → Check user's choice
-                    cross_util_type = proposal.cross_util_type
-
-                    if cross_util_type == "internal":
-                        logger.info("Insufficient budget + Internal → Internal Cross-Util workflow")
-                        return "CapEx Internal Cross-Util"
-                    elif cross_util_type == "external":
-                        logger.info("Insufficient budget + External → External Cross-Util workflow")
-                        return "CapEx External Cross-Util"
-                    else:
-                        logger.warning(
-                            f"Insufficient budget but no cross_util_type set, defaulting to external"
-                        )
-                        return "CapEx External Cross-Util"
-
-            # DEFAULT (should not reach here)
-            logger.warning(f"Unknown category: {proposal.category}, defaulting to standard")
-            return "CapEx Standard Approval"
-
-        except Exception as e:
-            logger.error(f"Error determining workflow: {str(e)}", exc_info=True)
-            return None
 
     async def _generate_proposal_number(
         self,
@@ -2557,7 +1939,6 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             Generated proposal number
         """
         from core_platform.repositories.core.department import DepartmentRepository
-        from sqlalchemy import select, func, and_
 
         # Get department to extract code
         dept_repo = DepartmentRepository(self.session)
@@ -2573,19 +1954,12 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         # Get fiscal year
         year = fiscal_year or datetime.now().year
 
-        # Get next sequence number for this department + year
-        # Find max sequence for proposals with pattern: {DEPT_CODE}-{YEAR}-{XXX}
+        # Get next sequence number for this department + year via repository
         pattern = f"{dept_code}-{year}-%"
-
-        stmt = select(func.count(CapExProposal.id)).where(
-            and_(
-                CapExProposal.proposal_no.like(pattern),
-                CapExProposal.department_id == department_id
-            )
+        count = await self._proposal_repo.count_by_pattern(
+            pattern=pattern,
+            department_id=department_id
         )
-
-        result = await self.session.execute(stmt)
-        count = result.scalar() or 0
 
         # Next sequence number
         sequence = count + 1

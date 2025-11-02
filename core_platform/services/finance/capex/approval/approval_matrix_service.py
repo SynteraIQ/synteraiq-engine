@@ -9,7 +9,7 @@ from typing import List, Optional, Dict, Any
 from uuid import UUID
 
 from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
-from core_platform.repositories.finance.capex.approval_matrix_repository import ApprovalMatrixRepository
+from core_platform.repositories.finance.capex import ApprovalMatrixRepository
 from core_platform.repositories.core.business_role import BusinessRoleRepository
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.services.audit.decorators import audit_event
