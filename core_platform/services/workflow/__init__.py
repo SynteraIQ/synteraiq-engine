@@ -25,7 +25,6 @@ from .execution import (
 )
 
 # Core Services
-from .core.universal_workflow_service import UniversalWorkflowService
 from .core.approver_resolution_service import ApproverResolutionService
 
 # Backward compatibility
@@ -43,7 +42,6 @@ __all__ = [
     "WorkflowStepTransitionService",
 
     # Core
-    "UniversalWorkflowService",
     "ApproverResolutionService",
 
     # Backward compatibility
