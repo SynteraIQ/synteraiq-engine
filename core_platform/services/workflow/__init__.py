@@ -28,8 +28,8 @@ from .execution.query_service import WorkflowQueryService
 # from .analytics.tat_service import TATCalculationService  # REMOVED
 # from .analytics.audit_service import WorkflowAuditService  # REMOVED
 
-# Initialization Services
-from .initialization.initialization_service import WorkflowInitializationService
+# Initialization Services - DELETED (deprecated, used templates)
+# from .initialization.initialization_service import WorkflowInitializationService  # DELETED
 
 # Search Services
 from .search.workflow_search_service import WorkflowSearchService
@@ -62,8 +62,8 @@ __all__ = [
     # "TATCalculationService",
     # "WorkflowAuditService",
 
-    # Initialization
-    "WorkflowInitializationService",
+    # Initialization - DELETED (deprecated, used templates)
+    # "WorkflowInitializationService",  # DELETED
 
     # Search
     "WorkflowSearchService",
