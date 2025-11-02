@@ -53,7 +53,7 @@ class ChatResponse:
 class ChatService(BaseService):
     """
     Production-ready chat service for business AI interactions.
-    
+
     Features:
     - Context-aware responses
     - Business data integration
@@ -61,7 +61,7 @@ class ChatService(BaseService):
     - Multi-tenant support
     - Audit logging
     """
-    
+
     def __init__(self, session: AsyncSession, current_user_id: Optional[UUID] = None, request_id: Optional[str] = None):
         super().__init__(session, current_user_id, request_id)
         self.session = session
@@ -69,11 +69,19 @@ class ChatService(BaseService):
         self.request_id = request_id
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
         self.langchain_agent = LangChainAgent(session)
-    
+
+        # Add ChatSessionService for database persistence
+        from core_platform.services.chat.chat_session_service import ChatSessionService
+        self.chat_session_service = ChatSessionService(
+            session=session,
+            current_user_id=current_user_id,
+            request_id=request_id
+        )
+
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
         return "ChatService"
-    
+
     async def process_message(
         self,
         message: str,
@@ -85,7 +93,7 @@ class ChatService(BaseService):
     ) -> Dict[str, Any]:
         """
         Process a chat message and return AI response.
-        
+
         Args:
             message: User's message
             agent_type: Type[Any]of AI agent to use
@@ -93,7 +101,7 @@ class ChatService(BaseService):
             # workspace_id: Current workspace context
             account_id: Account for multi-tenant isolation
             context: Additional context (current page, entity data, etc.)
-            
+
         Returns:
             Dictionary with AI-generated response content and metadata
         """
@@ -107,11 +115,11 @@ class ChatService(BaseService):
                 "message_length": len(message)
             }
         )
-        
+
         # For MVP, use a simplified approach without workspace_id
         # In production, you'd get workspace_id from user context
         # workspace_id = account_id  # Temporary workaround
-        
+
         # Build context for AI
         ai_context = await self._build_context(
             user_id=user_id,
@@ -126,7 +134,7 @@ class ChatService(BaseService):
             message=message,
             context=ai_context
         )
-        
+
         # Log interaction for audit
         await self._log_interaction(
             session=self.session,
@@ -135,7 +143,7 @@ class ChatService(BaseService):
             message=message,
             response=response.message
         )
-        
+
         # Return format expected by the router
         return {
             "content": response.message,
@@ -145,7 +153,7 @@ class ChatService(BaseService):
                 "agent_type": agent_type
             }
         }
-    
+
     async def get_suggestions(
         self,
         user_id: UUID,
@@ -153,9 +161,9 @@ class ChatService(BaseService):
         context: Optional[Dict[str, Any]] = None
     ) -> List[str]:
         """Get contextual suggestions for the user"""
-        
+
         suggestions = []
-        
+
         # Context-based suggestions
         if context and context.get("page") == "capex":
             suggestions.extend([
@@ -179,9 +187,9 @@ class ChatService(BaseService):
                 "What tasks need my attention?",
                 "Help me with CapEx proposals"
             ])
-        
+
         return suggestions[:5]  # Limit to top 5 suggestions
-    
+
     async def _build_context(
         self,
         user_id: UUID,
@@ -191,7 +199,7 @@ class ChatService(BaseService):
         additional_context: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """Build comprehensive context for AI processing"""
-        
+
         context = {
             "user_id": str(user_id),
             "workspace_id": str(workspace_id) if workspace_id is not None else None,
@@ -200,63 +208,88 @@ class ChatService(BaseService):
             "agent_type": agent_type,
             "capabilities": [
                 "capex_proposals",
-                "workflow_management", 
+                "workflow_management",
                 "approvals",
                 "data_queries",
                 "help_guidance"
             ]
         }
-        
+
         # Add user context (role, permissions, etc.)
         user_context = await self._get_user_context(user_id, workspace_id)
         context.update(user_context)
-        
+
         # Add additional context if provided
         if additional_context:
             context["page_context"] = additional_context
-        
+
         return context
-    
+
     async def _get_user_context(
         self,
         user_id: UUID,
         workspace_id: UUID
     ) -> Dict[str, Any]:
         """Get user-specific context (role, permissions, recent activity)"""
-        
-        # TODO: Implement actual user context retrieval
-        # This would query the database for user role, permissions,
-        # recent proposals, pending approvals, etc.
-        
-        return {
-            "user_role": "member",  # Would be fetched from DB
-            "permissions": ["read", "write"],  # Would be fetched from DB
-            "recent_activity": []  # Would be fetched from DB
-        }
-    
+
+        try:
+            from core_platform.repositories.core.user import UserRepository
+            from core_platform.repositories.rbac.user_role import UserRoleRepository
+
+            user_repo = UserRepository(self.session)
+            user_role_repo = UserRoleRepository(self.session)
+
+            # Get user details
+            user = await user_repo.get_by_id(user_id)
+            if not user:
+                return {
+                    "user_role": "guest",
+                    "permissions": [],
+                    "recent_activity": []
+                }
+
+            # Get user roles
+            user_roles = await user_role_repo.get_user_roles(user_id)
+            role_names = [ur.role.name for ur in user_roles if ur.role]
+
+            return {
+                "user_name": f"{user.first_name} {user.last_name}".strip() if user.first_name else user.email,
+                "user_role": role_names[0] if role_names else "member",
+                "all_roles": role_names,
+                "email": user.email,
+                "permissions": []  # Could be extended to fetch actual permissions
+            }
+        except Exception as e:
+            self.logger.error(f"Error fetching user context: {e}", exc_info=True)
+            return {
+                "user_role": "member",
+                "permissions": [],
+                "recent_activity": []
+            }
+
     async def _process_with_ai(
         self,
         message: str,
         context: Dict[str, Any]
     ) -> ChatResponse:
         """Process message with AI/LLM integration"""
-        
+
         # Check if we should use LLM or rule-based responses
         # Always try LLM first, fall back to rule-based if it fails
         use_llm = context.get("use_llm", True)  # Default to True
-        
+
         if use_llm:
             return await self._process_with_llm(message, context)
         else:
             return await self._process_rule_based(message, context)
-    
+
     async def _process_with_llm(
         self,
         message: str,
         context: Dict[str, Any]
     ) -> ChatResponse:
         """Process message using actual LLM"""
-        
+
         # Log that we're using LangChain agent
         self.logger.debug(
             "🤖 CHAT: Using LangChain agent for response",
@@ -267,43 +300,43 @@ class ChatService(BaseService):
                 "response_type": "langchain_agent"
             }
         )
-        
+
         try:
             # Build conversation context for memory
             conversation_id = f"chat_{context.get('user_id')}_{context.get('workspace_id')}"
-            
+
             # Get chat history for conversation continuity
             chat_history = await self._get_chat_history(conversation_id)
-            
+
             # Add chat history to context
             enhanced_context = {
                 **context,
                 "chat_history": chat_history,
                 "conversation_id": conversation_id
             }
-            
+
             self.logger.info(f"💬 CHAT: Using conversation_id: {conversation_id}")
             self.logger.info(f"📋 CHAT: Chat history has {len(chat_history)} messages")
-            
+
             # Use LangChain agent with enhanced context
             result = await self.langchain_agent.process_message(message, enhanced_context)
-        
+
             if result.get("fallback", False):
                 # Fall back to rule -based if agent fails
                 self.logger.info("LangChain agent failed, falling back to rule-based")
                 return await self._process_rule_based(message, context)
-            
+
             # Save the interaction to maintain conversation history
             await self._save_chat_interaction(conversation_id, message, result["output"])
-            
+
             # Generate suggestions
             suggestions = await self._generate_llm_suggestions(message, context)
-            
+
             # Log the output being returned
             output_message = result["output"]
             self.logger.info(f"📤 CHAT: Returning LLM response, length: {len(output_message)}")
             self.logger.debug(f"📤 CHAT: First 500 chars of response: {output_message[:500]}...")
-            
+
             return ChatResponse(
                 message=output_message,
                 suggestions=suggestions,
@@ -316,19 +349,19 @@ class ChatService(BaseService):
                     "conversation_id": conversation_id
                 }
             )
-                
+
         except Exception as e:
             # Fall back to rule-based if LangChain fails
             self.logger.error(f"LangChain unavailable, falling back to rule-based: {e}")
             return await self._process_rule_based(message, context)
-    
+
     async def _process_rule_based(
         self,
         message: str,
         context: Dict[str, Any]
     ) -> ChatResponse:
         """Process message with rule-based responses (fallback)"""
-        
+
         # Log that we're using rule-based responses, not LLM
         self.logger.info(
             "📝 CHAT: Using rule-based response (NO LLM call)",
@@ -339,9 +372,9 @@ class ChatService(BaseService):
                 "response_type": "rule_based"
             }
         )
-        
+
         message_lower = message.lower()
-        
+
         if any(word in message_lower for word in ["capex", "proposal", "capital"]):
             return ChatResponse(
                 message="I can help you with CapEx proposals. You can create new proposals, check approval status, or review spending thresholds. What specifically would you like to know?",
@@ -355,7 +388,7 @@ class ChatService(BaseService):
                     {"type": "create", "entity": "capex_proposal"}
                 ]
             )
-        
+
         elif any(word in message_lower for word in ["workflow", "approval", "pending"]):
             return ChatResponse(
                 message="I can help you with workflow management and approvals. You can check workflow status, approve pending items, or get help with stuck workflows.",
@@ -369,18 +402,18 @@ class ChatService(BaseService):
                     {"type": "query", "entity": "pending_approvals"}
                 ]
             )
-        
+
         elif any(word in message_lower for word in ["help", "how", "what"]):
             return ChatResponse(
                 message="I'm here to help! I can assist with CapEx proposals, workflow management, approvals, and general navigation. What would you like to learn about?",
                 suggestions=[
                     "CapEx proposal help",
-                    "Workflow help", 
+                    "Workflow help",
                     "Approval process help",
                     "System navigation help"
                 ]
             )
-        
+
         else:
             return ChatResponse(
                 message="I understand you're looking for help. I specialize in CapEx proposals, workflow management, and approvals. Could you tell me more about what you need assistance with?",
@@ -391,24 +424,24 @@ class ChatService(BaseService):
                     "General system help"
                 ]
             )
-    
+
     async def _generate_llm_suggestions(
         self,
         message: str,
         context: Dict[str, Any]
     ) -> List[str]:
         """Generate contextual suggestions based on LLM understanding"""
-        
+
         # For now, return default suggestions
         # In the future, this could use a separate LLM call to generate suggestions
         suggestions = []
-        
+
         message_lower = message.lower()
-        
+
         if any(word in message_lower for word in ["capex", "proposal", "capital"]):
             suggestions = [
                 "Create a new CapEx proposal",
-                "Check my proposal status", 
+                "Check my proposal status",
                 "View approval thresholds",
                 "Help with proposal workflow"
             ]
@@ -426,9 +459,9 @@ class ChatService(BaseService):
                 "System navigation help",
                 "View my dashboard"
             ]
-        
+
         return suggestions[:4]  # Limit to 4 suggestions
-    
+
     @transactional()
     async def _log_interaction(
         self,
@@ -436,35 +469,68 @@ class ChatService(BaseService):
         user_id: UUID,
         workspace_id: UUID,
         message: str,
-        response: str
+        response: str,
+        session_id: Optional[UUID] = None
     ) -> None:
         """Log chat interaction for audit and analytics"""
-        
-        # TODO: Implement proper chat history logging
-        # This would store interactions in a chat_history table
-        
-        self.logger.info(
-            "Chat interaction logged",
-            extra={
-                "user_id": str(user_id),
-                "workspace_id": str(workspace_id),
-                "message_length": len(message),
-                "response_length": len(response)
-            }
-        )
-    
+
+        try:
+            # Save to database via ChatSessionService for long-term persistence
+            if session_id:
+                from core_platform.entities.chat.chat_message import MessageRole
+
+                # Save user message
+                await self.chat_session_service.add_message(
+                    session_id=session_id,
+                    user_id=user_id,
+                    role=MessageRole.USER,
+                    content=message
+                )
+
+                # Save assistant response
+                await self.chat_session_service.add_message(
+                    session_id=session_id,
+                    user_id=user_id,
+                    role=MessageRole.ASSISTANT,
+                    content=response
+                )
+
+                self.logger.info(
+                    "Chat interaction logged to database",
+                    extra={
+                        "user_id": str(user_id),
+                        "workspace_id": str(workspace_id),
+                        "session_id": str(session_id),
+                        "message_length": len(message),
+                        "response_length": len(response)
+                    }
+                )
+            else:
+                self.logger.info(
+                    "Chat interaction logged (no session_id)",
+                    extra={
+                        "user_id": str(user_id),
+                        "workspace_id": str(workspace_id),
+                        "message_length": len(message),
+                        "response_length": len(response)
+                    }
+                )
+        except Exception as e:
+            self.logger.error(f"Failed to log interaction to database: {e}", exc_info=True)
+            # Don't fail the chat if logging fails
+
     # ============= Clean Architecture Methods =============
-    
+
     async def process_message_clean(
         self,
         data: Dict[str, Any]
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Process a chat message and return AI response (clean architecture method).
-        
+
         Args:
             data: Request data containing message, agent_type, user_id, etc.
-            
+
         Returns:
             ServiceResult containing AI-generated response
         """
@@ -476,7 +542,7 @@ class ChatService(BaseService):
             workspace_id_str = data.get("workspace_id")
             account_id_str = data.get("account_id")
             context = data.get("context")
-            
+
             # Validate required fields
             if not message:
                 return ServiceResult(
@@ -485,7 +551,7 @@ class ChatService(BaseService):
                     message="Message content is required",
                     errors=["Missing message"]
                 )
-            
+
             if not user_id_str or not workspace_id_str or not account_id_str:
                 return ServiceResult(
                     success=False,
@@ -493,7 +559,7 @@ class ChatService(BaseService):
                     message="User ID, Workspace ID, and Account ID are required",
                     errors=["Missing required IDs"]
                 )
-            
+
             # Parse UUIDs
             try:
                 user_id = UUID(user_id_str)
@@ -506,7 +572,7 @@ class ChatService(BaseService):
                     message="Invalid UUID format",
                     errors=[str(e)]
                 )
-            
+
             # Process the message
             response = await self.process_message(
                 message=message,
@@ -516,14 +582,14 @@ class ChatService(BaseService):
                 account_id=account_id,
                 context=context
             )
-            
+
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
                 message="Message processed successfully",
                 data=response
             )
-            
+
         except Exception as e:
             logger.error(f"Unexpected error in process_message_clean: {e}", exc_info=True)
             return ServiceResult(
@@ -532,17 +598,17 @@ class ChatService(BaseService):
                 message="Failed to process message",
                 errors=["Internal server error"]
             )
-    
+
     async def get_suggestions_clean(
         self,
         data: Dict[str, Any]
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get contextual suggestions for the user (clean architecture method).
-        
+
         Args:
             data: Request data containing user_id, workspace_id, and optional context
-            
+
         Returns:
             ServiceResult containing suggestions
         """
@@ -551,7 +617,7 @@ class ChatService(BaseService):
             user_id_str = data.get("user_id")
             workspace_id_str = data.get("workspace_id")
             context = data.get("context")
-            
+
             # Validate required fields
             if not user_id_str or not workspace_id_str:
                 return ServiceResult(
@@ -560,7 +626,7 @@ class ChatService(BaseService):
                     message="User ID and Workspace ID are required",
                     errors=["Missing required IDs"]
                 )
-            
+
             # Parse UUIDs
             try:
                 user_id = UUID(user_id_str)
@@ -572,14 +638,14 @@ class ChatService(BaseService):
                     message="Invalid UUID format",
                     errors=[str(e)]
                 )
-            
+
             # Get suggestions
             suggestions = await self.get_suggestions(
                 user_id=user_id,
                 workspace_id=workspace_id,
                 context=context
             )
-            
+
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
@@ -589,7 +655,7 @@ class ChatService(BaseService):
                     "count": len(suggestions)
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Unexpected error in get_suggestions_clean: {e}", exc_info=True)
             return ServiceResult(
@@ -598,17 +664,17 @@ class ChatService(BaseService):
                 message="Failed to retrieve suggestions",
                 errors=["Internal server error"]
             )
-    
+
     async def get_chat_history_clean(
         self,
         data: Dict[str, Any]
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get chat history for a user (clean architecture method).
-        
+
         Args:
             data: Request data containing user_id, workspace_id, limit, offset
-            
+
         Returns:
             ServiceResult containing chat history
         """
@@ -618,7 +684,7 @@ class ChatService(BaseService):
             workspace_id_str = data.get("workspace_id")
             limit = data.get("limit", 50)
             offset = data.get("offset", 0)
-            
+
             # Validate required fields
             if not user_id_str or not workspace_id_str:
                 return ServiceResult(
@@ -627,7 +693,7 @@ class ChatService(BaseService):
                     message="User ID and Workspace ID are required",
                     errors=["Missing required IDs"]
                 )
-            
+
             # Parse UUIDs
             try:
                 user_id = UUID(user_id_str)
@@ -639,7 +705,7 @@ class ChatService(BaseService):
                     message="Invalid UUID format",
                     errors=[str(e)]
                 )
-            
+
             # Validate pagination
             try:
                 limit = min(int(limit), 100)  # Max 100 items
@@ -651,23 +717,49 @@ class ChatService(BaseService):
                     message="Invalid pagination parameters",
                     errors=["limit and offset must be integers"]
                 )
-            
-            # TODO: Implement actual chat history retrieval
-            # For now, return empty history
+
+            # Get sessions from database via ChatSessionService
+            sessions = await self.chat_session_service.list_user_sessions(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                limit=limit,
+                offset=offset
+            )
+
+            # Build history response with messages for each session
             history = []
-            
+            for session_obj in sessions:
+                # Get messages for each session
+                messages = await self.chat_session_service.get_messages_for_session(session_obj.id)
+
+                history.append({
+                    "session_id": str(session_obj.id),
+                    "title": session_obj.title or "Untitled Chat",
+                    "created_at": session_obj.created_at.isoformat() if session_obj.created_at else None,
+                    "updated_at": session_obj.updated_at.isoformat() if session_obj.updated_at else None,
+                    "message_count": len(messages),
+                    "messages": [
+                        {
+                            "role": msg.role.value if hasattr(msg.role, 'value') else str(msg.role),
+                            "content": msg.content,
+                            "created_at": msg.created_at.isoformat() if msg.created_at else None
+                        }
+                        for msg in messages[-5:]  # Last 5 messages per session for preview
+                    ]
+                })
+
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
                 message="Chat history retrieved successfully",
                 data={
                     "history": history,
-                    "total": len(history),
+                    "total": len(sessions),
                     "limit": limit,
                     "offset": offset
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Unexpected error in get_chat_history_clean: {e}", exc_info=True)
             return ServiceResult(
@@ -676,17 +768,17 @@ class ChatService(BaseService):
                 message="Failed to retrieve chat history",
                 errors=["Internal server error"]
             )
-    
+
     async def clear_chat_history_clean(
         self,
         data: Dict[str, Any]
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Clear chat history for a user (clean architecture method).
-        
+
         Args:
             data: Request data containing user_id and workspace_id
-            
+
         Returns:
             ServiceResult indicating success or failure
         """
@@ -694,7 +786,7 @@ class ChatService(BaseService):
             # Extract required fields
             user_id_str = data.get("user_id")
             workspace_id_str = data.get("workspace_id")
-            
+
             # Validate required fields
             if not user_id_str or not workspace_id_str:
                 return ServiceResult(
@@ -703,7 +795,7 @@ class ChatService(BaseService):
                     message="User ID and Workspace ID are required",
                     errors=["Missing required IDs"]
                 )
-            
+
             # Parse UUIDs
             try:
                 user_id = UUID(user_id_str)
@@ -715,28 +807,49 @@ class ChatService(BaseService):
                     message="Invalid UUID format",
                     errors=[str(e)]
                 )
-            
-            # TODO: Implement actual chat history clearing
-            # For now, just log the action
+
+            # Get all user sessions from database
+            sessions = await self.chat_session_service.list_user_sessions(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                limit=1000  # Get all sessions
+            )
+
+            # Delete each session
+            deleted_count = 0
+            for session_obj in sessions:
+                try:
+                    deleted = await self.chat_session_service.delete_session(
+                        session_id=session_obj.id,
+                        user_id=user_id
+                    )
+                    if deleted:
+                        deleted_count += 1
+                except Exception as e:
+                    self.logger.error(f"Failed to delete session {session_obj.id}: {e}")
+                    continue
+
             self.logger.info(
                 "Chat history cleared",
                 extra={
                     "user_id": str(user_id),
-                    "workspace_id": str(workspace_id)
+                    "workspace_id": str(workspace_id),
+                    "sessions_deleted": deleted_count
                 }
             )
-            
+
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
-                message="Chat history cleared successfully",
+                message=f"Chat history cleared successfully. Deleted {deleted_count} session(s)",
                 data={
                     "user_id": str(user_id),
                     "workspace_id": str(workspace_id),
+                    "deleted_count": deleted_count,
                     "cleared_at": datetime.now(timezone.utc).isoformat()
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Unexpected error in clear_chat_history_clean: {e}", exc_info=True)
             return ServiceResult(
@@ -745,22 +858,22 @@ class ChatService(BaseService):
                 message="Failed to clear chat history",
                 errors=["Internal server error"]
             )
-    
+
     async def _get_chat_history(self, conversation_id: str) -> List[Dict[str, str]]:
         """Get chat history for a conversation using Redis context service"""
         try:
             from core_platform.services.redis import LLMContextService
-            
+
             context_service = LLMContextService()
             await context_service.initialize()
-            
+
             # Get conversation context
             context = await context_service.get_conversation_context(conversation_id)
-            
+
             if not context:
                 await context_service.close()
                 return []
-            
+
             # Convert context messages to LangChain format
             chat_history = []
             for msg in context.messages:
@@ -768,23 +881,23 @@ class ChatService(BaseService):
                     chat_history.append({"role": "human", "content": msg.content})
                 elif msg.role == "assistant":
                     chat_history.append({"role": "ai", "content": msg.content})
-            
+
             await context_service.close()
             self.logger.info(f"💾 CHAT: Retrieved {len(chat_history)} messages from Redis for {conversation_id}")
             return chat_history
-            
+
         except Exception as e:
             self.logger.error(f"Error getting chat history for {conversation_id}: {e}")
             return []
-    
+
     async def _save_chat_interaction(self, conversation_id: str, user_message: str, assistant_response: str):
         """Save chat interaction to Redis for conversation continuity"""
         try:
             from core_platform.services.redis import LLMContextService
-            
+
             context_service = LLMContextService()
             await context_service.initialize()
-            
+
             # Save the interaction
             success = await context_service.update_conversation_context(
                 conversation_id=conversation_id,
@@ -792,13 +905,13 @@ class ChatService(BaseService):
                 assistant_response=assistant_response,
                 system_prompt="You are a helpful business assistant for SynteraIQ."
             )
-            
+
             await context_service.close()
-            
+
             if success:
                 self.logger.info(f"💾 CHAT: Saved interaction to Redis for {conversation_id}")
             else:
                 self.logger.error(f"❌ CHAT: Failed to save interaction to Redis for {conversation_id}")
-                
+
         except Exception as e:
             self.logger.error(f"Error saving chat interaction for {conversation_id}: {e}")
