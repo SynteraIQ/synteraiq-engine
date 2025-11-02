@@ -155,6 +155,9 @@ class ApprovalService:
         """
         List approval requests for a specific user in a workspace.
 
+        Returns minimal workflow run data - UI should fetch proposal/user/department
+        details separately as needed.
+
         Args:
             user_id: User UUID
             account_id: Account UUID (from authenticated user)
@@ -165,137 +168,29 @@ class ApprovalService:
             offset: Number of results to skip
 
         Returns:
-            Dictionary with approvals list and metadata
+            Dictionary with minimal workflow run data
         """
         try:
-            # Get user roles and permissions using RBAC service
-            # Check user permissions
-            has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
+            logger.info(f"Listing user approvals for user={user_id}, workspace={workspace_id}")
 
-            # Get user roles using service (maintains proper abstraction)
-            roles_result = await self.user_role_service.get_user_roles(
-                user_id=user_id,
-                account_id=account_id
+            # Use the same repository method as list_approvals
+            # Filter by entity_type='capex_proposal' for CapEx approvals
+            workflow_runs, total_count = await self.workflow_run_repo.search_workflow_runs(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                entity_type='capex_proposal',
+                status=status,
+                limit=limit,
+                offset=offset
             )
 
-            # Extract role slugs from the result
-            user_roles = []
-            if roles_result and hasattr(roles_result, 'data'):
-                roles_data = roles_result.data.get('roles', [])
-                user_roles = [role.get('slug') for role in roles_data if role.get('slug')]
-            elif isinstance(roles_result, list):
-                # If it returns a list of role objects directly
-                user_roles = [role.slug if hasattr(role, 'slug') else str(role) for role in roles_result]
+            logger.info(f"Found {len(workflow_runs)} workflow runs for user")
 
-            # Convert role slugs to simplified role names for approval logic
-            simplified_roles = []
-            for role_slug in user_roles:
-                if role_slug == 'finance-manager':
-                    simplified_roles.append('finance-manager')
-                elif role_slug == 'super-admin':
-                    simplified_roles.append('super-admin')
-                elif role_slug == 'account-admin':
-                    simplified_roles.append('admin')
-                else:
-                    simplified_roles.append(role_slug)
-
-            user_roles = simplified_roles
-            user_permissions = ["approval.approve"] if has_permission else []
-
-            # Get proposals using proposal service
-            filters = {
-                'workspace_id': workspace_id,
-                'category': category
-            }
-
-            # Use lightweight internal method instead of heavy list_proposals
-            if status == "pending":
-                # Get proposals that need approval using lightweight method
-                all_proposals = await self.proposal_service._get_proposals_for_approval_internal(
-                    workspace_id=workspace_id,
-                    category=category
-                )
-            else:
-                # Get proposals by specific status using lightweight method
-                all_proposals = await self.proposal_service._get_proposals_by_status_internal(
-                    workspace_id=workspace_id,
-                    statuses=[status] if status else [],  # Empty list instead of None
-                    limit=DEFAULT_APPROVAL_LIMIT  # Use configuration constant
-                )
-
-            # Filter proposals based on user permissions
-            visible_proposals = []
-            logger.info(f"Filtering {len(all_proposals)} proposals for user {user_id} with roles: {user_roles}")
-
-            for proposal in all_proposals:
-                # all_proposals now contains CapExProposal entities directly (lightweight)
-
-                # Determine current step (simplified logic)
-                current_step = "Pending Approval"
-                if proposal.status == "approved":
-                    current_step = "Completed"
-                elif proposal.status == "rejected":
-                    current_step = "Rejected"
-
-                logger.info(f"Checking proposal {proposal.id} (status: {proposal.status}, step: {current_step})")
-
-                # Check if user should see this approval
-                should_see = await self.should_user_see_approval(
-                    proposal, user_roles, user_permissions, current_step, user_id
-                )
-
-                logger.info(f"Proposal {proposal.id} visibility: {should_see}")
-
-                if should_see:
-                    visible_proposals.append(proposal)  # Now just append the proposal entity directly
-
-            # Apply pagination to visible proposals
-            total_count = len(visible_proposals)
-            paginated_proposals = visible_proposals[offset:offset + limit]
-
-            # Format response - now working with lightweight proposal entities
-            formatted_approvals = []
-            for proposal in paginated_proposals:
-                # Get basic workflow and user information (lightweight)
-                workflow_info = await self._get_workflow_info(proposal)
-                user_info = await self._get_user_info(proposal.created_by if hasattr(proposal, 'created_by') else None)
-
-                # Get department information (lightweight)
-                department_info = await self._get_department_info(
-                    proposal.department_id if hasattr(proposal, 'department_id') else None,
-                    proposal.account_id if hasattr(proposal, 'account_id') else account_id
-                )
-
-                approval_data = {
-                    "id": str(proposal.id),
-                    "proposal_name": proposal.name,
-                    "requester_name": user_info.get("name"),  # Let it be None if missing
-                    "requester_email": user_info.get("email"),  # Let it be None if missing
-                    "amount": float(proposal.amount) if proposal.amount else 0.0,
-                    "amount_display": f"₹{float(proposal.amount) if proposal.amount else 0.0}L",
-                    "status": proposal.status,
-                    "status_display": self._get_status_display(proposal.status),
-                    "priority": proposal.priority,
-                    "priority_display": self._get_priority_display(proposal.priority),
-                    "department": department_info.get("name"),  # Let it be None if no department
-                    "created_at": proposal.created_at.isoformat() if proposal.created_at else None,
-                    "submitted_at": proposal.submitted_at.isoformat() if hasattr(proposal, 'submitted_at') and proposal.submitted_at else None,
-                    "description": proposal.description if hasattr(proposal, 'description') else None,
-                    "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
-                    "current_step": workflow_info.get("current_step", 0),
-                    "total_steps": workflow_info.get("total_steps", 0),
-                    "current_step_name": workflow_info.get("current_step_name"),
-                    "step_run_id": workflow_info.get("step_run_id"),
-                    "next_approver": workflow_info.get("next_approver"),
-                    "proposal_entity": proposal,  # Pass the entity for mapper to use ProposalMapper
-                    "tat_metrics": self._calculate_tat_metrics(proposal)
-                }
-                formatted_approvals.append(approval_data)
-
+            # Return minimal data - UI will fetch proposal details if needed
             return ServiceResult.success_result(
-                message=f"Retrieved {len(formatted_approvals)} approval requests",
+                message=f"Retrieved {len(workflow_runs)} approval requests",
                 data={
-                    "approvals": formatted_approvals,
+                    "approvals": workflow_runs,
                     "total_count": total_count,
                     "has_next": offset + limit < total_count,
                     "has_prev": offset > 0
@@ -327,371 +222,6 @@ class ApprovalService:
         # Check if user has approve permission
         return await self.permission_service.check_permission(user_id, "approval.approve", account_id)
 
-    # ========================================
-    # Validation Methods
-    # ========================================
-
-    async def _check_previous_steps_completed(
-        self,
-        workflow_run_id: UUID,
-        current_step_id: UUID,
-        account_id: UUID
-    ) -> bool:
-        """
-        Check if all previous steps in the workflow are completed.
-
-        Args:
-            workflow_run_id: The workflow run ID
-            current_step_id: The current step being acted upon
-            account_id: Account ID for security
-
-        Returns:
-            True if all previous steps are completed, False otherwise
-        """
-        try:
-            # Get all steps for the workflow
-            steps_result = await self.workflow_query._get_step_runs_for_workflow_internal(
-                workflow_run_id, account_id
-            )
-
-            if not steps_result:
-                return True  # No steps found, allow action
-
-            # Sort steps by created_at to get chronological order
-            sorted_steps = sorted(steps_result, key=lambda x: x.created_at)
-
-            # Find the current step index
-            current_step_index = None
-            for i, step in enumerate(sorted_steps):
-                if str(step.id) == str(current_step_id):
-                    current_step_index = i
-                    break
-
-            if current_step_index is None:
-                logger.warning(f"Current step {current_step_id} not found in workflow steps")
-                return False
-
-            # Check if all previous steps are completed successfully
-            for i in range(current_step_index):
-                previous_step = sorted_steps[i]
-                # Check if the step is complete (only approved, completed, or explicitly skipped)
-                # Note: 'rejected' is NOT considered as allowing continuation
-                if previous_step.status not in ['completed', 'approved', 'skipped']:
-                    # Special case: if a previous step was rejected, workflow cannot continue
-                    if previous_step.status == 'rejected':
-                        logger.warning(
-                            f"Previous step {previous_step.id} ({previous_step.step_name}) "
-                            f"was rejected. Workflow cannot continue until resolved."
-                        )
-                    else:
-                        logger.warning(
-                            f"Previous step {previous_step.id} ({previous_step.step_name}) "
-                            f"is not yet completed. Status: {previous_step.status}"
-                        )
-                    return False
-
-            return True
-
-        except Exception as e:
-            logger.error(f"Error checking previous steps: {e}")
-            return False
-
-    async def _validate_user_can_approve(
-        self,
-        user_id: UUID,
-        step_id: str,
-        account_id: UUID
-    ) -> bool:
-        """
-        Validate if user has permission to approve a step.
-        This includes checking:
-        1. If all previous steps are completed
-        2. If the user is assigned to the step
-        3. If the user has the approval permission
-
-        Args:
-            user_id: User attempting to approve
-            step_id: Step to approve
-            account_id: Account context
-
-        Returns:
-            True if user can approve, False otherwise
-        """
-        try:
-            step_run = None
-            workflow_run_id = None
-
-            # First, get the step run and check if user is assigned
-            if step_id.startswith("STEP-"):
-                # Legacy format, need to get the actual step run
-                proposal_id = UUID(step_id.replace("STEP-", ""))
-                proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
-                if proposal and proposal.workflow_run_id:
-                    workflow_run_id = proposal.workflow_run_id
-                    step_run = await self.workflow_query._get_current_approval_step_internal(
-                        proposal.workflow_run_id,
-                        account_id,
-                        user_id  # Pass user_id to get step assigned to this user
-                    )
-                    if step_run and hasattr(step_run, 'context') and step_run.context:
-                        assigned_to = step_run.context.get('assigned_to', [])
-                        # Check if user is in the assigned list
-                        # IMPORTANT: If no one is assigned, no one can approve (fail-safe)
-                        if not assigned_to:
-                            logger.warning(
-                                f"Step {step_id} has no assigned approvers. Cannot proceed."
-                            )
-                            return False
-                        if str(user_id) not in assigned_to:
-                            logger.warning(
-                                f"User {user_id} not assigned to step {step_id}. "
-                                f"Step is assigned to: {assigned_to}"
-                            )
-                            return False
-            else:
-                # Direct step run ID
-                step_run = await self.workflow_execution.get_step_run_by_id(UUID(step_id))
-                if step_run:
-                    workflow_run_id = step_run.workflow_run_id
-                    if hasattr(step_run, 'context') and step_run.context:
-                        assigned_to = step_run.context.get('assigned_to', [])
-                        # Check if user is in the assigned list
-                        # IMPORTANT: If no one is assigned, no one can approve (fail-safe)
-                        if not assigned_to:
-                            logger.warning(
-                                f"Step {step_id} has no assigned approvers. Cannot proceed."
-                            )
-                            return False
-                        if str(user_id) not in assigned_to:
-                            logger.warning(
-                                f"User {user_id} not assigned to step {step_id}. "
-                                f"Step is assigned to: {assigned_to}"
-                            )
-                            return False
-
-            # Verify the step is in a pending/running state that can be approved
-            # Include 'waiting' for approval steps that are waiting for signals
-            if step_run:
-                if hasattr(step_run, 'status') and step_run.status not in ['pending', 'running', 'in_progress', 'waiting']:
-                    logger.warning(
-                        f"Step {step_id} is not in an approvable state. Current status: {step_run.status}"
-                    )
-                    return False
-
-            # Check if all previous steps are completed
-            if step_run and workflow_run_id:
-                if not await self._check_previous_steps_completed(
-                    workflow_run_id, step_run.id, account_id
-                ):
-                    logger.warning(
-                        f"Cannot approve step {step_id} - previous steps not completed"
-                    )
-                    return False
-
-            # Check user permissions
-            has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
-
-            # If user has basic approval permission and is assigned (or no assignment exists), they can approve
-            if has_permission:
-                return True
-
-            # Get user roles for additional checks
-            user_details = await self.user_service.get_user_by_id(user_id)
-            if not user_details:
-                return False
-
-            user_roles = await self.user_service.get_user_roles(user_id, account_id)
-            user_role_slugs = [role.slug for role in user_roles] if user_roles else []
-
-            # Check if user has any approval permission level
-            from core_platform.constants import (
-                APPROVAL_PERMISSION_LEVEL_1, APPROVAL_PERMISSION_LEVEL_2,
-                APPROVAL_PERMISSION_LEVEL_3, APPROVAL_PERMISSION_LEVEL_4,
-                APPROVAL_PERMISSION_LEVEL_5, APPROVAL_PERMISSION_LEVEL_6,
-                APPROVAL_PERMISSION_LEVEL_7, APPROVAL_PERMISSION_OVERRIDE
-            )
-
-            approval_permissions = [
-                APPROVAL_PERMISSION_LEVEL_1, APPROVAL_PERMISSION_LEVEL_2,
-                APPROVAL_PERMISSION_LEVEL_3, APPROVAL_PERMISSION_LEVEL_4,
-                APPROVAL_PERMISSION_LEVEL_5, APPROVAL_PERMISSION_LEVEL_6,
-                APPROVAL_PERMISSION_LEVEL_7, APPROVAL_PERMISSION_OVERRIDE
-            ]
-
-            # Check user permissions
-            from core_platform.services.core.permission_service import PermissionService
-            permission_service = PermissionService(self.session)
-
-            for permission in approval_permissions:
-                result = await permission_service.check_permission(
-                    user_id=user_id,
-                    permission_key=permission,
-                    account_id=account_id
-                )
-                if result.success and result.data:
-                    logger.info(f"User {user_id} has approval permission {permission}")
-                    return True
-
-            logger.warning(f"User {user_id} lacks permission to approve step {step_id}")
-            return False
-
-        except Exception as e:
-            logger.error(f"Error validating approval permission: {e}")
-            return False
-
-    async def _validate_user_can_reject(
-        self,
-        user_id: UUID,
-        step_id: str,
-        account_id: UUID
-    ) -> bool:
-        """
-        Validate if user has permission to reject a step.
-
-        Args:
-            user_id: User attempting to reject
-            step_id: Step to reject
-            account_id: Account context
-
-        Returns:
-            True if user can reject, False otherwise
-        """
-        # For now, same permissions as approve
-        return await self._validate_user_can_approve(user_id, step_id, account_id)
-
-    async def _validate_user_can_hold(
-        self,
-        user_id: UUID,
-        workflow_run_id: UUID,
-        account_id: UUID
-    ) -> bool:
-        """
-        Validate if user has permission to hold (pause) a workflow.
-        User must be assigned to the current approval step and all previous steps must be completed.
-
-        Args:
-            user_id: User attempting to hold
-            workflow_run_id: Workflow to hold
-            account_id: Account context
-
-        Returns:
-            True if user can hold, False otherwise
-        """
-        try:
-            # Get current approval step for this user
-            step_run = await self.workflow_query._get_current_approval_step_internal(
-                workflow_run_id,
-                account_id,
-                user_id  # Check if user is assigned to current step
-            )
-
-            if not step_run:
-                logger.warning(f"User {user_id} not assigned to any current step in workflow {workflow_run_id}")
-                return False
-
-            # Check if all previous steps are completed
-            if not await self._check_previous_steps_completed(
-                workflow_run_id, step_run.id, account_id
-            ):
-                logger.warning(
-                    f"Cannot hold workflow {workflow_run_id} - previous steps not completed"
-                )
-                return False
-
-            return True
-        except Exception as e:
-            logger.error(f"Error validating hold permission: {e}")
-            return False
-
-    async def _validate_user_can_release(
-        self,
-        user_id: UUID,
-        workflow_run_id: UUID,
-        account_id: UUID
-    ) -> bool:
-        """
-        Validate if user has permission to release (resume) a workflow.
-        User must be assigned to the current approval step and all previous steps must be completed.
-
-        Args:
-            user_id: User attempting to release
-            workflow_run_id: Workflow to release
-            account_id: Account context
-
-        Returns:
-            True if user can release, False otherwise
-        """
-        try:
-            # Get current approval step for this user
-            step_run = await self.workflow_query._get_current_approval_step_internal(
-                workflow_run_id,
-                account_id,
-                user_id  # Check if user is assigned to current step
-            )
-
-            if not step_run:
-                logger.warning(f"User {user_id} not assigned to any current step in workflow {workflow_run_id}")
-                return False
-
-            # Check if all previous steps are completed
-            if not await self._check_previous_steps_completed(
-                workflow_run_id, step_run.id, account_id
-            ):
-                logger.warning(
-                    f"Cannot release workflow {workflow_run_id} - previous steps not completed"
-                )
-                return False
-
-            return True
-        except Exception as e:
-            logger.error(f"Error validating release permission: {e}")
-            return False
-
-    # ========================================
-    # Batch Operations for Performance
-    # ========================================
-
-    async def _batch_check_visibility(
-        self,
-        proposals: List[CapExProposal],
-        user_id: UUID,
-        user_roles: List[str],
-        user_permissions: List[str]
-    ) -> Dict[UUID, bool]:
-        """
-        Batch check visibility for multiple proposals.
-
-        Args:
-            proposals: List of proposals to check
-            user_id: User ID
-            user_roles: User's roles
-            user_permissions: User's permissions
-
-        Returns:
-            Dictionary mapping proposal ID to visibility boolean
-        """
-        visibility_map = {}
-
-        # Admin users can see all
-        if any(role in ['super-admin', 'admin', 'spg_admin', 'it_admin'] for role in user_roles):
-            return {p.id: True for p in proposals}
-
-        # If user has capex approval permissions, they can see all
-        if "capex.approve" in user_permissions:
-            return {p.id: True for p in proposals}
-
-        # Check each proposal
-        for proposal in proposals:
-            # For now, use existing method - could be optimized further
-            visibility_map[proposal.id] = await self.should_user_see_approval(
-                proposal,
-                user_roles,
-                user_permissions,
-                "Pending Approval",  # Default step name
-                user_id
-            )
-
-        return visibility_map
 
 
 
@@ -941,11 +471,16 @@ class ApprovalService:
 
     async def get_approval_history(
         self,
-        proposal_id: UUID
+        proposal_id: UUID,
+        account_id: UUID
     ) -> ServiceResult[List[Dict[str, Any]]]:
-        """Get approval history for a proposal."""
+        """
+        Get approval history for a proposal.
+
+        Delegates to WorkflowQueryService to get step history.
+        """
         try:
-            # Get proposal first (service-to-service call returns entity directly)
+            # Get proposal first
             proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
 
             if not proposal:
@@ -954,13 +489,30 @@ class ApprovalService:
                     errors=["Proposal does not exist"]
                 )
 
-            # Get workflow info which includes history
-            workflow_info = await self._get_workflow_info(proposal)
-            approval_history = workflow_info.get("approval_history", [])
+            if not proposal.workflow_run_id:
+                return ServiceResult.success_result(
+                    message="No workflow history - proposal not yet submitted",
+                    data=[]
+                )
+
+            # Delegate to WorkflowQueryService for step runs
+            steps_result = await self.workflow_query.get_step_runs_for_workflow(
+                workflow_run_id=proposal.workflow_run_id,
+                account_id=account_id
+            )
+
+            if not steps_result.success:
+                return ServiceResult.error_result(
+                    message="Failed to get workflow history",
+                    errors=steps_result.errors
+                )
+
+            # Extract step runs from result
+            step_runs = steps_result.data if isinstance(steps_result.data, list) else []
 
             return ServiceResult.success_result(
-                message=f"Found {len(approval_history)} approval history entries",
-                data=approval_history
+                message=f"Found {len(step_runs)} approval history entries",
+                data=step_runs
             )
 
         except Exception as e:
@@ -997,34 +549,10 @@ class ApprovalService:
         This method delegates to WorkflowExecutionService to pause the workflow.
         """
         try:
-            logger.info(f"ApprovalService: Processing workflow hold for {workflow_run_id}")
+            logger.info(f"ApprovalService: Pausing workflow {workflow_run_id}")
 
-            # Get the proposal using service (maintains proper abstraction)
-            proposal = await self.proposal_service.get_proposal_by_workflow_run_id(workflow_run_id)
-
-            if not proposal:
-                return ServiceResult.error_result(
-                    message="No proposal found for this workflow",
-                    errors=["PROPOSAL_NOT_FOUND"]
-                )
-
-            # Check user permissions - user must be assigned to current approval step
-            account_id = proposal.account_id
-            can_hold = await self._validate_user_can_hold(
-                user_id, workflow_run_id, account_id
-            )
-
-            if not can_hold:
-                logger.warning(
-                    f"User {user_id} not authorized to hold workflow {workflow_run_id} - "
-                    f"not assigned to current approval step or previous steps incomplete"
-                )
-                return ServiceResult.error_result(
-                    message="User not authorized to hold workflow - must be assigned to current approval step and all previous steps must be completed",
-                    errors=["UNAUTHORIZED"]
-                )
-
-            # Delegate to WorkflowExecutionService (returns boolean)
+            # Delegate entirely to WorkflowExecutionService
+            # It handles validation, permission checks, and state updates
             success = await self.workflow_execution.pause_workflow(
                 workflow_run_id=workflow_run_id,
                 user_id=user_id,
@@ -1037,21 +565,12 @@ class ApprovalService:
                     errors=["PAUSE_FAILED"]
                 )
 
-            # Update proposal status to on_hold
-            proposal.status = "on_hold"
-            await self.session.flush()
-
             return ServiceResult.success_result(
-                message="Workflow put on hold",
+                message="Workflow paused successfully",
                 data={
                     "workflow_run_id": str(workflow_run_id),
-                    "proposal_id": str(proposal.id),
-                    "proposal_no": proposal.proposal_no,
-                    "proposal_name": proposal.name,
-                    "status": "on_hold",
-                    "held_by": str(user_id),
-                    "held_at": datetime.now().isoformat(),
-                    "account_id": str(account_id)  # For audit event extraction
+                    "paused_by": str(user_id),
+                    "paused_at": datetime.now().isoformat()
                 }
             )
 
@@ -1091,40 +610,10 @@ class ApprovalService:
         This method delegates to WorkflowExecutionService to resume the workflow.
         """
         try:
-            logger.info(f"ApprovalService: Processing workflow release for {workflow_run_id}")
+            logger.info(f"ApprovalService: Resuming workflow {workflow_run_id}")
 
-            # Get the proposal using service (maintains proper abstraction)
-            proposal = await self.proposal_service.get_proposal_by_workflow_run_id(workflow_run_id)
-
-            if not proposal:
-                return ServiceResult.error_result(
-                    message="No proposal found for this workflow",
-                    errors=["PROPOSAL_NOT_FOUND"]
-                )
-
-            if proposal.status != "on_hold":
-                return ServiceResult.error_result(
-                    message="Workflow is not on hold",
-                    errors=["NOT_ON_HOLD"]
-                )
-
-            # Check user permissions - user must be assigned to current approval step
-            account_id = proposal.account_id
-            can_release = await self._validate_user_can_release(
-                user_id, workflow_run_id, account_id
-            )
-
-            if not can_release:
-                logger.warning(
-                    f"User {user_id} not authorized to release workflow {workflow_run_id} - "
-                    f"not assigned to current approval step or previous steps incomplete"
-                )
-                return ServiceResult.error_result(
-                    message="User not authorized to release workflow - must be assigned to current approval step and all previous steps must be completed",
-                    errors=["UNAUTHORIZED"]
-                )
-
-            # Delegate to WorkflowExecutionService (returns boolean)
+            # Delegate entirely to WorkflowExecutionService
+            # It handles validation, permission checks, and state updates
             success = await self.workflow_execution.resume_workflow(
                 workflow_run_id=workflow_run_id,
                 user_id=user_id
@@ -1136,21 +625,12 @@ class ApprovalService:
                     errors=["RESUME_FAILED"]
                 )
 
-            # Update proposal status back to pending_approval
-            proposal.status = "pending_approval"
-            await self.session.flush()
-
             return ServiceResult.success_result(
-                message="Workflow released from hold",
+                message="Workflow resumed successfully",
                 data={
                     "workflow_run_id": str(workflow_run_id),
-                    "proposal_id": str(proposal.id),
-                    "proposal_no": proposal.proposal_no,
-                    "proposal_name": proposal.name,
-                    "status": "pending_approval",
-                    "released_by": str(user_id),
-                    "released_at": datetime.now().isoformat(),
-                    "account_id": str(account_id)  # For audit event extraction
+                    "resumed_by": str(user_id),
+                    "resumed_at": datetime.now().isoformat()
                 }
             )
 
