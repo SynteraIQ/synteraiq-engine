@@ -244,57 +244,105 @@ class CrossUtilizationService:
 
         return created_allocations
 
-    async def apply_budget_transfer(
+    async def execute_budget_transfers(
         self,
-        request_id: UUID
-    ) -> None:
+        request_id: UUID,
+        performed_by: UUID
+    ) -> Dict[str, Any]:
         """
-        Execute the budget transfer after approval.
+        Execute budget transfers for approved cross-util request.
 
-        Updates BudgetAllocation entities:
-        - Reduces donor budgets (committed_amount++)
-        - Creates receiver budget (if applicable)
-        - Marks allocations as transferred
+        Orchestrates the budget transfer process:
+        1. Get approved allocations
+        2. For each allocation, call BudgetService to transfer
+        3. Update allocation and request status
+        4. Return transfer summary
 
         Args:
             request_id: CrossUtilizationRequest ID
+            performed_by: User performing the transfer
+
+        Returns:
+            Dict with transfer summary
+
+        Raises:
+            ResourceNotFoundException: If request not found
+            BusinessException: If insufficient budget
         """
-        # Get request and allocations
+        from core_platform.services.finance.capex.capex_budget_service import CapExBudgetService
+        from core_platform.exceptions import BusinessException
+
+        logger.info(f"Executing budget transfers for request {request_id}")
+
+        # 1. Get request
         request = await self.request_repo.get_by_id(request_id)
         if not request:
             raise ResourceNotFoundException(f"Request not found: {request_id}")
 
-        allocations = await self.allocation_repo.find_by_request(request_id)
-        if not allocations:
-            raise ValidationException("No allocations found for request")
+        if not request.requesting_department_id:
+            raise BusinessException("Request must have requesting_department_id")
 
-        # Process each allocation
-        for allocation in allocations:
-            # Get donor budget
-            donor = await self.budget_repo.get_by_id(allocation.donor_budget_id)
-            if not donor:
-                logger.error(f"Donor budget not found: {allocation.donor_budget_id}")
+        # 2. Get all approved allocations
+        allocations = await self.allocation_repo.find_by_request(request_id)
+        approved_allocations = [a for a in allocations if a.status == "approved"]
+
+        if not approved_allocations:
+            raise BusinessException(f"No approved allocations found for request {request_id}")
+
+        # 3. Execute transfers using BudgetService
+        budget_service = CapExBudgetService(self.session)
+        total_transferred = Decimal(0)
+        source_projects = []
+
+        for allocation in approved_allocations:
+            if not allocation.source_project_id:
+                logger.warning(f"Allocation {allocation.id} has no source_project_id, skipping")
                 continue
 
-            # Update donor budget (reduce available, increase committed)
-            donor.allocated_amount -= allocation.allocated_amount
-            donor.committed_amount += allocation.allocated_amount
-            await self.budget_repo.update_entity(donor)
+            try:
+                # ✅ Delegate budget transfer to BudgetService
+                transfer_result = await budget_service.transfer_budget(
+                    from_project_id=allocation.source_project_id,
+                    to_department_id=request.requesting_department_id,
+                    amount=allocation.allocated_amount,
+                    allocation_id=allocation.id,
+                    fiscal_year=request.fiscal_year,
+                    performed_by=performed_by
+                )
 
-            # Mark allocation as transferred
-            allocation.status = "transferred"
-            await self.allocation_repo.update_entity(allocation)
+                # Update allocation status
+                allocation.status = "completed"
+                allocation.transferred_at = datetime.now(timezone.utc)
+                await self.allocation_repo.update_entity(allocation)
 
-            logger.info(
-                f"✅ Transferred ₹{allocation.allocated_amount:,.0f} "
-                f"from {allocation.donor_name}"
-            )
+                # Track totals
+                total_transferred += allocation.allocated_amount
+                source_projects.append(allocation.source_project_id)
 
-        # Update request status
-        request.status = "transferred"
+                logger.info(f"✅ Transferred ₹{allocation.allocated_amount} from project {allocation.source_project_id}")
+
+            except Exception as e:
+                logger.error(f"❌ Failed to transfer from {allocation.source_project_id}: {str(e)}")
+                raise BusinessException(f"Budget transfer failed: {str(e)}")
+
+        # 4. Update request status
+        request.status = "completed"
+        request.completed_at = datetime.now(timezone.utc)
         await self.request_repo.update_entity(request)
 
-        logger.info(f"✅ Completed budget transfer for request {request_id}")
+        logger.info(
+            f"🎉 Budget transfer complete | "
+            f"total=₹{total_transferred} | "
+            f"sources={len(source_projects)}"
+        )
+
+        return {
+            "request_id": str(request_id),
+            "total_transferred": float(total_transferred),
+            "allocations_count": len(approved_allocations),
+            "source_projects": [str(p) for p in source_projects],
+            "target_department": str(request.requesting_department_id)
+        }
 
     async def get_request_with_allocations(
         self,

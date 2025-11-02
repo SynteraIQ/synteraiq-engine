@@ -14,7 +14,7 @@ from typing import Dict, List, Optional, Any
 from decimal import Decimal
 
 from core_platform.db.async_session import get_async_session_context
-from core_platform.services.finance.helpers import CrossUtilWorkflowHelper
+from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
 from core_platform.services.finance.approver_resolution_service import ApproverResolutionService
 from core_platform.utils.logging import get_logger
 
@@ -33,12 +33,22 @@ async def validate_cross_util_request(request_id: str) -> Dict[str, Any]:
     activity.logger.info(f"Validating cross-util request | id={request_id}")
 
     async with get_async_session_context() as session:
-        helper = CrossUtilWorkflowHelper(session)
+        service = CrossUtilizationService(session)
 
-        # ✅ Delegate to helper
-        result = await helper.get_request_details(UUID(request_id))
+        # ✅ Delegate to service
+        request, allocations = await service.get_request_with_allocations(UUID(request_id))
 
-        return result
+        # Return dict format expected by workflow
+        return {
+            "id": str(request.id),
+            "type": request.type,
+            "status": request.status,
+            "requested_amount": float(request.requested_amount),
+            "requesting_department_id": str(request.requesting_department_id) if request.requesting_department_id else None,
+            "requesting_entity_type": request.requesting_entity_type,
+            "requesting_entity_id": str(request.requesting_entity_id) if request.requesting_entity_id else None,
+            "justification": request.justification
+        }
 
 
 # ========== HOD Edits (Internal Only) ==========
@@ -236,26 +246,25 @@ async def send_cross_util_notification(
 # ========== Budget Transfers ==========
 
 @activity.defn
-async def transfer_budgets(request_id: str) -> Dict[str, Any]:
+async def transfer_budgets(request_id: str, performed_by: Optional[str] = None) -> Dict[str, Any]:
     """
     Execute budget transfers - thin wrapper.
 
-    Delegates to: CrossUtilWorkflowHelper (contains business logic)
+    Delegates to: CrossUtilizationService.execute_budget_transfers()
     """
     activity.logger.info(f"Transferring budgets | request={request_id}")
 
     async with get_async_session_context() as session:
-        helper = CrossUtilWorkflowHelper(session)
+        service = CrossUtilizationService(session)
 
-        # ✅ Delegate to helper
-        result = await helper.transfer_budgets(UUID(request_id))
+        # ✅ Delegate to service
+        # Note: performed_by defaults to None (system action)
+        result = await service.execute_budget_transfers(
+            request_id=UUID(request_id),
+            performed_by=UUID(performed_by) if performed_by else None
+        )
 
-        return {
-            "total_transferred": str(result.total_transferred),
-            "allocations_count": result.allocations_count,
-            "source_projects": [str(p) for p in result.source_projects],
-            "target_department": str(result.target_department)
-        }
+        return result
 
 
 # ========== Request Status Updates ==========

@@ -14,7 +14,7 @@ import logging
 from flow.agents.base_agent import BaseAgent
 from flow.temporal.models import AgentExecutionInput, AgentExecutionResult
 from core_platform.db.async_session import get_async_session_context
-from core_platform.services.finance.helpers import CrossUtilWorkflowHelper
+from core_platform.services.finance.capex.cross_utilization_service import CrossUtilizationService
 
 logger = logging.getLogger(__name__)
 
@@ -138,27 +138,25 @@ class BudgetTransferAgent(BaseAgent):
 
             logger.info(f"Executing budget transfers for request: {request_id}")
 
-            # Use helper for business logic
+            # Use service for business logic
             async with get_async_session_context() as session:
-                helper = CrossUtilWorkflowHelper(session)
+                service = CrossUtilizationService(session)
 
-                # Call helper (contains all business logic)
-                result = await helper.transfer_budgets(request_id)
+                # ✅ Call service (orchestrates budget service)
+                result = await service.execute_budget_transfers(
+                    request_id=request_id,
+                    performed_by=None  # System action
+                )
 
                 logger.info(
                     f"Budget transfers complete | "
-                    f"total=₹{result.total_transferred} | "
-                    f"allocations={result.allocations_count} | "
-                    f"sources={len(result.source_projects)}"
+                    f"total=₹{result['total_transferred']} | "
+                    f"allocations={result['allocations_count']} | "
+                    f"sources={len(result['source_projects'])}"
                 )
 
-                # Transform to Temporal-safe outputs
-                outputs = {
-                    "total_transferred": str(result.total_transferred),
-                    "allocations_count": result.allocations_count,
-                    "source_projects": [str(p) for p in result.source_projects],
-                    "target_department": str(result.target_department)
-                }
+                # Result is already in dict format
+                outputs = result
 
                 return AgentExecutionResult(
                     success=True,

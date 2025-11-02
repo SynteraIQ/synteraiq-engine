@@ -675,3 +675,123 @@ class CapExBudgetService(BaseService):
         status = await self.check_proposal_budget(proposal_id)
         return status.has_sufficient
 
+    # ========== Budget Transfer Methods (for Cross-Utilization) ==========
+
+    async def transfer_budget(
+        self,
+        from_project_id: UUID,
+        to_department_id: UUID,
+        amount: Decimal,
+        allocation_id: UUID,
+        fiscal_year: int,
+        performed_by: UUID
+    ) -> Dict[str, Any]:
+        """
+        Execute budget transfer from source project to target department.
+
+        Business Logic:
+        1. Validate source has sufficient budget
+        2. Deduct from source project's available budget
+        3. Add to target department's available budget
+        4. Create budget movement record for audit trail
+        5. Update allocation status
+
+        Args:
+            from_project_id: Source AOP project ID
+            to_department_id: Target department ID
+            amount: Amount to transfer
+            allocation_id: Cross-util allocation ID (for tracking)
+            fiscal_year: Fiscal year
+            performed_by: User performing the transfer
+
+        Returns:
+            Dict with transfer details
+
+        Raises:
+            ResourceNotFoundException: If source/target not found
+            BusinessException: If insufficient budget
+        """
+        from core_platform.exceptions import BusinessException
+
+        logger.info(
+            f"Transferring budget | "
+            f"from_project={from_project_id} | "
+            f"to_dept={to_department_id} | "
+            f"amount=₹{amount}"
+        )
+
+        # 1. Get source project budget
+        source_budget = await self._budget_repo.get_by_project_and_year(
+            project_id=from_project_id,
+            fiscal_year=fiscal_year
+        )
+
+        if not source_budget:
+            raise ResourceNotFoundException(
+                f"Budget not found for project {from_project_id}, FY {fiscal_year}"
+            )
+
+        # 2. Validate sufficient budget
+        if source_budget.allocated_amount < amount:
+            raise BusinessException(
+                f"Insufficient budget. Available: ₹{source_budget.allocated_amount}, "
+                f"Required: ₹{amount}"
+            )
+
+        # 3. Deduct from source
+        source_budget.allocated_amount -= amount
+        source_budget.committed_amount += amount
+        await self._budget_repo.update_entity(source_budget)
+
+        logger.info(f"✅ Deducted ₹{amount} from project {from_project_id}")
+
+        # 4. Add to target department
+        target_budget = await self._budget_repo.get_by_department_and_year(
+            department_id=to_department_id,
+            fiscal_year=fiscal_year
+        )
+
+        if target_budget:
+            target_budget.allocated_amount += amount
+            await self._budget_repo.update_entity(target_budget)
+        else:
+            # Create new budget allocation for target department
+            from core_platform.entities.finance.budget_allocation import BudgetAllocation
+            target_budget = BudgetAllocation(
+                department_id=to_department_id,
+                fiscal_year=fiscal_year,
+                budget_type="capex",
+                allocated_amount=amount,
+                committed_amount=Decimal(0),
+                created_by=performed_by
+            )
+            await self._budget_repo.create(target_budget)
+
+        logger.info(f"✅ Added ₹{amount} to department {to_department_id}")
+
+        # 5. Create budget movement record (audit trail)
+        movement = CapExBudgetMovement(
+            movement_type="cross_util_transfer",
+            from_entity_type="AOPProject",
+            from_entity_id=from_project_id,
+            to_entity_type="Department",
+            to_entity_id=to_department_id,
+            amount=amount,
+            currency="LACS",  # TODO: Get from source budget
+            cross_util_allocation_id=allocation_id,
+            fiscal_year=fiscal_year,
+            performed_by=performed_by,
+            performed_at=datetime.now(timezone.utc),
+            reason="Cross-utilization budget transfer"
+        )
+
+        self.session.add(movement)
+
+        return {
+            "from_project_id": str(from_project_id),
+            "to_department_id": str(to_department_id),
+            "amount_transferred": float(amount),
+            "allocation_id": str(allocation_id),
+            "movement_id": str(movement.id)
+        }
+
