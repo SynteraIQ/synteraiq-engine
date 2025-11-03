@@ -1,22 +1,28 @@
 """
-Workflow Execution Router - Partially Migrated to Focused Services
+Workflow Execution Router - Migrated to CQRS Services
 
 Workflow execution management with ServiceHandler pattern.
 
-Migration Status:
-- start_workflow_run → WorkflowOrchestrationService ✓
-- cancel_workflow_with_reason → WorkflowOrchestrationService ✓
-- get_step_run → WorkflowQueryService ✓
-- list_workflow_runs → WorkflowExecutionService (legacy - not yet extracted)
-- get_workflow_run_with_steps → WorkflowExecutionService (legacy - not yet extracted)
-- get_workflow_detail → WorkflowExecutionService (legacy - not yet extracted)
+Service Migration Complete:
+- WorkflowOrchestrationService (Commands): start, cancel ✓
+- WorkflowQueryService (Queries): list, get, search, history, pending ✓
 
-TODO: Extract remaining methods from WorkflowExecutionService:
-- retry_workflow_run (doesn't exist - endpoint will fail)
-- complete_manual_step (doesn't exist - endpoint will fail)
-- get_workflow_history (doesn't exist - endpoint will fail)
-- get_pending_actions (doesn't exist - endpoint will fail)
-- get_analytics (doesn't exist - endpoint will fail)
+Active Endpoints (13):
+- POST   /workflows/runs - start_workflow_run ✓
+- GET    /workflows/runs - list_workflow_runs ✓
+- GET    /workflows/runs/search - search_workflow_runs_get ✓
+- GET    /workflows/runs/{run_id} - get_workflow_run ✓
+- GET    /workflows/runs/{run_id}/detail - get_workflow_detail ✓
+- POST   /workflows/runs/{run_id}/cancel - cancel_workflow_run ✓
+- GET    /workflows/runs/{run_id}/steps/{step_id} - get_step_run ✓
+- GET    /workflows/runs/{run_id}/history - get_workflow_run_history ✓
+- GET    /workflows/runs/pending-actions - get_pending_actions ✓
+
+Disabled Endpoints (4) - TODO: Implement missing service methods:
+- POST   /workflows/runs/{run_id}/retry - needs WorkflowOrchestrationService.retry_workflow_run
+- POST   /workflows/runs/{run_id}/steps/{step_id}/complete - needs WorkflowApprovalService.complete_manual_step
+- POST   /workflows/runs/bulk-complete - needs WorkflowApprovalService.complete_manual_step
+- GET    /workflows/runs/analytics - needs WorkflowQueryService.get_analytics
 """
 
 from typing import List, Optional, Dict, Any
@@ -36,7 +42,6 @@ from api_gateway.utils.pagination_helper import build_paginated_response
 from core_platform.services.workflow import (
     WorkflowOrchestrationService,
     WorkflowQueryService,
-    WorkflowExecutionService  # Legacy - still used for methods not yet extracted
 )
 from core_platform.services.finance.capex import CapExProposalService
 
@@ -211,7 +216,7 @@ async def list_workflow_runs(
     context_id = current_user.workspace_id or current_user.account_id
 
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowQueryService,
         method_name="list_workflow_runs",
         account_id=current_user.account_id,
         workspace_id=context_id,
@@ -286,9 +291,9 @@ async def search_workflow_runs_get(
 
     handler = ServiceHandler(session, current_user)
 
-    # ✅ Use WorkflowExecutionService.list_workflow_runs (SINGLE service)
+    # ✅ Use WorkflowQueryService.list_workflow_runs (SINGLE service)
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowQueryService,
         method_name="list_workflow_runs",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
@@ -385,7 +390,7 @@ async def get_workflow_run(
 
     # Get the base workflow data with steps
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowQueryService,
         method_name="get_workflow_run_with_steps",
         run_id=run_id,
         account_id=current_user.account_id,
@@ -442,7 +447,7 @@ async def get_workflow_detail(
 
     # Get the workflow detail with flattened structure
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowQueryService,
         method_name="get_workflow_detail",
         run_id=run_id,
         account_id=current_user.account_id,
@@ -524,61 +529,62 @@ async def cancel_workflow_run(
 
 
 # ============================================================================
-# Retry Workflow Run
+# Retry Workflow Run - DISABLED (method doesn't exist yet)
 # ============================================================================
-@router.post("/{run_id}/retry")
-async def retry_workflow_run(
-    run_id: UUID,
-    _: bool = Depends(PermissionChecker("workflow.retry")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Retry a failed workflow run.
-
-    - Only failed runs can be retried
-    - Creates new run with same context
-    - Links to original run
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    # Execute service (session already manages transaction via dependency)
-    service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
-        method_name="retry_workflow_run",
-        run_id=run_id,
-        retried_by=current_user.id,
-        account_id=current_user.account_id
-    )
-
-    if not service_result.success:
-        if "not found" in service_result.message.lower():
-            handler.error_response(
-                message=f"Workflow run {run_id} not found",
-                code="NOT_FOUND",
-                status_code=404
-            )
-        elif "cannot retry" in service_result.message.lower():
-            handler.error_response(
-                message=service_result.message,
-                code="RETRY_FORBIDDEN",
-                status_code=403
-            )
-        else:
-            handler.error_response(
-                message=service_result.message,
-                code=service_result.errors[0] if service_result.errors else "RETRY_ERROR"
-            )
-
-    # Transform using consistent helper
-    transformed_data = transform_workflow_run_to_response(service_result.data)
-
-    return handler.success_response(
-        data=transformed_data,
-        message="Workflow run retried successfully",
-        status_code=201
-    )
+# TODO: Implement retry_workflow_run in WorkflowOrchestrationService
+# @router.post("/{run_id}/retry")
+# async def retry_workflow_run(
+#     run_id: UUID,
+#     _: bool = Depends(PermissionChecker("workflow.retry")),
+#     session: AsyncSession = Depends(get_async_session),
+#     current_user: CurrentUser = Depends(get_current_user)
+# ) -> Dict[str, Any]:
+#     """
+#     Retry a failed workflow run.
+#
+#     - Only failed runs can be retried
+#     - Creates new run with same context
+#     - Links to original run
+#     """
+#
+#     handler = ServiceHandler(session, current_user)
+#
+#     # Execute service (session already manages transaction via dependency)
+#     service_result = await handler.execute_service(
+#         service_class=WorkflowOrchestrationService,
+#         method_name="retry_workflow_run",
+#         run_id=run_id,
+#         retried_by=current_user.id,
+#         account_id=current_user.account_id
+#     )
+#
+#     if not service_result.success:
+#         if "not found" in service_result.message.lower():
+#             handler.error_response(
+#                 message=f"Workflow run {run_id} not found",
+#                 code="NOT_FOUND",
+#                 status_code=404
+#             )
+#         elif "cannot retry" in service_result.message.lower():
+#             handler.error_response(
+#                 message=service_result.message,
+#                 code="RETRY_FORBIDDEN",
+#                 status_code=403
+#             )
+#         else:
+#             handler.error_response(
+#                 message=service_result.message,
+#                 code=service_result.errors[0] if service_result.errors else "RETRY_ERROR"
+#             )
+#
+#     # Transform using consistent helper
+#     transformed_data = transform_workflow_run_to_response(service_result.data)
+#
+#     return handler.success_response(
+#         data=transformed_data,
+#         message="Workflow run retried successfully",
+#         status_code=201
+#     )
 
 
 # ============================================================================
@@ -632,64 +638,65 @@ async def get_step_run(
 
 
 # ============================================================================
-# Update Step Run (Manual Action)
+# Update Step Run (Manual Action) - DISABLED (method doesn't exist yet)
 # ============================================================================
-@router.post("/{run_id}/steps/{step_id}/complete")
-async def complete_step_run(
-    run_id: UUID,
-    step_id: UUID,
-    request_data: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("workflow.execute")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Complete a manual step run.
-
-    - Used for human approval steps
-    - Records decision and comments
-    - Triggers workflow continuation
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    # Validate input
-    validated_data = WorkflowExecutionValidator.validate_complete_step_run(request_data)
-
-    # Execute service (session already manages transaction via dependency)
-    service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
-        method_name="complete_manual_step",
-        run_id=run_id,
-        step_id=step_id,
-        decision=validated_data["decision"],
-        comments=validated_data.get("comments"),
-        completed_by=current_user.id,
-        account_id=current_user.account_id
-    )
-
-    if not service_result.success:
-        if "not found" in service_result.message.lower():
-            handler.error_response(
-                message=f"Step run {step_id} not found",
-                code="NOT_FOUND",
-                status_code=404
-            )
-        elif "cannot complete" in service_result.message.lower():
-            handler.error_response(
-                message=service_result.message,
-                code="COMPLETE_FORBIDDEN",
-                status_code=403
-            )
-        else:
-            handler.error_response(
-                message=service_result.message,
-                code=service_result.errors[0] if service_result.errors else "COMPLETE_ERROR"
-            )
-
-    return handler.success_response(
-        message="Step completed successfully"
-    )
+# TODO: Implement complete_manual_step in WorkflowApprovalService
+# @router.post("/{run_id}/steps/{step_id}/complete")
+# async def complete_step_run(
+#     run_id: UUID,
+#     step_id: UUID,
+#     request_data: Dict[str, Any] = Body(...),
+#     _: bool = Depends(PermissionChecker("workflow.execute")),
+#     session: AsyncSession = Depends(get_async_session),
+#     current_user: CurrentUser = Depends(get_current_user)
+# ) -> Dict[str, Any]:
+#     """
+#     Complete a manual step run.
+#
+#     - Used for human approval steps
+#     - Records decision and comments
+#     - Triggers workflow continuation
+#     """
+#
+#     handler = ServiceHandler(session, current_user)
+#
+#     # Validate input
+#     validated_data = WorkflowExecutionValidator.validate_complete_step_run(request_data)
+#
+#     # Execute service (session already manages transaction via dependency)
+#     service_result = await handler.execute_service(
+#         service_class=WorkflowApprovalService,
+#         method_name="complete_manual_step",
+#         run_id=run_id,
+#         step_id=step_id,
+#         decision=validated_data["decision"],
+#         comments=validated_data.get("comments"),
+#         completed_by=current_user.id,
+#         account_id=current_user.account_id
+#     )
+#
+#     if not service_result.success:
+#         if "not found" in service_result.message.lower():
+#             handler.error_response(
+#                 message=f"Step run {step_id} not found",
+#                 code="NOT_FOUND",
+#                 status_code=404
+#             )
+#         elif "cannot complete" in service_result.message.lower():
+#             handler.error_response(
+#                 message=service_result.message,
+#                 code="COMPLETE_FORBIDDEN",
+#                 status_code=403
+#             )
+#         else:
+#             handler.error_response(
+#                 message=service_result.message,
+#                 code=service_result.errors[0] if service_result.errors else "COMPLETE_ERROR"
+#             )
+#
+#     return handler.success_response(
+#         message="Step completed successfully"
+#     )
 
 
 # ============================================================================
@@ -713,7 +720,7 @@ async def get_workflow_run_history(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowQueryService,
         method_name="get_workflow_history",
         run_id=run_id,
         account_id=current_user.account_id
@@ -763,7 +770,7 @@ async def get_pending_actions(
     offset = (page - 1) * page_size
 
     service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
+        service_class=WorkflowQueryService,
         method_name="get_pending_actions",
         user_id=current_user.id,
         account_id=current_user.account_id,
@@ -801,108 +808,110 @@ async def get_pending_actions(
 
 
 # ============================================================================
-# Bulk Complete Actions
+# Bulk Complete Actions - DISABLED (method doesn't exist yet)
 # ============================================================================
-@router.post("/bulk-complete")
-async def bulk_complete_actions(
-    actions: List[Dict[str, Any]] = Body(..., description="List of actions to complete"),
-    _: bool = Depends(PermissionChecker("workflow.execute")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Complete multiple workflow actions at once.
-
-    - Batch approve/reject multiple steps
-    - Useful for bulk approvals
-    - Transactional - all or nothing
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    results = {
-        "total": len(actions),
-        "succeeded": 0,
-        "failed": 0,
-        "errors": []
-    }
-
-    # Process each action (session already manages transaction via dependency)
-    for action in actions:
-        try:
-            # Validate action data
-            validated_data = WorkflowExecutionValidator.validate_complete_step_run(action)
-
-            service_result = await handler.execute_service(
-                service_class=WorkflowExecutionService,
-                method_name="complete_manual_step",
-                run_id=action["run_id"],
-                step_id=action["step_id"],
-                decision=validated_data["decision"],
-                comments=validated_data.get("comments"),
-                completed_by=current_user.id,
-                account_id=current_user.account_id
-            )
-
-            if service_result.success:
-                results["succeeded"] += 1
-            else:
-                results["failed"] += 1
-                results["errors"].append({
-                    "run_id": str(action["run_id"]),
-                    "step_id": str(action["step_id"]),
-                    "error": service_result.message
-                })
-        except Exception as e:
-            results["failed"] += 1
-            results["errors"].append({
-                "run_id": str(action.get("run_id", "unknown")),
-                "step_id": str(action.get("step_id", "unknown")),
-                "error": str(e)
-            })
-
-    return handler.success_response(
-        data=results,
-        message=f"Bulk completion: {results['succeeded']}/{results['total']} succeeded"
-    )
+# TODO: Implement complete_manual_step in WorkflowApprovalService first
+# @router.post("/bulk-complete")
+# async def bulk_complete_actions(
+#     actions: List[Dict[str, Any]] = Body(..., description="List of actions to complete"),
+#     _: bool = Depends(PermissionChecker("workflow.execute")),
+#     session: AsyncSession = Depends(get_async_session),
+#     current_user: CurrentUser = Depends(get_current_user)
+# ) -> Dict[str, Any]:
+#     """
+#     Complete multiple workflow actions at once.
+#
+#     - Batch approve/reject multiple steps
+#     - Useful for bulk approvals
+#     - Transactional - all or nothing
+#     """
+#
+#     handler = ServiceHandler(session, current_user)
+#
+#     results = {
+#         "total": len(actions),
+#         "succeeded": 0,
+#         "failed": 0,
+#         "errors": []
+#     }
+#
+#     # Process each action (session already manages transaction via dependency)
+#     for action in actions:
+#         try:
+#             # Validate action data
+#             validated_data = WorkflowExecutionValidator.validate_complete_step_run(action)
+#
+#             service_result = await handler.execute_service(
+#                 service_class=WorkflowApprovalService,
+#                 method_name="complete_manual_step",
+#                 run_id=action["run_id"],
+#                 step_id=action["step_id"],
+#                 decision=validated_data["decision"],
+#                 comments=validated_data.get("comments"),
+#                 completed_by=current_user.id,
+#                 account_id=current_user.account_id
+#             )
+#
+#             if service_result.success:
+#                 results["succeeded"] += 1
+#             else:
+#                 results["failed"] += 1
+#                 results["errors"].append({
+#                     "run_id": str(action["run_id"]),
+#                     "step_id": str(action["step_id"]),
+#                     "error": service_result.message
+#                 })
+#         except Exception as e:
+#             results["failed"] += 1
+#             results["errors"].append({
+#                 "run_id": str(action.get("run_id", "unknown")),
+#                 "step_id": str(action.get("step_id", "unknown")),
+#                 "error": str(e)
+#             })
+#
+#     return handler.success_response(
+#         data=results,
+#         message=f"Bulk completion: {results['succeeded']}/{results['total']} succeeded"
+#     )
 
 
 # ============================================================================
-# Get Workflow Analytics
+# Get Workflow Analytics - DISABLED (method doesn't exist yet)
 # ============================================================================
-@router.get("/analytics")
-async def get_workflow_analytics(
-    days: int = Query(30, ge=1, le=365, description="Number of days to analyze"),
-    _: bool = Depends(PermissionChecker("workflow.analytics")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get workflow execution analytics.
-
-    - Execution trends
-    - Success/failure rates
-    - Average completion times
-    - Bottleneck analysis
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    service_result = await handler.execute_service(
-        service_class=WorkflowExecutionService,
-        method_name="get_analytics",
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
-        days=days
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "ANALYTICS_ERROR"
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message="Analytics retrieved successfully"
-    )
+# TODO: Implement get_analytics in WorkflowQueryService
+# @router.get("/analytics")
+# async def get_workflow_analytics(
+#     days: int = Query(30, ge=1, le=365, description="Number of days to analyze"),
+#     _: bool = Depends(PermissionChecker("workflow.analytics")),
+#     session: AsyncSession = Depends(get_async_session),
+#     current_user: CurrentUser = Depends(get_current_user)
+# ) -> Dict[str, Any]:
+#     """
+#     Get workflow execution analytics.
+#
+#     - Execution trends
+#     - Success/failure rates
+#     - Average completion times
+#     - Bottleneck analysis
+#     """
+#
+#     handler = ServiceHandler(session, current_user)
+#
+#     service_result = await handler.execute_service(
+#         service_class=WorkflowQueryService,
+#         method_name="get_analytics",
+#         account_id=current_user.account_id,
+#         workspace_id=current_user.workspace_id,
+#         days=days
+#     )
+#
+#     if not service_result.success:
+#         handler.error_response(
+#             message=service_result.message,
+#             code=service_result.errors[0] if service_result.errors else "ANALYTICS_ERROR"
+#         )
+#
+#     return handler.success_response(
+#         data=service_result.data,
+#         message="Analytics retrieved successfully"
+#     )
