@@ -5,7 +5,7 @@ Playbook management endpoints with granular RBAC, proper contracts, and logging
 """
 
 import logging
-from typing import Optional
+from typing import Optional, Dict, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
@@ -14,7 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.db.async_session import get_async_session
 from core_platform.services.playbook_service import PlaybookService
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.middleware.authorization import PermissionChecker
+from api_gateway.utils.pagination_helper import build_paginated_response
 from api_gateway.contracts.v1.core.playbook import (
     PlaybookCreateRequest,
     PlaybookUpdateRequest,
@@ -33,49 +35,70 @@ router = APIRouter(prefix="/core/playbooks", tags=["Playbooks"])
 # USER ENDPOINTS (Read Access)
 # ==========================================
 
-@router.get("", response_model=PlaybookListResponse, dependencies=[Depends(PermissionChecker("playbook.read"))])
+@router.get("", dependencies=[Depends(PermissionChecker("playbook.read"))])
 async def list_playbooks(
     workspace_id: Optional[UUID] = Query(None),
     department_id: Optional[UUID] = Query(None),
     domain: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     is_custom: Optional[bool] = Query(None),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
-) -> PlaybookListResponse:
+) -> Dict[str, Any]:
     """
-    List available playbooks for the account
+    List available playbooks for the account with pagination
 
     Permissions: playbook.read
     """
-    try:
-        logger.info(f"Listing playbooks for account {current_user.account_id}, user {current_user.id}")
+    handler = ServiceHandler(session, current_user)
+    logger.info(f"Listing playbooks for account {current_user.account_id}, user {current_user.id}")
 
-        service = PlaybookService(session)
-        result = await service.list_playbooks(
-            account_id=current_user.account_id,
-            workspace_id=workspace_id,
-            department_id=department_id,
-            domain=domain,
-            status=status,
-            is_custom=is_custom
+    service = PlaybookService(session)
+    result = await service.list_playbooks(
+        account_id=current_user.account_id,
+        workspace_id=workspace_id,
+        department_id=department_id,
+        domain=domain,
+        status=status,
+        is_custom=is_custom
+    )
+
+    if not result.success:
+        return handler.error_response(
+            message=result.message,
+            code="LIST_ERROR"
         )
 
-        if not result.success:
-            status_code = 400 if result.status.value == "error" else 500
-            raise HTTPException(status_code=status_code, detail=result.message)
+    # Use mapper to transform entities to response
+    items = PlaybookMapper.to_list_response(result.data)
+    total = len(items)
 
-        # Use mapper to transform entities to response
-        items = PlaybookMapper.to_list_response(result.data)
+    logger.info(f"Retrieved {total} playbooks for account {current_user.account_id}")
 
-        logger.info(f"Retrieved {len(items)} playbooks for account {current_user.account_id}")
-        return PlaybookListResponse(success=True, data=items)
+    # Build filters_applied dict for transparency
+    filters_applied = {}
+    if workspace_id:
+        filters_applied["workspace_id"] = str(workspace_id)
+    if department_id:
+        filters_applied["department_id"] = str(department_id)
+    if domain:
+        filters_applied["domain"] = domain
+    if status:
+        filters_applied["status"] = status
+    if is_custom is not None:
+        filters_applied["is_custom"] = is_custom
 
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error listing playbooks: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to list playbooks")
+    return build_paginated_response(
+        handler=handler,
+        data=items,
+        message=f"Found {total} playbooks",
+        page=page,
+        page_size=page_size,
+        total=total,
+        filters_applied=filters_applied if filters_applied else None
+    )
 
 
 @router.get("/by-slug/{slug}", response_model=PlaybookDetailResponse, dependencies=[Depends(PermissionChecker("playbook.read"))])
