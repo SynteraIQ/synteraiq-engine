@@ -1225,7 +1225,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         proposal_id: UUID,
         submission_data: Dict[str, Any],
         submitted_by: UUID
-    ) -> Dict[str, Any]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         Submit proposal for approval workflow.
 
@@ -1243,43 +1243,59 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             submitted_by: User ID submitting the proposal
 
         Returns:
-            Dict with proposal_id, workflow_run_id, cross_util_request_id, status
+            ServiceResult with proposal submission details
 
         Raises:
             ResourceNotFoundException: Proposal not found
             BusinessException: Validation or business rule failures
         """
         from ..workflow import WorkflowSubmissionService
-        from core_platform.exceptions import BusinessException
 
         logger.info(f"📤 Submitting proposal {proposal_id} for approval workflow")
 
-        # Get proposal
-        proposal = await self._proposal_repo.get_by_id(proposal_id)
-        if not proposal:
-            raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
+        try:
+            # Get proposal
+            proposal = await self._proposal_repo.get_by_id(proposal_id)
+            if not proposal:
+                return ServiceResult.error_result(
+                    message=f"Proposal {proposal_id} not found",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
 
-        # Delegate to WorkflowSubmissionService for workflow orchestration
-        submission_service = WorkflowSubmissionService(self.session)
-        result = await submission_service.submit_proposal(
-            proposal_id=proposal_id,
-            account_id=proposal.account_id,
-            workspace_id=proposal.workspace_id,
-            submitted_by=submitted_by,
-            notes=submission_data.get('notes')
-        )
+            # Delegate to WorkflowSubmissionService for workflow orchestration
+            submission_service = WorkflowSubmissionService(self.session)
+            result = await submission_service.submit_proposal(
+                proposal_id=proposal_id,
+                account_id=proposal.account_id,
+                workspace_id=proposal.workspace_id,
+                submitted_by=submitted_by,
+                notes=submission_data.get('notes')
+            )
 
-        if not result.success:
-            raise BusinessException(result.message)
+            if not result.success:
+                return ServiceResult.error_result(
+                    message=result.message,
+                    errors=result.errors or ["WORKFLOW_SUBMISSION_FAILED"]
+                )
 
-        # Return in expected format for backward compatibility
-        return {
-            "proposal_id": str(proposal_id),
-            "workflow_run_id": result.data.get("workflow_run_id"),
-            "cross_util_request_id": result.data.get("cross_util_request_id"),
-            "status": "submitted",
-            "workflow_triggered": True
-        }
+            # Return ServiceResult with submission details
+            return ServiceResult.success_result(
+                message="Proposal submitted successfully",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "workflow_run_id": result.data.get("workflow_run_id"),
+                    "cross_util_request_id": result.data.get("cross_util_request_id"),
+                    "status": "submitted",
+                    "workflow_triggered": True
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Error submitting proposal: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to submit proposal: {str(e)}",
+                errors=["SUBMISSION_ERROR"]
+            )
 
     # ============================================================================
     # REMOVED: Duplicate workflow orchestration methods (339 lines)
