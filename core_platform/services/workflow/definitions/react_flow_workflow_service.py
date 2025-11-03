@@ -5,7 +5,7 @@ Service for managing workflows created from React Flow visual builder.
 Handles transformation, validation, and storage of React Flow workflows.
 """
 
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 from uuid import UUID
 from datetime import datetime
 import logging
@@ -22,7 +22,7 @@ from core_platform.exceptions.workflow_exceptions import (
 from core_platform.utils.logging import get_logger
 
 # Import our transformer
-from flow.utils.react_flow_transformer import ReactFlowTransformer, transform_react_flow
+from flow.builder.transformer.orchestrator import TransformationOrchestrator
 from flow.core.models import WorkflowDefinition as WorkflowDefModel
 
 logger = get_logger(__name__)
@@ -44,7 +44,7 @@ class ReactFlowWorkflowService:
         self.session = session
         self.definition_repository = WorkflowDefinitionRepository(session)
         self.run_repository = WorkflowRunRepository(session)
-        self.transformer = ReactFlowTransformer()
+        self.transformer = TransformationOrchestrator()
 
     async def create_visual_workflow(
         self,
@@ -94,14 +94,16 @@ class ReactFlowWorkflowService:
                 )
 
             # Step 2: Transform React Flow to executable format
-            try:
-                workflow_def_model = transform_react_flow(react_flow_data)
-            except ValueError as e:
+            # Unwrap if needed
+            rf_json, extracted_name = self._unwrap_react_flow(react_flow_data)
+            result = self.transformer.transform(rf_json, workflow_name=extracted_name or name)
+            if not result.success:
                 return ServiceResult.error_result(
                     message="Failed to transform React Flow",
-                    errors=[str(e)],
-                    metadata={"transformation_error": str(e)}
+                    errors=result.errors,
+                    metadata={"transformation_errors": result.errors}
                 )
+            workflow_def_model = result.workflow
 
             # Step 3: Convert to dictionary for storage
             executable_definition = workflow_def_model.to_dict()
@@ -282,14 +284,16 @@ class ReactFlowWorkflowService:
                 )
 
             # Transform to executable format
-            try:
-                workflow_def_model = transform_react_flow(react_flow_data)
-                executable_definition = workflow_def_model.to_dict()
-            except ValueError as e:
+            # Unwrap if needed
+            rf_json, extracted_name = self._unwrap_react_flow(react_flow_data)
+            result = self.transformer.transform(rf_json, workflow_name=extracted_name or workflow.name)
+            if not result.success:
                 return ServiceResult.error_result(
                     message="Failed to transform React Flow",
-                    errors=[str(e)]
+                    errors=result.errors
                 )
+            workflow_def_model = result.workflow
+            executable_definition = workflow_def_model.to_dict()
 
             # Update using repository method
             current_settings: Dict[str, Any] = {}
@@ -408,26 +412,29 @@ class ReactFlowWorkflowService:
                 )
 
             # Try transformation
-            try:
-                workflow_def_model = transform_react_flow(react_flow_data)
-                summary = self.transformer.get_graph_summary()
-
-                return ServiceResult.success_result(
-                    message="Validation successful",
-                    data={
-                        "is_valid": True,
-                        "summary": summary,
-                        "step_groups": len(workflow_def_model.step_groups),
-                        "total_steps": len(workflow_def_model.get_all_steps())
-                    },
-                    metadata=summary
-                )
-            except ValueError as e:
+            # Unwrap if needed
+            rf_json, extracted_name = self._unwrap_react_flow(react_flow_data)
+            result = self.transformer.transform(rf_json, workflow_name=extracted_name)
+            if not result.success:
                 return ServiceResult.error_result(
                     message="Transformation validation failed",
-                    errors=[str(e)],
-                    metadata={"transformation_error": str(e)}
+                    errors=result.errors,
+                    metadata={"transformation_errors": result.errors}
                 )
+
+            workflow_def_model = result.workflow
+            summary = result.to_dict()
+
+            return ServiceResult.success_result(
+                message="Validation successful",
+                data={
+                    "is_valid": True,
+                    "summary": summary,
+                    "step_groups": len(workflow_def_model.step_groups),
+                    "total_steps": len(workflow_def_model.get_all_steps())
+                },
+                metadata=summary
+            )
 
         except Exception as e:
             logger.error(f"Error validating workflow: {str(e)}", exc_info=True)
@@ -435,6 +442,25 @@ class ReactFlowWorkflowService:
                 message="Validation error",
                 errors=[str(e)]
             )
+
+    def _unwrap_react_flow(self, react_flow_data: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str]]:
+        """
+        Unwrap React Flow data if wrapped, and extract metadata.
+
+        Args:
+            react_flow_data: May be wrapped with 'react_flow' key or direct React Flow JSON
+
+        Returns:
+            Tuple of (unwrapped React Flow JSON, workflow_name from wrapper if present)
+        """
+        if "react_flow" in react_flow_data:
+            workflow_name = react_flow_data.get("name")
+            rf_json = react_flow_data["react_flow"]
+        else:
+            workflow_name = None
+            rf_json = react_flow_data
+
+        return rf_json, workflow_name
 
     def _validate_react_flow(self, react_flow_data: Dict[str, Any]) -> Dict[str, Any]:
         """

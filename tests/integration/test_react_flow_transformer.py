@@ -6,9 +6,36 @@ Tests the transformation of React Flow JSON into executable workflow definitions
 
 import json
 from pathlib import Path
+from typing import Dict, Any, Optional
+from uuid import UUID
 
-from flow.utils.react_flow_transformer import ReactFlowTransformer, transform_react_flow
-from flow.core.models import ExecutionType, StepType
+from flow.builder.transformer.orchestrator import TransformationOrchestrator
+from flow.core.models import ExecutionType, StepType, WorkflowDefinition
+
+
+# Helper function to match old API
+def transform_react_flow(
+    json_data: Dict[str, Any],
+    workflow_name: Optional[str] = None,
+    workflow_id: Optional[UUID] = None
+) -> WorkflowDefinition:
+    """Transform React Flow JSON to workflow definition (backward compatibility)."""
+    # Extract workflow name and description from wrapper if present
+    if "react_flow" in json_data:
+        workflow_name = workflow_name or json_data.get("name")
+        # Unwrap the react_flow structure
+        react_flow_data = json_data["react_flow"]
+    else:
+        react_flow_data = json_data
+
+    orchestrator = TransformationOrchestrator()
+    result = orchestrator.transform(react_flow_data, workflow_id=workflow_id, workflow_name=workflow_name)
+
+    if not result.success:
+        error_messages = [str(error) for error in result.errors]
+        raise ValueError(f"React Flow transformation failed: {'; '.join(error_messages)}")
+
+    return result.workflow
 
 
 # Test data directory
@@ -253,52 +280,61 @@ class TestReactFlowTransformerValidation:
 
 
 class TestReactFlowTransformerInternals:
-    """Test transformer internal methods."""
-    
-    def test_node_type_mapping(self):
-        """Test that node types are correctly mapped to agent types."""
-        transformer = ReactFlowTransformer()
-        
-        # Test known mappings
-        assert transformer.NODE_TYPE_MAPPING["validation"] == "validation_agent"
-        assert transformer.NODE_TYPE_MAPPING["approval"] == "approval_agent"
-        assert transformer.NODE_TYPE_MAPPING["notification"] == "notification_agent"
-        assert transformer.NODE_TYPE_MAPPING["webhook"] == "webhook_agent"
-    
-    def test_graph_summary(self):
-        """Test graph summary generation."""
+    """Test transformer internals using orchestrator."""
+
+    def test_transformation_result(self):
+        """Test that transformation returns proper result object."""
         with open(TEST_DATA_DIR / "mock_react_flow_parallel.json") as f:
             data = json.load(f)
-        
-        transformer = ReactFlowTransformer()
-        workflow_def = transformer.transform(data)
-        
-        summary = transformer.get_graph_summary()
-        
-        assert summary["node_count"] == 4
-        assert summary["edge_count"] == 4
-        assert summary["max_depth"] == 3
-        assert len(summary["start_nodes"]) == 1
-        assert summary["start_nodes"][0] == "node-1"
-    
-    def test_topological_sort(self):
-        """Test topological sort produces valid order."""
-        with open(TEST_DATA_DIR / "mock_react_flow_simple.json") as f:
+
+        orchestrator = TransformationOrchestrator()
+        result = orchestrator.transform(data)
+
+        # Check result properties
+        assert result.success is True
+        assert result.workflow is not None
+        assert result.step_count == 4
+        assert result.group_count == 3
+        assert result.duration_ms >= 0
+
+    def test_transformation_summary(self):
+        """Test transformation summary generation."""
+        with open(TEST_DATA_DIR / "mock_react_flow_parallel.json") as f:
             data = json.load(f)
-        
-        transformer = ReactFlowTransformer()
-        transformer.transform(data)
-        
-        sorted_nodes = transformer._topological_sort()
-        
-        # Should have all 3 nodes
-        assert len(sorted_nodes) == 3
-        
-        # node-1 should come before node-2
-        assert sorted_nodes.index("node-1") < sorted_nodes.index("node-2")
-        
-        # node-2 should come before node-3
-        assert sorted_nodes.index("node-2") < sorted_nodes.index("node-3")
+
+        orchestrator = TransformationOrchestrator()
+        summary = orchestrator.transform_and_summarize(data)
+
+        assert summary["success"] is True
+        assert summary["step_count"] == 4
+        assert summary["group_count"] == 3
+        assert "summary" in summary
+
+    def test_validation_in_pipeline(self):
+        """Test that validation is performed in transformation pipeline."""
+        # Create invalid workflow (circular dependency)
+        data = {
+            "name": "Test Workflow",
+            "react_flow": {
+                "nodes": [
+                    {"id": "node-1", "type": "validation", "position": {"x": 0, "y": 0},
+                     "data": {"label": "Step 1", "agent_type": "validation_agent", "config": {}}},
+                    {"id": "node-2", "type": "approval", "position": {"x": 0, "y": 100},
+                     "data": {"label": "Step 2", "agent_type": "approval_agent", "config": {}}}
+                ],
+                "edges": [
+                    {"id": "e1-2", "source": "node-1", "target": "node-2"},
+                    {"id": "e2-1", "source": "node-2", "target": "node-1"}
+                ]
+            }
+        }
+
+        orchestrator = TransformationOrchestrator()
+        result = orchestrator.transform(data)
+
+        # Should fail validation
+        assert result.success is False
+        assert len(result.errors) > 0
 
 
 if __name__ == "__main__":
