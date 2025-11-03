@@ -19,12 +19,25 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # Drop the old check constraint
-    op.drop_constraint(
-        'chk_budget_movement_type',
-        'capex_budget_movements',
-        type_='check'
-    )
+    # Drop the old check constraint (try multiple possible names)
+    op.execute("""
+        DO $$
+        DECLARE
+            constraint_name TEXT;
+        BEGIN
+            -- Find the constraint name dynamically
+            SELECT conname INTO constraint_name
+            FROM pg_constraint
+            WHERE conrelid = 'capex_budget_movements'::regclass
+            AND contype = 'c'
+            AND conname LIKE '%movement_type%';
+
+            -- Drop if found
+            IF constraint_name IS NOT NULL THEN
+                EXECUTE format('ALTER TABLE capex_budget_movements DROP CONSTRAINT %I', constraint_name);
+            END IF;
+        END $$;
+    """)
 
     # Create new check constraint with 'create' and 'submit' added
     op.create_check_constraint(
@@ -36,11 +49,22 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Drop the new check constraint
-    op.drop_constraint(
-        'chk_budget_movement_type',
-        'capex_budget_movements',
-        type_='check'
-    )
+    op.execute("""
+        DO $$
+        DECLARE
+            constraint_name TEXT;
+        BEGIN
+            SELECT conname INTO constraint_name
+            FROM pg_constraint
+            WHERE conrelid = 'capex_budget_movements'::regclass
+            AND contype = 'c'
+            AND conname LIKE '%movement_type%';
+
+            IF constraint_name IS NOT NULL THEN
+                EXECUTE format('ALTER TABLE capex_budget_movements DROP CONSTRAINT %I', constraint_name);
+            END IF;
+        END $$;
+    """)
 
     # Restore old check constraint without 'create' and 'submit'
     op.create_check_constraint(
