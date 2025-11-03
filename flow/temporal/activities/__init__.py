@@ -24,7 +24,9 @@ from flow.temporal.activities.notifications import (
     send_notification_activity,
     send_bulk_notifications_activity,
     send_approval_request_activity,
-    send_workflow_status_activity
+    send_workflow_status_activity,
+    send_approval_decision_notification_activity,
+    send_approval_timeout_notification_activity
 )
 
 # Entity update activities
@@ -37,9 +39,17 @@ from flow.temporal.activities.approval_persistence import (
     update_approval_request_activity
 )
 
-# Workflow persistence activities
-from flow.temporal.activities.workflow_persistence import (
+# Workflow tracking activities (event tracking and step status)
+from flow.temporal.activities.workflow_tracking import (
     track_workflow_event_activity,
+    update_step_status_activity
+)
+
+# Workflow persistence activities (step recording)
+from flow.temporal.activities.workflow_persistence import (
+    record_step_started,
+    record_step_completed,
+    record_workflow_started
 )
 
 # Decision handler activities (post-approval business logic)
@@ -72,6 +82,8 @@ __all__ = [
     "send_bulk_notifications_activity",
     "send_approval_request_activity",
     "send_workflow_status_activity",
+    "send_approval_decision_notification_activity",
+    "send_approval_timeout_notification_activity",
 
     # Entity Updates
     "update_entity_status_activity",
@@ -79,8 +91,14 @@ __all__ = [
     # Approval Persistence
     "update_approval_request_activity",
 
-    # Workflow Persistence & Tracking
+    # Workflow Tracking
     "track_workflow_event_activity",
+    "update_step_status_activity",
+
+    # Workflow Persistence
+    "record_step_started",
+    "record_step_completed",
+    "record_workflow_started",
 
     # Decision Handlers
     "handle_approval_decision_activity",
