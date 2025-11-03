@@ -55,7 +55,11 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
                 stmt = stmt.where(BudgetAllocation.budget_type == budget_type)
                 logger.debug(f"Filtering by budget type: {budget_type}")
 
-            stmt = stmt.options(selectinload(BudgetAllocation.department))
+            # Eager load relationships to avoid lazy loading in async context
+            stmt = stmt.options(
+                selectinload(BudgetAllocation.department),
+                selectinload(BudgetAllocation.aop_project)
+            )
 
             result = await self.session.execute(stmt)
             allocations = list(result.scalars().all())
@@ -499,7 +503,10 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             conditions.append(BudgetAllocation.department_id == department_id)
 
         stmt = select(BudgetAllocation).where(and_(*conditions))
-        stmt = stmt.options(selectinload(BudgetAllocation.department))
+        stmt = stmt.options(
+            selectinload(BudgetAllocation.department),
+            selectinload(BudgetAllocation.aop_project)
+        )
 
         result = await self.session.execute(stmt)
         budgets = list(result.scalars().all())
@@ -741,8 +748,11 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         # Build query
         stmt = select(BudgetAllocation).where(and_(*filters))
 
-        # Eager load department
-        stmt = stmt.options(selectinload(BudgetAllocation.department))
+        # Eager load relationships to avoid lazy loading in async context
+        stmt = stmt.options(
+            selectinload(BudgetAllocation.department),
+            selectinload(BudgetAllocation.aop_project)
+        )
 
         # Count total
         count_stmt = select(func.count()).select_from(
@@ -792,8 +802,11 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             )
         )
 
-        # Eager load related data
-        stmt = stmt.options(selectinload(BudgetAllocation.department))
+        # Eager load related data to avoid lazy loading in async context
+        stmt = stmt.options(
+            selectinload(BudgetAllocation.department),
+            selectinload(BudgetAllocation.aop_project)
+        )
 
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
