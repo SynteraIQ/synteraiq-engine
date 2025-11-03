@@ -271,7 +271,6 @@ class WorkflowApprovalService:
             step_run.action = "approved"
             step_run.result = {"comment": comment} if comment else {}
 
-            await self.session.flush()
 
             # Check if there are more steps (pending OR not_started) using repository (proper architecture!)
             next_steps = [
@@ -289,7 +288,6 @@ class WorkflowApprovalService:
                 next_step.status = "pending"  # Ready for approval
                 next_step.started_at = datetime.now() if not next_step.started_at else next_step.started_at
                 next_step_name = next_step.step_name
-                await self.session.flush()
                 self.logger.info(f"Activated next step: {next_step_name} (sequence={next_step.sequence})")
 
             # Update workflow run status if complete
@@ -298,7 +296,6 @@ class WorkflowApprovalService:
                 if workflow_run:
                     workflow_run.status = "completed"
                     workflow_run.completed_at = datetime.now()
-                    await self.session.flush()
 
                 # TODO: Phase 4 - Temporal Refactor (ARCHITECTURAL VIOLATION)
                 # Current: Direct database query for domain-specific CapEx update
@@ -329,7 +326,6 @@ class WorkflowApprovalService:
                     proposal.approved_by = user_id
                     proposal.approved_at = datetime.now()
                     proposal.is_locked = True  # Required by ck_capex_final_locked constraint
-                    await self.session.flush()
 
             return ServiceResult.success_result(
                 message=f"Step '{step_run.step_name}' approved successfully",
@@ -462,14 +458,12 @@ class WorkflowApprovalService:
             step_run.result = {"reason": reason} if reason else {}
             step_run.error_message = reason
 
-            await self.session.flush()
 
             # Update workflow run status to failed
             workflow_run = await self._run_repo.get_by_id(workflow_run_id)
             if workflow_run:
                 workflow_run.status = "failed"
                 workflow_run.completed_at = datetime.now()
-                await self.session.flush()
 
             # TODO: Phase 4 - Temporal Refactor (ARCHITECTURAL VIOLATION)
             # Current: Direct database query for domain-specific CapEx update
@@ -493,7 +487,6 @@ class WorkflowApprovalService:
                 proposal.status = "rejected"
                 proposal.rejection_reason = reason
                 proposal.updated_by = user_id
-                await self.session.flush()
 
             return ServiceResult.success_result(
                 message=f"Step '{step_run.step_name}' rejected",

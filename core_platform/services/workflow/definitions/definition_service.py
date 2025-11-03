@@ -149,7 +149,6 @@ class WorkflowDefinitionService(BaseService):
 
             # Use flush instead of commit (proper architecture!)
             # Transaction commit should be handled by caller (router/API layer)
-            await self.session.flush()
 
             # Return definition and any warnings
             warnings = [e for e in validation_errors if e.startswith("WARNING")]
@@ -179,7 +178,6 @@ class WorkflowDefinitionService(BaseService):
             )
 
             # Use flush instead of commit (proper architecture!)
-            await self.session.flush()
             warnings = [e for e in validation_errors if e.startswith("WARNING")]
             return definition, warnings
 
@@ -412,8 +410,6 @@ class WorkflowDefinitionService(BaseService):
         if not definition:
             raise ValueError(f"Workflow definition {definition_id} not found")
 
-        # Use flush instead of commit (proper architecture!)
-        await self.session.flush()
         return definition, warnings
 
     # ========================================================================
