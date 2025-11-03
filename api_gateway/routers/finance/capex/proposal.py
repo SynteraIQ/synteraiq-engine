@@ -727,7 +727,8 @@ async def get_current_user_for_download(
 @router.get("/{proposal_id}/attachments/download")
 async def download_proposal_attachments(
     proposal_id: UUID,
-    ctx: ResolvedContext = Depends(resolve_context),
+    playbook_slug: str = Path(..., description="Playbook slug from URL path"),
+    workspace_slug: Optional[str] = Query(None, description="Workspace slug (optional, None = account-level)"),
     token: Optional[str] = Query(None, description="Bearer token for authentication (optional)"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user_for_download)
