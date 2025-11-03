@@ -521,10 +521,18 @@ async def delete_proposal(
                 code="PROPOSAL_NOT_FOUND",
                 status_code=404
             )
+        elif "INVALID_STATUS" in (service_result.errors[0] if service_result.errors else ""):
+            # Validation error - cannot delete proposal in this status
+            handler.error_response(
+                message=service_result.message,
+                code=service_result.errors[0] if service_result.errors else "VALIDATION_ERROR",
+                status_code=400
+            )
         else:
             handler.error_response(
                 message=service_result.message,
-                code=service_result.errors[0] if service_result.errors else "DELETE_ERROR"
+                code=service_result.errors[0] if service_result.errors else "DELETE_ERROR",
+                status_code=500
             )
 
     return handler.success_response(
