@@ -983,8 +983,7 @@ class WorkflowSubmissionService(BaseService):
             description=workflow_dict.get('description', f"Auto-generated workflow for {proposal.category} proposal"),
             workflow_type="capex_approval",
             definition=workflow_dict,  # Full workflow definition with all business logic applied
-            status="published",
-            is_active=True,
+            is_active=True,  # ✅ WorkflowDefinition uses is_active, not status
             created_by=current_user_id,
             updated_by=current_user_id
         )
