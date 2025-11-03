@@ -44,8 +44,13 @@ class WorkflowSubmissionService(BaseService):
     Manages the complex workflow submission process.
     """
 
-    def __init__(self, session: AsyncSession):
+    def __init__(
+        self,
+        session: AsyncSession,
+        approval_matrix_service: Optional['ApprovalMatrixService'] = None
+    ):
         super().__init__(session)
+        self._approval_matrix_service = approval_matrix_service
 
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -506,11 +511,14 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"✓ Found existing workflow definition: {workflow_def.id} ({workflow_def.name})")
             return workflow_def
 
-        # No workflow definition found - fail with clear error
-        logger.error(f"❌ No workflow definition found for {workflow_name}")
-        raise Exception(
-            f"No workflow definition configured for {workflow_name}. "
-            f"Please create a workflow definition via the UI or API before submitting proposals."
+        # No workflow definition found - auto-generate from approval matrix
+        logger.info(f"📋 No workflow found, generating from approval matrix...")
+        return await self._create_workflow_from_approval_matrix(
+            workflow_name=workflow_name,
+            account_id=account_id,
+            workspace_id=workspace_id,
+            proposal=proposal,
+            current_user_id=current_user_id
         )
 
     async def _create_workflow_run(
@@ -931,3 +939,103 @@ class WorkflowSubmissionService(BaseService):
         approval_levels.sort(key=lambda x: x["threshold_amount"])
 
         return approval_levels
+
+    async def _create_workflow_from_approval_matrix(
+        self,
+        workflow_name: str,
+        account_id: UUID,
+        workspace_id: UUID,
+        proposal: CapExProposal,
+        current_user_id: UUID
+    ) -> WorkflowDefinition:
+        """
+        Auto-generate workflow definition from approval matrix.
+
+        Logic:
+        1. Resolve approval matrix for the proposal
+        2. Convert approval levels → workflow steps
+        3. Create and save WorkflowDefinition
+        """
+        logger.info(f"🔨 Auto-generating workflow from approval matrix...")
+
+        # Get or lazy-init approval matrix service
+        if self._approval_matrix_service is None:
+            # Lazy initialization for backward compatibility
+            from core_platform.services.finance.capex import ApprovalMatrixService
+            from core_platform.repositories.finance.capex import ApprovalMatrixRepository
+            from core_platform.repositories.core.business_role import BusinessRoleRepository
+            
+            matrix_repo = ApprovalMatrixRepository(self.session)
+            business_role_repo = BusinessRoleRepository(self.session)
+            self._approval_matrix_service = ApprovalMatrixService(matrix_repo, business_role_repo)
+
+        # 1. Resolve approval matrix
+        matrix_result = await self._approval_matrix_service.resolve_approval_matrix_for_proposal(
+            account_id=account_id,
+            amount=float(proposal.amount),
+            category=proposal.category,
+            workspace_id=workspace_id
+        )
+
+        if not matrix_result.success or not matrix_result.data:
+            logger.error(f"❌ No approval matrix found for proposal")
+            raise Exception(
+                f"No approval matrix configured for amount ₹{proposal.amount:,.2f} and category '{proposal.category}'. "
+                f"Please create an approval matrix first."
+            )
+
+        matrix = matrix_result.data
+        logger.info(f"✓ Found approval matrix: {matrix.name} with {len(matrix.approval_levels)} levels")
+
+        # 2. Convert approval matrix levels → workflow steps
+        workflow_steps = []
+        for level_data in matrix.approval_levels:
+            level_num = level_data.get("level", 1)
+            business_role_code = level_data.get("business_role_code", "Unknown")
+            sla_hours = level_data.get("sla_hours", 48)
+
+            step = {
+                "id": f"approval_level_{level_num}",
+                "name": f"Level {level_num} - {business_role_code}",
+                "type": "approval",
+                "role_requirements": [business_role_code],
+                "timeout_hours": sla_hours,
+                "required": True,
+                "threshold": {
+                    "amount": 0,  # Matrix already filtered by amount
+                    "currency": proposal.currency
+                }
+            }
+            workflow_steps.append(step)
+
+        # 3. Create workflow definition
+        workflow_definition = {
+            "steps": workflow_steps,
+            "metadata": {
+                "auto_generated": True,
+                "source": "approval_matrix",
+                "matrix_id": str(matrix.id),
+                "matrix_name": matrix.name,
+                "generated_at": datetime.now(timezone.utc).isoformat()
+            }
+        }
+
+        workflow_def = WorkflowDefinition(
+            id=uuid4(),
+            account_id=account_id,
+            workspace_id=workspace_id,
+            name=workflow_name,
+            description=f"Auto-generated from approval matrix: {matrix.name}",
+            workflow_type="capex_approval",
+            definition=workflow_definition,
+            status="published",
+            is_active=True,
+            created_by=current_user_id,
+            updated_by=current_user_id
+        )
+
+        self.session.add(workflow_def)
+        # ✅ NO session.flush() - FastAPI handles transactions
+
+        logger.info(f"✅ Auto-generated workflow definition: {workflow_def.id} with {len(workflow_steps)} approval steps")
+        return workflow_def
