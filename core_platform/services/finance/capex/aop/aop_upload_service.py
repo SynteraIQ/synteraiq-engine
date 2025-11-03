@@ -666,8 +666,9 @@ class AOPUploadService(BaseService):
 
     def _load_column_mapping(self):
         """Load column mapping configuration from JSON file"""
+        # Navigate from core_platform/services/finance/capex/aop/ -> core_platform/
         config_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))),
             'configuration', 'finance', 'aop_column_mapping.json'
         )
 
@@ -690,7 +691,7 @@ class AOPUploadService(BaseService):
             logger.info(f"Loaded column mapping from {config_path}")
 
         except FileNotFoundError:
-            logger.warning(f"Column mapping configuration not found at {config_path}, using defaults")
+            logger.warning(f"Column mapping configuration not found at {config_path}, using defaults. Expected file location: core_platform/configuration/finance/aop_column_mapping.json")
             self._set_default_mappings()
         except json.JSONDecodeError as e:
             logger.error(f"Invalid JSON in column mapping configuration: {e}")
