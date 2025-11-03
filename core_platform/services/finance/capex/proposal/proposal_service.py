@@ -1808,25 +1808,25 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         # Attachment counts (simple aggregation) - only if already loaded
         from sqlalchemy import inspect as sa_inspect
-        from sqlalchemy.orm import NEVER_SET, NO_VALUE
 
         attachment_counts = {}
         for p in proposals:
             # ✅ Check if attachments are loaded WITHOUT triggering lazy load
             # Using SQLAlchemy inspection API to avoid async lazy load error
             insp = sa_inspect(p)
-            attachments_attr = insp.attrs.attachments
-            loaded_value = attachments_attr.loaded_value
 
-            if loaded_value not in (NEVER_SET, NO_VALUE):
+            # Check if 'attachments' is in the unloaded set
+            # If it's NOT unloaded, it means it's loaded and safe to access
+            if 'attachments' not in insp.unloaded:
                 # Attachments are loaded, safe to access
-                count = len(loaded_value) if loaded_value else 0
+                count = len(p.attachments) if p.attachments else 0
                 attachment_counts[p.id] = count
                 if count > 0:
-                    logger.debug(f"Proposal {p.id} has {count} attachments")
+                    logger.info(f"Proposal {p.id} has {count} attachments")
             else:
                 # Attachments not loaded, default to 0 (avoid lazy load in async)
                 attachment_counts[p.id] = 0
+                logger.info(f"Proposal {p.id} - attachments not loaded, using default 0")
 
         # ========================================
         # Batch fetch all required data in parallel
