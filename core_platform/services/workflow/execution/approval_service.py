@@ -695,3 +695,212 @@ class WorkflowApprovalService:
             self.logger.info(f"      ✓ User has role {business_role_code}")
 
         return True, None
+
+    async def complete_manual_step(
+        self,
+        run_id: UUID,
+        step_id: UUID,
+        decision: str,
+        comments: Optional[str] = None,
+        completed_by: UUID = None,
+        account_id: UUID = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Complete a manual workflow step (approve/reject/hold/release).
+
+        This is a flexible method for completing any manual step with a decision.
+        Supports: approve, reject, hold, release decisions.
+
+        Args:
+            run_id: Workflow run ID
+            step_id: Step run ID to complete
+            decision: Decision action (approved/rejected/hold/release)
+            comments: Optional comments
+            completed_by: User ID completing the step
+            account_id: Account ID for validation
+
+        Returns:
+            ServiceResult with completion details
+        """
+        try:
+            # Validate decision
+            valid_decisions = ["approved", "rejected", "hold", "release"]
+            if decision not in valid_decisions:
+                return ServiceResult.error_result(
+                    message=f"Invalid decision. Must be one of: {valid_decisions}",
+                    errors=["INVALID_DECISION"]
+                )
+
+            # Get the specific step
+            step_run = await self._step_repo.get_by_id(step_id)
+            if not step_run:
+                return ServiceResult.error_result(
+                    message=f"Step run {step_id} not found",
+                    errors=["STEP_NOT_FOUND"]
+                )
+
+            # Validate step belongs to the workflow run
+            if step_run.workflow_run_id != run_id:
+                return ServiceResult.error_result(
+                    message="Step does not belong to the specified workflow run",
+                    errors=["STEP_MISMATCH"]
+                )
+
+            # Validate step is in a completable state
+            if step_run.status not in ["pending", "running", "waiting"]:
+                return ServiceResult.error_result(
+                    message=f"Cannot complete step with status '{step_run.status}'",
+                    errors=["INVALID_STATUS"],
+                    metadata={
+                        "current_status": step_run.status,
+                        "expected_statuses": ["pending", "running", "waiting"]
+                    }
+                )
+
+            # RBAC: Validate user can complete this step
+            if completed_by:
+                can_complete, error_message = await self._validate_user_can_approve_step(
+                    user_id=completed_by,
+                    step_run=step_run,
+                    workflow_run_id=run_id
+                )
+
+                if not can_complete:
+                    self.logger.warning(
+                        f"❌ RBAC DENIAL: User {completed_by} cannot complete step {step_run.step_name}\n"
+                        f"   Reason: {error_message}"
+                    )
+                    return ServiceResult.error_result(
+                        message=error_message,
+                        errors=["UNAUTHORIZED_ACTION"],
+                        metadata={
+                            "user_id": str(completed_by),
+                            "step_id": str(step_id),
+                            "step_name": step_run.step_name
+                        }
+                    )
+
+                self.logger.info(f"✅ RBAC: User {completed_by} authorized to complete step")
+
+            # Concurrent modification protection: Re-check status
+            await self.session.refresh(step_run)
+
+            if step_run.status not in ["pending", "running", "waiting"]:
+                return ServiceResult.error_result(
+                    message=f"This step has already been {step_run.status}",
+                    errors=["STEP_ALREADY_COMPLETED"],
+                    metadata={
+                        "step_id": str(step_id),
+                        "current_status": step_run.status
+                    }
+                )
+
+            # Send decision signal to Temporal
+            signal_sent = await self.send_approval_decision(
+                workflow_run_id=run_id,
+                step_run_id=step_id,
+                user_id=completed_by,
+                decision=decision,
+                comment=comments
+            )
+
+            if not signal_sent:
+                self.logger.warning(f"Failed to send {decision} signal to Temporal for step {step_id}")
+
+            # Update step status based on decision
+            step_run.status = "completed"
+            step_run.completed_at = datetime.now()
+            step_run.actor_id = completed_by
+            step_run.action = decision
+            step_run.result = {"comments": comments} if comments else {}
+
+            # For rejected decisions, also set error message
+            if decision == "rejected":
+                step_run.error_message = comments
+
+            # Get all steps to determine workflow state
+            all_steps = await self._step_repo.find_by_workflow_run(
+                workflow_run_id=run_id,
+                status=None
+            )
+
+            # Determine workflow completion based on decision
+            workflow_complete = False
+            next_step_name = None
+            workflow_status = "running"
+
+            if decision in ["approved", "release"]:
+                # Check if there are more pending steps
+                next_steps = [
+                    step for step in all_steps
+                    if step.status in ["pending", "not_started"] and step.id != step_id
+                ]
+                next_steps.sort(key=lambda s: (s.sequence, s.created_at))
+
+                workflow_complete = len(next_steps) == 0
+
+                if not workflow_complete and next_steps:
+                    # Activate the next step
+                    next_step = next_steps[0]
+                    next_step.status = "pending"
+                    next_step.started_at = datetime.now() if not next_step.started_at else next_step.started_at
+                    next_step_name = next_step.step_name
+                    self.logger.info(f"Activated next step: {next_step_name}")
+
+                if workflow_complete:
+                    workflow_status = "completed"
+
+            elif decision in ["rejected", "hold"]:
+                # Workflow is stopped on rejection or hold
+                workflow_complete = True
+                workflow_status = "failed" if decision == "rejected" else "paused"
+
+            # Update workflow run status
+            workflow_run = await self._run_repo.get_by_id(run_id)
+            if workflow_run:
+                workflow_run.status = workflow_status
+                if workflow_complete:
+                    workflow_run.completed_at = datetime.now()
+
+                # Handle domain-specific updates (CapEx)
+                # TODO: Phase 4 - Move to Temporal activity
+                if workflow_complete and decision in ["approved", "rejected"]:
+                    from core_platform.entities.finance.capex import CapExProposal
+                    stmt = select(CapExProposal).where(
+                        CapExProposal.workflow_run_id == run_id
+                    )
+                    prop_result = await self.session.execute(stmt)
+                    proposal = prop_result.scalar_one_or_none()
+                    if proposal:
+                        if decision == "approved":
+                            proposal.status = "approved"
+                            proposal.approved_by = completed_by
+                            proposal.approved_at = datetime.now()
+                            proposal.is_locked = True
+                        elif decision == "rejected":
+                            proposal.status = "rejected"
+                            proposal.rejection_reason = comments
+                            proposal.updated_by = completed_by
+
+            return ServiceResult.success_result(
+                message=f"Step '{step_run.step_name}' completed with decision: {decision}",
+                data={
+                    "workflow_run_id": str(run_id),
+                    "step_id": str(step_id),
+                    "step_name": step_run.step_name,
+                    "decision": decision,
+                    "completed_by": str(completed_by) if completed_by else None,
+                    "completed_at": datetime.now().isoformat(),
+                    "comments": comments,
+                    "workflow_status": workflow_status,
+                    "next_step": next_step_name,
+                    "is_complete": workflow_complete
+                }
+            )
+
+        except Exception as e:
+            self.logger.error(f"Error completing manual step: {e}")
+            return ServiceResult.error_result(
+                message="Failed to complete manual step",
+                errors=[str(e)]
+            )

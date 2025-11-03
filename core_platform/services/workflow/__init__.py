@@ -1,15 +1,26 @@
 """
-Workflow Services
+Workflow Services - KISS Architecture (4,202 lines)
 
-Organized workflow services for definition management and execution.
+Clean, organized workflow services following CQRS pattern.
 
-Current Structure:
-- definitions/: Workflow definitions and visual workflow builder
-- execution/: Workflow runs, querying, and execution
-- core/: Core workflow services (universal workflow, approver resolution)
+Structure:
+- core/: Approver resolution (216 lines)
+- definitions/: Workflow definitions + ReactFlow visual builder (1,387 lines)
+- execution/: CQRS services - Commands & Queries (2,588 lines)
 
-Note: Cleaned up orphaned directories (analytics, initialization, registry, search)
-      and duplicate submission_service.py as part of architecture reorganization.
+Services:
+- ApproverResolutionService: Domain-agnostic approver resolution
+- WorkflowDefinitionService: Workflow schema management
+- ReactFlowWorkflowService: Visual workflow builder (n8n-style)
+- WorkflowOrchestrationService: Commands (start, pause, resume, cancel)
+- WorkflowApprovalService: Commands (approve, reject)
+- WorkflowQueryService: Queries (get, list, search, history)
+- WorkflowStepTransitionService: Step queries
+
+Cleanup History:
+- Deleted: validation/, management/ (empty directories)
+- Deleted: analytics/, initialization/, registry/, search/ (orphaned)
+- Deleted: EntityValidationService (515 lines, dead code)
 """
 
 # Definition Services
