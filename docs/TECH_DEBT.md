@@ -258,26 +258,46 @@ except Exception as e:
 
 ---
 
-### 9. Hardcoded Currency Formatting
+### 9. Currency Storage and Display Confusion
 
-**Status:** ⚠️ Partially Fixed
+**Status:** ⚠️ Misleading Documentation
 **Priority:** Low
-**Impact:** Currency display inconsistencies
+**Impact:** Developer confusion, potential bugs
 
 **Issue:**
-- Some services hardcode currency symbols/formats
-- Fixed in `capex_budget_service.py` but may exist elsewhere
+- API contract says `"Budget Requested amount (in Lacs by default)"` but stores absolute rupees
+- `currency: "Lacs"` is just a display label, not storage unit
+- Approval matrix uses absolute values (5L = 500000 rupees)
+- Developers may incorrectly enter/compare values
 
-**Current State:**
-- Most services use `display_utils.format_currency()`
-- Some legacy code may still hardcode
+**Current Implementation:**
+```python
+# Proposal entity stores absolute rupees
+amount = Column(DECIMAL(15, 2))  # 500000.00 = 5 lakhs
+
+# API contract misleading
+amount: Decimal = Field(
+    ...,
+    description="Budget Requested amount (in Lacs by default)",  # ← Wrong!
+    example=500000.00  # Absolute rupees
+)
+
+# Approval matrix uses absolute values
+"conditions": {"amount_min": 500001, "amount_max": 1000000}  # 5-10L
+```
 
 **Proper Fix:**
-- Audit all services for hardcoded currency
-- Use centralized currency formatting utility
-- Support multi-currency properly
+- Update API contract documentation to clarify storage is in absolute rupees
+- Add validation comments explaining conversion
+- Consider storing both display unit and absolute value
+- Standardize currency handling across all modules
 
-**Estimated Effort:** 4 hours (audit + fix)
+**Files Affected:**
+- `api_gateway/contracts/v1/finance/capex/proposal.py` (documentation)
+- `api_gateway/contracts/v1/finance/capex/approval_matrix.py` (documentation)
+- `core_platform/entities/finance/capex/capex_proposal.py` (comments)
+
+**Estimated Effort:** 2 hours (documentation + validation)
 
 ---
 
