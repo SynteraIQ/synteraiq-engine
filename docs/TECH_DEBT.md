@@ -325,8 +325,8 @@ amount: Decimal = Field(
 
 ### 11. Search/List Endpoint Consolidation
 
-**Status:** ✅ Partially Complete  
-**Priority:** Low  
+**Status:** ✅ Partially Complete
+**Priority:** Low
 **Impact:** API consistency, reduced endpoint complexity
 
 **Issue:**
@@ -379,8 +379,8 @@ async def list_proposals(
 
 ### 12. Pagination Compliance Validation
 
-**Status:** ✅ Script Created  
-**Priority:** Low  
+**Status:** ✅ Script Created
+**Priority:** Low
 **Impact:** Prevents regression, enforces standards
 
 **Issue:**
