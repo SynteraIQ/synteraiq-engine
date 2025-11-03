@@ -19,8 +19,10 @@ from core_platform.entities.base import BaseEntity
 class CapExBudgetMovement(BaseEntity):
     """
     Detailed tracking of budget movements for CapEx proposals.
-    
+
     Tracks every budget operation:
+    - Create: Proposal created (lifecycle tracking)
+    - Submit: Proposal submitted for approval (lifecycle tracking)
     - Reserve: Lock budget for pending proposal
     - Release: Free budget from rejected proposal
     - Allocate: Confirm budget for approved proposal
@@ -28,18 +30,27 @@ class CapExBudgetMovement(BaseEntity):
     - Transfer In: Recipient department receives budget (cross-util)
     - Adjust: Manual adjustments
     - Spend: Actual spending recorded
-    
+
     Provides complete AOP-level budget visibility.
     """
 
     __tablename__ = "capex_budget_movements"
 
-    # Core References
-    proposal_id: Mapped[UUID] = mapped_column(
-        ForeignKey("capex_proposals.id", ondelete="CASCADE"),
+    # Tenant Scoping
+    account_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("accounts.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
-        comment="CapEx proposal this movement relates to"
+        comment="Tenant/Account owner"
+    )
+
+    # Core References
+    proposal_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("capex_proposals.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+        comment="CapEx proposal this movement relates to (optional for non-proposal movements)"
     )
 
     # Movement Type
@@ -49,7 +60,7 @@ class CapExBudgetMovement(BaseEntity):
         index=True,
         comment="Type of budget movement"
     )
-    # Values: 'reserve', 'release', 'allocate', 'transfer_out', 'transfer_in', 'adjust', 'spend'
+    # Values: 'create', 'submit', 'reserve', 'release', 'allocate', 'transfer_out', 'transfer_in', 'adjust', 'spend'
 
     # From/To Entities (Polymorphic)
     from_entity_type: Mapped[Optional[str]] = mapped_column(
@@ -238,7 +249,7 @@ class CapExBudgetMovement(BaseEntity):
         
         # Check constraints
         CheckConstraint(
-            "movement_type IN ('reserve', 'release', 'allocate', 'transfer_out', 'transfer_in', 'adjust', 'spend')",
+            "movement_type IN ('create', 'submit', 'reserve', 'release', 'allocate', 'transfer_out', 'transfer_in', 'adjust', 'spend')",
             name="chk_budget_movement_type"
         ),
         CheckConstraint(
