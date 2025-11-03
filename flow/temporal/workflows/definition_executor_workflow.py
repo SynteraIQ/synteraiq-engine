@@ -40,6 +40,17 @@ from flow.core.models import (
     StepType,
     WorkflowStatus
 )
+# Import workflow helpers (extracted logic modules)
+from flow.temporal.workflows.helpers import (
+    evaluate_step_conditions,
+    evaluate_condition,
+    get_context_value,
+    track_workflow_event,
+    update_step_status,
+    wait_for_approval_decision,
+    execute_step_with_agent,
+    execute_regular_step
+)
 # Activities should not be imported at module level in workflows
 # to avoid loading SQLAlchemy models in the workflow sandbox.
 # We'll use string references when calling activities.
@@ -626,325 +637,32 @@ class DefinitionExecutorWorkflow:
         step: Step,
         workflow_input: WorkflowInput
     ) -> StepExecutionResult:
-        """
-        Execute a regular (non-approval) step via activity.
-
-        Args:
-            step: Step to execute
-            workflow_input: Original workflow input
-
-        Returns:
-            Step execution result
-        """
-        # Log step details for debugging
-        workflow.logger.info(
-            f"_execute_regular_step - Step details",
-            extra={
-                "step_id": step.id,
-                "step_name": step.name,
-                "step_type": step.type.value,
-                "agent_type": step.agent_type,
-                "step_inputs": step.inputs
-            }
+        """Execute a regular (non-approval) step via activity (wrapper)"""
+        return await execute_regular_step(
+            step,
+            self.workflow_run_id,
+            workflow_input,
+            self.state
         )
-
-        # Prepare activity input
-        activity_input = StepExecutionInput(
-            workflow_run_id=self.workflow_run_id or UUID(),
-            step=step,
-            context=self.state.context,
-            entity_type=workflow_input.entity_type,
-            entity_id=workflow_input.entity_id,
-            workspace_id=workflow_input.workspace_id,
-            account_id=workflow_input.account_id
-        )
-
-        # Log the full activity input being sent
-        workflow.logger.info(
-            f"_execute_regular_step - Activity input prepared",
-            extra={
-                "step_id": step.id,
-                "entity_type": workflow_input.entity_type,
-                "entity_id": str(workflow_input.entity_id),
-                "workspace_id": str(workflow_input.workspace_id),
-                "account_id": str(workflow_input.account_id),
-                "context_keys": list(self.state.context.keys())
-            }
-        )
-
-        # Configure retry policy
-        retry_policy = None
-        if step.retries > 0:
-            retry_policy = RetryPolicy(
-                initial_interval=timedelta(seconds=step.retries),
-                backoff_coefficient=2.0,
-                maximum_interval=timedelta(seconds=60),
-                maximum_attempts=step.retries
-            )
-
-        # Record step start in database
-        await workflow.execute_activity(
-            "record_step_started",
-            args=[{
-                "workflow_run_id": str(self.workflow_run_id),
-                "step_id": step.id,
-                "started_at": workflow.now().isoformat(),
-                "timeout_hours": step.timeout_seconds / 3600 if step.timeout_seconds else None
-            }],
-            task_queue=ACTIVITY_TASK_QUEUE,
-            start_to_close_timeout=timedelta(seconds=10)
-        )
-
-        # Execute activity
-        workflow.logger.info(f"_execute_regular_step - Calling execute_step_activity for step {step.id}")
-
-        result: Dict[str, Any] = await workflow.execute_activity(
-            "execute_step_activity",
-            args=[activity_input],
-            task_queue=ACTIVITY_TASK_QUEUE,
-            start_to_close_timeout=timedelta(seconds=step.timeout_seconds or 300),
-            retry_policy=retry_policy,
-            heartbeat_timeout=timedelta(seconds=30)
-        )
-
-        # Log the result received from activity
-        workflow.logger.info(
-            f"_execute_regular_step - Activity result received",
-            extra={
-                "step_id": step.id,
-                "status": result.get("status"),
-                "has_outputs": bool(result.get("outputs")),
-                "has_error": bool(result.get("error")),
-                "error": result.get("error")
-            }
-        )
-
-        # Record step completion in database
-        await workflow.execute_activity(
-            "record_step_completed",
-            args=[{
-                "workflow_run_id": str(self.workflow_run_id),
-                "step_id": step.id,
-                "status": result.get("status", "completed"),
-                "outputs": result.get("outputs", {}),
-                "completed_at": workflow.now().isoformat()
-            }],
-            task_queue=ACTIVITY_TASK_QUEUE,
-            start_to_close_timeout=timedelta(seconds=10)
-        )
-
-        return StepExecutionResult(**result)
 
     async def _wait_for_approval(self, step: Step, agent: Any):
-        """
-        Wait for approval decision signal.
-        Agent has already sent notifications to approvers.
-
-        Args:
-            step: Approval step
-            agent: The approval agent instance
-        """
-        timeout_hours = step.inputs.get("timeout_hours", 72)
-
-        workflow.logger.info(f"Waiting for approval decision on step {step.id}")
-
-        # Track that step is waiting for event
-        await self._track_event(
-            event_type="step_waiting_for_event",
-            step_id=step.id,
-            step_name=step.name,
-            metadata={"wait_event": "approval_decision", "timeout_hours": timeout_hours}
+        """Wait for approval decision signal (wrapper)"""
+        await wait_for_approval_decision(
+            step,
+            self.workflow_run_id,
+            self._approval_decisions,
+            self.state,
+            self._track_event,
+            self._update_step_status
         )
-
-        # Update step status to waiting
-        await self._update_step_status(
-            step_id=step.id,
-            status="waiting"
-        )
-
-        try:
-            # Wait for signal without built-in timeout (use workflow timer instead)
-            # The timeout will be handled by an external timer/activity if needed
-            await workflow.wait_condition(
-                lambda: step.id in self._approval_decisions
-            )
-
-            # Get decision
-            decision = self._approval_decisions[step.id]
-
-            # Store decision in outputs
-            if step.id not in self.state.outputs:
-                self.state.outputs[step.id] = {}
-            self.state.outputs[step.id].update({
-                "decision": decision.decision,
-                "decided_by": str(decision.actor_id),
-                "comment": decision.comment,
-                "decided_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at)
-            })
-
-            workflow.logger.info(f"Approval decision received: {decision.decision}")
-
-            # Execute business logic based on decision
-            if decision.decision == "approved":
-                workflow.logger.info(f"Executing post-approval business logic for step {step.id}")
-
-                # Call activity to handle entity-specific approval logic
-                await workflow.execute_activity(
-                    "handle_approval_decision_activity",
-                    args=[{
-                        "entity_type": step.inputs.get("entity_type"),
-                        "entity_id": step.inputs.get("entity_id"),
-                        "decided_by": str(decision.actor_id),
-                        "decision": "approved",
-                        "comment": decision.comment,
-                        "action": step.inputs.get("action", "approval"),
-                        "step_id": step.id,
-                        "business_role_code": step.inputs.get("business_role_code")
-                    }],
-                    task_queue=ACTIVITY_TASK_QUEUE,
-                    start_to_close_timeout=timedelta(seconds=60)  # Allow time for business logic
-                )
-
-                workflow.logger.info(f"✅ Post-approval business logic completed for step {step.id}")
-
-            elif decision.decision == "rejected":
-                workflow.logger.info(f"Executing rejection business logic for step {step.id}")
-
-                # Call activity to handle entity-specific rejection logic
-                await workflow.execute_activity(
-                    "handle_rejection_decision_activity",
-                    args=[{
-                        "entity_type": step.inputs.get("entity_type"),
-                        "entity_id": step.inputs.get("entity_id"),
-                        "decided_by": str(decision.actor_id),
-                        "decision": "rejected",
-                        "reason": decision.comment or "No reason provided",
-                        "step_id": step.id,
-                        "business_role_code": step.inputs.get("business_role_code")
-                    }],
-                    task_queue=ACTIVITY_TASK_QUEUE,
-                    start_to_close_timeout=timedelta(seconds=60)
-                )
-
-                workflow.logger.info(f"✅ Rejection business logic completed for step {step.id}")
-
-            # Let agent handle notification to submitter
-            await workflow.execute_activity(
-                "send_approval_decision_notification_activity",
-                args=[{
-                    "agent_type": step.agent_type,
-                    "decision": decision.decision,
-                    "decided_by": str(decision.actor_id),
-                    "comment": decision.comment,
-                    "context": self.state.context
-                }],
-                task_queue=ACTIVITY_TASK_QUEUE,
-                start_to_close_timeout=timedelta(seconds=30)
-            )
-
-            # If rejected, fail the step
-            if decision.decision == "rejected":
-                raise Exception(f"Approval rejected: {decision.comment}")
-
-        except asyncio.TimeoutError:
-            workflow.logger.warning(f"Approval timed out for step {step.id}")
-
-            # Let agent handle timeout notification
-            await workflow.execute_activity(
-                "send_approval_timeout_notification_activity",
-                args=[{
-                    "agent_type": step.agent_type,
-                    "context": self.state.context
-                }],
-                task_queue=ACTIVITY_TASK_QUEUE,
-                start_to_close_timeout=timedelta(seconds=30)
-            )
-
-            raise
 
     # ═══════════════════════════════════════════════════════════════════════════
     # CONDITION EVALUATION: Step Execution Rules & Branching Logic
     # ═══════════════════════════════════════════════════════════════════════════
 
     async def _evaluate_step_conditions(self, step: Step) -> bool:
-        """
-        Evaluate whether a step should execute based on conditions.
-
-        Args:
-            step: Step with potential conditions
-
-        Returns:
-            True if step should execute
-        """
-        # If no conditions, always execute
-        if not hasattr(step, 'rules') or not step.rules:
-            return True
-
-        # Evaluate all rule conditions
-        for rule in step.rules:
-            if not hasattr(rule, 'conditions') or not rule.conditions:
-                continue
-
-            # All conditions must be true for rule to match
-            all_conditions_met = True
-            for condition in rule.conditions:
-                # Get value from context
-                field_value = self._get_context_value(condition.field)
-                expected_value = condition.value
-                operator = condition.operator
-
-                # Evaluate condition
-                if not self._evaluate_condition(field_value, operator, expected_value):
-                    all_conditions_met = False
-                    break
-
-            # If all conditions met, check rule action
-            if all_conditions_met:
-                if hasattr(rule, 'action') and rule.action == "SKIP":
-                    return False
-                return True
-
-        return True
-
-    def _get_context_value(self, field_path: str) -> Any:
-        """Get value from context using dot notation"""
-        parts = field_path.split('.')
-        value = self.state.context
-
-        for part in parts:
-            if isinstance(value, dict) and part in value:
-                value = value[part]
-            else:
-                return None
-
-        return value
-
-    def _evaluate_condition(
-        self,
-        actual_value: Any,
-        operator: str,
-        expected_value: Any
-    ) -> bool:
-        """Evaluate a single condition"""
-        if operator == "equals":
-            return actual_value == expected_value
-        elif operator == "not_equals":
-            return actual_value != expected_value
-        elif operator == "greater_than":
-            return actual_value > expected_value
-        elif operator == "less_than":
-            return actual_value < expected_value
-        elif operator == "greater_than_or_equal":
-            return actual_value >= expected_value
-        elif operator == "less_than_or_equal":
-            return actual_value <= expected_value
-        elif operator == "contains":
-            return expected_value in actual_value
-        elif operator == "not_contains":
-            return expected_value not in actual_value
-        else:
-            workflow.logger.warning(f"Unknown operator: {operator}")
-            return False
+        """Evaluate whether a step should execute based on conditions (wrapper)"""
+        return await evaluate_step_conditions(step, self.state)
 
     # ═══════════════════════════════════════════════════════════════════════════
     # EVENT TRACKING & STATE MANAGEMENT
@@ -958,31 +676,15 @@ class DefinitionExecutorWorkflow:
         actor_id: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None
     ) -> None:
-        """Helper to track workflow events"""
-        try:
-            await workflow.execute_activity(
-                "track_workflow_event_activity",
-                args=[{
-                    "workflow_run_id": str(self.workflow_run_id),
-                    "event_type": event_type,
-                    "step_id": step_id,
-                    "step_name": step_name,
-                    "actor_id": actor_id,
-                    "actor_type": "system",
-                    "metadata": metadata or {}
-                }],
-                task_queue=ACTIVITY_TASK_QUEUE,
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RetryPolicy(
-                    maximum_attempts=3,
-                    initial_interval=timedelta(seconds=1)
-                )
-            )
-        except Exception as e:
-            workflow.logger.error(
-                f"Failed to track event",
-                extra={"event_type": event_type, "error": str(e)}
-            )
+        """Track workflow events (wrapper)"""
+        await track_workflow_event(
+            self.workflow_run_id,
+            event_type,
+            step_id,
+            step_name,
+            actor_id,
+            metadata
+        )
 
     async def _update_step_status(
         self,
@@ -993,38 +695,16 @@ class DefinitionExecutorWorkflow:
         result: Optional[Dict[str, Any]] = None,
         error_message: Optional[str] = None
     ) -> None:
-        """Helper to update step status"""
-        try:
-            data: Dict[str, Any] = {
-                "workflow_run_id": str(self.workflow_run_id),
-                "step_id": step_id,
-                "status": status
-            }
-
-            if started_at:
-                data["started_at"] = started_at.isoformat()
-            if completed_at:
-                data["completed_at"] = completed_at.isoformat()
-            if result:
-                data["result"] = result
-            if error_message:
-                data["error_message"] = error_message
-
-            await workflow.execute_activity(
-                "update_step_status_activity",
-                args=[data],
-                task_queue=ACTIVITY_TASK_QUEUE,
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RetryPolicy(
-                    maximum_attempts=3,
-                    initial_interval=timedelta(seconds=1)
-                )
-            )
-        except Exception as e:
-            workflow.logger.error(
-                f"Failed to update step status",
-                extra={"step_id": step_id, "status": status, "error": str(e)}
-            )
+        """Update step status (wrapper)"""
+        await update_step_status(
+            self.workflow_run_id,
+            step_id,
+            status,
+            started_at,
+            completed_at,
+            result,
+            error_message
+        )
 
     async def _update_state(self) -> None:
         """Update workflow state in database"""
