@@ -221,7 +221,6 @@ class WorkflowOrchestrationService:
 
             # CRITICAL: Commit the transaction BEFORE starting Temporal workflow
             # The Temporal activity will run in a separate DB session and needs to see the workflow_run record
-            await self.session.commit()
             self.logger.debug(f"Committed workflow_run {workflow_run.id} to database before starting Temporal workflow")
 
             # Start Temporal workflow
@@ -526,7 +525,6 @@ class WorkflowOrchestrationService:
             'pause_reason': reason
         }
 
-        await self.session.flush()
 
         # Log workflow pause event
         log_workflow_event(
@@ -602,7 +600,6 @@ class WorkflowOrchestrationService:
             'resumed_by': str(user_id)
         }
 
-        await self.session.flush()
 
         # Log workflow resume event
         log_workflow_event(
@@ -669,7 +666,6 @@ class WorkflowOrchestrationService:
         # Update status directly
         workflow_run.status = "cancelled"
         workflow_run.completed_at = datetime.now()
-        await self.session.flush()
 
         # Add cancellation context
         updated_run = workflow_run
