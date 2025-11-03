@@ -18,8 +18,8 @@ from fastapi import APIRouter, Depends, Query, Body, File, UploadFile, Form, Res
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.service_handler import ServiceHandler
-from api_gateway.dependencies.auth import CurrentUser, get_current_user
-from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
+from api_gateway.dependencies.auth import CurrentUser, get_current_user, get_current_user_for_download
+from api_gateway.dependencies.context_resolver import resolve_context, resolve_context_for_download, ResolvedContext
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.middleware.rbac_access_middleware import RBACAccessMiddleware
@@ -634,103 +634,12 @@ async def upload_attachment(
 # ============================================================================
 # Download All Proposal Attachments
 # ============================================================================
-from fastapi import Query
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from core_platform.services.token_service import decode_token
-
-# Create security instance for download endpoint
-download_security = HTTPBearer(auto_error=False)
-
-async def get_current_user_for_download(
-    token: Optional[str] = Query(None, description="Bearer token for authentication (optional)"),
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(download_security),
-    session: AsyncSession = Depends(get_async_session)
-) -> CurrentUser:
-    """
-    Custom auth dependency for download endpoints.
-    Accepts token from either Authorization header OR query parameter.
-    """
-    # Try to get token from Authorization header first
-    actual_token = None
-    if credentials:
-        actual_token = credentials.credentials
-    # Fall back to query parameter if no Authorization header
-    elif token:
-        actual_token = token
-
-    if not actual_token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    try:
-        payload = decode_token(actual_token)
-
-        if not payload:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        # Validate required fields
-        if not payload.get("account_id"):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User must belong to an account",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        user_id = UUID(payload.get("sub") or payload.get("user_id"))
-
-        # Get user's default workspace ID
-        workspace_id = None
-        try:
-            from core_platform.entities.core.memberships import WorkspaceMembership
-            from sqlalchemy import select
-
-            stmt = select(WorkspaceMembership.workspace_id).where(
-                WorkspaceMembership.user_id == user_id
-            ).limit(1)
-            result = await session.execute(stmt)
-            first_result = result.first()
-            workspace_id = first_result[0] if first_result else None
-        except Exception:
-            # If workspace lookup fails, continue without workspace_id
-            workspace_id = None
-
-        # Convert payload dict to CurrentUser object
-        return CurrentUser(
-            id=user_id,
-            email=payload.get("email", ""),
-            username=payload.get("username"),
-            first_name=payload.get("first_name", ""),
-            last_name=payload.get("last_name", ""),
-            account_id=UUID(payload["account_id"]),
-            workspace_id=workspace_id,
-            role=payload.get("role"),
-            roles=payload.get("roles", []),
-            permissions=payload.get("permissions", [])
-        )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
 
 @router.get("/{proposal_id}/attachments/download")
 async def download_proposal_attachments(
     proposal_id: UUID,
-    ctx: ResolvedContext = Depends(resolve_context),
-    token: Optional[str] = Query(None, description="Bearer token for authentication (optional)"),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user_for_download)
+    ctx: ResolvedContext = Depends(resolve_context_for_download),
+    session: AsyncSession = Depends(get_async_session)
 ):
     """
     Download all attachments for a proposal as a ZIP file.
@@ -748,6 +657,9 @@ async def download_proposal_attachments(
     import zipfile
     import io
     import os
+
+    # Get current user from resolved context
+    current_user = ctx.current_user
 
     # Check permissions
     from core_platform.services.core.permission_service import PermissionService
