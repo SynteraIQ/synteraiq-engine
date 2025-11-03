@@ -1,6 +1,6 @@
 # Technical Debt Register
 
-> **Last Updated:** November 2, 2025  
+> **Last Updated:** November 2, 2025
 > **Purpose:** Track technical debt, workarounds, and areas requiring refactoring or improvement
 
 ---
@@ -9,8 +9,8 @@
 
 ### 1. HTTP Status Code Mismatch (Frontend/Backend)
 
-**Status:** ⚠️ Workaround Applied  
-**Priority:** High  
+**Status:** ⚠️ Workaround Applied
+**Priority:** High
 **Impact:** API responses inconsistent, potential frontend errors
 
 **Issue:**
@@ -55,8 +55,8 @@ if (response.status >= 200 && response.status < 300) {
 
 ### 2. SQLAlchemy Async Lazy Loading Workarounds
 
-**Status:** ⚠️ Workaround Applied  
-**Priority:** High  
+**Status:** ⚠️ Workaround Applied
+**Priority:** High
 **Impact:** Potential `MissingGreenlet` errors, performance concerns
 
 **Issue:**
@@ -92,8 +92,8 @@ else:
 
 ### 3. Pydantic Serialization of SQLAlchemy Entities
 
-**Status:** ⚠️ Workaround Applied  
-**Priority:** High  
+**Status:** ⚠️ Workaround Applied
+**Priority:** High
 **Impact:** Serialization errors, potential runtime failures
 
 **Issue:**
@@ -125,8 +125,8 @@ workflow_run_dict = {
 
 ### 4. Missing Search/Filter Metadata API
 
-**Status:** 📋 Planned but Not Implemented  
-**Priority:** Medium-High  
+**Status:** 📋 Planned but Not Implemented
+**Priority:** Medium-High
 **Impact:** UI cannot dynamically build search/filter interfaces
 
 **Issue:**
@@ -149,8 +149,8 @@ workflow_run_dict = {
 
 ### 5. Infinite Scrolling Not Implemented
 
-**Status:** 📋 Planned but Not Implemented  
-**Priority:** Medium  
+**Status:** 📋 Planned but Not Implemented
+**Priority:** Medium
 **Impact:** Large datasets require pagination clicks, poor UX
 
 **Issue:**
@@ -172,8 +172,8 @@ workflow_run_dict = {
 
 ### 6. Audit Trail Error Handling
 
-**Status:** ✅ Non-blocking but Needs Improvement  
-**Priority:** Medium  
+**Status:** ✅ Non-blocking but Needs Improvement
+**Priority:** Medium
 **Impact:** Audit trails may silently fail
 
 **Issue:**
@@ -203,8 +203,8 @@ except Exception as e:
 
 ### 7. Service Layer Mixin Pattern
 
-**Status:** ✅ Implemented but Could Be Standardized  
-**Priority:** Low-Medium  
+**Status:** ✅ Implemented but Could Be Standardized
+**Priority:** Low-Medium
 **Impact:** Code organization, maintainability
 
 **Issue:**
@@ -231,8 +231,8 @@ except Exception as e:
 
 ### 8. Workflow Auto-Generation Complexity
 
-**Status:** ✅ Working but Complex  
-**Priority:** Low-Medium  
+**Status:** ✅ Working but Complex
+**Priority:** Low-Medium
 **Impact:** Maintainability, debugging difficulty
 
 **Issue:**
@@ -260,8 +260,8 @@ except Exception as e:
 
 ### 9. Hardcoded Currency Formatting
 
-**Status:** ⚠️ Partially Fixed  
-**Priority:** Low  
+**Status:** ⚠️ Partially Fixed
+**Priority:** Low
 **Impact:** Currency display inconsistencies
 
 **Issue:**
@@ -283,8 +283,8 @@ except Exception as e:
 
 ### 10. Missing Comprehensive Error Types
 
-**Status:** 📋 Partial Implementation  
-**Priority:** Low  
+**Status:** 📋 Partial Implementation
+**Priority:** Low
 **Impact:** Error handling inconsistencies
 
 **Issue:**
@@ -305,8 +305,8 @@ except Exception as e:
 
 ### 11. Documentation Cleanup
 
-**Status:** ✅ Partial Cleanup Done  
-**Priority:** Low  
+**Status:** ✅ Partial Cleanup Done
+**Priority:** Low
 **Impact:** Developer experience
 
 **Completed:**
@@ -324,8 +324,8 @@ except Exception as e:
 
 ### 12. Test Coverage
 
-**Status:** 📋 Needs Improvement  
-**Priority:** Low-Medium  
+**Status:** 📋 Needs Improvement
+**Priority:** Low-Medium
 **Impact:** Regression risk
 
 **Issue:**
@@ -346,8 +346,8 @@ except Exception as e:
 
 ### 13. Router Standardization
 
-**Status:** ✅ Pagination standardized  
-**Priority:** Low  
+**Status:** ✅ Pagination standardized
+**Priority:** Low
 **Impact:** Code consistency
 
 **Completed:**
@@ -365,8 +365,8 @@ except Exception as e:
 
 ### 14. Repository Pattern Consistency
 
-**Status:** ✅ Most repositories follow pattern  
-**Priority:** Low  
+**Status:** ✅ Most repositories follow pattern
+**Priority:** Low
 **Impact:** Maintainability
 
 **Current State:**
@@ -427,5 +427,5 @@ except Exception as e:
 
 ---
 
-**Last Reviewed:** November 2, 2025  
+**Last Reviewed:** November 2, 2025
 **Next Review:** November 9, 2025
