@@ -585,7 +585,18 @@ class WorkflowSubmissionService(BaseService):
         logger.info(f"Processing workflow steps...")
 
         # Get steps from workflow definition
-        workflow_steps = workflow_def.definition.get('steps', []) if isinstance(workflow_def.definition, dict) else []
+        # Handle both flat 'steps' and nested 'step_groups' structures
+        workflow_steps = []
+        if isinstance(workflow_def.definition, dict):
+            # Try flat structure first
+            workflow_steps = workflow_def.definition.get('steps', [])
+
+            # If no flat steps, check for step_groups (CapExWorkflowResolutionService format)
+            if not workflow_steps and 'step_groups' in workflow_def.definition:
+                for group in workflow_def.definition['step_groups']:
+                    if 'steps' in group:
+                        workflow_steps.extend(group['steps'])
+                logger.info(f"  Extracted {len(workflow_steps)} steps from step_groups")
 
         # If no pre-defined steps, check for approval_matrix in definition
         if not workflow_steps and isinstance(workflow_def.definition, dict):
