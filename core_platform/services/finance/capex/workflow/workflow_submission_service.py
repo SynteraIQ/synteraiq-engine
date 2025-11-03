@@ -47,10 +47,10 @@ class WorkflowSubmissionService(BaseService):
     def __init__(
         self,
         session: AsyncSession,
-        approval_matrix_service: Optional['ApprovalMatrixService'] = None
+        workflow_resolution_service: Optional['CapExWorkflowResolutionService'] = None
     ):
         super().__init__(session)
-        self._approval_matrix_service = approval_matrix_service
+        self._workflow_resolution_service = workflow_resolution_service
 
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -949,85 +949,40 @@ class WorkflowSubmissionService(BaseService):
         current_user_id: UUID
     ) -> WorkflowDefinition:
         """
-        Auto-generate workflow definition from approval matrix.
+        Auto-generate workflow definition using CapExWorkflowResolutionService.
 
-        Logic:
-        1. Resolve approval matrix for the proposal
-        2. Convert approval levels → workflow steps
-        3. Create and save WorkflowDefinition
+        This service handles:
+        - Approval matrix matching
+        - Cross-utilization (internal/external)
+        - Budget availability checks
+        - Approver resolution
+        - Workflow definition generation
         """
-        logger.info(f"🔨 Auto-generating workflow from approval matrix...")
+        logger.info(f"🔨 Auto-generating workflow using CapExWorkflowResolutionService...")
 
-        # Get or lazy-init approval matrix service
-        if self._approval_matrix_service is None:
+        # Get or lazy-init workflow resolution service
+        if self._workflow_resolution_service is None:
             # Lazy initialization for backward compatibility
-            from core_platform.services.finance.capex import ApprovalMatrixService
-            from core_platform.repositories.finance.capex import ApprovalMatrixRepository
-            from core_platform.repositories.core.business_role import BusinessRoleRepository
+            from .capex_workflow_resolution_service import CapExWorkflowResolutionService
+            self._workflow_resolution_service = CapExWorkflowResolutionService(self.session)
 
-            matrix_repo = ApprovalMatrixRepository(self.session)
-            business_role_repo = BusinessRoleRepository(self.session)
-            self._approval_matrix_service = ApprovalMatrixService(matrix_repo, business_role_repo)
-
-        # 1. Resolve approval matrix
-        matrix_result = await self._approval_matrix_service.resolve_approval_matrix_for_proposal(
-            account_id=account_id,
-            amount=float(proposal.amount),
-            category=proposal.category,
-            workspace_id=workspace_id
+        # 1. Use CapExWorkflowResolutionService to get complete workflow definition
+        # This handles all business logic: approval matrix, cross-util, budget checks, etc.
+        workflow_dict = await self._workflow_resolution_service.resolve_workflow_for_proposal(
+            proposal=proposal
         )
 
-        if not matrix_result.success or not matrix_result.data:
-            logger.error(f"❌ No approval matrix found for proposal")
-            raise Exception(
-                f"No approval matrix configured for amount ₹{proposal.amount:,.2f} and category '{proposal.category}'. "
-                f"Please create an approval matrix first."
-            )
+        logger.info(f"✓ Resolved workflow with {len(workflow_dict.get('steps', []))} steps")
 
-        matrix = matrix_result.data
-        logger.info(f"✓ Found approval matrix: {matrix.name} with {len(matrix.approval_levels)} levels")
-
-        # 2. Convert approval matrix levels → workflow steps
-        workflow_steps = []
-        for level_data in matrix.approval_levels:
-            level_num = level_data.get("level", 1)
-            business_role_code = level_data.get("business_role_code", "Unknown")
-            sla_hours = level_data.get("sla_hours", 48)
-
-            step = {
-                "id": f"approval_level_{level_num}",
-                "name": f"Level {level_num} - {business_role_code}",
-                "type": "approval",
-                "role_requirements": [business_role_code],
-                "timeout_hours": sla_hours,
-                "required": True,
-                "threshold": {
-                    "amount": 0,  # Matrix already filtered by amount
-                    "currency": proposal.currency
-                }
-            }
-            workflow_steps.append(step)
-
-        # 3. Create workflow definition
-        workflow_definition = {
-            "steps": workflow_steps,
-            "metadata": {
-                "auto_generated": True,
-                "source": "approval_matrix",
-                "matrix_id": str(matrix.id),
-                "matrix_name": matrix.name,
-                "generated_at": datetime.now(timezone.utc).isoformat()
-            }
-        }
-
+        # 2. Create WorkflowDefinition entity from resolved workflow
         workflow_def = WorkflowDefinition(
             id=uuid4(),
             account_id=account_id,
             workspace_id=workspace_id,
             name=workflow_name,
-            description=f"Auto-generated from approval matrix: {matrix.name}",
+            description=workflow_dict.get('description', f"Auto-generated workflow for {proposal.category} proposal"),
             workflow_type="capex_approval",
-            definition=workflow_definition,
+            definition=workflow_dict,  # Full workflow definition with all business logic applied
             status="published",
             is_active=True,
             created_by=current_user_id,
@@ -1037,5 +992,8 @@ class WorkflowSubmissionService(BaseService):
         self.session.add(workflow_def)
         # ✅ NO session.flush() - FastAPI handles transactions
 
-        logger.info(f"✅ Auto-generated workflow definition: {workflow_def.id} with {len(workflow_steps)} approval steps")
+        logger.info(f"✅ Auto-generated workflow definition: {workflow_def.id}")
+        logger.info(f"   - Approval steps: {len([s for s in workflow_dict.get('steps', []) if s.get('type') == 'approval'])}")
+        logger.info(f"   - Cross-util steps: {len([s for s in workflow_dict.get('steps', []) if 'cross' in s.get('type', '').lower()])}")
+
         return workflow_def
