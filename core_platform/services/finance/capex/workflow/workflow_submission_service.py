@@ -964,7 +964,7 @@ class WorkflowSubmissionService(BaseService):
             from core_platform.services.finance.capex import ApprovalMatrixService
             from core_platform.repositories.finance.capex import ApprovalMatrixRepository
             from core_platform.repositories.core.business_role import BusinessRoleRepository
-            
+
             matrix_repo = ApprovalMatrixRepository(self.session)
             business_role_repo = BusinessRoleRepository(self.session)
             self._approval_matrix_service = ApprovalMatrixService(matrix_repo, business_role_repo)
