@@ -104,13 +104,46 @@ class AzureSSOConfig:
                 logger.info("Successfully fetched and cached Azure JWKS keys")
                 return jwks_data
 
-        except Exception as e:
-            logger.error(f"Failed to fetch Azure JWKS keys: {str(e)}")
-            # Return cached keys if available, even if expired
+        except (httpx.ConnectTimeout, httpx.TimeoutException) as e:
+            logger.error(f"Timeout while fetching Azure JWKS keys: {str(e)}")
             if self._jwks_cache:
-                logger.warning("Using expired JWKS cache due to fetch failure")
+                logger.warning("Using expired JWKS cache due to timeout")
                 return self._jwks_cache
-            raise AuthenticationException("Unable to validate Azure token - JWKS unavailable")
+            raise AuthenticationException(
+                "Unable to connect to Azure authentication service. Please check your network connection and try again.",
+                code="AZURE_CONNECTION_TIMEOUT",
+                details={"error_type": "timeout", "service": "azure_jwks"}
+            )
+        except (httpx.ConnectError, httpx.NetworkError) as e:
+            logger.error(f"Network error while fetching Azure JWKS keys: {str(e)}")
+            if self._jwks_cache:
+                logger.warning("Using expired JWKS cache due to network error")
+                return self._jwks_cache
+            raise AuthenticationException(
+                "Unable to reach Azure authentication service. Please check your network connection and try again.",
+                code="AZURE_NETWORK_ERROR",
+                details={"error_type": "network_error", "service": "azure_jwks"}
+            )
+        except httpx.HTTPStatusError as e:
+            logger.error(f"HTTP error while fetching Azure JWKS keys: {e.response.status_code} - {e.response.text}")
+            if self._jwks_cache:
+                logger.warning(f"Using expired JWKS cache due to HTTP {e.response.status_code} error")
+                return self._jwks_cache
+            raise AuthenticationException(
+                f"Azure authentication service returned an error (HTTP {e.response.status_code}). Please try again later.",
+                code="AZURE_SERVICE_ERROR",
+                details={"error_type": "http_error", "status_code": e.response.status_code, "service": "azure_jwks"}
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error while fetching Azure JWKS keys: {str(e)}", exc_info=True)   
+            if self._jwks_cache:
+                logger.warning("Using expired JWKS cache due to unexpected error")
+                return self._jwks_cache
+            raise AuthenticationException(
+                "Unable to validate Azure token - authentication service unavailable. Please try again later.",
+                code="AZURE_SERVICE_UNAVAILABLE",
+                details={"error_type": "unexpected_error", "service": "azure_jwks"}
+            )
 
 
 class AzureSSOService(BaseService):
@@ -294,12 +327,22 @@ class AzureSSOService(BaseService):
 
             return claims
 
+        except AuthenticationException:
+            raise
         except JWTError as e:
             logger.warning(f"Azure token validation failed: {str(e)}")
-            raise AuthenticationException(f"Invalid Azure token: {str(e)}")
+            raise AuthenticationException(
+                f"Invalid Azure token: {str(e)}",
+                code="AZURE_TOKEN_INVALID",
+                details={"error_type": "jwt_validation_error"}
+            )
         except Exception as e:
-            logger.error(f"Unexpected error validating Azure token: {str(e)}")
-            raise AuthenticationException("Azure token validation failed")
+            logger.error(f"Unexpected error validating Azure token: {str(e)}", exc_info=True)
+            raise AuthenticationException(
+                "Azure token validation failed due to an unexpected error",
+                code="AZURE_VALIDATION_ERROR",
+                details={"error_type": "unexpected_error"}
+            )
 
     async def verify_azure_token_and_get_user(
         self,
