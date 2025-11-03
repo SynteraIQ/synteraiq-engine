@@ -280,8 +280,9 @@ async def transfer_budget(
 
     service_result = await handler.execute_service(
         service_class=CrossUtilizationService,
-        method_name="apply_budget_transfer",
-        request_id=request_id
+        method_name="execute_budget_transfers",
+        request_id=request_id,
+        performed_by=current_user.id
     )
 
     if not service_result.success:
