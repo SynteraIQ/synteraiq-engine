@@ -2,7 +2,7 @@
 Decision Handler Activities - Post-Approval Business Logic
 
 Executes entity-specific business logic after workflow approval/rejection decisions.
-Connects UniversalWorkflow approval signals to CapEx service layer.
+Connects DefinitionExecutorWorkflow approval signals to CapEx service layer.
 """
 from typing import Dict, Any
 from uuid import UUID

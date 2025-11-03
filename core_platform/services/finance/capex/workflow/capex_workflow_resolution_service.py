@@ -545,10 +545,10 @@ class CapExWorkflowResolutionService:
                     }
                 })
 
-        # Add standard approval steps with proper IDs for UniversalWorkflowService
+        # Add standard approval steps with proper IDs for DefinitionExecutorWorkflow
         for idx, step in enumerate(approval_steps, start=1):
             steps.append({
-                "id": f"approval_level_{step['level_order']}",  # Required by UniversalWorkflowService
+                "id": f"approval_level_{step['level_order']}",  # Required by DefinitionExecutorWorkflow
                 "name": f"Level {step['level_order']}: {step['business_role_name']}",  # Required
                 "type": "approval",
                 "agent_type": "approval",  # Use approval agent for all main approval steps

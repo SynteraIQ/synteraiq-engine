@@ -4,7 +4,7 @@ Temporal Execution Engine
 Type-safe, observable, fault-tolerant workflow execution.
 """
 
-from .workflows.universal_workflow import UniversalWorkflow
+from .workflows.definition_executor_workflow import DefinitionExecutorWorkflow
 from .models import (
     WorkflowInput,
     WorkflowOutput,
@@ -25,7 +25,7 @@ from .models import (
 
 __all__ = [
     # Workflows
-    "UniversalWorkflow",
+    "DefinitionExecutorWorkflow",
 
     # Models
     "WorkflowInput",

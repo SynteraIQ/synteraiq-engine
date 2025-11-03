@@ -18,7 +18,7 @@ from datetime import timedelta
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from flow.temporal.workflows.universal_workflow import UniversalWorkflow
+from flow.temporal.workflows.definition_executor_workflow import DefinitionExecutorWorkflow
 from flow.temporal.activities import (
     execute_step_activity,
     send_approval_notification_activity,
@@ -131,7 +131,7 @@ class WorkflowWorker:
         self.worker = Worker(
             self.client,
             task_queue=self.task_queue,
-            workflows=[UniversalWorkflow],  # Universal orchestrator for all entity types
+            workflows=[DefinitionExecutorWorkflow],  # Database-driven workflow orchestrator
             activities=[
                 # Step execution
                 execute_step_activity,

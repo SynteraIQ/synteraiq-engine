@@ -5,7 +5,7 @@ API endpoints for sending signals to running Temporal workflows.
 Enables UI callbacks (approvals, edits, etc.) to reach workflows.
 
 Architecture:
-  UI → POST /workflows/{id}/signal → Temporal Client → UniversalWorkflow signal handler
+  UI → POST /workflows/{id}/signal → Temporal Client → DefinitionExecutorWorkflow signal handler
 """
 
 from typing import Dict, Any, List, Optional

@@ -811,7 +811,7 @@ class WorkflowSubmissionService(BaseService):
         proposal: CapExProposal
     ) -> Optional[str]:
         """
-        Start the Temporal workflow for execution using UniversalWorkflow.
+        Start the Temporal workflow for execution using DefinitionExecutorWorkflow.
 
         Returns:
             Temporal workflow ID if started, None if Temporal not available
@@ -819,7 +819,7 @@ class WorkflowSubmissionService(BaseService):
         try:
             # Import Temporal client and workflow
             from flow.temporal.client import get_temporal_client
-            from flow.temporal.workflows.universal_workflow import UniversalWorkflow
+            from flow.temporal.workflows.definition_executor_workflow import DefinitionExecutorWorkflow
             from flow.temporal.models import WorkflowInput
             from flow.core.models import WorkflowDefinition as FlowWorkflowDefinition
             from uuid import UUID
@@ -870,13 +870,13 @@ class WorkflowSubmissionService(BaseService):
 
             # Start workflow in Temporal
             handle = await client.start_workflow(
-                UniversalWorkflow.run,
+                DefinitionExecutorWorkflow.run,
                 args=[workflow_input],
                 id=temporal_workflow_id,
                 task_queue=TEMPORAL_TASK_QUEUE
             )
 
-            logger.info(f"Started Temporal UniversalWorkflow: {handle.id}")
+            logger.info(f"Started Temporal DefinitionExecutorWorkflow: {handle.id}")
             return handle.id
 
         except ImportError as e:

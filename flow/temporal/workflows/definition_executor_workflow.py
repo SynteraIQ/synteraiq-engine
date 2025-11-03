@@ -1,15 +1,17 @@
 """
-Universal Workflow - Type-Safe Temporal Workflow
+Definition Executor Workflow - Database-Driven Temporal Workflow
 
-Domain-agnostic workflow that executes ANY workflow definition through
-dynamic agent resolution.
+Executes workflow definitions stored in the database through dynamic agent resolution.
+Supports multi-domain workflows (Finance, HR, Procurement, etc.) with conditional logic,
+parallel/sequential execution, and comprehensive state management.
 
 Features:
-- Type-safe execution
-- Signal-based approvals
-- State management
-- Comprehensive tracking
-- Fault tolerance
+- Database-driven execution (reads WorkflowDefinition from DB)
+- Dynamic agent resolution (core, domain, custom agents)
+- Type-safe execution with full observability
+- Signal-based approvals and workflow control
+- State management and fault tolerance
+- Supports 12+ step types (approval, validation, notification, computation, etc.)
 """
 
 from typing import Dict, Any, List, Optional
@@ -49,24 +51,41 @@ ACTIVITY_TASK_QUEUE = "workflow-execution-queue"
 
 
 @workflow.defn
-class UniversalWorkflow:
+class DefinitionExecutorWorkflow:
     """
-    Universal, type-safe workflow executor.
+    Database-driven workflow executor.
 
-    Executes ANY workflow definition through dynamic agent resolution.
-    Supports approvals, parallel execution, conditional branching, and more.
+    Executes workflow definitions from the database through dynamic agent resolution.
+    Supports multi-domain workflows with conditional logic, parallel execution, and
+    comprehensive state management.
+
+    Architecture:
+    - Reads WorkflowDefinition from database (created via React Flow UI)
+    - Dynamically resolves agents (core, domain, custom) per step
+    - Executes step groups sequentially or in parallel
+    - Tracks state, events, and outputs throughout execution
 
     State Management:
     - All state stored in workflow instance variables
-    - Survives restarts and failures
+    - Survives restarts and failures (Temporal durability)
     - Queryable via workflow queries
 
-    Signals:
+    Signals (External Control):
     - approve_step: Approve/reject approval steps
     - pause: Pause workflow execution
     - resume: Resume paused workflow
     - cancel: Cancel workflow execution
+
+    Queries (Status Access):
+    - get_status: Current workflow status
+    - get_state: Full workflow state
+    - get_outputs: Workflow outputs
+    - get_pending_approvals: Pending approval steps
     """
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # INITIALIZATION & STATE MANAGEMENT
+    # ═══════════════════════════════════════════════════════════════════════════
 
     def __init__(self):
         """Initialize workflow state"""
@@ -94,7 +113,11 @@ class UniversalWorkflow:
         # Approval decisions (step_id -> decision)
         self._approval_decisions: Dict[str, ApprovalDecision] = {}
 
-        logger.info("UniversalWorkflow initialized")
+        logger.info("DefinitionExecutorWorkflow initialized")
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # MAIN ORCHESTRATION: Workflow Entry Point & Step Group Execution
+    # ═══════════════════════════════════════════════════════════════════════════
 
     @workflow.run
     async def run(self, input: WorkflowInput) -> WorkflowOutput:
@@ -432,6 +455,10 @@ class UniversalWorkflow:
 
                 if should_execute:
                     await self._execute_step(step, workflow_input, step_group)
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STEP EXECUTION: Individual Step Processing (Regular, Approval, Conditional)
+    # ═══════════════════════════════════════════════════════════════════════════
 
     async def _execute_step(
         self,
@@ -835,6 +862,10 @@ class UniversalWorkflow:
 
             raise
 
+    # ═══════════════════════════════════════════════════════════════════════════
+    # CONDITION EVALUATION: Step Execution Rules & Branching Logic
+    # ═══════════════════════════════════════════════════════════════════════════
+
     async def _evaluate_step_conditions(self, step: Step) -> bool:
         """
         Evaluate whether a step should execute based on conditions.
@@ -914,6 +945,10 @@ class UniversalWorkflow:
         else:
             workflow.logger.warning(f"Unknown operator: {operator}")
             return False
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # EVENT TRACKING & STATE MANAGEMENT
+    # ═══════════════════════════════════════════════════════════════════════════
 
     async def _track_event(
         self,
@@ -998,9 +1033,9 @@ class UniversalWorkflow:
         # This method is a no-op for now
         workflow.logger.debug("Workflow state updated in-memory (no DB activity needed)")
 
-    # ==========================================================================
-    # Signals (External Control)
-    # ==========================================================================
+    # ═══════════════════════════════════════════════════════════════════════════
+    # SIGNALS: External Control (Approval, Pause, Resume, Cancel)
+    # ═══════════════════════════════════════════════════════════════════════════
 
     @workflow.signal(name="approval_decision")
     async def approve_step(self, decision: Dict[str, Any]) -> None:
@@ -1253,9 +1288,9 @@ class UniversalWorkflow:
 
         await self._update_state()
 
-    # ==========================================================================
-    # Queries (State Inspection)
-    # ==========================================================================
+    # ═══════════════════════════════════════════════════════════════════════════
+    # QUERIES: State Inspection & Status Access
+    # ═══════════════════════════════════════════════════════════════════════════
 
     @workflow.query
     def get_status(self) -> Dict[str, Any]:

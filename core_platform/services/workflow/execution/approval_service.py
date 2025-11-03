@@ -31,7 +31,7 @@ from core_platform.repositories import (
 )
 from core_platform.repositories.workflow.step_run import StepRunRepository
 from flow.core.models import WorkflowDefinition as WorkflowModel
-from flow.temporal.workflows import UniversalWorkflow
+from flow.temporal.workflows import DefinitionExecutorWorkflow
 
 # Constants
 DEFAULT_TIMEOUT_MINUTES = 10080  # 7 days

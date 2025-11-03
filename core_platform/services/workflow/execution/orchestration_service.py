@@ -29,7 +29,7 @@ from core_platform.repositories import (
     WorkflowRunRepository
 )
 from flow.core.models import WorkflowDefinition as WorkflowModel
-from flow.temporal.workflows import UniversalWorkflow
+from flow.temporal.workflows import DefinitionExecutorWorkflow
 
 # Constants
 DEFAULT_TIMEOUT_MINUTES = 10080  # 7 days
@@ -469,7 +469,7 @@ class WorkflowOrchestrationService:
 
             # Start actual Temporal workflow with proper input
             handle = await self.temporal_client.start_workflow(
-                UniversalWorkflow.run,
+                DefinitionExecutorWorkflow.run,
                 workflow_input,  # Pass the WorkflowInput Pydantic object
                 id=temporal_workflow_id,
                 task_queue=TEMPORAL_TASK_QUEUE

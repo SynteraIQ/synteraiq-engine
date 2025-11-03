@@ -284,7 +284,7 @@ async def reject_proposal(proposal_id: str, reason: str):
 #
 # Phase 4 Changes:
 #   1. Implement these activities fully
-#   2. Update UniversalWorkflow to call these activities after step approval/rejection
+#   2. Update DefinitionExecutorWorkflow to call these activities after step approval/rejection
 #   3. Remove domain-specific logic from WorkflowApprovalService
 #   4. WorkflowApprovalService remains purely workflow orchestration (domain-agnostic)
 

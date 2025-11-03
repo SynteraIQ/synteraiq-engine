@@ -3,28 +3,41 @@ Temporal Workflows
 
 WORKFLOW:
 
-UniversalWorkflow - The ONLY workflow
-  - Domain-agnostic orchestrator for ALL entity types
-  - Executes steps via dynamic agent resolution
-  - All domain-specific logic in agents, NOT workflows
+DefinitionExecutorWorkflow - Database-Driven Workflow Orchestrator
+  - Executes workflow definitions stored in the database
+  - Created via React Flow visual builder UI
+  - Domain-agnostic: supports Finance, HR, Procurement, etc.
+  - Dynamic agent resolution (core, domain, custom agents)
+  - Supports 12+ step types (approval, validation, notification, computation, etc.)
 
 ARCHITECTURE:
-  UniversalWorkflow (orchestration)
-    └─> Agents (domain logic)
-        └─> Services/Helpers (business logic)
-            └─> Repositories (data access)
+  DefinitionExecutorWorkflow (orchestration)
+    └─> Agent Registry (dynamic resolution)
+        └─> Agents (domain logic)
+            └─> Services/Helpers (business logic)
+                └─> Repositories (data access)
 
 EXAMPLES:
-  - CapEx Approval: UniversalWorkflow + BudgetCheckAgent + ApprovalAgent
-  - Cross-Utilization: UniversalWorkflow + CrossUtilizationAgent (iterative)
-  - Hiring: UniversalWorkflow + ResourceAllocationAgent + ApprovalAgent
+  - CapEx Approval: DefinitionExecutorWorkflow + BudgetCheckAgent + ApprovalAgent
+  - Cross-Utilization: DefinitionExecutorWorkflow + CrossUtilizationAgent
+  - Hiring Process: DefinitionExecutorWorkflow + BackgroundCheckAgent + OfferGeneratorAgent
+  - Procurement: DefinitionExecutorWorkflow + VendorVerificationAgent + PriceComparisonAgent
+
+DESIGN PATTERN:
+  This is a definition-based (database-driven) workflow pattern, similar to:
+  - Zapier/n8n workflow automation
+  - Camunda process orchestration
+  - Temporal's workflow-as-config pattern
+
+  For complex domain-specific workflows, consider adding code-first workflows
+  alongside this definition executor.
 
 DELETED (2025-11-02):
-- CapExProposalWorkflow → Use UniversalWorkflow
-- ConductorWorkflow → Duplicate of UniversalWorkflow
-- CrossUtilizationWorkflow → Use CrossUtilizationAgent instead (domain logic in agent, not workflow)
+- CapExProposalWorkflow → Merged into DefinitionExecutorWorkflow
+- ConductorWorkflow → Duplicate, removed
+- CrossUtilizationWorkflow → Use CrossUtilizationAgent instead
 """
 
-from .universal_workflow import UniversalWorkflow
+from .definition_executor_workflow import DefinitionExecutorWorkflow
 
-__all__ = ["UniversalWorkflow"]
+__all__ = ["DefinitionExecutorWorkflow"]
