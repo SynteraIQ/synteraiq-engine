@@ -29,6 +29,8 @@ from core_platform.repositories.finance.capex import (
     AOPProjectYearRepository,
     CapExBudgetMovementRepository,
 )
+from core_platform.repositories.finance.capex.budget.cross_utilization_allocation import CrossUtilizationAllocationRepository
+from core_platform.repositories.finance.capex.budget.cross_utilization_request import CrossUtilizationRequestRepository
 from core_platform.exceptions import ResourceNotFoundException
 from dataclasses import dataclass
 
@@ -706,8 +708,22 @@ class CapExBudgetService(BaseService):
         # Get currency from source budget allocation
         source_currency = source_budget.currency if source_budget and source_budget.currency else "LACS"
 
+        # Fetch allocation to get request and proposal_id
+        allocation_repo = CrossUtilizationAllocationRepository(self.session)
+        request_repo = CrossUtilizationRequestRepository(self.session)
+
+        allocation = await allocation_repo.get_by_id(allocation_id)
+        proposal_id_value = None
+
+        if allocation:
+            request = await request_repo.get_by_id(allocation.request_id)
+            if request and request.triggering_entity_type == "CapExProposal":
+                proposal_id_value = request.triggering_entity_id
+
         movement = CapExBudgetMovement(
-            movement_type="cross_util_transfer",
+            account_id=source_budget.account_id,
+            proposal_id=proposal_id_value,
+            movement_type="transfer_out",
             from_entity_type="AOPProject",
             from_entity_id=from_project_id,
             to_entity_type="Department",
@@ -718,7 +734,7 @@ class CapExBudgetService(BaseService):
             fiscal_year=fiscal_year,
             performed_by=performed_by,
             performed_at=datetime.now(timezone.utc),
-            reason="Cross-utilization budget transfer"
+            reason="Cross-utilization budget transfer from AOP project to department"
         )
 
         self.session.add(movement)

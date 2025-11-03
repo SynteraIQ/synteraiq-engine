@@ -1312,6 +1312,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         movement = CapExBudgetMovement(
             id=uuid4(),
+            account_id=proposal.account_id,
             proposal_id=proposal.id,
             movement_type='create',
             from_entity_type=None,
@@ -1361,6 +1362,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         movement = CapExBudgetMovement(
             id=uuid4(),
+            account_id=proposal.account_id,
             proposal_id=proposal.id,
             movement_type='submit',
             from_entity_type='CapExProposal',

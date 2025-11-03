@@ -34,12 +34,21 @@ class CapExBudgetMovement(BaseEntity):
 
     __tablename__ = "capex_budget_movements"
 
-    # Core References
-    proposal_id: Mapped[UUID] = mapped_column(
-        ForeignKey("capex_proposals.id", ondelete="CASCADE"),
+    # Tenant Scoping
+    account_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("accounts.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
-        comment="CapEx proposal this movement relates to"
+        comment="Tenant/Account owner"
+    )
+
+    # Core References
+    proposal_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("capex_proposals.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+        comment="CapEx proposal this movement relates to (optional for non-proposal movements)"
     )
 
     # Movement Type
