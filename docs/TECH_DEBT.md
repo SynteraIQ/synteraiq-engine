@@ -323,7 +323,105 @@ amount: Decimal = Field(
 
 ## 📋 Low Priority (Nice to Have)
 
-### 11. Documentation Cleanup
+### 11. Search/List Endpoint Consolidation
+
+**Status:** ✅ Partially Complete  
+**Priority:** Low  
+**Impact:** API consistency, reduced endpoint complexity
+
+**Issue:**
+- Some routers still have separate `/search` and list endpoints
+- CapEx routers consolidated (proposal, approval)
+- Other modules may still have duplicate endpoints
+- Inconsistent query parameter naming across modules
+
+**Completed:**
+- ✅ CapEx proposal: Consolidated search into GET with filters
+- ✅ CapEx approval: Removed separate search service
+- ✅ Pagination standardized via `pagination_helper.py`
+- ✅ All CapEx routers use consistent pagination
+
+**Pattern (Correct):**
+```python
+@router.get("")  # Single endpoint for list + search
+async def list_proposals(
+    page: int = 1,
+    page_size: int = 100,
+    status: Optional[str] = None,        # Filter
+    department_id: Optional[UUID] = None, # Filter
+    search: Optional[str] = None,         # Search term
+    sort_by: str = "created_at",
+    sort_order: str = "desc",
+):
+    # Returns paginated response with filters_applied metadata
+```
+
+**Anti-Pattern (Deprecated):**
+```python
+@router.get("")           # List endpoint
+@router.post("/search")   # Separate search endpoint (❌ deprecated)
+@router.get("/search/metadata")  # Metadata endpoint (❌ duplicate)
+```
+
+**Remaining Work:**
+- Audit non-CapEx routers for duplicate endpoints
+- Knowledge module (`review.py`, `search.py`) may have separate endpoints
+- Workflow module (`definition.py`, `execution.py`) may have inconsistencies
+
+**Files to Review:**
+- `api_gateway/routers/knowledge/` (review, search)
+- `api_gateway/routers/workflow/` (definition, execution)
+- `api_gateway/routers/core/` (may have inconsistencies)
+
+**Estimated Effort:** 6 hours (audit + consolidation + testing)
+
+---
+
+### 12. Pagination Compliance Validation
+
+**Status:** ✅ Script Created  
+**Priority:** Low  
+**Impact:** Prevents regression, enforces standards
+
+**Issue:**
+- Pagination standardized but no automated checks
+- New endpoints may not follow the pattern
+- Manual validation required
+
+**Completed:**
+- ✅ Created `scripts/validate_pagination_compliance.py`
+- ✅ Checks for `pagination_helper` imports
+- ✅ All current routers passing validation
+
+**Script Output:**
+```
+✅ All routers use pagination_helper!
+
+Compliant routers (15):
+  ✅ capex/aop.py
+  ✅ capex/approval.py
+  ✅ capex/approval_matrix.py
+  ✅ capex/attachment.py
+  ✅ capex/proposal.py
+  ✅ core/account.py
+  ✅ core/department.py
+  ... and 8 more
+```
+
+**Proper Fix:**
+- Add to CI/CD pipeline (pre-commit or GitHub Actions)
+- Fail builds if pagination pattern violated
+- Add to code review checklist
+
+**Files:**
+- `scripts/validate_pagination_compliance.py` (validator)
+- `.github/workflows/pagination-check.yml` (CI integration - not created yet)
+
+**Estimated Effort:** 2 hours (CI integration)
+
+---
+
+### 13. Documentation Cleanup
 
 **Status:** ✅ Partial Cleanup Done
 **Priority:** Low
@@ -342,7 +440,7 @@ amount: Decimal = Field(
 
 ---
 
-### 12. Test Coverage
+### 14. Test Coverage
 
 **Status:** 📋 Needs Improvement
 **Priority:** Low-Medium
@@ -364,7 +462,7 @@ amount: Decimal = Field(
 
 ## 🔧 Refactoring Opportunities
 
-### 13. Router Standardization
+### 15. Router Standardization
 
 **Status:** ✅ Pagination standardized
 **Priority:** Low
@@ -383,7 +481,7 @@ amount: Decimal = Field(
 
 ---
 
-### 14. Repository Pattern Consistency
+### 16. Repository Pattern Consistency
 
 **Status:** ✅ Most repositories follow pattern
 **Priority:** Low
@@ -409,8 +507,8 @@ amount: Decimal = Field(
 | 🔴 Critical | 2 | ~12 hours |
 | 🟡 High | 4 | ~44 hours |
 | 🟢 Medium | 5 | ~42 hours |
-| 📋 Low | 3 | ~32 hours |
-| **Total** | **14** | **~130 hours** |
+| 📋 Low | 5 | ~42 hours |
+| **Total** | **16** | **~140 hours** |
 
 ---
 
