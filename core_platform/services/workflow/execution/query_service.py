@@ -343,7 +343,7 @@ class WorkflowQueryService(BaseService):
         """
         try:
             step_runs = await self._get_step_runs_for_workflow_internal(workflow_run_id, account_id)
-            
+
             return ServiceResult.success_result(
                 message=f"Found {len(step_runs)} step runs",
                 data=step_runs,
@@ -388,7 +388,7 @@ class WorkflowQueryService(BaseService):
             # Validate decision
             if decision not in VALID_DECISIONS:
                 raise ValidationException(f"Decision must be one of {VALID_DECISIONS}, got: {decision}")
-            
+
             step_run = await self._get_step_run_internal(step_run_id, account_id)
             if not step_run:
                 raise ValidationException("Step run not found")
@@ -396,7 +396,7 @@ class WorkflowQueryService(BaseService):
             # Update decisions field in context
             if not step_run.context:
                 step_run.context = {}
-            
+
             if 'decisions' not in step_run.context:
                 step_run.context['decisions'] = []
 
@@ -430,7 +430,7 @@ class WorkflowQueryService(BaseService):
             updated_step_run = await self._step_repo.get_by_id_with_workflow(step_run_id)
 
             return updated_step_run
-            
+
         except Exception as e:
             logger.error(f"Failed to update step decision: {e}", exc_info=True)
             raise BusinessException(f"Failed to update step decision: {str(e)}")
@@ -510,7 +510,7 @@ class WorkflowQueryService(BaseService):
             step_runs_result = await self.get_step_runs_for_workflow(workflow_run_id, account_id)
             if not step_runs_result.success:
                 return step_runs_result
-            
+
             step_runs = step_runs_result.data
 
             steps_display = []
@@ -554,7 +554,7 @@ class WorkflowQueryService(BaseService):
                     "step_count": len(steps_display)
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Failed to get workflow steps display: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -880,11 +880,50 @@ class WorkflowQueryService(BaseService):
 
             workspace_info['departments'] = department_info
 
+            # ✅ Convert entities to dicts for serialization
+            workflow_run_dict = {
+                'id': str(workflow_run.id),
+                'workflow_definition_id': str(workflow_run.workflow_definition_id) if workflow_run.workflow_definition_id else None,
+                'workspace_id': str(workflow_run.workspace_id) if workflow_run.workspace_id else None,
+                'account_id': str(workflow_run.account_id) if workflow_run.account_id else None,
+                'run_number': workflow_run.run_number,
+                'entity_type': workflow_run.entity_type,
+                'entity_id': str(workflow_run.entity_id) if workflow_run.entity_id else None,
+                'status': workflow_run.status,
+                'current_step': workflow_run.current_step,
+                'started_at': workflow_run.started_at.isoformat() if workflow_run.started_at else None,
+                'started_by': str(workflow_run.started_by) if workflow_run.started_by else None,
+                'completed_at': workflow_run.completed_at.isoformat() if workflow_run.completed_at else None,
+                'completed_by': str(workflow_run.completed_by) if workflow_run.completed_by else None,
+                'context': workflow_run.context if hasattr(workflow_run, 'context') else {},
+                'created_at': workflow_run.created_at.isoformat() if workflow_run.created_at else None,
+                'updated_at': workflow_run.updated_at.isoformat() if workflow_run.updated_at else None,
+            }
+
+            steps_dicts = []
+            for step in steps:
+                step_dict = {
+                    'id': str(step.id),
+                    'workflow_run_id': str(step.workflow_run_id),
+                    'step_id': step.step_id,
+                    'step_name': step.step_name,
+                    'step_type': step.step_type,
+                    'status': step.status,
+                    'actor_id': str(step.actor_id) if hasattr(step, 'actor_id') and step.actor_id else None,
+                    'started_at': step.started_at.isoformat() if hasattr(step, 'started_at') and step.started_at else None,
+                    'completed_at': step.completed_at.isoformat() if hasattr(step, 'completed_at') and step.completed_at else None,
+                    'context': step.context if hasattr(step, 'context') and step.context else {},
+                    'result': step.result if hasattr(step, 'result') and step.result else None,
+                    'created_at': step.created_at.isoformat() if step.created_at else None,
+                    'updated_at': step.updated_at.isoformat() if step.updated_at else None,
+                }
+                steps_dicts.append(step_dict)
+
             return ServiceResult.success_result(
                 message="Workflow detail retrieved successfully",
                 data={
-                    'workflow_run': workflow_run,
-                    'steps': steps,
+                    'workflow_run': workflow_run_dict,
+                    'steps': steps_dicts,
                     'users_map': users_map,
                     'workspace_info': workspace_info,
                     'current_user_id': str(current_user_id) if current_user_id else None
