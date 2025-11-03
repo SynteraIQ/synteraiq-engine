@@ -62,9 +62,9 @@ async def list_providers(
     """
     try:
         integration_manager = IntegrationManager(session)
-        
+
         providers = await integration_manager.list_providers(active_only=True)
-        
+
         return [
             IntegrationProviderResponse(
                 id=provider.id,
@@ -76,7 +76,16 @@ async def list_providers(
             )
             for provider in providers
         ]
-        
+
+    except ValueError as e:
+        # Configuration error (e.g., missing encryption key)
+        error_msg = str(e)
+        logger.error(f"Configuration error: {error_msg}", extra={"request_id": request_id})
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Integration service is not configured properly. {error_msg}"
+        )
+
     except Exception as e:
         logger.error(f"Failed to list providers: {e}", extra={"request_id": request_id})
         raise HTTPException(
@@ -129,7 +138,19 @@ async def list_my_integrations(
                 )
         
         return responses
-        
+
+    except ValueError as e:
+        # Configuration error (e.g., missing encryption key)
+        error_msg = str(e)
+        logger.error(
+            f"Configuration error for user {current_user.id}: {error_msg}",
+            extra={"request_id": request_id}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Integration service is not configured properly. {error_msg}"
+        )
+
     except Exception as e:
         logger.error(
             f"Failed to list integrations for user {current_user.id}: {e}",
@@ -203,6 +224,14 @@ async def get_integration_details(
         
     except HTTPException:
         raise
+    except ValueError as e:
+        # Configuration error (e.g., missing encryption key)
+        error_msg = str(e)
+        logger.error(f"Configuration error: {error_msg}", extra={"request_id": request_id})
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Integration service is not configured properly. {error_msg}"
+        )
     except Exception as e:
         logger.error(
             f"Failed to get integration details: {e}",
@@ -289,6 +318,14 @@ async def connect_integration(
         
     except HTTPException:
         raise
+    except ValueError as e:
+        # Configuration error (e.g., missing encryption key)
+        error_msg = str(e)
+        logger.error(f"Configuration error: {error_msg}", extra={"request_id": request_id})
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Integration service is not configured properly. {error_msg}"
+        )
     except Exception as e:
         logger.error(
             f"Failed to initiate connection for {provider_name}: {e}",
@@ -367,6 +404,14 @@ async def disconnect_integration(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e)
         )
+    except ValueError as e:
+        # Configuration error (e.g., missing encryption key)
+        error_msg = str(e)
+        logger.error(f"Configuration error: {error_msg}", extra={"request_id": request_id})
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Integration service is not configured properly. {error_msg}"
+        )
     except Exception as e:
         logger.error(
             f"Failed to disconnect integration {integration_id}: {e}",
@@ -435,6 +480,14 @@ async def check_integration_health(
         
     except HTTPException:
         raise
+    except ValueError as e:
+        # Configuration error (e.g., missing encryption key)
+        error_msg = str(e)
+        logger.error(f"Configuration error: {error_msg}", extra={"request_id": request_id})
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Integration service is not configured properly. {error_msg}"
+        )
     except Exception as e:
         logger.error(
             f"Failed to check integration health: {e}",
