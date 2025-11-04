@@ -31,6 +31,7 @@ from core_platform.constants import (
 # Import string constants from core_platform.constants
 from core_platform.constants import (
     PROPOSAL_STATUS_DRAFT,
+    PROPOSAL_STATUS_SUBMITTED,
     PROPOSAL_STATUS_PENDING_APPROVAL,
     PROPOSAL_STATUS_APPROVED,
     PROPOSAL_STATUS_REJECTED,

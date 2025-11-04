@@ -89,12 +89,15 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
     # Proposal Status State Machine
     VALID_STATUS_TRANSITIONS = {
-        'draft': ['pending_approval', 'cancelled'],
-        'pending_approval': ['approved', 'rejected', 'returned', 'cancelled'],
+        'draft': ['submitted', 'pending_approval', 'cancelled'],  # Added 'submitted'
+        'submitted': ['pending_approval', 'draft', 'cancelled'],  # NEW: Intermediate state
+        'pending_approval': ['approved', 'rejected', 'returned', 'on_hold', 'cancelled'],
         'returned': ['pending_approval', 'draft', 'cancelled'],
         'approved': [],  # Terminal state
         'rejected': [],  # Terminal state
-        'cancelled': []  # Terminal state
+        'on_hold': ['pending_approval', 'cancelled'],  # Can resume or cancel
+        'cancelled': [],  # Terminal state
+        'withdrawn': []  # Terminal state
     }
 
     def __init__(self, session: AsyncSession):
