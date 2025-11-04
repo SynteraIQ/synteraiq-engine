@@ -350,20 +350,15 @@ class WorkflowSubmissionService(BaseService):
             )
             logger.info(f"✅ Created {step_count} step runs for workflow execution")
 
-            # 4. Start Temporal workflow FIRST (before changing proposal status)
-            temporal_workflow_id = None
-            try:
-                logger.info(f"🚀 [STEP 4/5] Starting Temporal workflow execution...")
-                temporal_workflow_id = await self._start_temporal_workflow(
-                    workflow_def=workflow_def,
-                    workflow_run=workflow_run,
-                    proposal=proposal
-                )
-                logger.info(f"✅ Temporal workflow started: {temporal_workflow_id}")
-            except Exception as e:
-                logger.warning(f"⚠️ Failed to start Temporal workflow (continuing without orchestration): {e}")
-                # Don't fail the submission if Temporal isn't available
-                # The workflow can still be tracked via database
+            # 4. Start Temporal workflow (CRITICAL - must succeed)
+            # If Temporal fails, exception will be raised and transaction rolled back
+            logger.info(f"🚀 [STEP 4/5] Starting Temporal workflow execution...")
+            temporal_workflow_id = await self._start_temporal_workflow(
+                workflow_def=workflow_def,
+                workflow_run=workflow_run,
+                proposal=proposal
+            )
+            logger.info(f"✅ Temporal workflow started: {temporal_workflow_id}")
 
             # 5. Update proposal status ONLY AFTER workflow infrastructure is ready
             logger.info(f"🔄 [STEP 5/5] Updating proposal with workflow information...")
@@ -793,12 +788,19 @@ class WorkflowSubmissionService(BaseService):
         workflow_def: WorkflowDefinition,
         workflow_run: WorkflowRun,
         proposal: CapExProposal
-    ) -> Optional[str]:
+    ) -> str:
         """
         Start the Temporal workflow for execution using DefinitionExecutorWorkflow.
 
+        CRITICAL: This method MUST succeed. If Temporal is unavailable or fails,
+        it raises BusinessException, which causes FastAPI to rollback the transaction.
+        This prevents orphaned proposal/workflow records.
+
         Returns:
-            Temporal workflow ID if started, None if Temporal not available
+            Temporal workflow ID (always successful)
+            
+        Raises:
+            BusinessException: If Temporal is unavailable or workflow fails to start
         """
         try:
             # Import Temporal client and workflow
@@ -864,12 +866,24 @@ class WorkflowSubmissionService(BaseService):
             return handle.id
 
         except ImportError as e:
-            logger.warning(f"Temporal not available (import error): {e}")
-            return None
+            logger.error(f"❌ Temporal client not available (import error): {e}", exc_info=True)
+            raise BusinessException(
+                message="Workflow orchestration system not configured properly",
+                error_code="WORKFLOW_SYSTEM_NOT_CONFIGURED",
+                details={"reason": str(e)}
+            )
         except RuntimeError as e:
             # Temporal server not running
-            logger.warning(f"Temporal server not available: {e}")
-            return None
+            logger.error(f"❌ Temporal server not available: {e}", exc_info=True)
+            raise BusinessException(
+                message="Workflow orchestration service unavailable",
+                error_code="WORKFLOW_SERVICE_UNAVAILABLE",
+                details={"reason": str(e)}
+            )
         except Exception as e:
-            logger.error(f"Failed to start Temporal workflow: {e}", exc_info=True)
-            return None
+            logger.error(f"❌ Failed to start Temporal workflow: {e}", exc_info=True)
+            raise BusinessException(
+                message="Failed to start approval workflow",
+                error_code="WORKFLOW_START_FAILED",
+                details={"reason": str(e)}
+            )
