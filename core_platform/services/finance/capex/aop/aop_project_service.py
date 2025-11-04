@@ -530,10 +530,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             department_budgets = {}
 
             for project in projects:
-                # Sum budgets
-                budget = float(project.total_budget or project.planned or 0)
-                actuals = float(project.total_actuals or project.actuals_till_date or 0)
-                balance = float(project.balance or (budget - actuals))
+                # Sum budgets (use @property methods which calculate from years)
+                budget = float(project.total_budget or 0)
+                actuals = float(project.total_actuals or 0)
+                balance = budget - actuals
 
                 total_budget += budget
                 total_actuals += actuals
