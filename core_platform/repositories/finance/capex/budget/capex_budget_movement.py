@@ -61,19 +61,20 @@ class CapExBudgetMovementRepository(BaseRepository[CapExBudgetMovement]):
         Returns:
             Tuple of (movements list, total count)
         """
-        # Build base query with join
-        stmt = select(CapExBudgetMovement).join(
-            CapExBudgetMovement.proposal
-        )
+        # Build base query
+        from core_platform.entities.finance.capex.capex_proposal import CapExProposal
+        
+        stmt = select(CapExBudgetMovement)
+
+        # Join proposal table if we need to filter by proposal fields
+        needs_proposal_join = account_id or workspace_id or playbook_id
+        if needs_proposal_join:
+            stmt = stmt.join(CapExProposal, CapExBudgetMovement.proposal_id == CapExProposal.id)
 
         # Build filters
         filters = []
         if account_id:
-            # Filter via proposal.account_id
-            from core_platform.entities.finance.capex.capex_proposal import CapExProposal
-            stmt = stmt.join(CapExProposal)
             filters.append(CapExProposal.account_id == account_id)
-
         if workspace_id:
             filters.append(CapExProposal.workspace_id == workspace_id)
         if playbook_id:
