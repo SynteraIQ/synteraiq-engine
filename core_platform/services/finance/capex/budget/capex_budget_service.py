@@ -144,11 +144,6 @@ class CapExBudgetService(BaseService):
                     "reserved": float(allocation.reserved),
                     "available_budget": float(allocation.available_budget),
                     "currency": allocation.currency or "INR",
-                    # Display formatted
-                    "total_display": self._format_amount(allocation.total_budget),
-                    "allocated_display": self._format_amount(allocation.allocated_amount),
-                    "reserved_display": self._format_amount(allocation.reserved),
-                    "available_display": self._format_amount(allocation.available_budget),
                     # Percentages
                     "allocated_percent": (float(allocation.allocated_amount) / float(allocation.total_budget) * 100) if allocation.total_budget > 0 else 0,
                     "reserved_percent": (float(allocation.reserved) / float(allocation.total_budget) * 100) if allocation.total_budget > 0 else 0,
@@ -174,11 +169,7 @@ class CapExBudgetService(BaseService):
                         "total_budget": float(total_budget),
                         "total_allocated": float(total_allocated),
                         "total_reserved": float(total_reserved),
-                        "total_available": float(total_available),
-                        "total_budget_display": self._format_amount(total_budget),
-                        "total_allocated_display": self._format_amount(total_allocated),
-                        "total_reserved_display": self._format_amount(total_reserved),
-                        "total_available_display": self._format_amount(total_available),
+                        "total_available": float(total_available)
                     }
                 }
             )
@@ -229,12 +220,7 @@ class CapExBudgetService(BaseService):
                 "available_budget": float(allocation.available_budget),
                 "currency": allocation.currency or "INR",
                 "created_at": allocation.created_at.isoformat() if allocation.created_at else None,
-                "updated_at": allocation.updated_at.isoformat() if allocation.updated_at else None,
-                # Display formatted
-                "total_display": self._format_amount(allocation.total),
-                "allocated_display": self._format_amount(allocation.allocated_amount),
-                "reserved_display": self._format_amount(allocation.reserved),
-                "available_display": self._format_amount(allocation.available_budget),
+                "updated_at": allocation.updated_at.isoformat() if allocation.updated_at else None
             }
 
             return ServiceResult.success_result(
@@ -321,14 +307,7 @@ class CapExBudgetService(BaseService):
                     "context": movement.context,
                     "performed_by": str(movement.performed_by),
                     "performed_by_name": movement.performer.full_name if movement.performer else None,
-                    "performed_at": movement.performed_at.isoformat(),
-                    "performed_at_display": movement.performed_at.strftime("%b %d, %Y %I:%M %p"),
-                    # Display formatted amounts
-                    "amount_display": self._format_amount(movement.amount),
-                    "before_allocated_display": self._format_amount(movement.before_allocated) if movement.before_allocated else None,
-                    "after_allocated_display": self._format_amount(movement.after_allocated) if movement.after_allocated else None,
-                    "before_available_display": self._format_amount(movement.before_available) if movement.before_available else None,
-                    "after_available_display": self._format_amount(movement.after_available) if movement.after_available else None,
+                    "performed_at": movement.performed_at.isoformat()
                 })
 
             logger.info(f"Found {len(movements)} budget movements (total: {total_count})")
@@ -397,16 +376,9 @@ class CapExBudgetService(BaseService):
                 "reason": movement.reason,
                 "context": movement.context,
                 "performed_by": str(movement.performed_by),
-                "performed_by_name": movement.performed_by_user.full_name if movement.performed_by_user else None,
-                "performed_by_email": movement.performed_by_user.email if movement.performed_by_user else None,
-                "performed_at": movement.performed_at.isoformat(),
-                "performed_at_display": movement.performed_at.strftime("%b %d, %Y %I:%M %p"),
-                # Display formatted amounts
-                "amount_display": self._format_amount(movement.amount),
-                "before_allocated_display": self._format_amount(movement.before_allocated) if movement.before_allocated else None,
-                "after_allocated_display": self._format_amount(movement.after_allocated) if movement.after_allocated else None,
-                "before_available_display": self._format_amount(movement.before_available) if movement.before_available else None,
-                "after_available_display": self._format_amount(movement.after_available) if movement.after_available else None,
+                "performed_by_name": movement.performer.full_name if movement.performer else None,
+                "performed_by_email": movement.performer.email if movement.performer else None,
+                "performed_at": movement.performed_at.isoformat()
             }
 
             return ServiceResult.success_result(
@@ -480,22 +452,6 @@ class CapExBudgetService(BaseService):
                 message=f"Budget check failed: {str(e)}",
                 errors=["BUDGET_CHECK_ERROR"]
             )
-
-    # ========== Helper Methods ==========
-
-    def _format_amount(self, amount) -> str:
-        """Format amount in INR with L/Cr notation"""
-        if not amount:
-            return "₹0"
-
-        amount = Decimal(str(amount))
-
-        if amount >= 10000000:  # 1 crore
-            return f"₹{amount/10000000:.2f} Cr"
-        elif amount >= 100000:  # 1 lakh
-            return f"₹{amount/100000:.2f} L"
-        else:
-            return f"₹{amount:,.2f}"
 
     # ========== Budget Availability Check Methods ==========
 
