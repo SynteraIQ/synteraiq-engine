@@ -312,7 +312,7 @@ class CapExBudgetService(BaseService):
                     "reason": movement.reason,
                     "context": movement.context,
                     "performed_by": str(movement.performed_by),
-                    "performed_by_name": movement.performed_by_user.full_name if movement.performed_by_user else None,
+                    "performed_by_name": movement.performer.full_name if movement.performer else None,
                     "performed_at": movement.performed_at.isoformat(),
                     "performed_at_display": movement.performed_at.strftime("%b %d, %Y %I:%M %p"),
                     # Display formatted amounts
