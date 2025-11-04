@@ -199,9 +199,142 @@ except Exception as e:
 
 ---
 
+### 7. Missing Generic Application/Orchestration Service Layer
+
+**Status:** 📋 Architecture Improvement Needed
+**Priority:** Medium
+**Impact:** Services have mixed responsibilities, not reusable across playbooks
+
+**Issue:**
+- No generic application/orchestration layer between routers and domain services
+- Each playbook (CapEx, Procurement, Contracts) will need workflow submission
+- Currently using workarounds (lazy properties in domain services)
+- Duplicated orchestration logic across playbooks when they're added
+- Domain services have mixed responsibilities (CRUD + orchestration)
+
+**Current Architecture (CapEx Example):**
+```
+Router (HTTP Layer)
+  └─> ProposalService (Domain Layer - mixed responsibilities)
+       ├─> Proposal CRUD
+       └─> Uses workflow_submission_service property (lazy-loaded)
+            └─> WorkflowSubmissionService
+                 └─> WorkflowResolutionService
+```
+
+**Target Architecture (Generic, Reusable):**
+```
+Router (HTTP Layer)
+  └─> PlaybookApplicationService (Generic Application/Orchestration Layer)
+       ├─> EntityService (Domain: Entity CRUD only)
+       │   └─> ProposalService / PurchaseOrderService / ContractService
+       ├─> WorkflowSubmissionService (Domain: Workflow orchestration)
+       └─> WorkflowResolutionService (Domain: Workflow resolution by playbook)
+            ├─> CapExWorkflowResolutionService
+            ├─> ProcurementWorkflowResolutionService (future)
+            └─> ContractWorkflowResolutionService (future)
+```
+
+**Generic Application Service Design:**
+```python
+class PlaybookApplicationService:
+    \"\"\"
+    Generic orchestration service for all playbooks.
+    Coordinates between entity services and workflow services.
+    \"\"\"
+    
+    def __init__(
+        self,
+        entity_service: EntityService,  # Generic interface
+        workflow_resolution_service: WorkflowResolutionService,  # Generic interface
+        workflow_submission_service: WorkflowSubmissionService
+    ):
+        self._entity_service = entity_service
+        self._resolution_service = workflow_resolution_service
+        self._submission_service = workflow_submission_service
+    
+    async def submit_entity_for_approval(
+        self,
+        entity_id: UUID,
+        submitted_by: UUID,
+        notes: Optional[str] = None
+    ) -> ServiceResult:
+        \"\"\"Generic submission - works for any entity/playbook.\"\"\"
+        # 1. Get entity
+        entity = await self._entity_service.get(entity_id)
+        
+        # 2. Generate workflow
+        workflow_def = await self._resolution_service.create_workflow_definition_for_entity(entity)
+        
+        # 3. Submit to workflow
+        result = await self._submission_service.submit_to_workflow(entity, workflow_def)
+        
+        return result
+```
+
+**Benefits of Generic Application Layer:**
+- ✅ **Reusable:** Same orchestration for CapEx, Procurement, Contracts
+- ✅ **Clean separation:** Router → Application → Domain
+- ✅ **Single responsibility:** Entity services focus on CRUD only
+- ✅ **Testable:** Easy to test each layer independently
+- ✅ **Scalable:** Add new playbooks without duplicating orchestration
+- ✅ **Follows clean architecture:** Proper hexagonal architecture
+
+**Implementation Plan:**
+1. Create **generic** interfaces/protocols:
+   - `EntityService` (protocol for any entity: proposal, PO, contract)
+   - `WorkflowResolutionService` (protocol for resolving workflows)
+2. Create `PlaybookApplicationService` (generic orchestration)
+3. Implement playbook-specific resolution services:
+   - `CapExWorkflowResolutionService` (already exists)
+   - `ProcurementWorkflowResolutionService` (future)
+   - `ContractWorkflowResolutionService` (future)
+4. Refactor ProposalService to pure CRUD (remove workflow_submission_service property)
+5. Router creates PlaybookApplicationService with CapEx-specific services
+
+**Files to Create:**
+- `core_platform/services/application/playbook_application_service.py` (GENERIC)
+- `core_platform/services/application/protocols.py` (EntityService, WorkflowResolutionService protocols)
+- `core_platform/services/application/__init__.py`
+
+**Files to Refactor:**
+- `core_platform/services/finance/capex/proposal/proposal_service.py` (remove orchestration, pure CRUD)
+- `core_platform/services/finance/capex/workflow/capex_workflow_resolution_service.py` (implement protocol)
+- Routers: Create PlaybookApplicationService with playbook-specific services
+
+**Example Usage in Router:**
+```python
+# Router creates generic application service with CapEx-specific services
+proposal_service = CapExProposalService(session)
+resolution_service = CapExWorkflowResolutionService(session)
+submission_service = WorkflowSubmissionService(session, resolution_service)
+
+# Generic application service
+app_service = PlaybookApplicationService(
+    entity_service=proposal_service,
+    workflow_resolution_service=resolution_service,
+    workflow_submission_service=submission_service
+)
+
+# Router uses generic method
+result = await app_service.submit_entity_for_approval(proposal_id, user_id, notes)
+```
+
+**Current Workaround:**
+- Lazy property pattern in ProposalService (acceptable short-term)
+- Documented in code: "When we add router/orchestration service layer later, this can be refactored"
+
+**Estimated Effort:** 20 hours (10h design + 6h implementation + 4h testing)
+
+**References:**
+- PR #3 discussion: "not the CapExApplicationService, it should be generic one, tomorrow we will add more playbooks"
+- Code location: `core_platform/services/finance/capex/proposal/proposal_service.py:117-147`
+
+---
+
 ## 🟢 Medium Priority (Improvements)
 
-### 7. Service Layer Mixin Pattern
+### 8. Service Layer Mixin Pattern
 
 **Status:** ✅ Implemented but Could Be Standardized
 **Priority:** Low-Medium
@@ -229,7 +362,7 @@ except Exception as e:
 
 ---
 
-### 8. Workflow Auto-Generation Complexity
+### 9. Workflow Auto-Generation Complexity
 
 **Status:** ✅ Working but Complex
 **Priority:** Low-Medium
@@ -258,7 +391,7 @@ except Exception as e:
 
 ---
 
-### 9. Currency Storage and Display Confusion
+### 10. Currency Storage and Display Confusion
 
 **Status:** ⚠️ Misleading Documentation
 **Priority:** Low
@@ -301,7 +434,7 @@ amount: Decimal = Field(
 
 ---
 
-### 10. Missing Comprehensive Error Types
+### 11. Missing Comprehensive Error Types
 
 **Status:** 📋 Partial Implementation
 **Priority:** Low
@@ -323,7 +456,7 @@ amount: Decimal = Field(
 
 ## 📋 Low Priority (Nice to Have)
 
-### 11. Search/List Endpoint Consolidation
+### 12. Search/List Endpoint Consolidation
 
 **Status:** ✅ Partially Complete
 **Priority:** Low
@@ -377,7 +510,7 @@ async def list_proposals(
 
 ---
 
-### 12. Pagination Compliance Validation
+### 13. Pagination Compliance Validation
 
 **Status:** ✅ Script Created
 **Priority:** Low
@@ -421,7 +554,7 @@ Compliant routers (15):
 
 ---
 
-### 13. Documentation Cleanup
+### 14. Documentation Cleanup
 
 **Status:** ✅ Partial Cleanup Done
 **Priority:** Low
@@ -440,7 +573,7 @@ Compliant routers (15):
 
 ---
 
-### 14. Test Coverage
+### 15. Test Coverage
 
 **Status:** 📋 Needs Improvement
 **Priority:** Low-Medium
@@ -462,7 +595,7 @@ Compliant routers (15):
 
 ## 🔧 Refactoring Opportunities
 
-### 15. Router Standardization
+### 16. Router Standardization
 
 **Status:** ✅ Pagination standardized
 **Priority:** Low
@@ -481,7 +614,7 @@ Compliant routers (15):
 
 ---
 
-### 16. Repository Pattern Consistency
+### 17. Repository Pattern Consistency
 
 **Status:** ✅ Most repositories follow pattern
 **Priority:** Low
