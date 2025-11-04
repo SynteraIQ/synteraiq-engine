@@ -570,3 +570,40 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
 
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+
+    async def find_stuck_proposals(
+        self,
+        max_results: int = 100
+    ) -> List[CapExProposal]:
+        """
+        Find proposals stuck in 'submitted' state with expired lock_timeout.
+
+        Used by WorkflowRecoveryService for automatic recovery.
+
+        Criteria:
+        - status = 'submitted'
+        - is_locked = True
+        - lock_timeout < now (timeout expired)
+        - deleted_at is NULL
+
+        Args:
+            max_results: Maximum number of stuck proposals to return
+
+        Returns:
+            List of stuck CapExProposal entities
+        """
+        now = datetime.now()
+
+        stmt = select(CapExProposal).where(
+            and_(
+                CapExProposal.status == 'submitted',
+                CapExProposal.is_locked == True,
+                CapExProposal.lock_timeout < now,  # Timeout expired
+                CapExProposal.deleted_at.is_(None)
+            )
+        ).options(
+            selectinload(CapExProposal.department_entity)
+        ).limit(max_results)
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())

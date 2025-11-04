@@ -593,6 +593,66 @@ async def submit_proposal(
 # Note: Old submit_proposal implementation (400+ lines) has been removed.
 # All business logic moved to CapExProposalService.submit_proposal() and helper methods.
 
+
+@router.post("/{proposal_id}/unlock")
+async def force_unlock_proposal(
+    proposal_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
+    unlock_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("capex.proposal.admin")),  # Admin permission required
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Manually unlock a stuck proposal (admin only).
+
+    Use this endpoint to recover proposals stuck in 'submitted' state
+    due to workflow failures or timeouts.
+
+    Body:
+        reason: str - Reason for manual unlock (required)
+
+    Security:
+        Requires 'capex.proposal.admin' permission
+
+    Returns:
+        200: Proposal unlocked successfully
+        400: Proposal is not locked
+        404: Proposal not found
+    """
+    from core_platform.services.finance.capex.workflow import WorkflowRecoveryService
+
+    handler = ServiceHandler(session, current_user)
+
+    # Extract reason from body
+    reason = unlock_data.get('reason')
+    if not reason:
+        handler.error_response(
+            message="Unlock reason is required",
+            code="INVALID_INPUT"
+        )
+
+    # Execute unlock
+    service_result = await handler.execute_service(
+        service_class=WorkflowRecoveryService,
+        method_name="force_unlock_proposal",
+        proposal_id=proposal_id,
+        unlocked_by=current_user.id,
+        reason=reason
+    )
+
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "UNLOCK_ERROR"
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message
+    )
+
+
 @router.post("/{proposal_id}/attachments")
 async def upload_attachment(
     proposal_id: UUID,

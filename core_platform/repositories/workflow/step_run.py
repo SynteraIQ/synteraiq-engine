@@ -14,10 +14,10 @@ from core_platform.repositories.base_repository import BaseRepository
 
 class StepRunRepository(BaseRepository[StepRun]):
     """Repository for StepRun entities."""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(StepRun, session)
-    
+
     async def find_by_workflow_run(
         self,
         workflow_run_id: UUID,
@@ -25,26 +25,43 @@ class StepRunRepository(BaseRepository[StepRun]):
     ) -> List[StepRun]:
         """
         Find all step runs for a workflow run.
-        
+
         Args:
             workflow_run_id: Workflow run UUID
             status: Optional status filter
-            
+
         Returns:
             List of StepRun entities
         """
         stmt = select(StepRun).where(
             StepRun.workflow_run_id == workflow_run_id
         )
-        
+
         if status:
             stmt = stmt.where(StepRun.status == status)
-        
+
         stmt = stmt.order_by(StepRun.sequence, StepRun.created_at)
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-    
+
+    async def find_by_workflow_run_id(
+        self,
+        workflow_run_id: UUID,
+        status: Optional[str] = None
+    ) -> List[StepRun]:
+        """
+        Alias for find_by_workflow_run (for naming consistency).
+
+        Args:
+            workflow_run_id: Workflow run UUID
+            status: Optional status filter
+
+        Returns:
+            List of StepRun entities
+        """
+        return await self.find_by_workflow_run(workflow_run_id, status)
+
     async def get_by_workflow_and_step_id(
         self,
         workflow_run_id: UUID,
@@ -52,11 +69,11 @@ class StepRunRepository(BaseRepository[StepRun]):
     ) -> Optional[StepRun]:
         """
         Get a specific step run by workflow run ID and step ID.
-        
+
         Args:
             workflow_run_id: Workflow run UUID
             step_id: Step ID string
-            
+
         Returns:
             StepRun entity or None if not found
         """
@@ -66,10 +83,10 @@ class StepRunRepository(BaseRepository[StepRun]):
                 StepRun.step_id == step_id
             )
         )
-        
+
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
-    
+
     async def find_approval_steps(
         self,
         account_id: UUID,
@@ -78,12 +95,12 @@ class StepRunRepository(BaseRepository[StepRun]):
     ) -> List[StepRun]:
         """
         Find all approval step runs for an account.
-        
+
         Args:
             account_id: Account UUID
             limit: Maximum results
             offset: Pagination offset
-            
+
         Returns:
             List of approval StepRun entities
         """
@@ -93,10 +110,10 @@ class StepRunRepository(BaseRepository[StepRun]):
                 StepRun.step_type == 'approval'
             )
         ).limit(limit).offset(offset).order_by(StepRun.created_at.desc())
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-    
+
     async def update_approval_decision(
         self,
         step_run_id: UUID,
@@ -106,13 +123,13 @@ class StepRunRepository(BaseRepository[StepRun]):
     ) -> Optional[StepRun]:
         """
         Update a step run with approval decision.
-        
+
         Args:
             step_run_id: Step run UUID
             approved: Whether approved or rejected
             user_id: User making the decision
             comment: Optional comment
-            
+
         Returns:
             Updated StepRun entity
         """
@@ -122,7 +139,7 @@ class StepRunRepository(BaseRepository[StepRun]):
             "decided_at": datetime.utcnow().isoformat(),
             "comment": comment
         }
-        
+
         stmt = update(StepRun).where(
             StepRun.id == step_run_id
         ).values(
@@ -133,12 +150,12 @@ class StepRunRepository(BaseRepository[StepRun]):
             updated_by=user_id,
             updated_at=datetime.utcnow()
         ).returning(StepRun)
-        
+
         result = await self.session.execute(stmt)
-        await self.session.commit()
-        
+        # Note: Caller handles commit via FastAPI dependency injection
+
         return result.scalar_one_or_none()
-    
+
     async def get_current_step(self, workflow_run_id: UUID) -> Optional[StepRun]:
         """
         Get the current active step for a workflow run.

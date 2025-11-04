@@ -836,6 +836,7 @@ async def _update_proposal_on_first_step_start(
         proposal.locked_at = datetime.now(timezone.utc).replace(tzinfo=None)
         proposal.locked_by = workflow_run.started_by
         proposal.lock_reason = 'workflow_started'
+        proposal.lock_timeout = None  # Clear timeout - workflow is now healthy
         proposal.workflow_state = {
             **(proposal.workflow_state or {}),
             'awaiting_executor': False,  # No longer waiting

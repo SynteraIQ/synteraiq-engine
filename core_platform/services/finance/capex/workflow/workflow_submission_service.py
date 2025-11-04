@@ -10,7 +10,7 @@ Clean architecture implementation:
 import logging
 from typing import Dict, Any, Optional, List
 from uuid import UUID, uuid4
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -350,20 +350,15 @@ class WorkflowSubmissionService(BaseService):
             )
             logger.info(f"✅ Created {step_count} step runs for workflow execution")
 
-            # 4. Start Temporal workflow FIRST (before changing proposal status)
-            temporal_workflow_id = None
-            try:
-                logger.info(f"🚀 [STEP 4/5] Starting Temporal workflow execution...")
-                temporal_workflow_id = await self._start_temporal_workflow(
-                    workflow_def=workflow_def,
-                    workflow_run=workflow_run,
-                    proposal=proposal
-                )
-                logger.info(f"✅ Temporal workflow started: {temporal_workflow_id}")
-            except Exception as e:
-                logger.warning(f"⚠️ Failed to start Temporal workflow (continuing without orchestration): {e}")
-                # Don't fail the submission if Temporal isn't available
-                # The workflow can still be tracked via database
+            # 4. Start Temporal workflow (CRITICAL - must succeed)
+            # If Temporal fails, exception will be raised and transaction rolled back
+            logger.info(f"🚀 [STEP 4/5] Starting Temporal workflow execution...")
+            temporal_workflow_id = await self._start_temporal_workflow(
+                workflow_def=workflow_def,
+                workflow_run=workflow_run,
+                proposal=proposal
+            )
+            logger.info(f"✅ Temporal workflow started: {temporal_workflow_id}")
 
             # 5. Update proposal status ONLY AFTER workflow infrastructure is ready
             logger.info(f"🔄 [STEP 5/5] Updating proposal with workflow information...")
@@ -506,12 +501,43 @@ class WorkflowSubmissionService(BaseService):
         workspace_id: UUID,
         notes: Optional[str]
     ) -> WorkflowRun:
-        """Create workflow run for the proposal."""
+        """
+        Create workflow run for the proposal.
+
+        IDEMPOTENCY: Uses deterministic ID generation to prevent duplicate runs
+        if submission is retried (user double-click, network retry, etc).
+
+        Deterministic ID formula:
+          UUID v5(NAMESPACE, f"workflow_run:{proposal_id}:{workflow_def_id}")
+
+        This ensures same proposal + workflow definition always gets same run ID.
+        """
 
         logger.info(f"Creating WorkflowRun...")
 
-        workflow_run_id = uuid4()
+        # Generate deterministic UUID for idempotency
+        # Same proposal + workflow def = same UUID (prevents duplicates)
+        from uuid import uuid5, NAMESPACE_DNS
+        idempotency_key = f"workflow_run:{str(proposal.id)}:{str(workflow_def.id)}"
+        workflow_run_id = uuid5(NAMESPACE_DNS, idempotency_key)
+
         run_number = f"WF-{proposal.id.hex[:8]}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+
+        # Check if workflow run already exists (idempotency)
+        from core_platform.repositories.workflow import WorkflowRunRepository
+        workflow_run_repo = WorkflowRunRepository(self.session)
+        existing_run = await workflow_run_repo.find_by_id(workflow_run_id)
+
+        if existing_run:
+            logger.info(
+                f"✓ WorkflowRun already exists (idempotent): {workflow_run_id}",
+                extra={
+                    "workflow_run_id": str(workflow_run_id),
+                    "proposal_id": str(proposal.id),
+                    "idempotent": True
+                }
+            )
+            return existing_run
 
         context_data = {
             "proposal_id": str(proposal.id),
@@ -646,9 +672,38 @@ class WorkflowSubmissionService(BaseService):
 
         logger.info(f"  Creating {len(workflow_steps)} StepRun entities...")
 
+        # Import for deterministic ID generation
+        from uuid import uuid5, NAMESPACE_DNS
+
+        # Check existing step runs for idempotency
+        from core_platform.repositories.workflow import StepRunRepository
+        step_run_repo = StepRunRepository(self.session)
+        existing_step_runs = await step_run_repo.find_by_workflow_run_id(workflow_run.id)
+        existing_step_ids = {sr.step_id: sr for sr in existing_step_runs}
+
+        if existing_step_runs:
+            logger.info(
+                f"  Found {len(existing_step_runs)} existing StepRuns (idempotent)",
+                extra={
+                    "workflow_run_id": str(workflow_run.id),
+                    "existing_steps": len(existing_step_runs),
+                    "idempotent": True
+                }
+            )
+
         for idx, step in enumerate(workflow_steps):
-            step_run_id = uuid4()
             step_id = step.get('id', f'step_{idx}')
+
+            # Skip if step run already exists (idempotency)
+            if step_id in existing_step_ids:
+                logger.debug(f"  StepRun already exists for {step_id}, skipping")
+                continue
+
+            # Generate deterministic UUID for idempotency
+            # Same workflow run + step ID = same UUID
+            idempotency_key = f"step_run:{str(workflow_run.id)}:{step_id}"
+            step_run_id = uuid5(NAMESPACE_DNS, idempotency_key)
+
             step_name = step.get('name', f'Step {idx+1}')
             original_type = step.get('type', 'approval')
 
@@ -700,22 +755,42 @@ class WorkflowSubmissionService(BaseService):
         notes: Optional[str]
     ):
         """
-        Link proposal to workflow infrastructure.
+        Link proposal to workflow infrastructure AND lock immediately.
 
-        Does NOT change status or lock - those happen when workflow executor
-        picks up the first step. This keeps proposal recoverable if workflow fails.
+        CRITICAL: Lock proposal immediately to prevent race conditions:
+        - User editing proposal while workflow starts
+        - User deleting proposal (orphan workflow)
+        - User submitting again (duplicate workflows)
+
+        Status: 'draft' → 'submitted' (intermediate state)
+        Lock: False → True (immediate)
+
+        Activity will transition: 'submitted' → 'pending_approval' when processing starts
         """
 
-        logger.info(f"Linking proposal to workflow...")
+        logger.info(f"Linking proposal to workflow and locking...")
 
-        # Link to workflow (but don't change status yet)
+        # Link to workflow
         proposal.workflow_definition_id = workflow_def.id
         proposal.workflow_run_id = workflow_run.id
+
+        # LOCK IMMEDIATELY to prevent concurrent modifications
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        lock_timeout_minutes = 5  # Auto-recovery after 5 minutes if workflow doesn't start
+
+        proposal.status = 'submitted'  # Intermediate state (before 'pending_approval')
+        proposal.is_locked = True
+        proposal.locked_at = now
+        proposal.locked_by = current_user_id
+        proposal.lock_reason = 'workflow_submitted'
+        proposal.lock_timeout = now + timedelta(minutes=lock_timeout_minutes)
+
         proposal.workflow_state = {
             'workflow_run_id': str(workflow_run.id),
             'run_number': workflow_run.run_number,
             'submitted_at': datetime.now(timezone.utc).isoformat(),
-            'awaiting_executor': True  # Flag that workflow executor should pick this up
+            'status': 'submitted',  # Track in state too
+            'awaiting_executor': True  # Flag for executor to transition to 'pending_approval'
         }
         proposal.submitted_by = current_user_id
         proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -723,11 +798,13 @@ class WorkflowSubmissionService(BaseService):
         proposal.updated_by = current_user_id
         # FastAPI will commit at end of request
 
-        logger.info(f"✓ Proposal linked to workflow")
-        logger.info(f"  Status: {proposal.status} (unchanged - stays editable)")
-        logger.info(f"  Is Locked: {proposal.is_locked} (unchanged)")
+        logger.info(f"✓ Proposal linked to workflow and LOCKED")
+        logger.info(f"  Status: draft → 'submitted' (locked for processing)")
+        logger.info(f"  Is Locked: True (prevents concurrent edits)")
+        logger.info(f"  Locked By: {current_user_id}")
+        logger.info(f"  Lock Timeout: {lock_timeout_minutes} minutes (auto-recovery if workflow fails)")
         logger.info(f"  Workflow Run ID: {proposal.workflow_run_id}")
-        logger.info(f"  ℹ️  Workflow executor will change status to 'pending_approval' when processing starts")
+        logger.info(f"  ℹ️  Workflow executor will transition to 'pending_approval' when first step starts")
 
     async def _resolve_step_assignees(
         self,
@@ -793,12 +870,19 @@ class WorkflowSubmissionService(BaseService):
         workflow_def: WorkflowDefinition,
         workflow_run: WorkflowRun,
         proposal: CapExProposal
-    ) -> Optional[str]:
+    ) -> str:
         """
         Start the Temporal workflow for execution using DefinitionExecutorWorkflow.
 
+        CRITICAL: This method MUST succeed. If Temporal is unavailable or fails,
+        it raises BusinessException, which causes FastAPI to rollback the transaction.
+        This prevents orphaned proposal/workflow records.
+
         Returns:
-            Temporal workflow ID if started, None if Temporal not available
+            Temporal workflow ID (always successful)
+
+        Raises:
+            BusinessException: If Temporal is unavailable or workflow fails to start
         """
         try:
             # Import Temporal client and workflow
@@ -864,12 +948,24 @@ class WorkflowSubmissionService(BaseService):
             return handle.id
 
         except ImportError as e:
-            logger.warning(f"Temporal not available (import error): {e}")
-            return None
+            logger.error(f"❌ Temporal client not available (import error): {e}", exc_info=True)
+            raise BusinessException(
+                message="Workflow orchestration system not configured properly",
+                error_code="WORKFLOW_SYSTEM_NOT_CONFIGURED",
+                details={"reason": str(e)}
+            )
         except RuntimeError as e:
             # Temporal server not running
-            logger.warning(f"Temporal server not available: {e}")
-            return None
+            logger.error(f"❌ Temporal server not available: {e}", exc_info=True)
+            raise BusinessException(
+                message="Workflow orchestration service unavailable",
+                error_code="WORKFLOW_SERVICE_UNAVAILABLE",
+                details={"reason": str(e)}
+            )
         except Exception as e:
-            logger.error(f"Failed to start Temporal workflow: {e}", exc_info=True)
-            return None
+            logger.error(f"❌ Failed to start Temporal workflow: {e}", exc_info=True)
+            raise BusinessException(
+                message="Failed to start approval workflow",
+                error_code="WORKFLOW_START_FAILED",
+                details={"reason": str(e)}
+            )
