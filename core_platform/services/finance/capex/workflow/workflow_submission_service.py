@@ -48,10 +48,13 @@ class WorkflowSubmissionService(BaseService):
     def __init__(
         self,
         session: AsyncSession,
-        workflow_resolution_service: Optional['CapExWorkflowResolutionService'] = None
+        workflow_resolution_service: 'CapExWorkflowResolutionService'
     ):
         super().__init__(session)
         self._workflow_resolution_service = workflow_resolution_service
+
+        if workflow_resolution_service is None:
+            raise ValueError("workflow_resolution_service is required (dependency injection)")
 
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -946,13 +949,8 @@ class WorkflowSubmissionService(BaseService):
         """
         logger.info(f"🔨 Auto-generating workflow using CapExWorkflowResolutionService...")
 
-        # Get or lazy-init workflow resolution service
-        if self._workflow_resolution_service is None:
-            # Lazy initialization for backward compatibility
-            from .capex_workflow_resolution_service import CapExWorkflowResolutionService
-            self._workflow_resolution_service = CapExWorkflowResolutionService(self.session)
-
         # 1. Use CapExWorkflowResolutionService to get complete workflow definition
+        # Resolution service is injected via constructor (no lazy init)
         # This handles all business logic: approval matrix, cross-util, budget checks, etc.
         workflow_dict = await self._workflow_resolution_service.resolve_workflow_for_proposal(
             proposal=proposal
