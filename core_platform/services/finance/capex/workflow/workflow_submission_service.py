@@ -485,7 +485,7 @@ class WorkflowSubmissionService(BaseService):
         )
 
         # Delegate to resolution service (returns WorkflowDefinition entity)
-        return await self._resolution_service.create_workflow_definition_for_proposal(
+        return await self._workflow_resolution_service.create_workflow_definition_for_proposal(
             proposal=proposal,
             account_id=account_id,
             workspace_id=workspace_id,

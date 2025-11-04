@@ -1821,7 +1821,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         # Get creator name for audit trail
         creator_name = await self._get_user_display_name(created_by)
-        
+
         # Query budget allocation to get current (after) state
         before_allocated = Decimal(0)
         after_allocated = Decimal(0)
@@ -1908,7 +1908,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         from decimal import Decimal
 
         logger.info(f"  📝 Creating update audit trail...")
-        
+
         # Get updater name for audit trail
         updater_name = await self._get_user_display_name(updated_by)
 
@@ -1995,7 +1995,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         from decimal import Decimal
 
         logger.info(f"  📝 Creating deletion audit trail...")
-        
+
         # Get deleter name for audit trail
         deleter_name = await self._get_user_display_name(deleted_by)
 
@@ -2081,7 +2081,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         from decimal import Decimal
 
         logger.info(f"  📝 Creating submission audit trail...")
-        
+
         # Get submitter name for audit trail
         submitter_name = await self._get_user_display_name(submitted_by)
 
