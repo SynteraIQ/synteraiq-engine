@@ -112,7 +112,7 @@ class WorkflowRecoveryService(BaseService):
                     # Check workflow run status
                     workflow_run = None
                     if proposal.workflow_run_id:
-                        workflow_run = await self._workflow_run_repo.find_by_id(
+                        workflow_run = await self._workflow_run_repo.get_by_id(
                             proposal.workflow_run_id
                         )
 
@@ -205,7 +205,7 @@ class WorkflowRecoveryService(BaseService):
             # Get workflow run for logging
             workflow_run = None
             if proposal.workflow_run_id:
-                workflow_run = await self._workflow_run_repo.find_by_id(
+                workflow_run = await self._workflow_run_repo.get_by_id(
                     proposal.workflow_run_id
                 )
 

@@ -485,7 +485,7 @@ class WorkflowSubmissionService(BaseService):
         )
 
         # Delegate to resolution service (returns WorkflowDefinition entity)
-        return await self._resolution_service.create_workflow_definition_for_proposal(
+        return await self._workflow_resolution_service.create_workflow_definition_for_proposal(
             proposal=proposal,
             account_id=account_id,
             workspace_id=workspace_id,
@@ -526,7 +526,7 @@ class WorkflowSubmissionService(BaseService):
         # Check if workflow run already exists (idempotency)
         from core_platform.repositories.workflow import WorkflowRunRepository
         workflow_run_repo = WorkflowRunRepository(self.session)
-        existing_run = await workflow_run_repo.find_by_id(workflow_run_id)
+        existing_run = await workflow_run_repo.get_by_id(workflow_run_id)
 
         if existing_run:
             logger.info(

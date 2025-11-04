@@ -89,12 +89,15 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
     # Proposal Status State Machine
     VALID_STATUS_TRANSITIONS = {
-        'draft': ['pending_approval', 'cancelled'],
-        'pending_approval': ['approved', 'rejected', 'returned', 'cancelled'],
+        'draft': ['submitted', 'pending_approval', 'cancelled'],  # Added 'submitted'
+        'submitted': ['pending_approval', 'draft', 'cancelled'],  # NEW: Intermediate state
+        'pending_approval': ['approved', 'rejected', 'returned', 'on_hold', 'cancelled'],
         'returned': ['pending_approval', 'draft', 'cancelled'],
         'approved': [],  # Terminal state
         'rejected': [],  # Terminal state
-        'cancelled': []  # Terminal state
+        'on_hold': ['pending_approval', 'cancelled'],  # Can resume or cancel
+        'cancelled': [],  # Terminal state
+        'withdrawn': []  # Terminal state
     }
 
     def __init__(self, session: AsyncSession):
@@ -1819,6 +1822,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         logger.info(f"  📝 Creating creation audit trail...")
 
+        # Get creator name for audit trail
+        creator_name = await self._get_user_display_name(created_by)
+
         # Query budget allocation to get current (after) state
         before_allocated = Decimal(0)
         after_allocated = Decimal(0)
@@ -1871,8 +1877,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             cross_util_request_id=None,
             performed_by=created_by,
             performed_at=datetime.now(),
-            reason="Proposal created as draft",
+            reason=f"Proposal created as draft by {creator_name}",
             context={
+                "created_by_name": creator_name,
                 "proposal_no": proposal.proposal_no,
                 "proposal_name": proposal.name,
                 "category": proposal.category,
@@ -1904,6 +1911,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         from decimal import Decimal
 
         logger.info(f"  📝 Creating update audit trail...")
+
+        # Get updater name for audit trail
+        updater_name = await self._get_user_display_name(updated_by)
 
         # Query budget allocation to get current state
         before_allocated = Decimal(0)
@@ -1958,8 +1968,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             cross_util_request_id=None,
             performed_by=updated_by,
             performed_at=datetime.now(),
-            reason=f"Proposal amount adjusted: ₹{old_amount} → ₹{new_amount}",
+            reason=f"Proposal amount adjusted: ₹{old_amount} → ₹{new_amount} by {updater_name}",
             context={
+                "updated_by_name": updater_name,
                 "proposal_no": proposal.proposal_no,
                 "proposal_name": proposal.name,
                 "old_amount": float(old_amount),
@@ -1987,6 +1998,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         from decimal import Decimal
 
         logger.info(f"  📝 Creating deletion audit trail...")
+
+        # Get deleter name for audit trail
+        deleter_name = await self._get_user_display_name(deleted_by)
 
         # Query budget allocation to get current state (after release)
         before_allocated = Decimal(0)
@@ -2040,8 +2054,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             cross_util_request_id=None,
             performed_by=deleted_by,
             performed_at=datetime.now(),
-            reason=f"Proposal deleted/cancelled - budget released",
+            reason=f"Proposal deleted/cancelled by {deleter_name} - budget released",
             context={
+                "deleted_by_name": deleter_name,
                 "proposal_no": proposal.proposal_no,
                 "proposal_name": proposal.name,
                 "amount": float(proposal.amount),
@@ -2070,6 +2085,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         logger.info(f"  📝 Creating submission audit trail...")
 
+        # Get submitter name for audit trail
+        submitter_name = await self._get_user_display_name(submitted_by)
+
         movement = CapExBudgetMovement(
             id=uuid4(),
             account_id=proposal.account_id,
@@ -2087,8 +2105,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             cross_util_request_id=cross_util_request_id,
             performed_by=submitted_by,
             performed_at=datetime.now(),
-            reason="Proposal submitted for approval",
+            reason=f"Proposal submitted for approval by {submitter_name}",
             context={
+                "submitted_by_name": submitter_name,
                 "proposal_no": proposal.proposal_no,
                 "proposal_name": proposal.name,
                 "category": proposal.category,
