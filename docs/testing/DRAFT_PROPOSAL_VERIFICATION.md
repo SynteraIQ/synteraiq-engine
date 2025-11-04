@@ -8,7 +8,11 @@
 
 ## ⚠️ Key Insight: Budget IS Reserved on Draft Creation
 
-**IMPORTANT:** When you save a proposal as draft, **budget is immediately reserved**, even though no workflow has started yet.
+**IMPORTANT:** When you save a proposal as draft, **budget is immediately reserved in TWO places**, even though no workflow has started yet.
+
+**TWO Tables Updated:**
+1. **`budget_allocations`** → For cross-utilization and department visibility
+2. **`aop_project_years`** → For AOP project budget display
 
 ---
 
