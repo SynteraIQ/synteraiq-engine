@@ -1907,7 +1907,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             id=uuid4(),
             account_id=proposal.account_id,
             proposal_id=proposal.id,
-            movement_type='update',
+            movement_type='adjust',  # ✅ Using allowed type
             from_entity_type='CapExProposal',
             from_entity_id=proposal.id,
             to_entity_type='CapExProposal',
@@ -1922,7 +1922,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             cross_util_request_id=None,
             performed_by=updated_by,
             performed_at=datetime.now(),
-            reason=f"Proposal amount updated: ₹{old_amount} → ₹{new_amount}",
+            reason=f"Proposal amount adjusted: ₹{old_amount} → ₹{new_amount}",
             context={
                 "proposal_no": proposal.proposal_no,
                 "proposal_name": proposal.name,
@@ -1989,7 +1989,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             id=uuid4(),
             account_id=proposal.account_id,
             proposal_id=proposal.id,
-            movement_type='delete',
+            movement_type='release',  # ✅ Using allowed type
             from_entity_type='CapExProposal',
             from_entity_id=proposal.id,
             to_entity_type=None,
