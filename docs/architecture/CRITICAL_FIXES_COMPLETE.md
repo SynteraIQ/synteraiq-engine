@@ -135,7 +135,7 @@ step_run_id = uuid5(NAMESPACE_DNS, idempotency_key)
 **Idempotency Checks:**
 ```python
 # Check if exists before creating
-existing_run = await workflow_run_repo.find_by_id(workflow_run_id)
+existing_run = await workflow_run_repo.get_by_id(workflow_run_id)
 if existing_run:
     logger.info("WorkflowRun already exists (idempotent)")
     return existing_run  # Return existing
