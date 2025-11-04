@@ -121,15 +121,14 @@ async def search_budget_allocations(
         filters_applied["department_id"] = str(department_id)
 
     return build_paginated_response(
-        items=service_result.data.get('allocations', []),
-        total=service_result.data.get('total_count', 0),
+        handler=handler,
+        data=service_result.data.get('allocations', []),
+        message=service_result.message,
         page=page,
         page_size=page_size,
-        message=service_result.message,
-        extra_data={
-            "summary": service_result.data.get('summary', {}),
-            "filters_applied": filters_applied
-        }
+        total=service_result.data.get('total_count', 0),
+        filters_applied=filters_applied,
+        additional_meta={"summary": service_result.data.get('summary', {})}
     )
 
 
