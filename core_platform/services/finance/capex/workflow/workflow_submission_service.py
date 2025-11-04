@@ -539,16 +539,41 @@ class WorkflowSubmissionService(BaseService):
             )
             return existing_run
 
+        # Runtime context (workflow-level data)
         context_data = {
-            "proposal_id": str(proposal.id),
+            "submission_notes": notes,  # User input
+            "submitted_at": (proposal.submitted_at or datetime.now(timezone.utc)).isoformat()
+        }
+
+        # Entity snapshot (immutable proposal state at submission)
+        from core_platform.repositories.core.user import UserRepository
+        user_repo = UserRepository(self.session)
+        submitter = None
+        if proposal.submitted_by:
+            submitter = await user_repo.get_by_id(proposal.submitted_by)
+        if not submitter and proposal.created_by:
+            submitter = await user_repo.get_by_id(proposal.created_by)
+
+        submitter_name = "Unknown User"
+        if submitter:
+            submitter_name = f"{submitter.first_name} {submitter.last_name}".strip()
+            if not submitter_name:
+                submitter_name = submitter.email or "Unknown User"
+
+        entity_snapshot = {
             "proposal_no": proposal.proposal_no,
-            "proposal_name": proposal.name,
-            "amount": float(str(proposal.amount)),
-            "approval_amount": float(str(proposal.amount)),
+            "name": proposal.name,
+            "amount": float(str(proposal.amount)),  # Will be in rupees after standardization
+            "currency": proposal.currency,
             "category": proposal.category,
             "priority": proposal.priority,
-            "submitter_id": str(current_user_id),
-            "submission_notes": notes
+            "department_id": str(proposal.department_id) if proposal.department_id else None,
+            "aop_project_id": str(proposal.aop_project_id) if proposal.aop_project_id else None,
+            "submitted_at": (proposal.submitted_at or datetime.now(timezone.utc)).isoformat(),
+            "submitted_by": str(proposal.submitted_by) if proposal.submitted_by else str(proposal.created_by),
+            "submitted_by_name": submitter_name,
+            "cross_util_type": proposal.cross_util_type or "none",
+            "description": proposal.description[:200] if proposal.description else None  # Truncate for snapshot
         }
 
         workflow_run = WorkflowRun(
@@ -559,12 +584,13 @@ class WorkflowSubmissionService(BaseService):
             run_number=run_number,
             entity_type="capex_proposal",
             entity_id=proposal.id,
-            current_step=None,
+            current_step=None,  # Will be set when first step starts
             status="running",
             started_at=datetime.now(timezone.utc).replace(tzinfo=None),
             started_by=current_user_id,
             created_by=current_user_id,
-            context=context_data
+            context=context_data,  # ✅ Minimal runtime data
+            entity_snapshot=entity_snapshot  # ✅ Immutable snapshot
         )
 
         self.session.add(workflow_run)
@@ -740,6 +766,34 @@ class WorkflowSubmissionService(BaseService):
                     step, account_id, workspace_id, proposal
                 )
 
+            # Determine actor_id and timestamps for trigger steps
+            actor_id = None
+            started_at = None
+            completed_at = None
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            if step_type == 'trigger':
+                # Trigger step is performed by the submitter
+                actor_id = proposal.submitted_by or proposal.created_by
+                # Auto-complete trigger steps immediately
+                if initial_status == 'completed':
+                    started_at = now
+                    completed_at = now
+
+            # Build minimal context (runtime data only, NO config duplication!)
+            step_context = {
+                'resolved_assignees': assigned_to,        # Computed at runtime
+                'assigned_on': now.isoformat(),          # When assigned
+            }
+
+            # Add step-type specific context
+            if step_type == 'trigger':
+                step_context['trigger_type'] = 'manual'
+                step_context['initiator_id'] = str(actor_id) if actor_id else None
+            elif step_type == 'approval':
+                step_context['business_role'] = step.get('business_role_code')
+                step_context['level'] = step.get('level_order')
+
             step_run = StepRun(
                 id=step_run_id,
                 workflow_run_id=workflow_run.id,
@@ -748,16 +802,12 @@ class WorkflowSubmissionService(BaseService):
                 step_id=step_id,
                 step_name=step_name,
                 step_type=step_type,
+                sequence=idx,  # ✅ Set sequence for ordering
                 status=initial_status,
-                context={
-                    'step_config': step,
-                    'proposal_id': str(proposal.id),
-                    'amount': float(str(proposal.amount)),
-                    'original_type': original_type,
-                    'assigned_to': assigned_to,
-                    'assigned_on': datetime.now(timezone.utc).isoformat(),
-                    'role': step.get('role', 'unknown')
-                },
+                actor_id=actor_id,  # ✅ Set actor for trigger steps
+                started_at=started_at,  # ✅ Set timestamp for auto-complete
+                completed_at=completed_at,  # ✅ Set timestamp for auto-complete
+                context=step_context,  # ✅ Minimal runtime data only
                 created_by=current_user_id
             )
             self.session.add(step_run)

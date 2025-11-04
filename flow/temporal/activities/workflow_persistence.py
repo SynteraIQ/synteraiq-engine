@@ -386,6 +386,11 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
             )
 
             await session.execute(stmt)
+
+            # ✅ Update workflow_run current_step
+            workflow_run.current_step = step_id
+            session.add(workflow_run)
+
             await session.commit()
 
             # 🔒 Update proposal status and lock when FIRST step starts
@@ -394,7 +399,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                 session, workflow_run, step_id, step_name
             )
 
-            logger.info(f"Step {step_id} started for workflow {workflow_run_id}")
+            logger.info(f"Step {step_id} started for workflow {workflow_run_id} (current_step updated)")
 
             return {
                 "success": True,
@@ -530,6 +535,28 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 await session.execute(stmt)
 
             sla_violated = False
+
+            # ✅ Update workflow progress_percentage
+            # Get total steps and completed steps
+            stmt_total = select(StepRun).where(StepRun.workflow_run_id == workflow_run_id)
+            result_total = await session.execute(stmt_total)
+            all_steps = result_total.scalars().all()
+
+            total_steps = len(all_steps)
+            completed_steps = sum(1 for s in all_steps if s.status in ['completed', 'approved', 'rejected', 'skipped'])
+
+            if total_steps > 0:
+                progress = int((completed_steps / total_steps) * 100)
+
+                # Get workflow_run to update progress
+                stmt_wf = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
+                result_wf = await session.execute(stmt_wf)
+                workflow_run = result_wf.scalar_one_or_none()
+
+                if workflow_run:
+                    workflow_run.progress_percentage = progress
+                    session.add(workflow_run)
+                    logger.info(f"Updated workflow {workflow_run_id} progress to {progress}%")
 
             await session.commit()
 

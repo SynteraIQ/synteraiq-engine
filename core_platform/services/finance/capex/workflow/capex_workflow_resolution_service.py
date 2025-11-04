@@ -401,17 +401,31 @@ class CapExWorkflowResolutionService:
         """
         steps = []
 
-        # Step 0: Trigger Step (auto-completed)
+        # Step 0: Trigger Step (will be auto-completed by workflow)
         # Get submitter details for trigger step
         submitter = None
         submitter_name = "System"
         submitter_email = None
+        initiator_id = proposal.submitted_by or proposal.created_by
 
+        # Fetch submitter with fallback
         if proposal.submitted_by:
             submitter = await self.user_repo.get_by_id(proposal.submitted_by)
-            if submitter:
-                submitter_name = f"{submitter.first_name} {submitter.last_name}"
-                submitter_email = submitter.email
+
+        if not submitter and proposal.created_by:
+            # Fallback to creator if submitter not found
+            submitter = await self.user_repo.get_by_id(proposal.created_by)
+            logger.warning(
+                f"Submitter {proposal.submitted_by} not found, using creator {proposal.created_by}"
+            )
+
+        if submitter:
+            submitter_name = f"{submitter.first_name} {submitter.last_name}".strip()
+            submitter_email = submitter.email
+            if not submitter_name or submitter_name == "":
+                submitter_name = submitter.email or "Unknown User"
+        else:
+            logger.error(f"Could not find user {initiator_id} for trigger step")
 
         # Create typed trigger step (Pydantic validates)
         trigger_step = TriggerStepConfig(
@@ -421,11 +435,12 @@ class CapExWorkflowResolutionService:
             entity_id=proposal.id,
             entity_number=proposal.proposal_no,
             entity_name=proposal.name,
-            initiator_id=proposal.submitted_by or proposal.created_by,
+            initiator_id=initiator_id,
             initiator_name=submitter_name,
             initiator_email=submitter_email,
             triggered_at=proposal.submitted_at or datetime.now(timezone.utc),
-            assigned_to_users=[proposal.submitted_by or proposal.created_by],
+            assigned_to_users=[initiator_id],
+            status="pending",  # ✅ Start as pending, workflow will auto-complete
             metadata={
                 "proposal_no": proposal.proposal_no,
                 "amount": float(proposal.amount),
