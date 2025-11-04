@@ -469,6 +469,121 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 errors=[f"Database error: {str(e)}"]
             )
 
+    async def get_insights(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        playbook_id: Optional[UUID] = None,
+        department_filter: Optional[str] = None,
+        status_filter: Optional[str] = None,
+        fiscal_year_filter: Optional[int] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get aggregated insights for projects.
+
+        BUSINESS LOGIC ONLY - no formatting!
+        Mapper handles all display formatting.
+
+        Args:
+            account_id: Account UUID
+            workspace_id: Optional workspace filter
+            playbook_id: Optional playbook filter
+            department_filter: Optional department filter
+            status_filter: Optional status filter
+            fiscal_year_filter: Optional fiscal year filter
+
+        Returns:
+            ServiceResult with aggregated data (raw numbers, no formatting)
+        """
+        try:
+            # Get all projects with filters (no pagination for insights)
+            projects = await self._project_repo.list_by_account(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                playbook_id=playbook_id,
+                dept_id=department_filter,
+                status=status_filter,
+                fiscal_year=fiscal_year_filter,
+                limit=10000,  # High limit to get all projects
+                offset=0
+            )
+
+            if not projects:
+                return ServiceResult.success_result(
+                    message="No projects found",
+                    data={
+                        'total_projects': 0,
+                        'total_budget': 0.0,
+                        'total_actuals': 0.0,
+                        'total_balance': 0.0,
+                        'currency': 'INR',
+                        'status_breakdown': {},
+                        'department_budgets': {}
+                    }
+                )
+
+            # BUSINESS LOGIC: Calculate aggregates
+            total_budget = 0.0
+            total_actuals = 0.0
+            total_balance = 0.0
+            status_breakdown = {}
+            department_budgets = {}
+
+            for project in projects:
+                # Sum budgets (use @property methods which calculate from years)
+                budget = float(project.total_budget or 0)
+                actuals = float(project.total_actuals or 0)
+                balance = budget - actuals
+
+                total_budget += budget
+                total_actuals += actuals
+                total_balance += balance
+
+                # Status breakdown
+                status = project.status or 'unknown'
+                if status not in status_breakdown:
+                    status_breakdown[status] = {'count': 0, 'budget': 0.0}
+                status_breakdown[status]['count'] += 1
+                status_breakdown[status]['budget'] += budget
+
+                # Department breakdown (use relationship - already eager loaded by repository)
+                dept = project.department_entity.name if project.department_entity else 'Unknown'
+                if dept not in department_budgets:
+                    department_budgets[dept] = {
+                        'budget': 0.0,
+                        'actuals': 0.0,
+                        'balance': 0.0,
+                        'count': 0
+                    }
+                department_budgets[dept]['budget'] += budget
+                department_budgets[dept]['actuals'] += actuals
+                department_budgets[dept]['balance'] += balance
+                department_budgets[dept]['count'] += 1
+
+            # Get currency from first project (all should be same currency within workspace)
+            currency = projects[0].currency if hasattr(projects[0], 'currency') and projects[0].currency else 'INR'
+
+            # Return RAW data - mapper will add _display fields
+            return ServiceResult.success_result(
+                message=f"Calculated insights for {len(projects)} projects",
+                data={
+                    'total_projects': len(projects),
+                    'total_budget': total_budget,
+                    'total_actuals': total_actuals,
+                    'total_balance': total_balance,
+                    'currency': currency,
+                    'status_breakdown': status_breakdown,
+                    'department_budgets': department_budgets
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Error calculating insights: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to calculate insights",
+                errors=[f"Calculation error: {str(e)}"]
+            )
+
     @log_timing("update_aop_project")
     async def update_project(
         self,

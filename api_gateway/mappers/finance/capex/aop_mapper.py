@@ -475,3 +475,63 @@ class AOPMapper(BaseDisplayMapper):
             processing_notes=entity.processing_notes,
             summary=summary
         )
+
+    @classmethod
+    def to_insights_response(cls, data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Transform insights data to response with display fields.
+
+        FORMATTING ONLY - no business logic!
+        Service provides raw aggregated data, mapper adds _display fields.
+
+        Args:
+            data: Raw insights data from service with currency
+
+        Returns:
+            Dict with formatted insights including _display fields
+        """
+        currency = data.get('currency', 'INR')
+
+        # Format top-level metrics
+        response = {
+            # Raw values
+            'total_projects': data.get('total_projects', 0),
+            'total_budget': data.get('total_budget', 0.0),
+            'total_actuals': data.get('total_actuals', 0.0),
+            'total_balance': data.get('total_balance', 0.0),
+            'currency': currency,
+
+            # Display values (formatted)
+            'total_budget_display': cls.format_currency(data.get('total_budget', 0.0), currency),
+            'total_actuals_display': cls.format_currency(data.get('total_actuals', 0.0), currency),
+            'total_balance_display': cls.format_currency(data.get('total_balance', 0.0), currency),
+        }
+
+        # Format status breakdown
+        status_breakdown = []
+        for status, info in data.get('status_breakdown', {}).items():
+            status_breakdown.append({
+                'status': status,
+                'status_label': cls.get_status_label(status) if hasattr(cls, 'get_status_label') else status.title(),
+                'count': info['count'],
+                'budget': info['budget'],
+                'budget_display': cls.format_currency(info['budget'], currency)
+            })
+        response['status_breakdown'] = sorted(status_breakdown, key=lambda x: x['budget'], reverse=True)
+
+        # Format department budgets (sorted by budget desc)
+        department_budgets = []
+        for dept_name, info in data.get('department_budgets', {}).items():
+            department_budgets.append({
+                'department_name': dept_name,
+                'budget': info['budget'],
+                'budget_display': cls.format_currency(info['budget'], currency),
+                'actuals': info['actuals'],
+                'actuals_display': cls.format_currency(info['actuals'], currency),
+                'balance': info['balance'],
+                'balance_display': cls.format_currency(info['balance'], currency),
+                'project_count': info['count']
+            })
+        response['department_budgets'] = sorted(department_budgets, key=lambda x: x['budget'], reverse=True)
+
+        return response
