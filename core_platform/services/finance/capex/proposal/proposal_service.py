@@ -186,6 +186,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
             # ========== UPDATE 1: budget_allocations table ==========
             # This is for cross-utilization and department-level visibility
+            budget_state_before = None
+            budget_state_after = None
+            
             filter_kwargs = {
                 'account_id': account_id,
                 'fiscal_year': fiscal_year_int,
@@ -201,8 +204,23 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             budget_allocation = await self._budget_repo.find_one(**filter_kwargs)
 
             if budget_allocation:
+                # Capture BEFORE state
+                budget_state_before = {
+                    'allocated': budget_allocation.allocated_amount,
+                    'reserved': budget_allocation.reserved,
+                    'available': budget_allocation.available_budget
+                }
+                
                 # Update allocated_amount (Budget Requested)
                 budget_allocation.allocated_amount += amount
+                
+                # Capture AFTER state
+                budget_state_after = {
+                    'allocated': budget_allocation.allocated_amount,
+                    'reserved': budget_allocation.reserved,
+                    'available': budget_allocation.available_budget
+                }
+                
                 logger.info(
                     f"✅ Updated budget_allocations {budget_allocation.id}: "
                     f"allocated_amount += {amount} (new total: {budget_allocation.allocated_amount})"
@@ -282,7 +300,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     aop_project_id=proposal.aop_project_id,
                     is_active=True
                 )
-
+                
                 if budget_allocation:
                     budget_allocation.allocated_amount += amount_diff
                     logger.info(
@@ -1531,12 +1549,46 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
     ):
         """
         Create audit trail for proposal creation.
+        Captures the actual budget state from budget_allocations table.
         """
         from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
         from uuid import uuid4
         from decimal import Decimal
 
         logger.info(f"  📝 Creating creation audit trail...")
+
+        # Query budget allocation to get current (after) state
+        before_allocated = Decimal(0)
+        after_allocated = Decimal(0)
+        before_available = Decimal(0)
+        after_available = Decimal(0)
+        
+        if proposal.aop_project_id and proposal.category == 'budgeted':
+            try:
+                fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+                budget_allocation = await self._budget_repo.find_one(
+                    account_id=proposal.account_id,
+                    aop_project_id=proposal.aop_project_id,
+                    fiscal_year=fiscal_year_int,
+                    is_active=True
+                )
+                
+                if budget_allocation:
+                    # Current state is AFTER (budget already updated)
+                    after_allocated = budget_allocation.allocated_amount
+                    after_available = budget_allocation.available_budget
+                    
+                    # Before state = current - proposal amount
+                    before_allocated = after_allocated - proposal.amount
+                    before_available = after_available + proposal.amount
+                    
+                    logger.info(
+                        f"  📊 Budget state: "
+                        f"allocated {before_allocated} → {after_allocated}, "
+                        f"available {before_available} → {after_available}"
+                    )
+            except Exception as e:
+                logger.warning(f"Could not capture budget state for audit: {e}")
 
         movement = CapExBudgetMovement(
             id=uuid4(),
@@ -1550,8 +1602,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             amount=proposal.amount,
             currency=proposal.currency,
             fiscal_year=proposal.fiscal_year,
-            before_allocated=Decimal(0),
-            after_allocated=Decimal(0),  # Just created, not allocated yet
+            before_allocated=before_allocated,
+            after_allocated=after_allocated,
+            before_available=before_available,
+            after_available=after_available,
             cross_util_request_id=None,
             performed_by=created_by,
             performed_at=datetime.now(),

@@ -69,7 +69,7 @@ class CapExBudgetMovementRepository(BaseRepository[CapExBudgetMovement]):
         # Eager load relationships to avoid lazy loading in async context
         # Use contains_eager when we also need to filter on the joined table
         needs_proposal_filter = account_id or workspace_id or playbook_id
-        
+
         if needs_proposal_filter:
             # Join and filter on proposal fields
             from sqlalchemy.orm import contains_eager
