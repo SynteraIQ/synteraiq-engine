@@ -250,10 +250,132 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             # Don't re-raise the exception - let proposal creation continue
             # This is intentional - we want the proposal to succeed even if budget update fails
 
-    # REMOVED: _update_budget_allocation_on_proposal_approval (82 lines)
-    # ❌ DEAD CODE - This method was never called anywhere in the codebase
-    # It was meant to move budget from allocated to committed on approval,
-    # but this logic is not currently implemented in the approval flow.
+    async def _update_budget_on_proposal_update(
+        self,
+        session: AsyncSession,
+        proposal: CapExProposal,
+        old_amount: Decimal,
+        new_amount: Decimal
+    ) -> None:
+        """
+        Update budget allocation when proposal amount changes.
+
+        Only for draft/returned proposals that can still be edited.
+        Adjusts the allocated_amount by the difference.
+        """
+        if proposal.status not in ['draft', 'returned']:
+            return  # Don't adjust budget for submitted/approved proposals
+
+        amount_diff = new_amount - old_amount
+
+        if amount_diff == 0:
+            return  # No change
+
+        try:
+            fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+
+            # Update budget_allocations table
+            if proposal.department_id:
+                budget_allocation = await self._budget_repo.find_one(
+                    account_id=proposal.account_id,
+                    workspace_id=proposal.workspace_id,
+                    department_id=proposal.department_id,
+                    fiscal_year=fiscal_year_int,
+                    aop_project_id=proposal.aop_project_id,
+                    is_active=True
+                )
+
+                if budget_allocation:
+                    budget_allocation.allocated_amount += amount_diff
+                    await session.flush()
+                    logger.info(
+                        f"✅ Updated budget_allocations on amount change: "
+                        f"old={old_amount}, new={new_amount}, diff={amount_diff}"
+                    )
+
+            # Update aop_project_years table
+            if proposal.aop_project_id and proposal.category == 'budgeted':
+                project_year = await self._aop_year_repo.find_by_project_and_year(
+                    project_id=proposal.aop_project_id,
+                    fiscal_year=fiscal_year_int
+                )
+
+                if project_year:
+                    project_year.allocated_amount += amount_diff
+                    await session.flush()
+                    logger.info(
+                        f"✅ Updated aop_project_years on amount change: "
+                        f"diff={amount_diff}, new_allocated={project_year.allocated_amount}"
+                    )
+
+        except Exception as e:
+            logger.error(f"❌ Failed to update budget on amount change: {e}", exc_info=True)
+
+    async def _release_budget_on_proposal_deletion(
+        self,
+        session: AsyncSession,
+        proposal: CapExProposal
+    ) -> None:
+        """
+        Release budget allocation when proposal is deleted/cancelled.
+
+        Decreases allocated_amount (for draft) or reserved_amount (for submitted).
+        """
+        try:
+            fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+            amount = proposal.amount
+
+            # Determine which bucket to release from
+            if proposal.status == 'draft':
+                field_to_release = 'allocated_amount'
+            elif proposal.status in ['pending_approval', 'submitted']:
+                field_to_release = 'reserved_amount'
+            else:
+                logger.info(f"Proposal in {proposal.status} status - no budget to release")
+                return
+
+            # Update budget_allocations table
+            if proposal.department_id:
+                budget_allocation = await self._budget_repo.find_one(
+                    account_id=proposal.account_id,
+                    workspace_id=proposal.workspace_id,
+                    department_id=proposal.department_id,
+                    fiscal_year=fiscal_year_int,
+                    aop_project_id=proposal.aop_project_id,
+                    is_active=True
+                )
+
+                if budget_allocation:
+                    if field_to_release == 'allocated_amount':
+                        budget_allocation.allocated_amount -= amount
+                    else:
+                        budget_allocation.reserved -= amount
+                    await session.flush()
+                    logger.info(
+                        f"✅ Released budget_allocations on delete: "
+                        f"amount={amount}, field={field_to_release}"
+                    )
+
+            # Update aop_project_years table
+            if proposal.aop_project_id and proposal.category == 'budgeted':
+                project_year = await self._aop_year_repo.find_by_project_and_year(
+                    project_id=proposal.aop_project_id,
+                    fiscal_year=fiscal_year_int
+                )
+
+                if project_year:
+                    if field_to_release == 'allocated_amount':
+                        project_year.allocated_amount -= amount
+                    else:
+                        project_year.reserved_amount -= amount
+                    await session.flush()
+                    logger.info(
+                        f"✅ Released aop_project_years on delete: "
+                        f"amount={amount}, field={field_to_release}"
+                    )
+
+        except Exception as e:
+            logger.error(f"❌ Failed to release budget on deletion: {e}", exc_info=True)
     # If needed in future, should be implemented in CapExBudgetService
 
     # ========================================
@@ -1128,6 +1250,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             logger.warning(f"[STATUS CHECK] Cannot update proposal in {proposal.status} status")
             raise ValueError(f"Cannot update proposal in {proposal.status} status")
 
+        # Track amount changes for budget adjustment
+        old_amount = proposal.amount if hasattr(proposal, 'amount') else None
+        amount_changed = False
+
         # Update fields
         logger.info("[UPDATING FIELDS]")
         for key, value in updates.items():
@@ -1135,6 +1261,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 old_value = getattr(proposal, key)
                 setattr(proposal, key, value)
                 new_value = getattr(proposal, key)
+
+                # Track if amount changed
+                if key == 'amount' and old_value != new_value:
+                    amount_changed = True
 
                 # Log the change
                 if key == 'workflow_state':
@@ -1146,6 +1276,15 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         proposal.updated_by = updated_by
         logger.info(f"  updated_by: {updated_by}")
+
+        # Update budget allocation if amount changed
+        if amount_changed and old_amount is not None:
+            await self._update_budget_on_proposal_update(
+                session=session,
+                proposal=proposal,
+                old_amount=old_amount,
+                new_amount=proposal.amount
+            )
 
         # Log the final state before flush
         logger.info("[FINAL STATE BEFORE FLUSH]")
@@ -1485,6 +1624,12 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     message="Cannot delete locked proposal",
                     errors=["PROPOSAL_LOCKED"]
                 )
+
+            # Release budget allocation before deleting
+            await self._release_budget_on_proposal_deletion(
+                session=self.session,
+                proposal=proposal
+            )
 
             # Soft delete by setting status to cancelled
             proposal.status = "cancelled"
