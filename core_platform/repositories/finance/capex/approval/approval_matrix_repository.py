@@ -100,6 +100,9 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         Only checks conditions defined in matrix.
         All matrix conditions must match.
 
+        OPTIMIZATION: Checks most discriminating condition (is_budgeted) FIRST
+        to fail fast and avoid unnecessary amount range checks.
+
         Args:
             matrix_conditions: Conditions from ApprovalMatrix
             proposal_conditions: Attributes from proposal
@@ -110,7 +113,21 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         import logging
         logger = logging.getLogger(__name__)
 
+        # OPTIMIZATION: Check is_budgeted FIRST (most discriminating - 50% filter)
+        if "is_budgeted" in matrix_conditions:
+            expected_is_budgeted = matrix_conditions["is_budgeted"]
+            proposal_is_budgeted = proposal_conditions.get("is_budgeted")
+            if proposal_is_budgeted != expected_is_budgeted:
+                logger.info(f"  ❌ is_budgeted: {proposal_is_budgeted} != {expected_is_budgeted} [FAST FAIL]")
+                return False
+            logger.info(f"  ✅ is_budgeted: {proposal_is_budgeted} == {expected_is_budgeted}")
+
+        # Then check other conditions (amount ranges, department_id, etc.)
         for key, expected_value in matrix_conditions.items():
+            # Skip is_budgeted (already checked above)
+            if key == "is_budgeted":
+                continue
+
             # Handle range conditions
             if key == "amount_min":
                 proposal_amount = proposal_conditions.get("amount", 0)

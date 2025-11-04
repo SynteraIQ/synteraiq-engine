@@ -200,6 +200,28 @@ class CapExWorkflowResolutionService:
 
         return workflow_def
 
+    def _convert_to_absolute_rupees(self, amount: Decimal, currency: str) -> Decimal:
+        """
+        Convert amount to absolute rupees based on currency unit.
+
+        Proposal amounts are stored in display units (Lacs/Crores).
+        Approval matrix conditions store in absolute rupees.
+
+        Args:
+            amount: Amount in display unit
+            currency: Unit (Lacs, L, Cr, Crores, INR)
+
+        Returns:
+            Amount in absolute rupees
+        """
+        if currency in ['Lacs', 'L']:
+            return amount * Decimal('100000')  # 1 Lakh = 1,00,000
+        elif currency in ['Cr', 'Crores']:
+            return amount * Decimal('10000000')  # 1 Crore = 1,00,00,000
+        else:
+            # Default: assume already in rupees (INR)
+            return amount
+
     async def _match_approval_matrix(
         self,
         proposal: CapExProposal
@@ -208,8 +230,8 @@ class CapExWorkflowResolutionService:
         Find the highest-priority matrix that matches proposal conditions.
 
         Conditions checked:
-        - amount_min <= proposal.amount
-        - amount_max >= proposal.amount (if set)
+        - amount_min <= proposal.amount (converted to absolute rupees)
+        - amount_max >= proposal.amount (converted to absolute rupees)
         - is_budgeted matches (if set)
         - Other custom conditions in matrix.conditions JSON
 
@@ -217,8 +239,17 @@ class CapExWorkflowResolutionService:
             Matching ApprovalMatrix or None if no match
         """
         # Build proposal conditions dict
+        # IMPORTANT: Convert amount to absolute rupees for comparison with matrix
+        # Proposal stores in display units (Lacs/Crores), matrix stores in rupees
+        amount_in_rupees = self._convert_to_absolute_rupees(proposal.amount, proposal.currency)
+
+        logger.info(
+            f"Converted proposal amount for matrix matching: "
+            f"{proposal.amount} {proposal.currency} → ₹{amount_in_rupees:,.0f} (absolute)"
+        )
+
         proposal_conditions = {
-            "amount": float(proposal.amount),
+            "amount": float(amount_in_rupees),  # Absolute rupees for matrix comparison
             "is_budgeted": (proposal.category == 'budgeted'),
         }
 
