@@ -36,7 +36,7 @@ class ExtendedStepStatus(str, Enum):
     FAILED = "failed"
     SKIPPED = "skipped"
     CANCELLED = "cancelled"
-    
+
     # Approval specific statuses
     APPROVED = "approved"
     REJECTED = "rejected"
@@ -60,7 +60,7 @@ class ExtendedWorkflowStatus(str, Enum):
     FAILED = "failed"
     CANCELLED = "cancelled"
     TIMED_OUT = "timed_out"
-    
+
     # Approval specific statuses
     APPROVED = "approved"
     REJECTED = "rejected"
@@ -208,13 +208,13 @@ async def create_workflow_run_activity(
 async def record_workflow_started(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     Record workflow start time and update status.
-    
+
     Args:
         params: {
             workflow_run_id: UUID,
             started_at: datetime (optional, defaults to UTC now)
         }
-    
+
     Returns:
         Dict with success status and updated workflow_run_id
     """
@@ -228,7 +228,7 @@ async def record_workflow_started(params: Dict[str, Any]) -> Dict[str, Any]:
             started_at = started_at.replace(tzinfo=None)
     else:
         started_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    
+
     async for session in get_async_session():
         try:
             # Update workflow run status
@@ -242,38 +242,38 @@ async def record_workflow_started(params: Dict[str, Any]) -> Dict[str, Any]:
                 )
                 .returning(WorkflowRun.id)
             )
-            
+
             result = await session.execute(stmt)
             updated_id = result.scalar_one_or_none()
-            
+
             if not updated_id:
                 # Wait a bit and retry once (for transaction commit propagation)
                 logger.warning(f"Workflow run {workflow_run_id} not found, waiting for transaction commit...")
                 import asyncio
                 await asyncio.sleep(0.5)  # Wait 500ms for transaction to commit
-                
+
                 # Refresh session and retry
                 await session.rollback()  # Clear any cached state
                 result = await session.execute(stmt)
                 updated_id = result.scalar_one_or_none()
-                
+
                 if not updated_id:
                     logger.error(f"Workflow run {workflow_run_id} not found after retry")
                     return {
                         "success": False,
                         "error": f"Workflow run {workflow_run_id} not found"
                     }
-            
+
             await session.commit()
-            
+
             logger.info(f"Workflow {workflow_run_id} started at {started_at}")
-            
+
             return {
                 "success": True,
                 "workflow_run_id": str(workflow_run_id),
                 "started_at": started_at.isoformat()
             }
-            
+
         except Exception as e:
             await session.rollback()
             logger.error(f"Error recording workflow start: {e}")
@@ -281,14 +281,14 @@ async def record_workflow_started(params: Dict[str, Any]) -> Dict[str, Any]:
                 "success": False,
                 "error": str(e)
             }
-    
+
     return {"success": False, "error": "Unexpected code path"}
 
 @activity.defn(name="record_step_started")
 async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     Record step start time and update status with SLA tracking.
-    
+
     Args:
         params: {
             workflow_run_id: UUID,
@@ -297,7 +297,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
             assigned_to: List[str] (optional),
             timeout_hours: float (optional)
         }
-    
+
     Returns:
         Dict with success status and step details
     """
@@ -314,29 +314,29 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
         started_at = datetime.now(timezone.utc).replace(tzinfo=None)
     assigned_to = params.get("assigned_to", [])
     timeout_hours = params.get("timeout_hours")
-    
+
     # Calculate SLA due time if timeout specified
     due_at = None
     if timeout_hours:
         due_at = started_at + timedelta(hours=timeout_hours)
-    
+
     async for session in get_async_session():
         try:
             # Get workflow run to access snapshot
             stmt = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
             result = await session.execute(stmt)
             workflow_run = result.scalar_one_or_none()
-            
+
             if not workflow_run:
                 return {
                     "success": False,
                     "error": f"Workflow run {workflow_run_id} not found"
                 }
-            
+
             # Extract step info from snapshot
             step_name = params.get("step_name", step_id)  # Default to step_id if not provided
             step_type = params.get("step_type", "action")  # Default to action if not provided
-            
+
             if workflow_run.entity_snapshot:
                 # entity_snapshot is already a dict from the database
                 snapshot_data = workflow_run.entity_snapshot
@@ -344,17 +344,17 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                     step_config = _find_step_in_snapshot(snapshot_data, step_id)
                 else:
                     step_config = None
-                    
+
                 if step_config:
                     # Get step metadata from snapshot
                     step_name = step_config.get("name", step_name)
                     step_type = step_config.get("type", step_type)
-                    
+
                     # Extract timeout if not provided
                     if not timeout_hours and "timeout_seconds" in step_config:
                         timeout_hours = step_config["timeout_seconds"] / 3600
                         due_at = started_at + timedelta(hours=timeout_hours)
-            
+
             # Upsert step run (idempotent)
             # Note: assigned_to and due_at are stored in context metadata
             context_metadata = {
@@ -362,7 +362,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                 "due_at": due_at.isoformat() if due_at else None,
                 "timeout_hours": timeout_hours
             }
-            
+
             stmt = insert(StepRun).values(
                 workflow_run_id=workflow_run_id,
                 step_id=step_id,
@@ -384,12 +384,18 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                     updated_at=datetime.now(timezone.utc).replace(tzinfo=None)
                 )
             )
-            
+
             await session.execute(stmt)
             await session.commit()
-            
+
+            # 🔒 Update proposal status and lock when FIRST step starts
+            # This is when workflow actually begins processing
+            await _update_proposal_on_first_step_start(
+                session, workflow_run, step_id, step_name
+            )
+
             logger.info(f"Step {step_id} started for workflow {workflow_run_id}")
-            
+
             return {
                 "success": True,
                 "workflow_run_id": str(workflow_run_id),
@@ -397,7 +403,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                 "started_at": started_at.isoformat(),
                 "due_at": due_at.isoformat() if due_at else None
             }
-            
+
         except Exception as e:
             await session.rollback()
             logger.error(f"Error recording step start: {e}")
@@ -405,7 +411,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                 "success": False,
                 "error": str(e)
             }
-    
+
     return {"success": False, "error": "Unexpected code path"}
 
 
@@ -413,7 +419,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
 async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     Record step completion with status and outputs.
-    
+
     Args:
         params: {
             workflow_run_id: UUID,
@@ -426,7 +432,7 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             comments: str (optional),
             meeting_notes: str (optional)
         }
-    
+
     Returns:
         Dict with success status and step details
     """
@@ -447,10 +453,10 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
     approvals_received = params.get("approvals_received", [])
     comments = params.get("comments")
     meeting_notes = params.get("meeting_notes")
-    
+
     # Map extended status to core status for database
     core_status = status
-    
+
     async for session in get_async_session():
         try:
             # Build metadata with extended status and details
@@ -461,14 +467,14 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 "completed_at": completed_at.isoformat(),
                 "approvals_received": approvals_received
             }
-            
+
             if error:
                 result_data["error"] = error
             if comments:
                 result_data["comments"] = comments
             if meeting_notes:
                 result_data["meeting_notes"] = meeting_notes
-            
+
             # Update step run
             # Note: approvals_received and meta_data columns don't exist, using result instead
             stmt = (
@@ -486,26 +492,26 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 )
                 .returning(StepRun.id)
             )
-            
+
             result = await session.execute(stmt)
             step_data = result.first()
-            
+
             if not step_data:
                 # Create if doesn't exist (shouldn't happen normally)
                 from uuid import uuid4
-                
+
                 # Get workflow_run to get account_id and workspace_id
                 stmt_wf = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
                 result_wf = await session.execute(stmt_wf)
                 workflow_run = result_wf.scalar_one_or_none()
-                
+
                 if not workflow_run:
                     logger.error(f"Workflow run {workflow_run_id} not found")
                     return {
                         "success": False,
                         "error": f"Workflow run {workflow_run_id} not found"
                     }
-                
+
                 stmt = insert(StepRun).values(
                     id=uuid4(),
                     workflow_run_id=workflow_run_id,
@@ -522,13 +528,13 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                     updated_at=datetime.now(timezone.utc).replace(tzinfo=None)
                 )
                 await session.execute(stmt)
-            
+
             sla_violated = False
-            
+
             await session.commit()
-            
+
             logger.info(f"Step {step_id} completed with status {status}")
-            
+
             return {
                 "success": True,
                 "workflow_run_id": str(workflow_run_id),
@@ -537,7 +543,7 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 "completed_at": completed_at.isoformat(),
                 "sla_violated": sla_violated
             }
-            
+
         except Exception as e:
             await session.rollback()
             logger.error(f"Error recording step completion: {e}")
@@ -545,7 +551,7 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 "success": False,
                 "error": str(e)
             }
-    
+
     return {"success": False, "error": "Unexpected code path"}
 
 
@@ -553,7 +559,7 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
 async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     Record workflow completion with final status and outputs.
-    
+
     Args:
         params: {
             workflow_run_id: UUID,
@@ -562,7 +568,7 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             completed_at: datetime (optional),
             final_comments: str (optional)
         }
-    
+
     Returns:
         Dict with success status and workflow details
     """
@@ -579,23 +585,23 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
     else:
         completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
     final_comments = params.get("final_comments")
-    
+
     # Map extended status to core status
     core_status = _map_to_core_workflow_status(status)
-    
+
     async for session in get_async_session():
         try:
             # Get workflow run for SLA check
             stmt = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
             result = await session.execute(stmt)
             workflow_run = result.scalar_one_or_none()
-            
+
             if not workflow_run:
                 return {
                     "success": False,
                     "error": f"Workflow run {workflow_run_id} not found"
                 }
-            
+
             # Check overall SLA violation
             sla_violated = False
             if workflow_run.sla_deadline and completed_at > workflow_run.sla_deadline:
@@ -604,35 +610,35 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                     f"Workflow SLA violated: due at {workflow_run.sla_deadline}, "
                     f"completed at {completed_at}"
                 )
-            
+
             # Build final metadata
             completion_metadata = {
                 "extended_status": status,
                 "outputs": outputs,
                 "sla_violated": sla_violated
             }
-            
+
             if final_comments:
                 completion_metadata["final_comments"] = final_comments
-            
+
             # Calculate duration
             duration_hours = None
             if workflow_run.started_at:
                 # Ensure both datetimes are timezone-naive for subtraction
                 started_at_naive = workflow_run.started_at.replace(tzinfo=None) if workflow_run.started_at.tzinfo else workflow_run.started_at
                 completed_at_naive = completed_at.replace(tzinfo=None) if completed_at.tzinfo else completed_at
-                
+
                 duration = completed_at_naive - started_at_naive
                 duration_hours = duration.total_seconds() / 3600
                 completion_metadata["duration_hours"] = round(duration_hours, 2)
-            
+
             # Merge completion metadata into existing context
             updated_context = workflow_run.context or {}
             if isinstance(updated_context, dict):
                 updated_context["completion"] = completion_metadata
             else:
                 updated_context = {"completion": completion_metadata}
-            
+
             # Update workflow run
             stmt = (
                 update(WorkflowRun)
@@ -644,15 +650,15 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                     updated_at=datetime.now(timezone.utc).replace(tzinfo=None)
                 )
             )
-            
+
             await session.execute(stmt)
             await session.commit()
-            
+
             logger.info(
                 f"Workflow {workflow_run_id} completed with status {status} "
                 f"(duration: {duration_hours:.2f} hours)"
             )
-            
+
             return {
                 "success": True,
                 "workflow_run_id": str(workflow_run_id),
@@ -661,7 +667,7 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 "duration_hours": duration_hours,
                 "sla_violated": sla_violated
             }
-            
+
         except Exception as e:
             await session.rollback()
             logger.error(f"Error recording workflow completion: {e}")
@@ -669,7 +675,7 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 "success": False,
                 "error": str(e)
             }
-    
+
     return {"success": False, "error": "Unexpected code path"}
 
 
@@ -685,18 +691,18 @@ def _map_to_core_workflow_status(extended_status: str) -> str:
         "failed": "failed",
         "cancelled": "cancelled",
         "timed_out": "expired",
-        
+
         # Approval statuses
         "approved": "completed",
         "rejected": "failed",
         "resubmitted": "pending",
-        
+
         # Special statuses
         "on_hold": "paused",
         "awaiting_meeting": "running",
         "partially_approved": "running"
     }
-    
+
     return mapping.get(extended_status, "running")
 
 
@@ -707,7 +713,7 @@ def _find_step_in_snapshot(snapshot: Dict[str, Any], step_id: str) -> Optional[D
         for step in snapshot["steps"]:
             if step.get("id") == step_id:
                 return step
-    
+
     # Check step groups
     if "step_groups" in snapshot:
         for group in snapshot["step_groups"]:
@@ -715,7 +721,7 @@ def _find_step_in_snapshot(snapshot: Dict[str, Any], step_id: str) -> Optional[D
                 for step in group["steps"]:
                     if step.get("id") == step_id:
                         return step
-    
+
     return None
 
 
@@ -725,10 +731,10 @@ async def update_workflow_current_step_activity(data: Dict[str, Any]) -> Dict[st
     try:
         from core_platform.entities.workflow import WorkflowRun
         from core_platform.db.async_session import get_async_session
-        
+
         workflow_run_id = UUID(data["workflow_run_id"])
         current_step = data.get("current_step")  # Can be None to clear
-        
+
         async for session in get_async_session():
             stmt = (
                 update(WorkflowRun)
@@ -739,21 +745,21 @@ async def update_workflow_current_step_activity(data: Dict[str, Any]) -> Dict[st
                 )
                 .returning(WorkflowRun.id)
             )
-            
+
             result = await session.execute(stmt)
             updated_id = result.scalar_one_or_none()
-            
+
             if not updated_id:
                 logger.error(f"Workflow run {workflow_run_id} not found")
                 return {
                     "success": False,
                     "error": f"Workflow run {workflow_run_id} not found"
                 }
-            
+
             await session.commit()
-            
+
             logger.info(f"Updated workflow {workflow_run_id} current_step to {current_step}")
-            
+
             return {
                 "success": True,
                 "workflow_run_id": str(workflow_run_id),
@@ -762,5 +768,104 @@ async def update_workflow_current_step_activity(data: Dict[str, Any]) -> Dict[st
     except Exception as e:
         logger.error(f"Failed to update workflow current step: {e}")
         return {"success": False, "error": str(e)}
-    
+
     return {"success": False, "error": "Unexpected code path"}
+
+
+# ==================== Helper Methods ====================
+
+async def _update_proposal_on_first_step_start(
+    session,
+    workflow_run: 'WorkflowRun',
+    step_id: str,
+    step_name: str
+) -> None:
+    """
+    Update CapEx proposal status to 'pending_approval' and lock it
+    when the FIRST step starts processing.
+
+    This is called by record_step_started() activity when workflow executor
+    picks up the first step, ensuring proposal is only locked/updated when
+    workflow actually begins processing.
+
+    Args:
+        session: Database session
+        workflow_run: WorkflowRun entity
+        step_id: ID of the step being started
+        step_name: Name of the step being started
+    """
+    try:
+        # Only for CapEx proposals
+        if workflow_run.entity_type != "CapExProposal":
+            return
+
+        # Check if this is the first step (check if any other steps are running/completed)
+        from core_platform.entities.workflow import StepRun
+
+        stmt = select(StepRun).where(
+            StepRun.workflow_run_id == workflow_run.id,
+            StepRun.status.in_(['running', 'completed'])
+        )
+        result = await session.execute(stmt)
+        existing_started_steps = result.scalars().all()
+
+        # If other steps already started, this isn't the first step
+        if len(existing_started_steps) > 1:  # > 1 because current step is already in 'running'
+            logger.debug(f"Step {step_id} is not the first step, skipping proposal update")
+            return
+
+        # Get the proposal
+        from core_platform.entities.finance.capex import CapExProposal
+
+        stmt = select(CapExProposal).where(CapExProposal.id == workflow_run.entity_id)
+        result = await session.execute(stmt)
+        proposal = result.scalar_one_or_none()
+
+        if not proposal:
+            logger.warning(f"Proposal {workflow_run.entity_id} not found, cannot update status")
+            return
+
+        # Check if proposal already processed (idempotent)
+        if proposal.status == 'pending_approval' and proposal.is_locked:
+            logger.debug(f"Proposal {proposal.id} already set to pending_approval and locked")
+            return
+
+        # Update proposal: Set status and lock
+        proposal.status = 'pending_approval'
+        proposal.is_locked = True
+        proposal.locked_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        proposal.locked_by = workflow_run.started_by
+        proposal.lock_reason = 'workflow_started'
+        proposal.workflow_state = {
+            **(proposal.workflow_state or {}),
+            'awaiting_executor': False,  # No longer waiting
+            'first_step_started': step_name,
+            'first_step_started_at': datetime.now(timezone.utc).isoformat()
+        }
+
+        await session.commit()
+
+        logger.info(
+            f"✅ Proposal {proposal.id} updated on first step start",
+            extra={
+                "proposal_id": str(proposal.id),
+                "proposal_no": proposal.proposal_no,
+                "new_status": "pending_approval",
+                "is_locked": True,
+                "first_step": step_name,
+                "step_id": step_id
+            }
+        )
+
+    except Exception as e:
+        logger.error(
+            f"Failed to update proposal on first step start: {e}",
+            exc_info=True,
+            extra={
+                "workflow_run_id": str(workflow_run.id),
+                "step_id": step_id,
+                "entity_type": workflow_run.entity_type
+            }
+        )
+        # Don't raise - this is a non-critical enhancement
+        # Workflow can continue even if proposal update fails
