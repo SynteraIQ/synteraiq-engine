@@ -564,12 +564,17 @@ class BaseDisplayMapper:
             num = float(value)
             
             if notation == "indian":
-                # TODO: Implement proper Indian comma notation (##,##,###)
-                # For now using standard formatting
+                # Format with precise decimals, remove trailing zeros
                 if num >= 10000000:  # Crores
-                    return f"{num/10000000:.1f} Cr"
+                    value = num / 10000000
+                    # Show up to 4 decimals, strip trailing zeros and dot
+                    formatted = f"{value:.4f}".rstrip('0').rstrip('.')
+                    return f"{formatted} Cr"
                 elif num >= 100000:  # Lacs
-                    return f"{num/100000:.1f} L"
+                    value = num / 100000
+                    # Show up to 4 decimals, strip trailing zeros and dot
+                    formatted = f"{value:.4f}".rstrip('0').rstrip('.')
+                    return f"{formatted} L"
                 else:
                     return f"{int(num):,}"
             else:
