@@ -546,8 +546,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 status_breakdown[status]['count'] += 1
                 status_breakdown[status]['budget'] += budget
 
-                # Department breakdown
-                dept = project.department_name or project.department or 'Unknown'
+                # Department breakdown (use relationship - already eager loaded by repository)
+                dept = project.department_entity.name if project.department_entity else 'Unknown'
                 if dept not in department_budgets:
                     department_budgets[dept] = {
                         'budget': 0.0,
