@@ -61,19 +61,34 @@ class CapExBudgetMovementRepository(BaseRepository[CapExBudgetMovement]):
         Returns:
             Tuple of (movements list, total count)
         """
-        # Build base query with join
-        stmt = select(CapExBudgetMovement).join(
-            CapExBudgetMovement.proposal
-        )
+        # Build base query
+        from core_platform.entities.finance.capex.capex_proposal import CapExProposal
+
+        stmt = select(CapExBudgetMovement)
+
+        # Eager load relationships to avoid lazy loading in async context
+        # Use contains_eager when we also need to filter on the joined table
+        needs_proposal_filter = account_id or workspace_id or playbook_id
+
+        if needs_proposal_filter:
+            # Join and filter on proposal fields
+            from sqlalchemy.orm import contains_eager
+            stmt = stmt.join(CapExProposal, CapExBudgetMovement.proposal_id == CapExProposal.id)
+            stmt = stmt.options(
+                contains_eager(CapExBudgetMovement.proposal),  # Use the join for eager loading
+                joinedload(CapExBudgetMovement.performer)  # Separate join for performer
+            )
+        else:
+            # No filtering needed, just eager load
+            stmt = stmt.options(
+                joinedload(CapExBudgetMovement.proposal),
+                joinedload(CapExBudgetMovement.performer)
+            )
 
         # Build filters
         filters = []
         if account_id:
-            # Filter via proposal.account_id
-            from core_platform.entities.finance.capex.capex_proposal import CapExProposal
-            stmt = stmt.join(CapExProposal)
             filters.append(CapExProposal.account_id == account_id)
-
         if workspace_id:
             filters.append(CapExProposal.workspace_id == workspace_id)
         if playbook_id:

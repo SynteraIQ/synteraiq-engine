@@ -70,14 +70,20 @@ async def check_budget_availability(
 
 # ========== Budget Allocations Endpoints ==========
 
-@router.get("/allocations", summary="List budget allocations")
-async def list_budget_allocations(
+@router.get("/allocations")
+@router.get("/allocations/search")  # Alias for backward compatibility
+async def search_budget_allocations(
     playbook_slug: str,
     fiscal_year: int = Query(..., description="Fiscal year"),
+    # Filters
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     budget_type: Optional[str] = Query("capex", description="Budget type: capex, opex"),
+    # Pagination
     page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    page_size: int = Query(100, ge=1, le=1000, description="Items per page"),
+    # Sorting
+    sort_by: str = Query("department_id", description="Sort by field"),
+    sort_order: str = Query("asc", description="Sort order: asc or desc"),
     _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -86,6 +92,8 @@ async def list_budget_allocations(
     Get list of budget allocations for CapEx with pagination.
     Returns allocations as array with summary and pagination in meta.
     """
+    from api_gateway.utils.pagination_helper import build_paginated_response
+
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
@@ -94,7 +102,11 @@ async def list_budget_allocations(
         account_id=current_user.account_id,
         fiscal_year=fiscal_year,
         department_id=department_id,
-        budget_type=budget_type or "capex"
+        budget_type=budget_type or "capex",
+        page=page,
+        page_size=page_size,
+        sort_by=sort_by,
+        sort_order=sort_order
     )
 
     if not service_result.success:

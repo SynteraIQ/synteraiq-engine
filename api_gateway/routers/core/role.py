@@ -143,7 +143,7 @@ async def get_role(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("", status_code=201)
+@router.post("")  # Returns 200 to match frontend expectation
 @limiter.limit("20 per minute")  # Role creation
 async def create_role(
     request: Request,

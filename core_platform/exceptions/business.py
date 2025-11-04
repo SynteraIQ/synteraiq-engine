@@ -90,8 +90,13 @@ class UnauthorizedException(BusinessException):
 class AuthenticationException(BusinessException):
     """Raised when authentication fails"""
 
-    def __init__(self, message: str = "Authentication failed"):
-        super().__init__(message=message, code="AUTHENTICATION_FAILED")
+    def __init__(
+        self,
+        message: str = "Authentication failed",
+        code: str = "AUTHENTICATION_FAILED",
+        details: Optional[Dict[str, Any]] = None
+    ):
+        super().__init__(message=message, code=code, details=details or {})
 
 class ForbiddenException(BusinessException):
     """Raised when action is forbidden"""
