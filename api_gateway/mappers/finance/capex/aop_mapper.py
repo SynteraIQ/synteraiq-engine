@@ -62,30 +62,48 @@ class AOPMapper(BaseDisplayMapper):
         else:
             return "crores"
 
-    @staticmethod
-    def to_year_response(year: AOPProjectYear) -> dict:
+    @classmethod
+    def to_year_response(cls, year: AOPProjectYear, currency: str = 'INR') -> dict:
         """
-        Convert AOPProjectYear entity to response dictionary.
+        Convert AOPProjectYear entity to response dictionary with display fields.
 
         Args:
             year: AOPProjectYear entity
+            currency: Currency code for formatting (default: INR)
 
         Returns:
-            Dictionary suitable for AOPProjectYearResponse
+            Dictionary with raw values and formatted _display fields
         """
+        # Raw values
+        planned = float(year.planned or 0)
+        actuals = float(year.actuals_till_date or 0)
+        estimate = float(year.estimate or 0)
+        likely = float(year.likely or 0)
+        approved = float(year.approved or 0)
+        available = planned - approved  # Calculate available budget
+
         return {
             'id': year.id,
             'project_id': year.project_id,
             'fiscal_year': year.fiscal_year,
-            'currency': 'USD',  # Default currency
+            'currency': currency,
             'exchange_rate': Decimal('1.0'),
             'amount_in_currency': None,
             'amount_in_base': None,
-            'planned': year.planned or Decimal('0'),
-            'actuals_till_date': year.actuals_till_date or Decimal('0'),
-            'estimate': year.estimate or Decimal('0'),
-            'likely': year.likely or Decimal('0'),
-            'approved': year.approved or Decimal('0'),
+            # Raw values
+            'planned': planned,
+            'actuals_till_date': actuals,
+            'estimate': estimate,
+            'likely': likely,
+            'approved': approved,
+            'available_budget': available,
+            # Display fields (backend formatted)
+            'planned_display': cls.format_currency(planned, currency),
+            'actuals_till_date_display': cls.format_currency(actuals, currency),
+            'estimate_display': cls.format_currency(estimate, currency),
+            'likely_display': cls.format_currency(likely, currency),
+            'approved_display': cls.format_currency(approved, currency),
+            'available_budget_display': cls.format_currency(available, currency),
             'created_at': year.created_at,
             'updated_at': year.updated_at
         }
@@ -169,11 +187,11 @@ class AOPMapper(BaseDisplayMapper):
             logger.warning(f"Failed to access department entity: {e}")
             project_dict['department_name'] = None
 
-        # Add year allocations if present
+        # Add year allocations if present (with currency for formatting)
         try:
             if hasattr(project, 'years') and project.years:
                 project_dict['years'] = [
-                    AOPMapper.to_year_response(year)
+                    AOPMapper.to_year_response(year, currency)
                     for year in project.years
                 ]
             else:
@@ -535,3 +553,37 @@ class AOPMapper(BaseDisplayMapper):
         response['department_budgets'] = sorted(department_budgets, key=lambda x: x['budget'], reverse=True)
 
         return response
+
+    @classmethod
+    def to_projects_with_budget_response(cls, projects: List[Dict[str, Any]], currency: str = 'INR') -> List[Dict[str, Any]]:
+        """
+        Transform projects with budget data to include display fields.
+
+        FORMATTING ONLY - no business logic!
+        Service provides raw project data, mapper adds _display fields.
+
+        Args:
+            projects: List of project dicts from service with raw budget values
+            currency: Currency code for formatting (default: INR)
+
+        Returns:
+            List of project dicts with formatted _display fields added
+        """
+        formatted_projects = []
+        for project in projects:
+            formatted_project = project.copy()
+
+            # Add display fields for budget values
+            formatted_project['available_budget_display'] = cls.format_currency(
+                project.get('available_budget', 0.0), currency
+            )
+            formatted_project['allocated_budget_display'] = cls.format_currency(
+                project.get('allocated_budget', 0.0), currency
+            )
+            formatted_project['spent_budget_display'] = cls.format_currency(
+                project.get('spent_budget', 0.0), currency
+            )
+
+            formatted_projects.append(formatted_project)
+
+        return formatted_projects

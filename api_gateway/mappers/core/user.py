@@ -74,6 +74,10 @@ class UserMapper(BaseDisplayMapper):
                 base_data = cls.add_standard_display_fields(base_data)
                 base_data["status_display"] = "Active" if user.get("is_active", True) else "Inactive"
 
+                # Add additional display fields for consistency
+                if base_data.get("last_login_at"):
+                    base_data["last_login_at_relative"] = cls.format_relative_time(base_data.get("last_login_at"))
+
             return base_data
         else:
             # Handle entity object
@@ -155,6 +159,10 @@ class UserMapper(BaseDisplayMapper):
             if include_display:
                 base_data = cls.add_standard_display_fields(base_data, user)
                 base_data["status_display"] = "Active" if base_data["is_active"] else "Inactive"
+
+                # Add additional display fields for consistency
+                if base_data.get("last_login_at"):
+                    base_data["last_login_at_relative"] = cls.format_relative_time(base_data.get("last_login_at"))
 
             return base_data
 

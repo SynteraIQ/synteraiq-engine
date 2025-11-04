@@ -296,7 +296,7 @@ async def get_projects_with_available_budget(
     Get AOP projects with available budget.
 
     Used for cross-utilization to select donor projects.
-    Returns projects that have budget available to allocate.
+    Returns projects that have budget available to allocate with display fields.
     """
     handler = ServiceHandler(session, current_user)
 
@@ -308,7 +308,9 @@ async def get_projects_with_available_budget(
     )
 
     from core_platform.services.finance.capex import AOPProjectService
+    from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
 
+    # Service calculates budget values (business logic)
     result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="get_projects_with_budget",
@@ -324,7 +326,13 @@ async def get_projects_with_available_budget(
             code="FETCH_ERROR"
         )
 
+    # Mapper adds display fields (presentation logic)
+    # Service returns projects list directly in result.data
+    projects = result.data if isinstance(result.data, list) else []
+    currency = 'INR'  # TODO: Get currency from workspace settings
+    formatted_projects = AOPMapper.to_projects_with_budget_response(projects, currency)
+
     return handler.success_response(
-        data=result.data,
-        message=f"Retrieved {len(result.data.get('projects', []))} projects with available budget"
+        data=formatted_projects,
+        message=f"Retrieved {len(formatted_projects)} projects with available budget"
     )
