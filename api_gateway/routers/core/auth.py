@@ -778,21 +778,82 @@ async def azure_sso_callback(
     except HTTPException:
         raise
     except AuthenticationException as e:
-        logger.warning(f"Azure SSO authentication error: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={
-                "message": str(e),
-                "code": "AZURE_AUTH_FAILED"
-            }
-        )
+        error_code = getattr(e, 'code', 'AUTHENTICATION_FAILED')
+        error_details = getattr(e, 'details', {})
+        
+        if error_code in ("AZURE_CONNECTION_TIMEOUT", "AZURE_NETWORK_ERROR", "AZURE_SERVICE_ERROR", "AZURE_SERVICE_UNAVAILABLE"):
+            http_status = status.HTTP_503_SERVICE_UNAVAILABLE
+            logger.warning(
+                f"Azure SSO service unavailable: {error_code} - {str(e)}",
+                extra={"error_code": error_code, "error_details": error_details, "request_id": request_id}
+            )
+            
+            # Audit service unavailable
+            audit_logger.log_authentication(
+                success=False,
+                email=request_body.user_info.email,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                error=f"{error_code}: {str(e)}"
+            )
+            
+            raise HTTPException(
+                status_code=http_status,
+                detail={
+                    "message": str(e),
+                    "code": error_code,
+                    "error_type": "service_unavailable",
+                    "retry_after": 30,
+                    "details": error_details
+                }
+            )
+        else:
+            http_status = status.HTTP_401_UNAUTHORIZED
+            logger.warning(
+                f"Azure SSO authentication error: {error_code} - {str(e)}",
+                extra={"error_code": error_code, "error_details": error_details, "request_id": request_id}
+            )
+            
+            audit_logger.log_authentication(
+                success=False,
+                email=request_body.user_info.email,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                error=f"{error_code}: {str(e)}"
+            )
+            
+            raise HTTPException(
+                status_code=http_status,
+                detail={
+                    "message": str(e),
+                    "code": error_code,
+                    "error_type": "authentication_failed",
+                    "details": error_details
+                }
+            )
     except Exception as e:
-        logger.error(f"Unexpected error during Azure SSO callback: {str(e)}", exc_info=True)
+        logger.error(
+            f"Unexpected error during Azure SSO callback: {str(e)}",
+            exc_info=True,
+            extra={"request_id": request_id, "ip": client_ip}
+        )
+        
+        # Audit unexpected error
+        audit_logger.log_authentication(
+            success=False,
+            email=request_body.user_info.email if hasattr(request_body, 'user_info') else None,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            error=f"Unexpected error: {str(e)}"
+        )
+        
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
-                "message": "Azure SSO authentication failed. Please try again.",
-                "code": "AZURE_SSO_ERROR"
+                "message": "Azure SSO authentication failed due to an unexpected error. Please try again later.",
+                "code": "AZURE_SSO_ERROR",
+                "error_type": "internal_error",
+                "retry_after": 60
             }
         )
 
