@@ -203,7 +203,6 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             if budget_allocation:
                 # Update allocated_amount (Budget Requested)
                 budget_allocation.allocated_amount += amount
-                await session.flush()
                 logger.info(
                     f"✅ Updated budget_allocations {budget_allocation.id}: "
                     f"allocated_amount += {amount} (new total: {budget_allocation.allocated_amount})"
@@ -228,7 +227,6 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 if project_year:
                     # Update allocated_amount
                     project_year.allocated_amount += amount
-                    await session.flush()
                     logger.info(
                         f"✅ Updated aop_project_years: project_id={aop_project_id}, "
                         f"fiscal_year={fiscal_year_int}, allocated_amount += {amount} "
@@ -287,7 +285,6 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
                 if budget_allocation:
                     budget_allocation.allocated_amount += amount_diff
-                    await session.flush()
                     logger.info(
                         f"✅ Updated budget_allocations on amount change: "
                         f"old={old_amount}, new={new_amount}, diff={amount_diff}"
@@ -302,7 +299,6 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
                 if project_year:
                     project_year.allocated_amount += amount_diff
-                    await session.flush()
                     logger.info(
                         f"✅ Updated aop_project_years on amount change: "
                         f"diff={amount_diff}, new_allocated={project_year.allocated_amount}"
@@ -347,14 +343,41 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
                 if budget_allocation:
                     if field_to_release == 'allocated_amount':
-                        budget_allocation.allocated_amount -= amount
+                        # Defensive: Don't go negative
+                        current_allocated = budget_allocation.allocated_amount or Decimal('0')
+                        if current_allocated >= amount:
+                            budget_allocation.allocated_amount -= amount
+                            logger.info(
+                                f"✅ Released budget_allocations on delete: "
+                                f"amount={amount}, field={field_to_release}"
+                            )
+                        elif current_allocated > 0:
+                            logger.warning(
+                                f"⚠️ Partial release in budget_allocations: releasing {current_allocated} instead of {amount}"
+                            )
+                            budget_allocation.allocated_amount = Decimal('0')
+                        else:
+                            logger.warning(
+                                f"⚠️ No budget to release in budget_allocations: allocated_amount is already 0"
+                            )
                     else:
-                        budget_allocation.reserved -= amount
-                    await session.flush()
-                    logger.info(
-                        f"✅ Released budget_allocations on delete: "
-                        f"amount={amount}, field={field_to_release}"
-                    )
+                        # Same logic for reserved
+                        current_reserved = budget_allocation.reserved or Decimal('0')
+                        if current_reserved >= amount:
+                            budget_allocation.reserved -= amount
+                            logger.info(
+                                f"✅ Released budget_allocations on delete: "
+                                f"amount={amount}, field={field_to_release}"
+                            )
+                        elif current_reserved > 0:
+                            logger.warning(
+                                f"⚠️ Partial release in budget_allocations: releasing {current_reserved} instead of {amount}"
+                            )
+                            budget_allocation.reserved = Decimal('0')
+                        else:
+                            logger.warning(
+                                f"⚠️ No budget to release in budget_allocations: reserved is already 0"
+                            )
 
             # Update aop_project_years table
             if proposal.aop_project_id and proposal.category == 'budgeted':
@@ -365,14 +388,45 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
                 if project_year:
                     if field_to_release == 'allocated_amount':
-                        project_year.allocated_amount -= amount
+                        # Defensive: Don't go negative
+                        current_allocated = project_year.allocated_amount or Decimal('0')
+                        if current_allocated >= amount:
+                            project_year.allocated_amount -= amount
+                            logger.info(
+                                f"✅ Released aop_project_years on delete: "
+                                f"amount={amount}, field={field_to_release}"
+                            )
+                        elif current_allocated > 0:
+                            # Release only what's available
+                            logger.warning(
+                                f"⚠️ Partial release: trying to release {amount} but only {current_allocated} allocated. "
+                                f"Releasing {current_allocated} instead."
+                            )
+                            project_year.allocated_amount = Decimal('0')
+                        else:
+                            logger.warning(
+                                f"⚠️ No budget to release: allocated_amount is already 0. "
+                                f"Proposal may have been created before budget tracking was implemented."
+                            )
                     else:
-                        project_year.reserved_amount -= amount
-                    await session.flush()
-                    logger.info(
-                        f"✅ Released aop_project_years on delete: "
-                        f"amount={amount}, field={field_to_release}"
-                    )
+                        # Same logic for reserved_amount
+                        current_reserved = project_year.reserved_amount or Decimal('0')
+                        if current_reserved >= amount:
+                            project_year.reserved_amount -= amount
+                            logger.info(
+                                f"✅ Released aop_project_years on delete: "
+                                f"amount={amount}, field={field_to_release}"
+                            )
+                        elif current_reserved > 0:
+                            logger.warning(
+                                f"⚠️ Partial release: trying to release {amount} but only {current_reserved} reserved. "
+                                f"Releasing {current_reserved} instead."
+                            )
+                            project_year.reserved_amount = Decimal('0')
+                        else:
+                            logger.warning(
+                                f"⚠️ No budget to release: reserved_amount is already 0."
+                            )
 
         except Exception as e:
             logger.error(f"❌ Failed to release budget on deletion: {e}", exc_info=True)
@@ -919,7 +973,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         )
 
         session.add(proposal)
-        await session.flush()  # Flush to get id and created_at
+        # FastAPI will commit at end of request - no manual flush needed
 
         # Update budget allocation - increase allocated_amount (Budget Requested)
         await self._update_budget_allocation_on_proposal_creation(
@@ -1292,11 +1346,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         logger.info(f"  - is_locked: {proposal.is_locked}")
         logger.info(f"  - workflow_run_id: {proposal.workflow_run_id}")
 
-        # Force flush to ensure changes are persisted
-        logger.info("[DATABASE] Flushing changes to database...")
-        await session.flush()
+        # FastAPI will commit at end of request
+        logger.info("[DATABASE] Changes staged for commit...")
 
-        # Verify the changes after flush
+        # Verify the changes
         logger.info("[VERIFICATION AFTER FLUSH]")
         logger.info(f"  - Status: {proposal.status}")
         logger.info(f"  - is_locked: {proposal.is_locked}")
@@ -1361,7 +1414,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     proposal.workflow_state = proposal.workflow_state or {}
                     proposal.workflow_state.update(workflow_state)
 
-            await self.session.flush()  # Use flush instead of commit - let transaction decorator handle commit
+            # FastAPI will commit at end of request
 
             return ServiceResult.success_result(
                 message="Proposal status updated successfully",
@@ -1413,9 +1466,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         logger.info(f"📤 Submitting proposal {proposal_id} for approval workflow")
 
         try:
-            # Get proposal
-            proposal = await self._proposal_repo.get_by_id(proposal_id)
-            if not proposal:
+        # Get proposal
+        proposal = await self._proposal_repo.get_by_id(proposal_id)
+        if not proposal:
                 return ServiceResult.error_result(
                     message=f"Proposal {proposal_id} not found",
                     errors=["PROPOSAL_NOT_FOUND"]
@@ -1441,7 +1494,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             return ServiceResult.success_result(
                 message="Proposal submitted successfully",
                 data={
-                    "proposal_id": str(proposal_id),
+            "proposal_id": str(proposal_id),
                     "workflow_run_id": result.data.get("workflow_run_id"),
                     "cross_util_request_id": result.data.get("cross_util_request_id"),
                     "status": "submitted",
@@ -1629,7 +1682,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             await self._release_budget_on_proposal_deletion(
                 session=self.session,
                 proposal=proposal
-            )
+                )
 
             # Soft delete by setting status to cancelled
             proposal.status = "cancelled"
@@ -1645,7 +1698,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 "deletion_reason": "User initiated deletion"
             })
 
-            await self.session.flush()
+            # FastAPI will commit at end of request
 
             return ServiceResult.success_result(
                 message="Proposal deleted successfully",
