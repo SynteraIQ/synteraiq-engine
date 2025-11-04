@@ -160,7 +160,7 @@ class CapExWorkflowResolutionService:
                 )
 
         # Step 5: Generate workflow definition
-        workflow_def = self._generate_workflow_definition(
+        workflow_def = await self._generate_workflow_definition(
             proposal=proposal,
             matrix=matrix,
             approval_steps=approval_steps,
@@ -320,7 +320,7 @@ class CapExWorkflowResolutionService:
             "shortfall": Decimal('0')
         }
 
-    def _generate_workflow_definition(
+    async def _generate_workflow_definition(
         self,
         proposal: CapExProposal,
         matrix: ApprovalMatrix,
@@ -348,13 +348,13 @@ class CapExWorkflowResolutionService:
         submitter = None
         submitter_name = "System"
         submitter_email = None
-        
+
         if proposal.submitted_by:
             submitter = await self.user_repo.get_by_id(proposal.submitted_by)
             if submitter:
                 submitter_name = f"{submitter.first_name} {submitter.last_name}"
                 submitter_email = submitter.email
-        
+
         # Create typed trigger step (Pydantic validates)
         trigger_step = TriggerStepConfig(
             id="trigger_submit",
@@ -375,7 +375,7 @@ class CapExWorkflowResolutionService:
                 "priority": proposal.priority
             }
         )
-        
+
         # Convert to dict and append (Pydantic → dict for JSON storage)
         steps.append(trigger_step.dict())
 
@@ -584,7 +584,7 @@ class CapExWorkflowResolutionService:
                     "entity_id": str(proposal.id)
                 }
             )
-            
+
             # Convert to dict and append (Pydantic → dict for JSON storage)
             steps.append(approval_step.dict())
 

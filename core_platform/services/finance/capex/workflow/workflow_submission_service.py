@@ -711,13 +711,34 @@ class WorkflowSubmissionService(BaseService):
             step_type = original_type
             if step_type == 'validation':
                 step_type = 'action'
-            elif step_type not in ['approval', 'notification', 'action', 'condition', 'parallel', 'sequential']:
+            elif step_type not in ['approval', 'notification', 'action', 'condition', 'parallel', 'sequential', 'trigger']:
                 step_type = 'action'
 
-            # Resolve assignees for this step
-            assigned_to = await self._resolve_step_assignees(
-                step, account_id, workspace_id, proposal
-            )
+            # Get initial status from step (typed steps set this)
+            initial_status = step.get('status', 'pending')
+
+            # Resolve assignees based on step type (dict access - fast, no conversion)
+            assigned_to = []
+
+            if step.get('type') == 'trigger':
+                # Trigger step: assigned_to_users already resolved in definition
+                assigned_to = [str(uid) for uid in step.get('assigned_to_users', [])]
+
+            elif step.get('type') == 'approval':
+                # Approval step: Use pre-resolved approver_user_ids from metadata
+                user_ids = step.get('metadata', {}).get('approver_user_ids', [])
+                assigned_to = [str(uid) for uid in user_ids]
+
+                # Fallback: If no pre-resolved users, use old resolution logic
+                if not assigned_to:
+                    assigned_to = await self._resolve_step_assignees(
+                        step, account_id, workspace_id, proposal
+                    )
+            else:
+                # Other step types: Use old resolution logic (backward compatible)
+                assigned_to = await self._resolve_step_assignees(
+                    step, account_id, workspace_id, proposal
+                )
 
             step_run = StepRun(
                 id=step_run_id,
@@ -727,7 +748,7 @@ class WorkflowSubmissionService(BaseService):
                 step_id=step_id,
                 step_name=step_name,
                 step_type=step_type,
-                status='pending',
+                status=initial_status,
                 context={
                     'step_config': step,
                     'proposal_id': str(proposal.id),

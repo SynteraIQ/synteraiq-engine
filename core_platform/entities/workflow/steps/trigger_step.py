@@ -6,7 +6,7 @@ Works for any entity type (Proposal, PO, Contract, Leave Request, etc.).
 """
 
 from pydantic import Field
-from typing import Literal, Dict, Any
+from typing import Literal, Dict, Any, Optional, List
 from uuid import UUID
 from datetime import datetime
 
