@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, text
+# Removed: from sqlalchemy import select, text
+# ✅ All queries now go through repositories
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
@@ -154,18 +155,10 @@ class WorkflowSubmissionService(BaseService):
             # 2. Find default visual workflow for workspace
             logger.info(f"🔍 Looking for visual workflow in workspace {workspace_id}...")
 
-            from sqlalchemy import select, or_
-            stmt = select(WorkflowDefinition).where(
-                WorkflowDefinition.workflow_flavor == 'visual',
-                WorkflowDefinition.is_active == True
-            ).order_by(WorkflowDefinition.created_at.desc())
-
-            # Apply workspace filter if workspace_id is not None
-            if workspace_id is not None:
-                stmt = stmt.where(WorkflowDefinition.workspace_id == workspace_id)
-
-            result = await self.session.execute(stmt)
-            workflow_def = result.scalar_one_or_none()
+            # Use repository instead of direct query
+            workflow_def = await self._workflow_def_repo.get_active_visual_workflow(
+                workspace_id=workspace_id
+            )
 
             if not workflow_def:
                 logger.warning("⚠️  No visual workflow found, falling back to legacy workflow")
@@ -187,7 +180,7 @@ class WorkflowSubmissionService(BaseService):
                 "title": proposal.name,
                 "amount": float(proposal.amount),
                 "currency": "INR",  # Default to INR for now
-                "department": proposal.department,
+                "department_id": str(proposal.department_id) if proposal.department_id else None,
                 "category": proposal.category,
                 "priority": proposal.priority,
                 "submitter_id": str(submitted_by),
@@ -195,12 +188,11 @@ class WorkflowSubmissionService(BaseService):
                 "notes": notes or ""
             }
 
-            # Get submitter email if available
+            # Get submitter email if available (use repository)
             try:
-                from core_platform.entities.core.user import User
-                user_stmt = select(User).where(User.id == submitted_by)
-                user_result = await self.session.execute(user_stmt)
-                user = user_result.scalar_one_or_none()
+                from core_platform.repositories.core import UserRepository
+                user_repo = UserRepository(self.session)
+                user = await user_repo.find_by_id(submitted_by)
                 if user and user.email:
                     workflow_inputs["submitter_email"] = user.email
             except Exception as e:
@@ -252,8 +244,7 @@ class WorkflowSubmissionService(BaseService):
             proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
             proposal.notes_for_approval = notes
             proposal.updated_by = submitted_by
-
-            await self.session.flush()
+            # FastAPI will commit at end of request
 
             logger.info("="*80)
             logger.info(f"🎆 VISUAL WORKFLOW SUBMISSION COMPLETE")
@@ -291,7 +282,7 @@ class WorkflowSubmissionService(BaseService):
                     proposal.is_locked = False
                     proposal.workflow_definition_id = None
                     proposal.workflow_run_id = None
-                    await self.session.flush()
+                    # FastAPI will rollback on exception
             except Exception as rollback_error:
                 logger.error(f"Failed to rollback proposal state: {rollback_error}")
 
@@ -363,8 +354,7 @@ class WorkflowSubmissionService(BaseService):
             )
             logger.info(f"✅ Proposal updated: status='{proposal.status}', locked={proposal.is_locked}")
 
-            # Commit all changes
-            await self.session.flush()
+            # FastAPI will commit at end of request
 
             # 5. Start Temporal workflow (if available)
             temporal_workflow_id = None
@@ -464,7 +454,7 @@ class WorkflowSubmissionService(BaseService):
             proposal.workflow_definition_id = None
             proposal.workflow_run_id = None
             proposal.workflow_state = {}
-            await self.session.flush()
+            # FastAPI will rollback on exception
         except Exception as rollback_error:
             logger.error(f"Failed to rollback proposal state: {rollback_error}")
 
@@ -491,21 +481,13 @@ class WorkflowSubmissionService(BaseService):
         logger.info(f"  Looking for workflow: {workflow_name}")
 
         # Check for existing workflow definition with matching name, account, and workspace
-        filter_conditions = [
-            WorkflowDefinition.account_id == account_id,
-            WorkflowDefinition.workflow_type == 'capex_approval',
-            WorkflowDefinition.name == workflow_name,
-            WorkflowDefinition.is_active == True
-        ]
-
-        # Only filter by workspace if provided
-        if workspace_id is not None:
-            filter_conditions.append(WorkflowDefinition.workspace_id == workspace_id)
-
-        stmt = select(WorkflowDefinition).where(*filter_conditions)
-
-        result = await self.session.execute(stmt)
-        workflow_def = result.scalar_one_or_none()
+        # Use repository instead of direct query
+        workflow_def = await self._workflow_def_repo.get_active_by_name_and_type(
+            account_id=account_id,
+            name=workflow_name,
+            workflow_type='capex_approval',
+            workspace_id=workspace_id
+        )
 
         if workflow_def:
             logger.info(f"✓ Found existing workflow definition: {workflow_def.id} ({workflow_def.name})")
@@ -566,7 +548,7 @@ class WorkflowSubmissionService(BaseService):
         )
 
         self.session.add(workflow_run)
-        await self.session.flush()
+        # FastAPI will commit at end of request
 
         logger.info(f"✓ Created WorkflowRun: {workflow_run.id}")
         return workflow_run
@@ -722,7 +704,7 @@ class WorkflowSubmissionService(BaseService):
             )
             self.session.add(step_run)
 
-        await self.session.flush()
+        # FastAPI will commit at end of request
         logger.info(f"✓ Created {len(workflow_steps)} StepRuns")
 
         return len(workflow_steps)
@@ -756,8 +738,7 @@ class WorkflowSubmissionService(BaseService):
         proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
         proposal.notes_for_approval = notes
         proposal.updated_by = current_user_id
-
-        await self.session.flush()
+        # FastAPI will commit at end of request
 
         logger.info(f"✓ Proposal updated and locked")
         logger.info(f"  Status: {proposal.status}")
@@ -855,7 +836,7 @@ class WorkflowSubmissionService(BaseService):
                 "currency": proposal.currency or "INR",
                 "category": proposal.category,
                 "priority": proposal.priority,
-                "department": proposal.department,
+                "department_id": str(proposal.department_id) if proposal.department_id else None,
                 "status": proposal.status
             }
 

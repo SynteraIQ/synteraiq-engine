@@ -15,33 +15,33 @@ import re
 class BaseDisplayMapper:
     """
     Base mapper with standardized display formatting methods.
-    
+
     This class provides all the formatting utilities needed to transform
     raw entity data into UI-friendly response formats. All mappers should
     inherit from this class to ensure consistency.
-    
+
     Usage:
         class AOPMapper(BaseDisplayMapper):
-            @classmethod 
+            @classmethod
             def to_response(cls, entity, user_lookup=None):
                 base_display = cls.get_display_values(entity, user_lookup)
                 return AOPResponse(**base_display, ...)
     """
-    
+
     @staticmethod
     def format_file_size(size_bytes: Optional[int]) -> str:
         """
         Format file size in human-readable format.
-        
+
         Args:
             size_bytes: Size in bytes
-            
+
         Returns:
             Human-readable size like "2.5 MB" or "1.2 GB"
         """
         if not size_bytes or size_bytes == 0:
             return "0 B"
-            
+
         # Convert to appropriate unit
         for unit in ['B', 'KB', 'MB', 'GB', 'TB']:
             if size_bytes < 1024.0:
@@ -51,7 +51,7 @@ class BaseDisplayMapper:
                     return f"{size_bytes:.1f} {unit}"
             size_bytes /= 1024.0
         return f"{size_bytes:.1f} PB"
-    
+
     @staticmethod
     def format_relative_time(dt: Optional[Union[datetime, str]]) -> str:
         """
@@ -76,16 +76,16 @@ class BaseDisplayMapper:
 
         if not isinstance(dt, datetime):
             return str(dt)
-        
+
         now = datetime.now(timezone.utc)
-        
+
         # Ensure both datetimes are timezone-aware
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-            
+
         delta = now - dt
         total_seconds = int(delta.total_seconds())
-        
+
         if total_seconds < 60:
             return "Just now"
         elif total_seconds < 3600:  # Less than 1 hour
@@ -100,7 +100,7 @@ class BaseDisplayMapper:
         else:
             # For longer periods, just show the formatted date
             return dt.strftime("%b %d, %Y")
-    
+
     @staticmethod
     def format_display_date(dt: Optional[Union[datetime, str]], format_style: str = "indian") -> str:
         """
@@ -126,7 +126,7 @@ class BaseDisplayMapper:
 
         if not isinstance(dt, datetime):
             return str(dt)
-        
+
         if format_style == "indian":
             # Indian format: DD/MM/YYYY at HH:MM
             return dt.strftime("%d/%m/%Y at %H:%M")
@@ -136,46 +136,46 @@ class BaseDisplayMapper:
         else:
             # ISO format as fallback
             return dt.isoformat()
-    
+
     @staticmethod
     def format_date_only(dt: Optional[datetime], format_style: str = "indian") -> str:
         """
         Format date without time.
-        
+
         Args:
             dt: Datetime to format
             format_style: "indian" (DD/MM/YYYY) or "us" (MM/DD/YYYY)
-            
+
         Returns:
             Formatted date string
         """
         if not dt:
             return ""
-            
+
         if not isinstance(dt, datetime):
             return str(dt)
-        
+
         if format_style == "indian":
             return dt.strftime("%d/%m/%Y")
         elif format_style == "us":
             return dt.strftime("%m/%d/%Y")
         else:
             return dt.strftime("%Y-%m-%d")
-    
+
     @staticmethod
     def get_fiscal_year_display(fiscal_year: Optional[str]) -> str:
         """
         Format fiscal year for display.
-        
+
         Args:
             fiscal_year: Fiscal year string or number
-            
+
         Returns:
             Display format like "FY 2024-25"
         """
         if not fiscal_year:
             return "FY ----"
-            
+
         # Handle both integer and string inputs
         try:
             if isinstance(fiscal_year, str):
@@ -184,34 +184,34 @@ class BaseDisplayMapper:
                 year = int(year_str)
             else:
                 year = int(fiscal_year)
-                
+
             next_year = (year + 1) % 100  # Get last 2 digits of next year
             return f"FY {year}-{next_year:02d}"
-            
+
         except (ValueError, TypeError):
             return f"FY {fiscal_year}"
-    
+
     @staticmethod
     def format_currency(amount: Optional[float], currency: str = "INR") -> str:
         """
         Format currency for display with proper notation.
-        
+
         Args:
             amount: Amount to format
             currency: Currency code (default: INR)
-            
+
         Returns:
             Formatted currency string
         """
         if amount is None:
             return f"{'₹' if currency == 'INR' else currency} 0"
-            
+
         # Convert to float if it's a Decimal
         if isinstance(amount, Decimal):
             amount = float(amount)
         elif not isinstance(amount, (int, float)):
             return f"{'₹' if currency == 'INR' else currency} 0"
-        
+
         if currency == "INR":
             # Amount is already stored in Lakhs, just add the suffix
             if amount >= 100:  # 100 Lakhs = 1 Crore
@@ -234,28 +234,28 @@ class BaseDisplayMapper:
             return f"£{amount:,.2f}"
         else:
             return f"{currency} {amount:,.2f}"
-    
+
     @staticmethod
     def format_currency_full(amount: Optional[float], currency: str = "INR") -> str:
         """
         Format currency in full notation without abbreviations.
-        
+
         Args:
             amount: Amount to format
             currency: Currency code (default: INR)
-            
+
         Returns:
             Full formatted currency string
         """
         if amount is None:
             return f"{'₹' if currency == 'INR' else currency} 0"
-            
+
         # Convert to float if it's a Decimal
         if isinstance(amount, Decimal):
             amount = float(amount)
         elif not isinstance(amount, (int, float)):
             return f"{'₹' if currency == 'INR' else currency} 0"
-        
+
         # TODO: Implement proper Indian comma notation (##,##,###)
         if currency == "INR":
             return f"₹{amount:,.0f}"
@@ -267,21 +267,21 @@ class BaseDisplayMapper:
             return f"£{amount:,.2f}"
         else:
             return f"{currency} {amount:,.2f}"
-    
+
     @staticmethod
     def format_processing_time(time_ms: Optional[int]) -> str:
         """
         Format processing time for display.
-        
+
         Args:
             time_ms: Processing time in milliseconds
-            
+
         Returns:
             Human-readable time like "2.3s" or "45ms"
         """
         if not time_ms:
             return "0ms"
-            
+
         try:
             time_ms = int(time_ms)
             if time_ms < 1000:
@@ -295,30 +295,30 @@ class BaseDisplayMapper:
                 return f"{minutes}m {seconds}s"
         except (ValueError, TypeError):
             return str(time_ms)
-    
+
     @staticmethod
-    def get_status_semantic(status: Optional[str], 
+    def get_status_semantic(status: Optional[str],
                            status_mapping: Optional[Dict[str, str]] = None) -> str:
         """
         Map status to semantic UI meaning.
-        
+
         Args:
             status: Status to map
             status_mapping: Custom mapping dict, or use default
-            
+
         Returns:
             Semantic status: "success", "warning", "error", "info"
         """
         if not status:
             return "info"
-            
+
         # Convert to lowercase for consistent comparison
         status_lower = str(status).lower()
-        
+
         # Use custom mapping if provided
         if status_mapping:
             return status_mapping.get(status_lower, "info")
-        
+
         # Default semantic mapping
         if status_lower in ["success", "completed", "approved", "active", "published"]:
             return "success"
@@ -328,7 +328,7 @@ class BaseDisplayMapper:
             return "error"
         else:
             return "info"
-    
+
     @staticmethod
     def get_status_label(status: Optional[str]) -> str:
         """
@@ -385,7 +385,7 @@ class BaseDisplayMapper:
 
         # Default: just capitalize first letter
         return status.capitalize()
-    
+
     @staticmethod
     def get_account_display(account: Any) -> Optional[str]:
         """
@@ -512,17 +512,17 @@ class BaseDisplayMapper:
     def format_percentage(value: Optional[float], decimal_places: int = 1) -> str:
         """
         Format percentage for display.
-        
+
         Args:
             value: Percentage value (0-100)
             decimal_places: Number of decimal places
-            
+
         Returns:
             Formatted percentage like "85.5%"
         """
         if value is None:
             return "0%"
-            
+
         try:
             val = float(value)
             if decimal_places == 0 or val == int(val):
@@ -531,38 +531,38 @@ class BaseDisplayMapper:
                 return f"{val:.{decimal_places}f}%"
         except (ValueError, TypeError):
             return "0%"
-    
+
     @staticmethod
     def format_success_rate(success_rate: Optional[float]) -> str:
         """
         Format success rate for display.
-        
+
         Args:
             success_rate: Success rate as percentage (0-100)
-            
+
         Returns:
             Formatted percentage like "85.5%"
         """
         return BaseDisplayMapper.format_percentage(success_rate, 1)
-    
+
     @staticmethod
     def format_number(value: Optional[float], notation: str = "indian") -> str:
         """
         Format number with proper comma notation.
-        
+
         Args:
             value: Number to format
             notation: "indian" or "western"
-            
+
         Returns:
             Formatted number with commas
         """
         if value is None:
             return "0"
-            
+
         try:
             num = float(value)
-            
+
             if notation == "indian":
                 # Format with precise decimals, remove trailing zeros
                 if num >= 10000000:  # Crores
@@ -580,74 +580,74 @@ class BaseDisplayMapper:
             else:
                 # Western notation
                 return f"{int(num):,}"
-                
+
         except (ValueError, TypeError):
             return str(value)
-    
+
     @classmethod
-    def get_user_display_name(cls, user_id: Optional[str], 
+    def get_user_display_name(cls, user_id: Optional[str],
                              user_lookup: Optional[Dict[str, str]] = None,
                              fallback: str = "Unknown User") -> str:
         """
         Get display name for a user ID.
-        
+
         Args:
             user_id: User ID to look up
             user_lookup: Dict mapping user IDs to names
             fallback: Fallback name if user not found
-            
+
         Returns:
             User display name or fallback
         """
         if not user_id:
             return fallback
-            
+
         if user_lookup and str(user_id) in user_lookup:
             return user_lookup[str(user_id)]
-            
+
         return fallback
-    
+
     @classmethod
-    def get_display_values(cls, entity: Any, 
+    def get_display_values(cls, entity: Any,
                           user_lookup: Optional[Dict[str, str]] = None,
                           **options) -> Dict[str, Any]:
         """
         Generate common display values for an entity.
-        
+
         This method provides a standardized way to extract display-friendly
         values from any entity using the DisplayFormattingMixin methods.
-        
+
         Args:
             entity: Entity instance (should have DisplayFormattingMixin)
             user_lookup: Optional user ID to name mapping
             **options: Additional options like currency, status_mapping
-            
+
         Returns:
             Dictionary with display-friendly values
-            
+
         Example:
             display_values = cls.get_display_values(
-                upload_entity, 
+                upload_entity,
                 user_lookup,
                 currency="USD",
                 status_mapping={"active": "success"}
             )
         """
         display_values = {}
-        
+
         # If entity has the DisplayFormattingMixin, use its to_display_dict method
         if hasattr(entity, 'to_display_dict'):
             display_values.update(entity.to_display_dict(user_lookup=user_lookup, **options))
         else:
             # Fallback: manually extract common fields
-            
+
             # Timestamp fields
             for field in ["created_at", "updated_at", "processed_at", "uploaded_at"]:
                 if hasattr(entity, field):
                     dt_value = getattr(entity, field)
                     display_values[f"{field}_display"] = cls.format_display_date(dt_value)
                     display_values[f"{field}_relative"] = cls.format_relative_time(dt_value)
-            
+
             # User fields
             for field in ["created_by", "updated_by", "uploaded_by"]:
                 if hasattr(entity, field):
@@ -655,63 +655,63 @@ class BaseDisplayMapper:
                     display_values[f"{field}_name"] = cls.get_user_display_name(
                         str(user_id) if user_id else None, user_lookup
                     )
-            
+
             # Status field
             if hasattr(entity, "status"):
                 status = getattr(entity, "status")
                 status_mapping = options.get("status_mapping")
                 display_values["status_semantic"] = cls.get_status_semantic(status, status_mapping)
                 display_values["status_label"] = cls.get_status_label(status)
-            
+
             # File size field
             if hasattr(entity, "file_size"):
                 file_size = getattr(entity, "file_size")
                 display_values["file_size_display"] = cls.format_file_size(file_size)
-            
+
             # Currency fields
             currency = options.get("currency", "INR")
             for field in ["amount", "total_budget", "planned", "approved"]:
                 if hasattr(entity, field):
                     amount = getattr(entity, field)
                     display_values[f"{field}_display"] = cls.format_currency(amount, currency)
-            
+
             # Fiscal year field
             if hasattr(entity, "fiscal_year"):
                 fiscal_year = getattr(entity, "fiscal_year")
                 display_values["fiscal_year_display"] = cls.get_fiscal_year_display(fiscal_year)
-            
+
             # Processing time field
             if hasattr(entity, "processing_time"):
                 processing_time = getattr(entity, "processing_time")
                 display_values["processing_time_display"] = cls.format_processing_time(processing_time)
-            
+
             # Success rate field
             if hasattr(entity, "success_rate"):
                 success_rate = getattr(entity, "success_rate")
                 display_values["success_rate_display"] = cls.format_success_rate(success_rate)
-        
+
         return display_values
-    
+
     @classmethod
-    def populate_response_model(cls, response_instance: Any, 
+    def populate_response_model(cls, response_instance: Any,
                                entity: Any,
                                user_lookup: Optional[Dict[str, str]] = None,
                                **options) -> Any:
         """
         Populate a response model instance with display values.
-        
+
         This method takes an already-created response model instance and
         populates its display fields using the entity's data.
-        
+
         Args:
             response_instance: Response model instance to populate
             entity: Source entity with data
             user_lookup: Optional user lookup dict
             **options: Additional formatting options
-            
+
         Returns:
             Updated response instance
-            
+
         Example:
             response = AOPUploadHistoryResponse(
                 id=str(entity.id),
@@ -721,10 +721,10 @@ class BaseDisplayMapper:
             response = cls.populate_response_model(response, entity, user_lookup)
         """
         display_values = cls.get_display_values(entity, user_lookup, **options)
-        
+
         # Set all display values that exist on the response model
         for field_name, value in display_values.items():
             if hasattr(response_instance, field_name):
                 setattr(response_instance, field_name, value)
-                
+
         return response_instance
