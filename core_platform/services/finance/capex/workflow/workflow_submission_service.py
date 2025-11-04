@@ -227,7 +227,7 @@ class WorkflowSubmissionService(BaseService):
             # 5. Update proposal with workflow information and lock it
             logger.info(f"🔒 Locking proposal and updating workflow information...")
 
-            proposal.status = 'pending_approval'
+            proposal.status = 'submitted'  # Will change to pending_approval after workflow starts
             proposal.is_locked = True
             proposal.locked_at = datetime.now(timezone.utc).replace(tzinfo=None)
             proposal.locked_by = submitted_by
@@ -347,19 +347,10 @@ class WorkflowSubmissionService(BaseService):
             )
             logger.info(f"✅ Created {step_count} step runs for workflow execution")
 
-            # 4. Update proposal with workflow information
-            logger.info(f"🔄 [STEP 4/4] Updating proposal with workflow information...")
-            await self._update_proposal_for_workflow(
-                proposal, workflow_def, workflow_run, current_user_id, notes
-            )
-            logger.info(f"✅ Proposal updated: status='{proposal.status}', locked={proposal.is_locked}")
-
-            # FastAPI will commit at end of request
-
-            # 5. Start Temporal workflow (if available)
+            # 4. Start Temporal workflow FIRST (before changing proposal status)
             temporal_workflow_id = None
             try:
-                logger.info(f"🚀 [STEP 5/5] Starting Temporal workflow execution...")
+                logger.info(f"🚀 [STEP 4/5] Starting Temporal workflow execution...")
                 temporal_workflow_id = await self._start_temporal_workflow(
                     workflow_def=workflow_def,
                     workflow_run=workflow_run,
@@ -371,14 +362,24 @@ class WorkflowSubmissionService(BaseService):
                 # Don't fail the submission if Temporal isn't available
                 # The workflow can still be tracked via database
 
+            # 5. Update proposal status ONLY AFTER workflow infrastructure is ready
+            logger.info(f"🔄 [STEP 5/5] Updating proposal with workflow information...")
+            await self._update_proposal_for_workflow(
+                proposal, workflow_def, workflow_run, current_user_id, notes
+            )
+            logger.info(f"✅ Proposal updated: status='{proposal.status}', locked={proposal.is_locked}")
+
+            # FastAPI will commit at end of request
+
             logger.info("="*80)
             logger.info(f"🎆 WORKFLOW SUBMISSION COMPLETE")
             logger.info(f"🏭 Workflow Definition: {workflow_def.id} - {workflow_def.name}")
             logger.info(f"🎯 Workflow Run: {workflow_run.id} (Run #{workflow_run.run_number})")
             logger.info(f"📋 Steps Created: {step_count}")
-            logger.info(f"📄 Proposal Status: {proposal.status}")
-            logger.info(f"🔒 Is Locked: {proposal.is_locked}")
+            logger.info(f"📄 Proposal Status: {proposal.status} (unchanged - executor will update)")
+            logger.info(f"🔒 Is Locked: {proposal.is_locked} (unchanged - executor will lock)")
             logger.info(f"⏱️ Temporal: {'Started: ' + temporal_workflow_id if temporal_workflow_id else 'Not started (database-only mode)'}")
+            logger.info(f"ℹ️  Next: Workflow executor will set status='pending_approval' and lock when processing starts")
             logger.info("="*80)
 
             result_data = {
@@ -466,37 +467,26 @@ class WorkflowSubmissionService(BaseService):
         current_user_id: UUID
     ) -> WorkflowDefinition:
         """
-        Get existing workflow definition.
+        Dynamically generate workflow definition for this proposal.
 
-        REMOVED: Template-based workflow creation (not supported).
-        Workflows must be created via WorkflowDefinitionService or UI.
+        Uses CapExWorkflowResolutionService to:
+        1. Match approval matrix based on amount, category, department, etc.
+        2. Resolve approvers for each level
+        3. Inject cross-utilization steps if needed
+        4. Generate workflow definition specific to this proposal
+
+        No hardcoded workflow names - all workflows are generated from
+        approval matrix business rules.
         """
 
-        logger.info(f"Checking for existing workflow definition...")
-
-        # Determine workflow type based on proposal
-        is_budgeted = proposal.aop_project_id is not None
-        workflow_name = "WF_CAPEX_BUDGETED" if is_budgeted else "WF_CAPEX_UNBUDGETED"
-        logger.info(f"  Proposal type: {'Budgeted' if is_budgeted else 'Unbudgeted'}")
-        logger.info(f"  Looking for workflow: {workflow_name}")
-
-        # Check for existing workflow definition with matching name, account, and workspace
-        # Use repository instead of direct query
-        workflow_def = await self._workflow_def_repo.get_active_by_name_and_type(
-            account_id=account_id,
-            name=workflow_name,
-            workflow_type='capex_approval',
-            workspace_id=workspace_id
+        logger.info(
+            f"Generating workflow for proposal {proposal.id} | "
+            f"amount={proposal.amount} | category={proposal.category} | "
+            f"cross_util={proposal.cross_util_type}"
         )
 
-        if workflow_def:
-            logger.info(f"✓ Found existing workflow definition: {workflow_def.id} ({workflow_def.name})")
-            return workflow_def
-
-        # No workflow definition found - auto-generate from approval matrix
-        logger.info(f"📋 No workflow found, generating from approval matrix...")
+        # Generate workflow dynamically using business rules
         return await self._create_workflow_from_approval_matrix(
-            workflow_name=workflow_name,
             account_id=account_id,
             workspace_id=workspace_id,
             proposal=proposal,
@@ -717,22 +707,23 @@ class WorkflowSubmissionService(BaseService):
         current_user_id: UUID,
         notes: Optional[str]
     ):
-        """Update proposal with workflow information and lock it."""
+        """
+        Link proposal to workflow infrastructure.
 
-        logger.info(f"Updating proposal for workflow submission...")
+        Does NOT change status or lock - those happen when workflow executor
+        picks up the first step. This keeps proposal recoverable if workflow fails.
+        """
 
-        # Update proposal fields
-        proposal.status = 'pending_approval'
-        proposal.is_locked = True
-        proposal.locked_at = datetime.now(timezone.utc).replace(tzinfo=None)
-        proposal.locked_by = current_user_id
-        proposal.lock_reason = 'submitted_for_approval'
+        logger.info(f"Linking proposal to workflow...")
+
+        # Link to workflow (but don't change status yet)
         proposal.workflow_definition_id = workflow_def.id
         proposal.workflow_run_id = workflow_run.id
         proposal.workflow_state = {
             'workflow_run_id': str(workflow_run.id),
             'run_number': workflow_run.run_number,
-            'submitted_at': datetime.now(timezone.utc).isoformat()
+            'submitted_at': datetime.now(timezone.utc).isoformat(),
+            'awaiting_executor': True  # Flag that workflow executor should pick this up
         }
         proposal.submitted_by = current_user_id
         proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -740,10 +731,11 @@ class WorkflowSubmissionService(BaseService):
         proposal.updated_by = current_user_id
         # FastAPI will commit at end of request
 
-        logger.info(f"✓ Proposal updated and locked")
-        logger.info(f"  Status: {proposal.status}")
-        logger.info(f"  Is Locked: {proposal.is_locked}")
+        logger.info(f"✓ Proposal linked to workflow")
+        logger.info(f"  Status: {proposal.status} (unchanged - stays editable)")
+        logger.info(f"  Is Locked: {proposal.is_locked} (unchanged)")
         logger.info(f"  Workflow Run ID: {proposal.workflow_run_id}")
+        logger.info(f"  ℹ️  Workflow executor will change status to 'pending_approval' when processing starts")
 
     async def _resolve_step_assignees(
         self,
@@ -934,7 +926,6 @@ class WorkflowSubmissionService(BaseService):
 
     async def _create_workflow_from_approval_matrix(
         self,
-        workflow_name: str,
         account_id: UUID,
         workspace_id: UUID,
         proposal: CapExProposal,
@@ -944,11 +935,14 @@ class WorkflowSubmissionService(BaseService):
         Auto-generate workflow definition using CapExWorkflowResolutionService.
 
         This service handles:
-        - Approval matrix matching
-        - Cross-utilization (internal/external)
+        - Approval matrix matching (based on amount, category, department, priority)
+        - Cross-utilization (internal/external) step injection
         - Budget availability checks
-        - Approver resolution
-        - Workflow definition generation
+        - Approver resolution for each level
+        - Dynamic workflow definition generation
+
+        Returns:
+            WorkflowDefinition entity with resolved steps and approvers
         """
         logger.info(f"🔨 Auto-generating workflow using CapExWorkflowResolutionService...")
 
@@ -966,13 +960,19 @@ class WorkflowSubmissionService(BaseService):
 
         logger.info(f"✓ Resolved workflow with {len(workflow_dict.get('steps', []))} steps")
 
-        # 2. Create WorkflowDefinition entity from resolved workflow
+        # 2. Generate dynamic workflow name from metadata (not hardcoded)
+        matrix_name = workflow_dict.get('matched_matrix_name', 'Unknown Matrix')
+        workflow_name = f"WF_{proposal.category.upper()}_{proposal.id.hex[:8]}_{matrix_name[:20].replace(' ', '_')}"
+
+        logger.info(f"Generated workflow name: {workflow_name} (from matrix: {matrix_name})")
+
+        # 3. Create WorkflowDefinition entity from resolved workflow
         workflow_def = WorkflowDefinition(
             id=uuid4(),
             account_id=account_id,
             workspace_id=workspace_id,
             name=workflow_name,
-            description=workflow_dict.get('description', f"Auto-generated workflow for {proposal.category} proposal"),
+            description=workflow_dict.get('description', f"Auto-generated workflow for {proposal.category} proposal (Matrix: {matrix_name})"),
             workflow_type="capex_approval",
             definition=workflow_dict,  # Full workflow definition with all business logic applied
             is_active=True,  # ✅ WorkflowDefinition uses is_active, not status
@@ -984,6 +984,8 @@ class WorkflowSubmissionService(BaseService):
         # ✅ NO session.flush() - FastAPI handles transactions
 
         logger.info(f"✅ Auto-generated workflow definition: {workflow_def.id}")
+        logger.info(f"   - Name: {workflow_name}")
+        logger.info(f"   - Approval Matrix: {matrix_name}")
         logger.info(f"   - Approval steps: {len([s for s in workflow_dict.get('steps', []) if s.get('type') == 'approval'])}")
         logger.info(f"   - Cross-util steps: {len([s for s in workflow_dict.get('steps', []) if 'cross' in s.get('type', '').lower()])}")
 
