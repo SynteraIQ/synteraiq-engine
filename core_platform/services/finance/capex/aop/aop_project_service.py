@@ -873,8 +873,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         from core_platform.entities.finance.capex.cross_utilization_allocation import CrossUtilizationAllocation
 
         try:
-            # Get project with years
-            project = await self._project_repo.get_by_id(project_id)
+            # Get project with years (use find_by_id which has eager loading)
+            project = await self._project_repo.find_by_id(project_id)
 
             if not project:
                 return ServiceResult.error_result(
