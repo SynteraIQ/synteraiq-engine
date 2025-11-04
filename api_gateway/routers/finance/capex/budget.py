@@ -76,13 +76,15 @@ async def list_budget_allocations(
     fiscal_year: int = Query(..., description="Fiscal year"),
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     budget_type: Optional[str] = Query("capex", description="Budget type: capex, opex"),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
-    Get list of budget allocations for CapEx.
-    Returns allocations with summary totals.
+    Get list of budget allocations for CapEx with pagination.
+    Returns allocations as array with summary and pagination in meta.
     """
     handler = ServiceHandler(session, current_user)
 
@@ -101,10 +103,43 @@ async def list_budget_allocations(
             code=service_result.errors[0] if service_result.errors else "FETCH_ERROR"
         )
 
-    return handler.success_response(
-        data=service_result.data,
-        message=service_result.message
-    )
+    # Extract allocations and summary from service result
+    allocations = service_result.data.get("allocations", [])
+    summary = service_result.data.get("summary", {})
+    total_count = service_result.data.get("total_count", len(allocations))
+
+    # Apply pagination
+    start_idx = (page - 1) * page_size
+    end_idx = start_idx + page_size
+    paginated_allocations = allocations[start_idx:end_idx]
+
+    # Calculate pagination metadata
+    total_pages = (total_count + page_size - 1) // page_size
+    has_next = page < total_pages
+    has_prev = page > 1
+
+    # Return structured response with allocations as direct array
+    return {
+        "success": True,
+        "data": paginated_allocations,  # Direct array
+        "message": f"Retrieved {len(paginated_allocations)} budget allocations",
+        "meta": {
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total_count,
+                "total_pages": total_pages,
+                "has_next": has_next,
+                "has_prev": has_prev
+            },
+            "summary": summary,  # Summary in meta
+            "filters_applied": {
+                "fiscal_year": fiscal_year,
+                "budget_type": budget_type,
+                "department_id": str(department_id) if department_id else None
+            }
+        }
+    }
 
 
 @router.get("/allocations/{allocation_id}", summary="Get budget allocation details")
