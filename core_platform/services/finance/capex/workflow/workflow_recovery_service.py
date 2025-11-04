@@ -139,9 +139,9 @@ class WorkflowRecoveryService(BaseService):
                         exc_info=True
                     )
                     failed_count += 1
-            
+
             # Note: Caller (scheduled job/API) handles commit via FastAPI dependency injection
-            
+
             logger.info(
                 f"✅ Recovery complete: "
                 f"recovered={recovered_count}, extended={extended_count}, failed={failed_count}"
@@ -226,9 +226,9 @@ class WorkflowRecoveryService(BaseService):
                 'previous_status': old_status
             }
             proposal.updated_by = unlocked_by
-            
+
             # Note: Caller (API endpoint) handles commit via FastAPI dependency injection
-            
+
             logger.info(
                 f"✅ Manually unlocked proposal {proposal_id}",
                 extra={

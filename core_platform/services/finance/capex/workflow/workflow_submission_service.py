@@ -501,12 +501,43 @@ class WorkflowSubmissionService(BaseService):
         workspace_id: UUID,
         notes: Optional[str]
     ) -> WorkflowRun:
-        """Create workflow run for the proposal."""
+        """
+        Create workflow run for the proposal.
+
+        IDEMPOTENCY: Uses deterministic ID generation to prevent duplicate runs
+        if submission is retried (user double-click, network retry, etc).
+
+        Deterministic ID formula:
+          UUID v5(NAMESPACE, f"workflow_run:{proposal_id}:{workflow_def_id}")
+
+        This ensures same proposal + workflow definition always gets same run ID.
+        """
 
         logger.info(f"Creating WorkflowRun...")
 
-        workflow_run_id = uuid4()
+        # Generate deterministic UUID for idempotency
+        # Same proposal + workflow def = same UUID (prevents duplicates)
+        from uuid import uuid5, NAMESPACE_DNS
+        idempotency_key = f"workflow_run:{str(proposal.id)}:{str(workflow_def.id)}"
+        workflow_run_id = uuid5(NAMESPACE_DNS, idempotency_key)
+
         run_number = f"WF-{proposal.id.hex[:8]}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+
+        # Check if workflow run already exists (idempotency)
+        from core_platform.repositories.workflow import WorkflowRunRepository
+        workflow_run_repo = WorkflowRunRepository(self.session)
+        existing_run = await workflow_run_repo.find_by_id(workflow_run_id)
+
+        if existing_run:
+            logger.info(
+                f"✓ WorkflowRun already exists (idempotent): {workflow_run_id}",
+                extra={
+                    "workflow_run_id": str(workflow_run_id),
+                    "proposal_id": str(proposal.id),
+                    "idempotent": True
+                }
+            )
+            return existing_run
 
         context_data = {
             "proposal_id": str(proposal.id),
@@ -641,9 +672,38 @@ class WorkflowSubmissionService(BaseService):
 
         logger.info(f"  Creating {len(workflow_steps)} StepRun entities...")
 
+        # Import for deterministic ID generation
+        from uuid import uuid5, NAMESPACE_DNS
+
+        # Check existing step runs for idempotency
+        from core_platform.repositories.workflow import StepRunRepository
+        step_run_repo = StepRunRepository(self.session)
+        existing_step_runs = await step_run_repo.find_by_workflow_run_id(workflow_run.id)
+        existing_step_ids = {sr.step_id: sr for sr in existing_step_runs}
+
+        if existing_step_runs:
+            logger.info(
+                f"  Found {len(existing_step_runs)} existing StepRuns (idempotent)",
+                extra={
+                    "workflow_run_id": str(workflow_run.id),
+                    "existing_steps": len(existing_step_runs),
+                    "idempotent": True
+                }
+            )
+
         for idx, step in enumerate(workflow_steps):
-            step_run_id = uuid4()
             step_id = step.get('id', f'step_{idx}')
+
+            # Skip if step run already exists (idempotency)
+            if step_id in existing_step_ids:
+                logger.debug(f"  StepRun already exists for {step_id}, skipping")
+                continue
+
+            # Generate deterministic UUID for idempotency
+            # Same workflow run + step ID = same UUID
+            idempotency_key = f"step_run:{str(workflow_run.id)}:{step_id}"
+            step_run_id = uuid5(NAMESPACE_DNS, idempotency_key)
+
             step_name = step.get('name', f'Step {idx+1}')
             original_type = step.get('type', 'approval')
 
