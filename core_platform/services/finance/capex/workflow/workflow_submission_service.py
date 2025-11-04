@@ -10,7 +10,7 @@ Clean architecture implementation:
 import logging
 from typing import Dict, Any, Optional, List
 from uuid import UUID, uuid4
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -695,22 +695,42 @@ class WorkflowSubmissionService(BaseService):
         notes: Optional[str]
     ):
         """
-        Link proposal to workflow infrastructure.
+        Link proposal to workflow infrastructure AND lock immediately.
 
-        Does NOT change status or lock - those happen when workflow executor
-        picks up the first step. This keeps proposal recoverable if workflow fails.
+        CRITICAL: Lock proposal immediately to prevent race conditions:
+        - User editing proposal while workflow starts
+        - User deleting proposal (orphan workflow)
+        - User submitting again (duplicate workflows)
+
+        Status: 'draft' → 'submitted' (intermediate state)
+        Lock: False → True (immediate)
+
+        Activity will transition: 'submitted' → 'pending_approval' when processing starts
         """
 
-        logger.info(f"Linking proposal to workflow...")
+        logger.info(f"Linking proposal to workflow and locking...")
 
-        # Link to workflow (but don't change status yet)
+        # Link to workflow
         proposal.workflow_definition_id = workflow_def.id
         proposal.workflow_run_id = workflow_run.id
+
+        # LOCK IMMEDIATELY to prevent concurrent modifications
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        lock_timeout_minutes = 5  # Auto-recovery after 5 minutes if workflow doesn't start
+
+        proposal.status = 'submitted'  # Intermediate state (before 'pending_approval')
+        proposal.is_locked = True
+        proposal.locked_at = now
+        proposal.locked_by = current_user_id
+        proposal.lock_reason = 'workflow_submitted'
+        proposal.lock_timeout = now + timedelta(minutes=lock_timeout_minutes)
+
         proposal.workflow_state = {
             'workflow_run_id': str(workflow_run.id),
             'run_number': workflow_run.run_number,
             'submitted_at': datetime.now(timezone.utc).isoformat(),
-            'awaiting_executor': True  # Flag that workflow executor should pick this up
+            'status': 'submitted',  # Track in state too
+            'awaiting_executor': True  # Flag for executor to transition to 'pending_approval'
         }
         proposal.submitted_by = current_user_id
         proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -718,11 +738,13 @@ class WorkflowSubmissionService(BaseService):
         proposal.updated_by = current_user_id
         # FastAPI will commit at end of request
 
-        logger.info(f"✓ Proposal linked to workflow")
-        logger.info(f"  Status: {proposal.status} (unchanged - stays editable)")
-        logger.info(f"  Is Locked: {proposal.is_locked} (unchanged)")
+        logger.info(f"✓ Proposal linked to workflow and LOCKED")
+        logger.info(f"  Status: draft → 'submitted' (locked for processing)")
+        logger.info(f"  Is Locked: True (prevents concurrent edits)")
+        logger.info(f"  Locked By: {current_user_id}")
+        logger.info(f"  Lock Timeout: {lock_timeout_minutes} minutes (auto-recovery if workflow fails)")
         logger.info(f"  Workflow Run ID: {proposal.workflow_run_id}")
-        logger.info(f"  ℹ️  Workflow executor will change status to 'pending_approval' when processing starts")
+        logger.info(f"  ℹ️  Workflow executor will transition to 'pending_approval' when first step starts")
 
     async def _resolve_step_assignees(
         self,
@@ -798,7 +820,7 @@ class WorkflowSubmissionService(BaseService):
 
         Returns:
             Temporal workflow ID (always successful)
-            
+
         Raises:
             BusinessException: If Temporal is unavailable or workflow fails to start
         """
