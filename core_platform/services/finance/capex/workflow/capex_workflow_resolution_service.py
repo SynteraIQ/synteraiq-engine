@@ -10,14 +10,17 @@ This implements the Dynamic Workflow Resolution design from DYNAMIC_WORKFLOW_RES
 from typing import Dict, List, Optional, Any
 from uuid import UUID, uuid4
 from decimal import Decimal
+from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories.finance.capex import ApprovalMatrixRepository
 from core_platform.repositories.core.business_role import BusinessRoleRepository
+from core_platform.repositories.core.user import UserRepository
 from core_platform.services.workflow.core.approver_resolution_service import ApproverResolutionService
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
 from core_platform.entities.workflow import WorkflowDefinition
+from core_platform.entities.workflow.steps import TriggerStepConfig, ApprovalStepConfig, AssignmentType
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
 from core_platform.utils.logging import get_logger
 
@@ -40,6 +43,7 @@ class CapExWorkflowResolutionService:
         self.session = session
         self.matrix_repo = ApprovalMatrixRepository(session)
         self.business_role_repo = BusinessRoleRepository(session)
+        self.user_repo = UserRepository(session)
         self.approver_service = ApproverResolutionService(session)
 
     async def resolve_workflow_for_proposal(
@@ -339,29 +343,41 @@ class CapExWorkflowResolutionService:
         """
         steps = []
 
-        # Step 0: Initiator Submit (auto-complete system step)
-        # This is always first to show complete journey
-        steps.append({
-            "id": "initiator_submit",
-            "name": "Initiator: Submit Proposal",
-            "type": "system",
-            "agent_type": "entity",  # Use entity agent for validation
-            "inputs": {
-                "operation": "validate",
-                "entity_type": "CapExProposal",
-                "entity_id": str(proposal.id),
-                "auto_complete": True
-            },
-            "level_order": -1,  # Before all approvals
-            "status": "completed",  # Auto-completed
-            "is_cross_util_step": False,
-            "description": f"Proposal submitted by {proposal.submitted_by or 'initiator'}",
-            "metadata": {
-                "auto_completed": True,
+        # Step 0: Trigger Step (auto-completed)
+        # Get submitter details for trigger step
+        submitter = None
+        submitter_name = "System"
+        submitter_email = None
+        
+        if proposal.submitted_by:
+            submitter = await self.user_repo.get_by_id(proposal.submitted_by)
+            if submitter:
+                submitter_name = f"{submitter.first_name} {submitter.last_name}"
+                submitter_email = submitter.email
+        
+        # Create typed trigger step (Pydantic validates)
+        trigger_step = TriggerStepConfig(
+            id="trigger_submit",
+            name="Proposal Submitted",
+            entity_type="CapExProposal",
+            entity_id=proposal.id,
+            entity_number=proposal.proposal_no,
+            entity_name=proposal.name,
+            initiator_id=proposal.submitted_by or proposal.created_by,
+            initiator_name=submitter_name,
+            initiator_email=submitter_email,
+            triggered_at=proposal.submitted_at or datetime.now(timezone.utc),
+            assigned_to_users=[proposal.submitted_by or proposal.created_by],
+            metadata={
                 "proposal_no": proposal.proposal_no,
-                "amount": float(proposal.amount)
+                "amount": float(proposal.amount),
+                "category": proposal.category,
+                "priority": proposal.priority
             }
-        })
+        )
+        
+        # Convert to dict and append (Pydantic → dict for JSON storage)
+        steps.append(trigger_step.dict())
 
         # Add cross-util approval steps if cross-util is needed
         if needs_cross_util and proposal.cross_util_type in ['internal', 'external']:
@@ -546,26 +562,31 @@ class CapExWorkflowResolutionService:
                     }
                 })
 
-        # Add standard approval steps with proper IDs for DefinitionExecutorWorkflow
+        # Add standard approval steps using typed ApprovalStepConfig
         for idx, step in enumerate(approval_steps, start=1):
-            steps.append({
-                "id": f"approval_level_{step['level_order']}",  # Required by DefinitionExecutorWorkflow
-                "name": f"Level {step['level_order']}: {step['business_role_name']}",  # Required
-                "type": "approval",
-                "agent_type": "approval",  # Use approval agent for all main approval steps
-                "inputs": {
-                    "operation": "approval",
-                    "entity_type": "CapExProposal",
-                    "entity_id": str(proposal.id),
-                    "business_role_code": step.get('business_role_code'),
-                    "department_id": str(proposal.department_id) if proposal.department_id else None,
-                    "level_order": step.get('level_order'),
-                    "sla_hours": step.get('sla_hours', 24),
+            # Create typed approval step (Pydantic validates)
+            approval_step = ApprovalStepConfig(
+                id=f"approval_level_{step['level_order']}",
+                name=f"Level {step['level_order']}: {step['business_role_name']}",
+                assigned_to_type=AssignmentType.BUSINESS_ROLE,
+                assigned_to_business_role=step.get('business_role_code'),
+                level=step.get('level_order', idx),
+                level_order=step.get('level_order', idx),
+                sla_hours=step.get('sla_hours', 72),
+                status="pending",
+                decision_type="any",  # Single approval needed
+                metadata={
+                    "business_role_name": step.get('business_role_name'),
                     "approver_user_ids": step.get('approver_user_ids', []),
-                    "approver_emails": step.get('approver_emails', [])
-                },
-                **step
-            })
+                    "approver_emails": step.get('approver_emails', []),
+                    "department_id": str(proposal.department_id) if proposal.department_id else None,
+                    "entity_type": "CapExProposal",
+                    "entity_id": str(proposal.id)
+                }
+            )
+            
+            # Convert to dict and append (Pydantic → dict for JSON storage)
+            steps.append(approval_step.dict())
 
         # Generate complete workflow definition (simplified - no chain references)
         workflow_def = {
@@ -608,29 +629,29 @@ class CapExWorkflowResolutionService:
     ) -> WorkflowDefinition:
         """
         Create complete WorkflowDefinition entity for proposal.
-        
+
         This is the new method that wraps resolve_workflow_for_proposal()
         and returns a WorkflowDefinition entity instead of a Dict.
-        
+
         Steps:
         1. Call existing resolve_workflow_for_proposal() for business logic
         2. Generate dynamic workflow name from metadata
         3. Create WorkflowDefinition entity
         4. Add to session (FastAPI handles commit)
         5. Return WorkflowDefinition entity
-        
+
         Args:
             proposal: CapEx proposal entity
             account_id: Account ID
-            workspace_id: Workspace ID  
+            workspace_id: Workspace ID
             current_user_id: User creating the workflow
-            
+
         Returns:
             WorkflowDefinition entity (added to session, not committed)
-            
+
         Raises:
             BusinessException: If no approval matrix matches or no approvers found
-            
+
         Note:
             Does NOT update proposal status or lock - those happen in activity
             callbacks when workflow executor starts processing.
@@ -639,22 +660,22 @@ class CapExWorkflowResolutionService:
             f"Creating workflow definition for proposal {proposal.id} | "
             f"amount={proposal.amount} | category={proposal.category}"
         )
-        
+
         # 1. Use existing business logic to resolve complete workflow
         workflow_dict = await self.resolve_workflow_for_proposal(proposal)
-        
+
         logger.info(
             f"✓ Resolved workflow: {len(workflow_dict.get('step_groups', [{}])[0].get('steps', []))} steps"
         )
-        
+
         # 2. Generate dynamic workflow name from metadata (not hardcoded)
         matrix_name = workflow_dict.get('matched_matrix_name', 'Unknown_Matrix')
         # Sanitize matrix name for use in workflow name
         safe_matrix_name = matrix_name[:20].replace(' ', '_').replace('-', '_')
         workflow_name = f"WF_{proposal.category.upper()}_{proposal.id.hex[:8]}_{safe_matrix_name}"
-        
+
         logger.info(f"Generated workflow name: {workflow_name}")
-        
+
         # 3. Create WorkflowDefinition entity
         workflow_def = WorkflowDefinition(
             id=uuid4(),
@@ -671,17 +692,17 @@ class CapExWorkflowResolutionService:
             created_by=current_user_id,
             updated_by=current_user_id
         )
-        
+
         # 4. Add to session (FastAPI dependency injection handles commit)
         self.session.add(workflow_def)
-        
+
         logger.info(
             f"✅ Created workflow definition: {workflow_def.id} | "
             f"name={workflow_name} | "
             f"matrix={matrix_name} | "
             f"steps={len(workflow_dict.get('step_groups', [{}])[0].get('steps', []))}"
         )
-        
+
         # 5. Return entity (ready to use)
         return workflow_def
 
