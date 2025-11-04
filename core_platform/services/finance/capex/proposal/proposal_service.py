@@ -1535,6 +1535,17 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 new_amount=proposal.amount
             )
 
+            # Create audit trail for amount change (non-blocking)
+            try:
+                await self._create_proposal_update_audit_trail(
+                    proposal=proposal,
+                    old_amount=old_amount,
+                    new_amount=proposal.amount,
+                    updated_by=updated_by
+                )
+            except Exception as e:
+                logger.warning(f"Audit trail creation failed (update still succeeded): {e}")
+
         # Log the final state before flush
         logger.info("[FINAL STATE BEFORE FLUSH]")
         logger.info(f"  - Status: {proposal.status}")
@@ -1803,6 +1814,172 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         self.session.add(movement)
         logger.info(f"  ✓ Creation audit trail created: {movement.id}")
 
+    async def _create_proposal_update_audit_trail(
+        self,
+        proposal: CapExProposal,
+        old_amount: Decimal,
+        new_amount: Decimal,
+        updated_by: UUID
+    ):
+        """
+        Create audit trail for proposal amount update.
+        Shows budget adjustment in movements list.
+        """
+        from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
+        from uuid import uuid4
+        from decimal import Decimal
+
+        logger.info(f"  📝 Creating update audit trail...")
+
+        # Query budget allocation to get current state
+        before_allocated = Decimal(0)
+        after_allocated = Decimal(0)
+        before_available = Decimal(0)
+        after_available = Decimal(0)
+        
+        if proposal.aop_project_id and proposal.category == 'budgeted':
+            try:
+                fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+                budget_allocation = await self._budget_repo.find_one(
+                    account_id=proposal.account_id,
+                    aop_project_id=proposal.aop_project_id,
+                    fiscal_year=fiscal_year_int,
+                    is_active=True
+                )
+                
+                if budget_allocation:
+                    # Current state is AFTER (budget already adjusted)
+                    after_allocated = budget_allocation.allocated_amount
+                    after_available = budget_allocation.available_budget
+                    
+                    # Before state = current - (new - old)
+                    amount_diff = new_amount - old_amount
+                    before_allocated = after_allocated - amount_diff
+                    before_available = after_available + amount_diff
+                    
+                    logger.info(
+                        f"  📊 Audit state: "
+                        f"allocated {before_allocated} → {after_allocated}, "
+                        f"available {before_available} → {after_available}"
+                    )
+            except Exception as e:
+                logger.warning(f"Could not capture budget state for audit: {e}")
+
+        movement = CapExBudgetMovement(
+            id=uuid4(),
+            account_id=proposal.account_id,
+            proposal_id=proposal.id,
+            movement_type='update',
+            from_entity_type='CapExProposal',
+            from_entity_id=proposal.id,
+            to_entity_type='CapExProposal',
+            to_entity_id=proposal.id,
+            amount=new_amount,  # New amount
+            currency=proposal.currency,
+            fiscal_year=proposal.fiscal_year,
+            before_allocated=before_allocated,
+            after_allocated=after_allocated,
+            before_available=before_available,
+            after_available=after_available,
+            cross_util_request_id=None,
+            performed_by=updated_by,
+            performed_at=datetime.now(),
+            reason=f"Proposal amount updated: ₹{old_amount} → ₹{new_amount}",
+            context={
+                "proposal_no": proposal.proposal_no,
+                "proposal_name": proposal.name,
+                "old_amount": float(old_amount),
+                "new_amount": float(new_amount),
+                "amount_diff": float(new_amount - old_amount),
+                "status": proposal.status,
+                "category": proposal.category
+            }
+        )
+
+        self.session.add(movement)
+        logger.info(f"  ✓ Update audit trail created: {movement.id}")
+
+    async def _create_proposal_deletion_audit_trail(
+        self,
+        proposal: CapExProposal,
+        deleted_by: UUID
+    ):
+        """
+        Create audit trail for proposal deletion.
+        Shows budget release in movements list.
+        """
+        from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
+        from uuid import uuid4
+        from decimal import Decimal
+
+        logger.info(f"  📝 Creating deletion audit trail...")
+
+        # Query budget allocation to get current state (after release)
+        before_allocated = Decimal(0)
+        after_allocated = Decimal(0)
+        before_available = Decimal(0)
+        after_available = Decimal(0)
+        
+        if proposal.aop_project_id and proposal.category == 'budgeted':
+            try:
+                fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+                budget_allocation = await self._budget_repo.find_one(
+                    account_id=proposal.account_id,
+                    aop_project_id=proposal.aop_project_id,
+                    fiscal_year=fiscal_year_int,
+                    is_active=True
+                )
+                
+                if budget_allocation:
+                    # Current state is AFTER (budget already released)
+                    after_allocated = budget_allocation.allocated_amount
+                    after_available = budget_allocation.available_budget
+                    
+                    # Before state = current + proposal amount (was allocated before)
+                    before_allocated = after_allocated + proposal.amount
+                    before_available = after_available - proposal.amount
+                    
+                    logger.info(
+                        f"  📊 Audit state: "
+                        f"allocated {before_allocated} → {after_allocated}, "
+                        f"available {before_available} → {after_available}"
+                    )
+            except Exception as e:
+                logger.warning(f"Could not capture budget state for audit: {e}")
+
+        movement = CapExBudgetMovement(
+            id=uuid4(),
+            account_id=proposal.account_id,
+            proposal_id=proposal.id,
+            movement_type='delete',
+            from_entity_type='CapExProposal',
+            from_entity_id=proposal.id,
+            to_entity_type=None,
+            to_entity_id=None,
+            amount=proposal.amount,
+            currency=proposal.currency,
+            fiscal_year=proposal.fiscal_year,
+            before_allocated=before_allocated,
+            after_allocated=after_allocated,
+            before_available=before_available,
+            after_available=after_available,
+            cross_util_request_id=None,
+            performed_by=deleted_by,
+            performed_at=datetime.now(),
+            reason=f"Proposal deleted/cancelled - budget released",
+            context={
+                "proposal_no": proposal.proposal_no,
+                "proposal_name": proposal.name,
+                "amount": float(proposal.amount),
+                "status": proposal.status,
+                "category": proposal.category,
+                "deletion_reason": "User initiated deletion"
+            }
+        )
+
+        self.session.add(movement)
+        logger.info(f"  ✓ Deletion audit trail created: {movement.id}")
+
     async def _create_submission_audit_trail(
         self,
         proposal: CapExProposal,
@@ -1913,8 +2090,17 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             await self._release_budget_on_proposal_deletion(
                 session=self.session,
                 proposal=proposal
+            )
+            
+            # Create audit trail for deletion (non-blocking)
+            try:
+                await self._create_proposal_deletion_audit_trail(
+                    proposal=proposal,
+                    deleted_by=deleted_by
                 )
-
+            except Exception as e:
+                logger.warning(f"Audit trail creation failed (deletion still succeeded): {e}")
+            
             # Soft delete by setting status to cancelled
             proposal.status = "cancelled"
             proposal.updated_by = deleted_by
