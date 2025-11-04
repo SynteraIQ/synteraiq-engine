@@ -1,6 +1,6 @@
 # Budget Movements for Unbudgeted Proposals
 
-**Date:** 2025-11-04  
+**Date:** 2025-11-04
 **Status:** 📋 Documented
 
 ---
@@ -273,7 +273,7 @@ Both queries are fast (indexed on proposal_id).
 
 ```sql
 -- ✅ CORRECT: Only count budgeted proposals
-SELECT 
+SELECT
     SUM(p.amount) as total_allocated
 FROM capex_proposals p
 WHERE p.category = 'budgeted'
@@ -285,11 +285,11 @@ WHERE p.category = 'budgeted'
 
 ```sql
 -- ✅ CORRECT: Include both budgeted and unbudgeted
-SELECT 
+SELECT
     m.*,
     p.category,
     p.proposal_no,
-    CASE 
+    CASE
         WHEN p.category = 'budgeted' THEN 'Budget Impact'
         ELSE 'No Budget Impact'
     END as impact_type
@@ -363,7 +363,7 @@ ORDER BY m.performed_at DESC;
 
 **A:** Join with `capex_proposals` and check `category`:
 ```sql
-SELECT m.* 
+SELECT m.*
 FROM capex_budget_movements m
 JOIN capex_proposals p ON m.proposal_id = p.id
 WHERE p.category = 'unbudgeted';
