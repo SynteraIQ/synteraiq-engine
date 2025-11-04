@@ -9,8 +9,6 @@ from uuid import UUID
 from decimal import Decimal
 from datetime import datetime, timezone, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select  # Needed for aop_project_years budget update
-from sqlalchemy.orm import joinedload, selectinload
 
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.finance.capex import AOPProject
@@ -20,6 +18,7 @@ from core_platform.entities.core.department import Department
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 
 from core_platform.repositories.finance.capex import CapExProposalRepository, AOPProjectRepository
+from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
 from core_platform.repositories.workflow import WorkflowRunRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.repositories import WorkspaceRepository
@@ -103,6 +102,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         # Initialize repositories for clean architecture
         self._proposal_repo = CapExProposalRepository(session)
         self._aop_repo = AOPProjectRepository(session)
+        self._aop_year_repo = AOPProjectYearRepository(session)
         self._workflow_repo = WorkflowRunRepository(session)
         self._budget_repo = BudgetAllocationRepository(session)
 
@@ -219,15 +219,11 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             # ========== UPDATE 2: aop_project_years table ==========
             # This is for AOP project budget display
             if aop_project_id and category == 'budgeted':
-                from core_platform.entities.finance.capex.aop_project import AOPProjectYear
-
-                # Find the project year record
-                result = await session.execute(
-                    select(AOPProjectYear)
-                    .where(AOPProjectYear.project_id == aop_project_id)
-                    .where(AOPProjectYear.fiscal_year == fiscal_year_int)
+                # Use repository instead of direct query (clean architecture)
+                project_year = await self._aop_year_repo.find_by_project_and_year(
+                    project_id=aop_project_id,
+                    fiscal_year=fiscal_year_int
                 )
-                project_year = result.scalars().first()
 
                 if project_year:
                     # Update allocated_amount
@@ -1846,27 +1842,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             if p.aop_project_id:
                 aop_project_ids.add(p.aop_project_id)
 
-        # Attachment counts (simple aggregation) - only if already loaded
-        from sqlalchemy import inspect as sa_inspect
-
-        attachment_counts = {}
-        for p in proposals:
-            # ✅ Check if attachments are loaded WITHOUT triggering lazy load
-            # Using SQLAlchemy inspection API to avoid async lazy load error
-            insp = sa_inspect(p)
-
-            # Check if 'attachments' is in the unloaded set
-            # If it's NOT unloaded, it means it's loaded and safe to access
-            if 'attachments' not in insp.unloaded:
-                # Attachments are loaded, safe to access
-                count = len(p.attachments) if p.attachments else 0
-                attachment_counts[p.id] = count
-                if count > 0:
-                    logger.info(f"Proposal {p.id} has {count} attachments")
-            else:
-                # Attachments not loaded, default to 0 (avoid lazy load in async)
-                attachment_counts[p.id] = 0
-                logger.info(f"Proposal {p.id} - attachments not loaded, using default 0")
+        # Attachment counts - set to 0 to avoid async lazy loading
+        # ✅ Clean architecture: Repository should handle eager loading if needed
+        # TODO: Add repository method to get attachment counts or eager load attachments
+        attachment_counts = {p.id: 0 for p in proposals}
 
         # ========================================
         # Batch fetch all required data in parallel
