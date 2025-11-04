@@ -27,6 +27,33 @@ from core_platform.utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+def _ensure_json_serializable(obj: Any) -> Any:
+    """
+    Recursively convert UUID and other non-JSON-serializable objects to strings.
+
+    Args:
+        obj: Object to serialize (dict, list, UUID, datetime, etc.)
+
+    Returns:
+        JSON-serializable version of obj
+    """
+    if isinstance(obj, UUID):
+        return str(obj)
+    elif isinstance(obj, datetime):
+        return obj.isoformat()
+    elif isinstance(obj, Decimal):
+        return float(obj)
+    elif isinstance(obj, dict):
+        return {k: _ensure_json_serializable(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [_ensure_json_serializable(item) for item in obj]
+    elif isinstance(obj, (str, int, float, bool, type(None))):
+        return obj
+    else:
+        # For other types, try to convert to string
+        return str(obj)
+
+
 class CapExWorkflowResolutionService:
     """
     Service for dynamically resolving workflows based on proposal details.
@@ -376,8 +403,9 @@ class CapExWorkflowResolutionService:
             }
         )
 
-        # Convert to dict and append (Pydantic → dict for JSON storage)
-        steps.append(trigger_step.dict())
+        # Convert to dict and ensure JSON serializable (UUIDs → strings)
+        trigger_step_dict = trigger_step.dict()
+        steps.append(_ensure_json_serializable(trigger_step_dict))
 
         # Add cross-util approval steps if cross-util is needed
         if needs_cross_util and proposal.cross_util_type in ['internal', 'external']:
@@ -585,8 +613,9 @@ class CapExWorkflowResolutionService:
                 }
             )
 
-            # Convert to dict and append (Pydantic → dict for JSON storage)
-            steps.append(approval_step.dict())
+            # Convert to dict and ensure JSON serializable (UUIDs → strings)
+            approval_step_dict = approval_step.dict()
+            steps.append(_ensure_json_serializable(approval_step_dict))
 
         # Generate complete workflow definition (simplified - no chain references)
         workflow_def = {
@@ -663,6 +692,9 @@ class CapExWorkflowResolutionService:
 
         # 1. Use existing business logic to resolve complete workflow
         workflow_dict = await self.resolve_workflow_for_proposal(proposal)
+
+        # Ensure entire workflow dict is JSON serializable (UUIDs → strings)
+        workflow_dict = _ensure_json_serializable(workflow_dict)
 
         logger.info(
             f"✓ Resolved workflow: {len(workflow_dict.get('step_groups', [{}])[0].get('steps', []))} steps"
