@@ -8,7 +8,7 @@ This implements the Dynamic Workflow Resolution design from DYNAMIC_WORKFLOW_RES
 """
 
 from typing import Dict, List, Optional, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +17,7 @@ from core_platform.repositories.core.business_role import BusinessRoleRepository
 from core_platform.services.workflow.core.approver_resolution_service import ApproverResolutionService
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
+from core_platform.entities.workflow import WorkflowDefinition
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
 from core_platform.utils.logging import get_logger
 
@@ -596,6 +597,92 @@ class CapExWorkflowResolutionService:
             "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in approval_steps)
         }
 
+        return workflow_def
+
+    async def create_workflow_definition_for_proposal(
+        self,
+        proposal: CapExProposal,
+        account_id: UUID,
+        workspace_id: UUID,
+        current_user_id: UUID
+    ) -> WorkflowDefinition:
+        """
+        Create complete WorkflowDefinition entity for proposal.
+        
+        This is the new method that wraps resolve_workflow_for_proposal()
+        and returns a WorkflowDefinition entity instead of a Dict.
+        
+        Steps:
+        1. Call existing resolve_workflow_for_proposal() for business logic
+        2. Generate dynamic workflow name from metadata
+        3. Create WorkflowDefinition entity
+        4. Add to session (FastAPI handles commit)
+        5. Return WorkflowDefinition entity
+        
+        Args:
+            proposal: CapEx proposal entity
+            account_id: Account ID
+            workspace_id: Workspace ID  
+            current_user_id: User creating the workflow
+            
+        Returns:
+            WorkflowDefinition entity (added to session, not committed)
+            
+        Raises:
+            BusinessException: If no approval matrix matches or no approvers found
+            
+        Note:
+            Does NOT update proposal status or lock - those happen in activity
+            callbacks when workflow executor starts processing.
+        """
+        logger.info(
+            f"Creating workflow definition for proposal {proposal.id} | "
+            f"amount={proposal.amount} | category={proposal.category}"
+        )
+        
+        # 1. Use existing business logic to resolve complete workflow
+        workflow_dict = await self.resolve_workflow_for_proposal(proposal)
+        
+        logger.info(
+            f"✓ Resolved workflow: {len(workflow_dict.get('step_groups', [{}])[0].get('steps', []))} steps"
+        )
+        
+        # 2. Generate dynamic workflow name from metadata (not hardcoded)
+        matrix_name = workflow_dict.get('matched_matrix_name', 'Unknown_Matrix')
+        # Sanitize matrix name for use in workflow name
+        safe_matrix_name = matrix_name[:20].replace(' ', '_').replace('-', '_')
+        workflow_name = f"WF_{proposal.category.upper()}_{proposal.id.hex[:8]}_{safe_matrix_name}"
+        
+        logger.info(f"Generated workflow name: {workflow_name}")
+        
+        # 3. Create WorkflowDefinition entity
+        workflow_def = WorkflowDefinition(
+            id=uuid4(),
+            account_id=account_id,
+            workspace_id=workspace_id,
+            name=workflow_name,
+            description=workflow_dict.get(
+                'description',
+                f"Auto-generated workflow for {proposal.category} proposal (Matrix: {matrix_name})"
+            ),
+            workflow_type="capex_approval",
+            definition=workflow_dict,  # Full workflow definition with all business logic applied
+            is_active=True,
+            created_by=current_user_id,
+            updated_by=current_user_id
+        )
+        
+        # 4. Add to session (FastAPI dependency injection handles commit)
+        self.session.add(workflow_def)
+        
+        logger.info(
+            f"✅ Created workflow definition: {workflow_def.id} | "
+            f"name={workflow_name} | "
+            f"matrix={matrix_name} | "
+            f"steps={len(workflow_dict.get('step_groups', [{}])[0].get('steps', []))}"
+        )
+        
+        # 5. Return entity (ready to use)
         return workflow_def
 
     async def get_cross_util_senior_approval_levels(
