@@ -1,8 +1,8 @@
 # Workflow Step Types - Entity-Agnostic Architecture
 
-**Date:** 2025-11-04  
-**Status:** 🎨 Design Phase  
-**Priority:** High  
+**Date:** 2025-11-04
+**Status:** 🎨 Design Phase
+**Priority:** High
 **Scope:** All Playbooks (CapEx, Procurement, Contracts, HR, etc.)
 
 ---
@@ -25,7 +25,7 @@ BaseStepConfig (Abstract)
   ├─> Properties: id, name, type, status
   ├─> Assignment: assigned_to_type, assigned_to
   └─> Display: icon, color, description
-  
+
 ├─> TriggerStep (Entity Submission)
 │   ├─> Shows who initiated the workflow
 │   ├─> Generic: Works for any entity
@@ -71,53 +71,53 @@ from datetime import datetime
 class TriggerStepConfig(BaseModel):
     """
     Trigger step - Shows who initiated the workflow.
-    
+
     Entity-agnostic: Works for any entity type.
     Always auto-completed with status='completed'.
     """
-    
+
     # Step identification
     id: str = Field(default="trigger_submit", description="Step ID")
     name: str = Field(description="Display name (e.g., 'Proposal Submitted')")
     type: Literal["trigger"] = "trigger"
-    
+
     # Assignment (always the submitter/initiator)
     assigned_to_type: Literal["user"] = "user"
     assigned_to: list[UUID] = Field(description="Initiator user ID(s)")
-    
+
     # Entity context (generic)
     entity_type: str = Field(description="Entity type (e.g., 'CapExProposal', 'PurchaseOrder')")
     entity_id: UUID = Field(description="Entity ID")
     entity_number: str = Field(description="Entity number for display (e.g., 'CAPEX-2025-001')")
-    
+
     # Initiator details
     initiator_name: str = Field(description="Full name of initiator")
     initiator_email: Optional[str] = None
-    
+
     # Timing
     triggered_at: datetime = Field(description="When workflow was triggered")
-    
+
     # Auto-complete (always)
     auto_complete: bool = True
     status: Literal["completed"] = "completed"
-    
+
     # Display
     icon: str = "🚀"
     color: str = "green"
-    
+
     # Metadata (extensible)
     metadata: Dict[str, Any] = Field(default_factory=dict)
-    
+
     @property
     def description(self) -> str:
         """Generate human-readable description."""
         return f"{self.entity_number} submitted by {self.initiator_name}"
-    
+
     @property
     def display_name(self) -> str:
         """Display name with icon."""
         return f"{self.icon} {self.name}"
-    
+
     class Config:
         json_schema_extra = {
             "examples": [
@@ -200,44 +200,44 @@ class AssignmentType(str, Enum):
 class ApprovalStepConfig(BaseModel):
     """
     Approval step - Requires human decision.
-    
+
     Supports multiple assignment strategies for flexibility.
     """
-    
+
     # Step identification
     id: str
     name: str  # e.g., "HOD Approval", "CFO Approval"
     type: Literal["approval"] = "approval"
-    
+
     # Assignment strategy
     assigned_to_type: AssignmentType
-    
+
     # Assignment targets (ONE of these will be populated based on type)
     assigned_to_users: Optional[list[UUID]] = None  # If type=USER
     assigned_to_role: Optional[str] = None  # If type=ROLE (e.g., "hod")
     assigned_to_business_role: Optional[str] = None  # If type=BUSINESS_ROLE (e.g., "CFO")
     assigned_to_dynamic: Optional[str] = None  # If type=DYNAMIC (e.g., "entity.created_by", "entity.department.head")
-    
+
     # Approval level (for ordering)
     level: int = Field(description="Approval level (1, 2, 3, ...)")
     level_order: int = Field(description="Order within level")
-    
+
     # SLA
     sla_hours: Optional[int] = 72
-    
+
     # Status
     status: Literal["pending", "in_progress", "completed", "approved", "rejected"] = "pending"
-    
+
     # Decision logic
     decision_type: Literal["any", "all", "majority"] = "any"  # If multiple approvers
-    
+
     # Display
     icon: str = "✅"
     color: str = "blue"
-    
+
     # Metadata
     metadata: Dict[str, Any] = Field(default_factory=dict)
-    
+
     @property
     def description(self) -> str:
         """Generate human-readable description."""
@@ -331,21 +331,21 @@ STEP_TYPE_REGISTRY: Dict[str, Type[BaseStepConfig]] = {
 def parse_step_config(step_dict: dict) -> BaseStepConfig:
     """
     Parse a step dict into appropriate typed config.
-    
+
     Args:
         step_dict: Step configuration dict
-        
+
     Returns:
         Typed step config (TriggerStepConfig, ApprovalStepConfig, etc.)
-        
+
     Raises:
         ValueError: If step type is unknown or validation fails
     """
     step_type = step_dict.get("type")
-    
+
     if step_type not in STEP_TYPE_REGISTRY:
         raise ValueError(f"Unknown step type: {step_type}")
-    
+
     step_class = STEP_TYPE_REGISTRY[step_type]
     return step_class(**step_dict)
 
@@ -353,7 +353,7 @@ def parse_step_config(step_dict: dict) -> BaseStepConfig:
 def validate_workflow_definition(definition: dict) -> list[BaseStepConfig]:
     """
     Validate entire workflow definition.
-    
+
     Returns:
         List of validated, typed step configs
     """
@@ -362,7 +362,7 @@ def validate_workflow_definition(definition: dict) -> list[BaseStepConfig]:
         for step_dict in group.get("steps", []):
             typed_step = parse_step_config(step_dict)
             steps.append(typed_step)
-    
+
     return steps
 ```
 
@@ -376,9 +376,9 @@ def validate_workflow_definition(definition: dict) -> list[BaseStepConfig]:
 class TriggerStepConfig(BaseModel):
     """
     Workflow trigger step - entity-agnostic.
-    
+
     Shows who/what initiated the workflow for ANY entity type.
-    
+
     Usage:
     - CapEx Proposal: "Proposal Submitted by Roja Rani"
     - Purchase Order: "PO Created by Procurement Team"
@@ -386,12 +386,12 @@ class TriggerStepConfig(BaseModel):
     - Leave Request: "Leave Requested by Employee"
     - Invoice: "Invoice Submitted for Approval"
     """
-    
+
     # Step meta
     id: str = "trigger_submit"
     name: str  # Entity-specific (set by playbook)
     type: Literal["trigger"] = "trigger"
-    
+
     # Entity reference (generic)
     entity_type: str = Field(
         description="Entity type (CapExProposal, PurchaseOrder, Contract, etc.)"
@@ -404,33 +404,33 @@ class TriggerStepConfig(BaseModel):
         default=None,
         description="Entity title/name if applicable"
     )
-    
+
     # Initiator (generic)
     initiator_id: UUID = Field(description="User who initiated")
     initiator_name: str
     initiator_email: Optional[str] = None
     initiator_role: Optional[str] = None  # Their role at time of submission
-    
+
     # Trigger context
     trigger_type: Literal["manual", "auto", "scheduled"] = "manual"
     triggered_at: datetime
     trigger_reason: Optional[str] = None  # Why workflow started
-    
+
     # Assignment (for display/audit)
     assigned_to_type: Literal["user"] = "user"
     assigned_to: list[UUID]  # Same as initiator_id (for consistency)
-    
+
     # Auto-complete
     auto_complete: bool = True
     status: Literal["completed"] = "completed"
-    
+
     # Display (playbook can customize)
     icon: str = "🚀"
     color: str = "green"
-    
+
     # Extensible metadata
     metadata: Dict[str, Any] = Field(default_factory=dict)
-    
+
     @property
     def description(self) -> str:
         """Entity-specific description."""
@@ -438,7 +438,7 @@ class TriggerStepConfig(BaseModel):
         if self.entity_name:
             base += f" ({self.entity_name})"
         return f"{base} submitted by {self.initiator_name}"
-    
+
     class Config:
         json_schema_extra = {
             "examples": [
@@ -469,19 +469,19 @@ class TriggerStepConfig(BaseModel):
 ```python
 class AssignmentType(str, Enum):
     """How step assignees are determined."""
-    
+
     USER = "user"
     """Direct user assignment by ID."""
-    
+
     ROLE = "role"
     """System role (admin, hod, manager, etc.)."""
-    
+
     BUSINESS_ROLE = "business_role"
     """Domain-specific role (CFO, Legal Head, CTO, etc.)."""
-    
+
     DYNAMIC = "dynamic"
     """Resolved at runtime from entity properties."""
-    
+
     NONE = "none"
     """No assignment (auto-executed steps)."""
 ```
@@ -499,22 +499,22 @@ assigned_to_dynamic = "entity.vendor.account_manager"  # Vendor AM
 def resolve_dynamic_assignment(entity, path: str) -> list[UUID]:
     """
     Resolve dynamic assignment from entity properties.
-    
+
     Args:
         entity: The entity being processed
         path: Dot-notation path (e.g., "entity.department.head")
-    
+
     Returns:
         List of user IDs
     """
     parts = path.split('.')
     current = entity
-    
+
     for part in parts[1:]:  # Skip 'entity' prefix
         current = getattr(current, part)
         if current is None:
             return []
-    
+
     # Handle both single user and list
     if isinstance(current, list):
         return [str(u.id) for u in current]
@@ -580,7 +580,7 @@ const STEP_TYPE_PALETTE = [
     <Label>Step Name</Label>
     <Input value={config.name} onChange={...} />
   </FormField>
-  
+
   <FormField>
     <Label>Assignment Type</Label>
     <Select value={config.assigned_to_type}>
@@ -590,14 +590,14 @@ const STEP_TYPE_PALETTE = [
       <Option value="dynamic">Dynamic (from entity)</Option>
     </Select>
   </FormField>
-  
+
   {config.assigned_to_type === "user" && (
     <FormField>
       <Label>Assign To Users</Label>
       <UserMultiSelect value={config.assigned_to_users} />
     </FormField>
   )}
-  
+
   {config.assigned_to_type === "role" && (
     <FormField>
       <Label>System Role</Label>
@@ -608,7 +608,7 @@ const STEP_TYPE_PALETTE = [
       </Select>
     </FormField>
   )}
-  
+
   {config.assigned_to_type === "business_role" && (
     <FormField>
       <Label>Business Role</Label>
@@ -619,11 +619,11 @@ const STEP_TYPE_PALETTE = [
       </Select>
     </FormField>
   )}
-  
+
   {config.assigned_to_type === "dynamic" && (
     <FormField>
       <Label>Dynamic Path</Label>
-      <Input 
+      <Input
         placeholder="entity.department.head"
         value={config.assigned_to_dynamic}
       />
@@ -650,10 +650,10 @@ from core_platform.entities.workflow.steps import TriggerStepConfig, ApprovalSte
 
 async def _generate_workflow_definition(self, proposal, matrix, ...):
     steps = []
-    
+
     # 1. Create trigger step (entity-specific)
     submitter = await self._get_user(proposal.submitted_by)
-    
+
     trigger_step = TriggerStepConfig(
         name="Proposal Submitted",  # CapEx-specific
         entity_type="CapExProposal",
@@ -671,9 +671,9 @@ async def _generate_workflow_definition(self, proposal, matrix, ...):
             "department": proposal.department_id
         }
     )
-    
+
     steps.append(trigger_step.dict())  # Pydantic → dict for JSON
-    
+
     # 2. Create approval steps from matrix
     for level in approval_levels:
         approval_step = ApprovalStepConfig(
@@ -685,9 +685,9 @@ async def _generate_workflow_definition(self, proposal, matrix, ...):
             level_order=level['level'],
             sla_hours=level.get('sla_hours', 72)
         )
-        
+
         steps.append(approval_step.dict())
-    
+
     return {"step_groups": [{"steps": steps}]}
 ```
 
@@ -701,7 +701,7 @@ from core_platform.entities.workflow.steps import parse_step_config
 
 async def _create_step_runs(self, workflow_def, workflow_run, proposal, ...):
     workflow_steps = workflow_def.definition['step_groups'][0]['steps']
-    
+
     for step_dict in workflow_steps:
         # Parse to typed config
         try:
@@ -709,20 +709,20 @@ async def _create_step_runs(self, workflow_def, workflow_run, proposal, ...):
         except ValidationError as e:
             logger.error(f"Invalid step config: {e}")
             continue
-        
+
         # Resolve assignment based on type
         if step_config.type == "trigger":
             # Trigger step - use assigned_to directly
             assigned_to = [str(uid) for uid in step_config.assigned_to]
             initial_status = "completed"
-            
+
         elif step_config.type == "approval":
             # Approval step - resolve based on assignment type
             assigned_to = await self._resolve_approval_assignment(
                 step_config, proposal, workspace_id
             )
             initial_status = "pending"
-        
+
         # Create StepRun
         step_run = StepRun(
             step_id=step_config.id,
@@ -738,7 +738,7 @@ async def _create_step_runs(self, workflow_def, workflow_run, proposal, ...):
                 }
             }
         )
-        
+
         self.session.add(step_run)
 ```
 
@@ -844,21 +844,21 @@ core_platform/entities/workflow/steps/
 
 ### For All Playbooks
 
-✅ **Reusable:** Same step types for CapEx, Procurement, Contracts, HR  
-✅ **Consistent:** Uniform workflow experience across playbooks  
-✅ **Maintainable:** Change once, applies everywhere  
+✅ **Reusable:** Same step types for CapEx, Procurement, Contracts, HR
+✅ **Consistent:** Uniform workflow experience across playbooks
+✅ **Maintainable:** Change once, applies everywhere
 
 ### For Workflow Builder
 
-✅ **Type-Safe:** Validation at design time  
-✅ **User-Friendly:** Clear step type options  
-✅ **Flexible:** Support all assignment strategies  
+✅ **Type-Safe:** Validation at design time
+✅ **User-Friendly:** Clear step type options
+✅ **Flexible:** Support all assignment strategies
 
 ### For Runtime
 
-✅ **Predictable:** Always know step structure  
-✅ **Debuggable:** Clear step intent and assignment  
-✅ **Auditable:** Complete trail with typed data  
+✅ **Predictable:** Always know step structure
+✅ **Debuggable:** Clear step intent and assignment
+✅ **Auditable:** Complete trail with typed data
 
 ---
 
@@ -919,13 +919,13 @@ core_platform/entities/workflow/steps/
 
 def parse_step_config(step_dict: dict) -> BaseStepConfig:
     """Parse step with backward compatibility."""
-    
+
     step_type = step_dict.get("type")
-    
+
     # New format: Use registry
     if step_type in STEP_TYPE_REGISTRY:
         return STEP_TYPE_REGISTRY[step_type](**step_dict)
-    
+
     # Old format: Convert to new format
     if step_type == "system" and step_dict.get("id") == "initiator_submit":
         # Convert old initiator to new trigger
@@ -934,7 +934,7 @@ def parse_step_config(step_dict: dict) -> BaseStepConfig:
             entity_id=step_dict.get("entity_id"),
             # ... map old fields to new
         )
-    
+
     # Fallback: Use generic step
     return GenericStepConfig(**step_dict)
 ```
