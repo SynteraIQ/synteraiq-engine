@@ -106,9 +106,45 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         self._workflow_repo = WorkflowRunRepository(session)
         self._budget_repo = BudgetAllocationRepository(session)
 
+        # Lazy-loaded services (CapEx-specific workflow services)
+        self._resolution_service = None
+        self._workflow_submission_service = None
+
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
         return "CapExProposalService"
+
+    @property
+    def workflow_submission_service(self):
+        """
+        Lazy-load WorkflowSubmissionService with proper dependencies.
+
+        Creates and caches the workflow submission service with its
+        required resolution service dependency.
+
+        This pattern allows ProposalService to use workflow services
+        without tight coupling, while maintaining proper dependency injection.
+
+        Note: This is CapEx-specific. When we add a router/orchestration
+        service layer later, this can be refactored.
+
+        Returns:
+            WorkflowSubmissionService instance
+        """
+        if self._workflow_submission_service is None:
+            # First, ensure resolution service is created
+            if self._resolution_service is None:
+                from ..workflow import CapExWorkflowResolutionService
+                self._resolution_service = CapExWorkflowResolutionService(self.session)
+
+            # Create submission service with resolution service injected
+            from ..workflow import WorkflowSubmissionService
+            self._workflow_submission_service = WorkflowSubmissionService(
+                session=self.session,
+                workflow_resolution_service=self._resolution_service
+            )
+
+        return self._workflow_submission_service
 
     def _validate_status_transition(
         self,
@@ -1719,8 +1755,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 )
 
             # Delegate to WorkflowSubmissionService for workflow orchestration
-            submission_service = WorkflowSubmissionService(self.session)
-            result = await submission_service.submit_proposal(
+            # Use lazy-loaded property (creates services with proper DI)
+            result = await self.workflow_submission_service.submit_proposal(
                 proposal_id=proposal_id,
                 account_id=proposal.account_id,
                 workspace_id=proposal.workspace_id,
