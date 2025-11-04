@@ -82,12 +82,16 @@ class CapExBudgetService(BaseService):
         account_id: UUID,
         fiscal_year: int,
         department_id: Optional[UUID] = None,
-        budget_type: str = "capex"
+        budget_type: str = "capex",
+        page: int = 1,
+        page_size: int = 100,
+        sort_by: str = "department_id",
+        sort_order: str = "asc"
     ) -> ServiceResult:
         """
         Get list of budget allocations for CapEx.
 
-        Returns all budget allocations with current status and summary totals.
+        Returns paginated budget allocations with current status and summary totals.
         """
         try:
             logger.info(
@@ -95,20 +99,24 @@ class CapExBudgetService(BaseService):
                 f"  Account: {account_id}\n"
                 f"  Fiscal Year: {fiscal_year}\n"
                 f"  Department: {department_id}\n"
-                f"  Budget Type: {budget_type}"
+                f"  Budget Type: {budget_type}\n"
+                f"  Page: {page}, Page Size: {page_size}"
             )
 
+            # Calculate offset
+            offset = (page - 1) * page_size
+
             # Delegate to repository
-            allocations, _ = await self._budget_repo.list_by_filters(
+            allocations, total_count = await self._budget_repo.list_by_filters(
                 account_id=account_id,
                 fiscal_year=fiscal_year,
                 budget_type=budget_type,
                 is_active=True,
                 entity_id=department_id,  # department_id maps to entity_id filter
-                sort_by="department_id",
-                sort_order="asc",
-                limit=1000,  # Get all for summary
-                offset=0
+                sort_by=sort_by,
+                sort_order=sort_order,
+                limit=page_size,
+                offset=offset
             )
 
             # Format response
@@ -155,13 +163,13 @@ class CapExBudgetService(BaseService):
                 total_reserved += allocation.reserved
                 total_available += allocation.available_budget
 
-            logger.info(f"Found {len(allocations)} budget allocations")
+            logger.info(f"Found {len(allocations)} budget allocations (page {page}/{(total_count + page_size - 1) // page_size})")
 
             return ServiceResult.success_result(
-                message="Budget allocations retrieved successfully",
+                message=f"Retrieved {len(allocations_data)} budget allocations",
                 data={
                     "allocations": allocations_data,
-                    "total_count": len(allocations_data),
+                    "total_count": total_count,  # Total from database, not page count
                     "summary": {
                         "total_budget": float(total_budget),
                         "total_allocated": float(total_allocated),

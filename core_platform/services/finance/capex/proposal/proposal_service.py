@@ -149,6 +149,28 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
     # Budget Allocation Methods
     # ========================================
 
+    def _convert_to_absolute_rupees(self, amount: Decimal, currency: str) -> Decimal:
+        """
+        Convert amount to absolute rupees based on currency unit.
+
+        Proposal amounts are stored in display units (Lacs/Crores).
+        Budget tables store in absolute rupees.
+
+        Args:
+            amount: Amount in display unit
+            currency: Unit (Lacs, L, Cr, Crores, INR)
+
+        Returns:
+            Amount in absolute rupees
+        """
+        if currency in ['Lacs', 'L']:
+            return amount * Decimal('100000')  # 1 Lakh = 1,00,000
+        elif currency in ['Cr', 'Crores']:
+            return amount * Decimal('10000000')  # 1 Crore = 1,00,00,000
+        else:
+            # Assume already in absolute rupees (INR, etc.)
+            return amount
+
     async def _update_budget_allocation_on_proposal_creation(
         self,
         session: AsyncSession,
@@ -156,6 +178,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         workspace_id: Optional[UUID],
         department_id: Optional[UUID],
         amount: Decimal,
+        currency: str,
         fiscal_year: str,
         category: str,
         aop_project_id: Optional[UUID] = None
@@ -170,7 +193,13 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         logger.info("="*80)
         logger.info("💰 UPDATING BUDGET ON PROPOSAL CREATION")
         logger.info("="*80)
-        logger.info(f"  Amount: ₹{amount:,.2f}")
+        logger.info(f"  Amount (proposal): ₹{amount:,.2f} {currency}")
+
+        # Convert to absolute rupees for budget tables
+        # Proposal stores in Lacs, budget tables store in absolute rupees
+        absolute_amount = self._convert_to_absolute_rupees(amount, currency or 'Lacs')
+        logger.info(f"  Amount (absolute): ₹{absolute_amount:,.2f} (for budget tables)")
+
         logger.info(f"  Category: {category}")
         logger.info(f"  Fiscal Year: {fiscal_year}")
         logger.info(f"  Account ID: {account_id}")
@@ -234,10 +263,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 logger.info(f"     Allocated: ₹{budget_state_before['allocated']:,.2f}")
                 logger.info(f"     Reserved:  ₹{budget_state_before['reserved']:,.2f}")
                 logger.info(f"     Available: ₹{budget_state_before['available']:,.2f}")
-                logger.info(f"  🔄 Adding ₹{amount:,.2f} to allocated_amount...")
+                logger.info(f"  🔄 Adding ₹{absolute_amount:,.2f} to allocated_amount...")
 
-                # Update allocated_amount (Budget Requested)
-                budget_allocation.allocated_amount += amount
+                # Update allocated_amount (Budget Requested) - use absolute amount
+                budget_allocation.allocated_amount += absolute_amount
 
                 # Capture AFTER state
                 budget_state_after = {
@@ -281,10 +310,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     logger.info(f"     Reserved:  ₹{project_year.reserved_amount:,.2f}")
                     logger.info(f"     Actuals:   ₹{project_year.actuals_till_date:,.2f}")
                     logger.info(f"     Available: ₹{project_year.available_amount:,.2f}")
-                    logger.info(f"  🔄 Adding ₹{amount:,.2f} to allocated_amount...")
+                    logger.info(f"  🔄 Adding ₹{absolute_amount:,.2f} to allocated_amount...")
 
-                    # Update allocated_amount
-                    project_year.allocated_amount += amount
+                    # Update allocated_amount - use absolute amount
+                    project_year.allocated_amount += absolute_amount
 
                     logger.info(f"  📊 AFTER:")
                     logger.info(f"     Planned:   ₹{project_year.planned:,.2f}")
@@ -333,8 +362,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         logger.info(f"  Proposal ID: {proposal.id}")
         logger.info(f"  Proposal No: {proposal.proposal_no}")
         logger.info(f"  Status: {proposal.status}")
-        logger.info(f"  Old Amount: ₹{old_amount:,.2f}")
-        logger.info(f"  New Amount: ₹{new_amount:,.2f}")
+        logger.info(f"  Old Amount: ₹{old_amount:,.2f} {proposal.currency}")
+        logger.info(f"  New Amount: ₹{new_amount:,.2f} {proposal.currency}")
 
         if proposal.status not in ['draft', 'returned']:
             logger.info(f"  ⏭️ SKIPPED: Status is '{proposal.status}' (not draft/returned)")
@@ -342,8 +371,13 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             logger.info("="*80)
             return  # Don't adjust budget for submitted/approved proposals
 
-        amount_diff = new_amount - old_amount
-        logger.info(f"  Difference: ₹{amount_diff:,.2f}")
+        # Convert to absolute rupees for budget tables
+        old_amount_abs = self._convert_to_absolute_rupees(old_amount, proposal.currency)
+        new_amount_abs = self._convert_to_absolute_rupees(new_amount, proposal.currency)
+        amount_diff = new_amount_abs - old_amount_abs
+
+        logger.info(f"  Difference (proposal): ₹{new_amount - old_amount:,.2f} {proposal.currency}")
+        logger.info(f"  Difference (absolute): ₹{amount_diff:,.2f}")
 
         if amount_diff == 0:
             logger.info("  ⏭️ SKIPPED: Amount unchanged")
@@ -470,14 +504,17 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         logger.info("="*80)
         logger.info(f"  Proposal ID: {proposal.id}")
         logger.info(f"  Proposal No: {proposal.proposal_no}")
-        logger.info(f"  Amount: ₹{proposal.amount:,.2f}")
+        logger.info(f"  Amount (proposal): ₹{proposal.amount:,.2f} {proposal.currency}")
         logger.info(f"  Status: {proposal.status}")
         logger.info(f"  Category: {proposal.category}")
         logger.info("-"*80)
 
         try:
             fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
-            amount = proposal.amount
+
+            # Convert to absolute rupees for budget tables
+            amount = self._convert_to_absolute_rupees(proposal.amount, proposal.currency)
+            logger.info(f"  Amount (absolute): ₹{amount:,.2f}")
 
             # Determine which bucket to release from
             if proposal.status == 'draft':
@@ -1177,6 +1214,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             workspace_id=workspace_id,
             department_id=resolved_department_id,
             amount=requested_amount,
+            currency=currency,  # Pass currency for conversion
             fiscal_year=str(datetime.now().year),
             category=category,
             aop_project_id=aop_project_id
@@ -1836,7 +1874,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         after_allocated = Decimal(0)
         before_available = Decimal(0)
         after_available = Decimal(0)
-        
+
         if proposal.aop_project_id and proposal.category == 'budgeted':
             try:
                 fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
@@ -1846,17 +1884,17 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     fiscal_year=fiscal_year_int,
                     is_active=True
                 )
-                
+
                 if budget_allocation:
                     # Current state is AFTER (budget already adjusted)
                     after_allocated = budget_allocation.allocated_amount
                     after_available = budget_allocation.available_budget
-                    
+
                     # Before state = current - (new - old)
                     amount_diff = new_amount - old_amount
                     before_allocated = after_allocated - amount_diff
                     before_available = after_available + amount_diff
-                    
+
                     logger.info(
                         f"  📊 Audit state: "
                         f"allocated {before_allocated} → {after_allocated}, "
@@ -1919,7 +1957,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         after_allocated = Decimal(0)
         before_available = Decimal(0)
         after_available = Decimal(0)
-        
+
         if proposal.aop_project_id and proposal.category == 'budgeted':
             try:
                 fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
@@ -1929,16 +1967,16 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     fiscal_year=fiscal_year_int,
                     is_active=True
                 )
-                
+
                 if budget_allocation:
                     # Current state is AFTER (budget already released)
                     after_allocated = budget_allocation.allocated_amount
                     after_available = budget_allocation.available_budget
-                    
+
                     # Before state = current + proposal amount (was allocated before)
                     before_allocated = after_allocated + proposal.amount
                     before_available = after_available - proposal.amount
-                    
+
                     logger.info(
                         f"  📊 Audit state: "
                         f"allocated {before_allocated} → {after_allocated}, "
@@ -2091,7 +2129,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 session=self.session,
                 proposal=proposal
             )
-            
+
             # Create audit trail for deletion (non-blocking)
             try:
                 await self._create_proposal_deletion_audit_trail(
@@ -2100,7 +2138,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 )
             except Exception as e:
                 logger.warning(f"Audit trail creation failed (deletion still succeeded): {e}")
-            
+
             # Soft delete by setting status to cancelled
             proposal.status = "cancelled"
             proposal.updated_by = deleted_by
