@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Optional, Dict, Any, List
 import logging
 from datetime import datetime, timezone
+from uuid import UUID
 import os
 from pathlib import Path
 
@@ -284,7 +285,8 @@ class EmailService(BaseService):
         html_content: str,
         text_content: str,
         template_type: str,
-        attachments: List[Dict[str, Any]]
+        attachments: Optional[List[Dict[str, Any]]] = None,
+        from_user_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
         """
         Send email using Azure Graph API or SendGrid.
@@ -295,7 +297,10 @@ class EmailService(BaseService):
             html_content: HTML email content
             text_content: Plain text email content
             template_type: Email template type for tracking
-            attachments: List of attachments
+            attachments: List of attachments (optional)
+            from_user_id: User ID to send on behalf of (optional)
+                         If None: sends via system account
+                         If UUID: sends via user's Outlook integration
             
         Returns:
             Dictionary with send result
@@ -307,7 +312,8 @@ class EmailService(BaseService):
                 subject=subject,
                 html_content=html_content,
                 text_content=text_content,
-                template_type=template_type
+                template_type=template_type,
+                from_user_id=from_user_id
             )
         
         # Otherwise use SendGrid
@@ -452,12 +458,15 @@ class EmailService(BaseService):
         subject: str,
         html_content: str,
         text_content: str,
-        template_type: str
+        template_type: str,
+        from_user_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
         """
         Send email via Microsoft Graph API (Azure email).
         
-        Uses system service account's Outlook integration.
+        Can send on behalf of:
+        - System account (from_user_id=None): Uses system service account
+        - Specific user (from_user_id=UUID): Uses user's Outlook integration
         
         Args:
             to_email: Recipient email address
@@ -477,57 +486,118 @@ class EmailService(BaseService):
             if not html_content and not text_content:
                 raise ValidationException("Either HTML or text content is required")
             
-            # Get user's account ID from session context
-            # For system emails, we use the account from current context or default account
-            from core_platform.repositories import AccountRepository
-            account_repo = AccountRepository(self.session)
-            
-            # For now, use first active account (in production, this would be configurable)
-            from sqlalchemy import select
-            from core_platform.entities.core.account import Account
-            stmt = select(Account).where(Account.status == "active").limit(1)
-            result = await self.session.execute(stmt)
-            account = result.scalar_one_or_none()
-            
-            if not account:
-                logger.error("No active account found for system email")
-                raise ExternalServiceException("System account not configured for Azure email")
-            
-            # Get system integration
-            from core_platform.services.connect_iq.core.system_integration_manager import (
-                SystemIntegrationManager,
-                SystemIntegrationNotFoundError
-            )
             from core_platform.services.connect_iq.mcp.mcp_wrapper import MCPWrapper
-            from core_platform.services.redis.base_redis_client import get_redis_client
+            from core_platform.services.connect_iq.core.integration_manager import IntegrationManager
             
-            system_integration_manager = SystemIntegrationManager(self.session)
+            # Determine which integration to use
+            user_integration_id = None
+            send_mode = "system"  # system or user
             
-            try:
-                system_integration = await system_integration_manager.get_system_outlook_integration(
-                    account_id=account.id
+            if from_user_id:
+                # Send on behalf of specific user
+                send_mode = "user"
+                logger.info(f"📧 Sending email on behalf of user {from_user_id}")
+                
+                # Ensure session is available
+                if not self.session:
+                    raise ExternalServiceException(
+                        "Database session required to send email on behalf of user"
+                    )
+                
+                # Get user's Outlook integration
+                integration_manager = IntegrationManager(self.session)
+                user_integration = await integration_manager.get_user_integration(
+                    user_id=from_user_id,
+                    provider_name="microsoft_365"
                 )
-            except SystemIntegrationNotFoundError as e:
-                logger.error(f"System Outlook integration not configured: {e}")
                 
-                # Fallback to development mode logging
-                if settings.DEBUG:
-                    logger.warning("Azure email not configured - logging email in development mode")
-                    logger.info(f"[AZURE EMAIL] Would send to: {to_email}")
-                    logger.info(f"[AZURE EMAIL] Subject: {subject}")
-                    return {
-                        "success": True,
-                        "message": f"Email logged (Azure not configured) - {to_email}",
-                        "message_id": f"azure-fallback-{hash(to_email + subject)}"
-                    }
+                if not user_integration or str(user_integration.status) != "connected":
+                    logger.warning(
+                        f"User {from_user_id} doesn't have Outlook connected. "
+                        f"Falling back to system account."
+                    )
+                    # Fall back to system integration
+                    send_mode = "system_fallback"
+                    from_user_id = None
+                else:
+                    # Verify user has Mail.Send permission
+                    if not user_integration.has_scope("Mail.Send"):
+                        logger.warning(
+                            f"User {from_user_id} missing Mail.Send scope. "
+                            f"Falling back to system account."
+                        )
+                        send_mode = "system_fallback"
+                        from_user_id = None
+                    else:
+                        user_integration_id = user_integration.id
+                        logger.info(f"✅ Using user's Outlook integration: {user_integration_id}")
+            
+            # If no user integration or fallback needed, use system integration
+            if not user_integration_id:
+                send_mode = "system" if send_mode != "system_fallback" else "system_fallback"
+                logger.info(f"📧 Sending email using system account (mode: {send_mode})")
                 
+                # Ensure session is available
+                if not self.session:
+                    raise ExternalServiceException(
+                        "Database session required to send email via Azure"
+                    )
+                
+                # Get account from context
+                from core_platform.repositories import AccountRepository
+                account_repo = AccountRepository(self.session)
+                
+                # For now, use first active account
+                from sqlalchemy import select
+                from core_platform.entities.core.account import Account
+                stmt = select(Account).where(Account.status == "active").limit(1)
+                result = await self.session.execute(stmt)
+                account = result.scalar_one_or_none()
+                
+                if not account:
+                    logger.error("No active account found for system email")
+                    raise ExternalServiceException("System account not configured for Azure email")
+                
+                # Get system integration
+                from core_platform.services.connect_iq.core.system_integration_manager import (
+                    SystemIntegrationManager,
+                    SystemIntegrationNotFoundError
+                )
+                
+                system_integration_manager = SystemIntegrationManager(self.session)
+                
+                try:
+                    system_integration = await system_integration_manager.get_system_outlook_integration(
+                        account_id=account.id
+                    )
+                    user_integration_id = system_integration.id
+                    
+                except SystemIntegrationNotFoundError as e:
+                    logger.error(f"System Outlook integration not configured: {e}")
+                    
+                    # Fallback to development mode logging
+                    if settings.DEBUG:
+                        logger.warning("Azure email not configured - logging email in development mode")
+                        logger.info(f"[AZURE EMAIL] Would send to: {to_email}")
+                        logger.info(f"[AZURE EMAIL] Subject: {subject}")
+                        return {
+                            "success": True,
+                            "message": f"Email logged (Azure not configured) - {to_email}",
+                            "message_id": f"azure-fallback-{hash(to_email + subject)}"
+                        }
+                    
+                    raise ExternalServiceException(
+                        "Azure email not configured. Please set up system service account integration."
+                    )
+            
+            # Ensure session is available (should always be true at this point)
+            if not self.session:
                 raise ExternalServiceException(
-                    "Azure email not configured. Please set up system service account integration."
+                    "Database session required for email operations"
                 )
             
-            # Initialize MCP wrapper
-            redis_client = await get_redis_client()
-            mcp = MCPWrapper(self.session, redis_client)
+            # Initialize MCP wrapper (it will create its own Redis client)
+            mcp = MCPWrapper(self.session, redis_client=None)
             
             # Send email via Outlook service
             # Use HTML content if available, otherwise text
@@ -535,7 +605,7 @@ class EmailService(BaseService):
             body_type = "HTML" if html_content else "Text"
             
             await mcp.outlook.send_message(
-                user_integration_id=system_integration.id,
+                user_integration_id=user_integration_id,
                 to=[to_email],
                 subject=subject,
                 body=body_content,
@@ -543,14 +613,23 @@ class EmailService(BaseService):
             )
             
             logger.info(
-                f"Email sent via Azure Graph API to {to_email} (template: {template_type})"
+                f"✅ Email sent via Azure Graph API | "
+                f"to={to_email} | mode={send_mode} | template={template_type}",
+                extra={
+                    "recipient": to_email,
+                    "send_mode": send_mode,
+                    "from_user_id": str(from_user_id) if from_user_id else None,
+                    "template_type": template_type
+                }
             )
             
             return {
                 "success": True,
                 "message": "Email sent successfully via Azure",
                 "message_id": f"azure-{template_type}-{hash(to_email + subject)}",
-                "provider": "microsoft_graph"
+                "provider": "microsoft_graph",
+                "send_mode": send_mode,
+                "from_user_id": str(from_user_id) if from_user_id else None
             }
             
         except ValidationException:
