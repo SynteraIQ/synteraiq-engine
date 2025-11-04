@@ -78,6 +78,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         'locked_at',
         'locked_by',
         'lock_reason',
+        'lock_timeout',
     ]
 
     __tablename__ = "capex_proposals"

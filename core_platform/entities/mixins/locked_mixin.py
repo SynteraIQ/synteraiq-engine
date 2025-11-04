@@ -54,6 +54,12 @@ class LockedMixin:
         comment="Reason for locking"
     )
     
+    lock_timeout = Column(
+        DateTime,
+        nullable=True,
+        comment="Auto-recovery timeout - unlock if exceeded and workflow hasn't started"
+    )
+    
     def lock(self, user_id: UUID, reason: str = "manual_lock") -> None:
         """
         Lock the entity to prevent modifications.
@@ -106,7 +112,7 @@ class LockedMixin:
         certain fields to be modified even when locked.
         """
         # Skip validation for lock-related fields themselves
-        if key in ['is_locked', 'locked_at', 'locked_by', 'lock_reason']:
+        if key in ['is_locked', 'locked_at', 'locked_by', 'lock_reason', 'lock_timeout']:
             return value
         
         # Check if we're locked and prevent changes
