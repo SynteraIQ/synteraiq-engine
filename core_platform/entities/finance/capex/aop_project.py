@@ -232,6 +232,10 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin):
     likely = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Likely total (absolute value in ₹)")
     approved = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Approved amount (absolute value in ₹)")
 
+    # Budget Tracking Fields (for proposals)
+    allocated_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Amount allocated to draft proposals (budget requested)")
+    reserved_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Amount reserved by submitted/pending proposals")
+
     # Upload metadata
     upload_unit = Column(String(10), nullable=False, default='L', comment="Unit used during upload: L (Lakhs) or Cr (Crores)")
 
@@ -242,6 +246,16 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin):
     def balance(self) -> Decimal:
         """Calculate remaining balance: planned - actuals - estimate"""
         return Decimal(str(self.planned or 0)) - Decimal(str(self.actuals_till_date or 0)) - Decimal(str(self.estimate or 0))
+
+    @property
+    def available_amount(self) -> Decimal:
+        """Calculate available budget for new proposals: planned - allocated - reserved - actuals"""
+        return (
+            Decimal(str(self.planned or 0))
+            - Decimal(str(self.allocated_amount or 0))
+            - Decimal(str(self.reserved_amount or 0))
+            - Decimal(str(self.actuals_till_date or 0))
+        )
 
     # ========== Validations ==========
     @validates('fiscal_year')

@@ -9,8 +9,7 @@ from uuid import UUID
 from decimal import Decimal
 from datetime import datetime, timezone, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
-# Removed: from sqlalchemy import select, and_, or_, func, update
-# ✅ No direct DB access - all queries go through repositories
+from sqlalchemy import select  # Needed for aop_project_years budget update
 from sqlalchemy.orm import joinedload, selectinload
 
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
@@ -161,7 +160,13 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         category: str,
         aop_project_id: Optional[UUID] = None
     ) -> None:
-        """Update budget allocation when a proposal is created - increases allocated_amount."""
+        """
+        Update budget tracking when a proposal is created - increases allocated_amount.
+
+        Updates TWO places:
+        1. budget_allocations table (for cross-util visibility)
+        2. aop_project_years table (for project budget display)
+        """
         try:
             # Convert fiscal_year string to integer if needed
             fiscal_year_int = None
@@ -179,18 +184,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 logger.debug(f"Invalid or missing fiscal year format: {fiscal_year}")
                 return
 
-            # Build filter conditions
-            filter_conditions = [
-                BudgetAllocation.account_id == account_id,
-                BudgetAllocation.fiscal_year == fiscal_year_int,
-                BudgetAllocation.is_active == True
-            ]
-
-            # Only filter by workspace if provided
-            if workspace_id is not None:
-                filter_conditions.append(BudgetAllocation.workspace_id == workspace_id)
-
-            # Find matching budget allocation using repository (clean architecture)
+            # ========== UPDATE 1: budget_allocations table ==========
+            # This is for cross-utilization and department-level visibility
             filter_kwargs = {
                 'account_id': account_id,
                 'fiscal_year': fiscal_year_int,
@@ -201,31 +196,60 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             if department_id:
                 filter_kwargs['department_id'] = department_id
             if aop_project_id:
-                filter_kwargs['project_id'] = aop_project_id
+                filter_kwargs['aop_project_id'] = aop_project_id  # ✅ Fixed: was 'project_id'
 
             budget_allocation = await self._budget_repo.find_one(**filter_kwargs)
 
             if budget_allocation:
                 # Update allocated_amount (Budget Requested)
                 budget_allocation.allocated_amount += amount
-                # Flush the change but don't commit - let the main transaction handle it
                 await session.flush()
                 logger.info(
-                    f"Updated budget allocation {budget_allocation.id}: "
-                    f"allocated_amount increased by {amount} (new total: {budget_allocation.allocated_amount})"
+                    f"✅ Updated budget_allocations {budget_allocation.id}: "
+                    f"allocated_amount += {amount} (new total: {budget_allocation.allocated_amount})"
                 )
             else:
-                logger.debug(
-                    f"No matching budget allocation found for proposal creation - "
+                logger.warning(
+                    f"⚠️ No budget_allocation found for proposal - cross-util tracking unavailable. "
                     f"account_id={account_id}, workspace_id={workspace_id}, "
-                    f"department_id={department_id}, fiscal_year={fiscal_year_int}"
+                    f"department_id={department_id}, fiscal_year={fiscal_year_int}, "
+                    f"project_id={aop_project_id}"
                 )
-                # This is not an error - budget allocation might not exist yet
+
+            # ========== UPDATE 2: aop_project_years table ==========
+            # This is for AOP project budget display
+            if aop_project_id and category == 'budgeted':
+                from core_platform.entities.finance.capex.aop_project import AOPProjectYear
+
+                # Find the project year record
+                result = await session.execute(
+                    select(AOPProjectYear)
+                    .where(AOPProjectYear.project_id == aop_project_id)
+                    .where(AOPProjectYear.fiscal_year == fiscal_year_int)
+                )
+                project_year = result.scalars().first()
+
+                if project_year:
+                    # Update allocated_amount
+                    project_year.allocated_amount += amount
+                    await session.flush()
+                    logger.info(
+                        f"✅ Updated aop_project_years: project_id={aop_project_id}, "
+                        f"fiscal_year={fiscal_year_int}, allocated_amount += {amount} "
+                        f"(new total: {project_year.allocated_amount}), "
+                        f"available: {project_year.available_amount}"
+                    )
+                else:
+                    logger.warning(
+                        f"⚠️ No aop_project_year found for project_id={aop_project_id}, "
+                        f"fiscal_year={fiscal_year_int} - project budget not updated"
+                    )
 
         except Exception as e:
             # Log the error but don't raise it
-            logger.debug(
-                f"Budget allocation update skipped for proposal: {str(e)}"
+            logger.error(
+                f"❌ Budget allocation update failed for proposal: {str(e)}",
+                exc_info=True
             )
             # Don't re-raise the exception - let proposal creation continue
             # This is intentional - we want the proposal to succeed even if budget update fails
