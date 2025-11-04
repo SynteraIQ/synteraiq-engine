@@ -140,6 +140,72 @@ async def list_projects(
         )
 
 
+@router.get("/projects/insights")
+async def get_project_insights(
+    playbook_slug: str,
+    ctx: ResolvedContext = Depends(resolve_context),
+    # Filters (same as list endpoint)
+    department: Optional[str] = Query(None, description="Filter by department"),
+    status: Optional[str] = Query(None, description="Filter by status"),
+    fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
+    # Permissions
+    _: bool = Depends(PermissionChecker("capex.aop.read")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get aggregated project insights.
+
+    Returns:
+    - Total budget, actuals, balance (with display values)
+    - Department breakdown (with display values)
+    - Status breakdown (with display values)
+
+    Router is thin - service does calculations, mapper does formatting.
+    """
+    handler = ServiceHandler(session, current_user)
+
+    try:
+        logger.info(f"Getting project insights for playbook: {playbook_slug}")
+
+        # Service calculates aggregates (business logic)
+        result = await handler.execute_service(
+            service_class=AOPProjectService,
+            method_name="get_insights",
+            account_id=current_user.account_id,
+            workspace_id=ctx.workspace_id,
+            playbook_id=ctx.playbook_id,
+            department_filter=department,
+            status_filter=status,
+            fiscal_year_filter=fiscal_year
+        )
+
+        if not result.success:
+            logger.warning(f"Failed to get insights: {result.message}")
+            return handler.error_response(
+                message=result.message,
+                code="INSIGHTS_ERROR"
+            )
+
+        # Mapper formats with _display fields (presentation logic)
+        from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
+        insights = AOPMapper.to_insights_response(result.data)
+
+        logger.info(f"✅ Generated insights: {insights['total_projects']} projects, {insights['total_budget_display']}")
+
+        return handler.success_response(
+            data=insights,
+            message=f"Insights for {insights['total_projects']} projects"
+        )
+
+    except Exception as e:
+        logger.error(f"Unexpected error getting insights: {str(e)}", exc_info=True)
+        return handler.error_response(
+            message="An unexpected error occurred while calculating insights",
+            code="INTERNAL_ERROR"
+        )
+
+
 @router.get("/projects/{project_id}")
 async def get_project_details(
     playbook_slug: str,
