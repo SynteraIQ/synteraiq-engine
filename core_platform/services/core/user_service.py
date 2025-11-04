@@ -1509,7 +1509,7 @@ class UserService(BaseService):
                                 roles.append({
                                     "id": str(role_data.get("role_id", "")),
                                     "name": role_data.get("role_name", ""),
-                                    "description": role_data.get("role_description", ""),
+                                    "description": role_data.get("description", ""),  # Fixed: was "role_description"
                                     "assigned_at": role_data.get("assigned_at")
                                 })
                             elif isinstance(role_data, str):
@@ -1535,24 +1535,19 @@ class UserService(BaseService):
                     except Exception:
                         departments = []
 
+                    # Build lightweight response for list view
                     user_data = {
                         "id": str(user.id),
                         "email": user.email,
                         "first_name": user.first_name,
                         "last_name": user.last_name,
-                        "display_name": user.display_name,
-                        "status": user.status,
-                        "email_verified": user.email_verified,
-                        "avatar_url": user.avatar_url,
                         "is_active": user.status == "active",
                         "is_verified": user.email_verified,
-                        "account_id": str(account_id),
-                        "workspace_id": str(display_workspace_id) if display_workspace_id else None,
-                        "roles": roles,
-                        "departments": departments,
+                        "roles": roles,  # Platform roles
                         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
                         "created_at": user.created_at.isoformat() if user.created_at else None,
-                        "updated_at": user.updated_at.isoformat() if user.updated_at else None
+                        # Optional fields for extended display
+                        "account_id": str(account_id),
                     }
                     user_list.append(user_data)
 
