@@ -4,24 +4,49 @@ Workflow Step Types - Type-Safe Step Configurations
 Provides Pydantic-validated step types for workflow definitions.
 Entity-agnostic, works across all playbooks.
 
-Usage:
-    from core_platform.entities.workflow.steps import (
-        TriggerStepConfig,
-        ApprovalStepConfig,
-        parse_step_config
-    )
+ARCHITECTURE (Following n8n Pattern):
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+- JSON/Dict as source of truth (storage, transmission)
+- Pydantic for creation + validation (development time)
+- NO conversion when reading (fast dict operations)
 
-    # Create typed step
+RECOMMENDED USAGE:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Creating Steps (Resolution Service):
+    from core_platform.entities.workflow.steps import TriggerStepConfig
+    
+    # Create with Pydantic (validation + IDE support)
     trigger = TriggerStepConfig(
         entity_type="CapExProposal",
         entity_number="CAPEX-2025-001",
         initiator_name="Roja Rani",
+        assigned_to_users=[proposal.submitted_by],
         ...
     )
-
-    # Or parse from dict
-    step_dict = {"type": "trigger", ...}
-    typed_step = parse_step_config(step_dict)
+    
+    # Convert to dict for JSON storage
+    step_dict = trigger.dict()  # Pydantic → dict
+    steps.append(step_dict)
+    
+Reading Steps (Submission Service):
+    # Read from DB (already dicts)
+    workflow_steps = workflow_def.definition['step_groups'][0]['steps']
+    
+    # Use dicts directly (NO parse_step_config)
+    for step in workflow_steps:
+        if step['type'] == 'trigger':
+            assigned_to = step['assigned_to_users']  # Fast dict access
+        elif step['type'] == 'approval':
+            if step['assigned_to_type'] == 'business_role':
+                role = step['assigned_to_business_role']
+    
+Validation (Optional - Testing/Debugging):
+    # Only use parse_step_config for validation
+    try:
+        typed_step = parse_step_config(step_dict)  # Validates structure
+    except ValidationError as e:
+        logger.error(f"Invalid step: {e}")
 """
 
 from typing import Dict, Type, Union, List
@@ -80,25 +105,34 @@ def register_step_type(type_name: str, step_class: Type[BaseStepConfig]) -> None
 
 def parse_step_config(step_dict: dict) -> BaseStepConfig:
     """
-    Parse a step dict into appropriate typed config.
+    Parse and VALIDATE a step dict (returns typed config).
 
-    Uses registry to determine correct class based on 'type' field.
+    ⚠️ USE FOR VALIDATION ONLY - Not for runtime processing!
+
+    Runtime Usage (RECOMMENDED):
+        # DON'T parse back to Pydantic when reading:
+        for step in workflow_steps:  # Already dicts
+            if step['type'] == 'trigger':
+                name = step['initiator_name']  # ✅ Fast dict access
+
+    Validation Usage (OPTIONAL):
+        # Validate during development/testing:
+        typed_step = parse_step_config(step_dict)  # ✅ Catches errors
+
+    Creation Usage (RECOMMENDED):
+        # Use Pydantic when creating:
+        trigger = TriggerStepConfig(...)
+        step_dict = trigger.dict()  # ✅ Validated dict
 
     Args:
         step_dict: Step configuration dict
 
     Returns:
-        Typed step config (TriggerStepConfig, ApprovalStepConfig, etc.)
+        Typed step config (for validation only)
 
     Raises:
         ValueError: If step type is unknown
         ValidationError: If step config is invalid
-
-    Examples:
-        >>> step_dict = {"type": "trigger", "entity_type": "CapExProposal", ...}
-        >>> typed_step = parse_step_config(step_dict)
-        >>> isinstance(typed_step, TriggerStepConfig)
-        True
     """
     step_type = step_dict.get("type")
 
@@ -148,6 +182,28 @@ def validate_workflow_steps(step_dicts: List[dict]) -> List[BaseStepConfig]:
     return validated_steps
 
 
+def create_step_dict(step_config: BaseStepConfig) -> dict:
+    """
+    Create a validated step dict from Pydantic config.
+    
+    RECOMMENDED for creating steps (Resolution Service).
+    
+    Usage:
+        trigger = TriggerStepConfig(...)
+        step_dict = create_step_dict(trigger)  # Validated dict
+        steps.append(step_dict)
+        
+    This is just an alias for .dict() but makes code clearer.
+    
+    Args:
+        step_config: Typed step config (Pydantic)
+        
+    Returns:
+        Dict ready for JSON serialization
+    """
+    return step_config.dict()
+
+
 def validate_workflow_definition(definition: dict) -> List[BaseStepConfig]:
     """
     Validate entire workflow definition.
@@ -187,21 +243,24 @@ __all__ = [
     "AssignmentType",
     "AssignmentResolutionContext",
     "resolve_assignment",
-
+    
     # Base class
     "BaseStepConfig",
-
+    
     # Step types
     "TriggerStepConfig",
     "ApprovalStepConfig",
     "AutomationStepConfig",
     "ConditionalStepConfig",
-
+    
     # Registry
     "STEP_TYPE_REGISTRY",
     "register_step_type",
-
-    # Parsing & validation
+    
+    # Creation (RECOMMENDED)
+    "create_step_dict",
+    
+    # Validation (OPTIONAL)
     "parse_step_config",
     "validate_workflow_steps",
     "validate_workflow_definition",
