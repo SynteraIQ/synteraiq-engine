@@ -411,13 +411,15 @@ class CapExWorkflowResolutionService:
         # Fetch submitter with fallback
         if proposal.submitted_by:
             submitter = await self.user_repo.get_by_id(proposal.submitted_by)
+            if not submitter:
+                logger.warning(
+                    f"Submitter {proposal.submitted_by} not found, will try creator"
+                )
 
         if not submitter and proposal.created_by:
-            # Fallback to creator if submitter not found
+            # Fallback to creator if submitter not found or is None
             submitter = await self.user_repo.get_by_id(proposal.created_by)
-            logger.warning(
-                f"Submitter {proposal.submitted_by} not found, using creator {proposal.created_by}"
-            )
+            logger.info(f"Using creator {proposal.created_by} as initiator")
 
         if submitter:
             submitter_name = f"{submitter.first_name} {submitter.last_name}".strip()

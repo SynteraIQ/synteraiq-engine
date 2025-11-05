@@ -155,6 +155,12 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"📄 Proposal: {proposal.proposal_no} - {proposal.name}")
             logger.info(f"💰 Amount: {proposal.amount}, Category: {proposal.category}")
 
+            # Set submitted_by early (needed for workflow inputs)
+            if not proposal.submitted_by:
+                proposal.submitted_by = submitted_by
+                proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                proposal.notes_for_approval = notes
+
             # 2. Find default visual workflow for workspace
             logger.info(f"🔍 Looking for visual workflow in workspace {workspace_id}...")
 
@@ -243,9 +249,7 @@ class WorkflowSubmissionService(BaseService):
                 'workflow_name': workflow_def.name,
                 'submitted_at': datetime.now(timezone.utc).isoformat()
             }
-            proposal.submitted_by = submitted_by
-            proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
-            proposal.notes_for_approval = notes
+            # Note: submitted_by, submitted_at already set early in method
             proposal.updated_by = submitted_by
             # FastAPI will commit at end of request
 
@@ -329,6 +333,14 @@ class WorkflowSubmissionService(BaseService):
         logger.info("="*80)
 
         try:
+            # 0. Set submitted_by FIRST (needed for workflow resolution)
+            # This ensures workflow definition can access submitter details
+            if not proposal.submitted_by:
+                proposal.submitted_by = current_user_id
+                proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                proposal.notes_for_approval = notes
+                logger.info(f"✓ Set proposal.submitted_by = {current_user_id}")
+
             # 1. Get or create workflow definition
             logger.info(f"🔍 [STEP 1/4] Getting or creating workflow definition...")
             workflow_def = await self._get_or_create_workflow_definition(
@@ -863,9 +875,7 @@ class WorkflowSubmissionService(BaseService):
             'status': 'submitted',  # Track in state too
             'awaiting_executor': True  # Flag for executor to transition to 'pending_approval'
         }
-        proposal.submitted_by = current_user_id
-        proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
-        proposal.notes_for_approval = notes
+        # Note: submitted_by, submitted_at already set at start of submit_proposal_to_workflow()
         proposal.updated_by = current_user_id
         # FastAPI will commit at end of request
 
