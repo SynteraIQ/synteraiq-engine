@@ -283,11 +283,21 @@ class WorkflowDetailMapper(BaseDisplayMapper):
         can_reject = False
         can_delegate = False
 
-        if current_user_id and assigned_to_id == current_user_id and step_status == 'pending':
-            can_approve = True
-            can_reject = True
-            # Delegate permission could be based on role/level
-            can_delegate = step_config.get('allow_delegation', False)
+        if current_user_id and step_status == 'pending':
+            # Check if user is in the list of approved approvers
+            # This list is populated by resolving business roles to actual users
+            metadata = step_context.get('metadata', {})
+            approver_user_ids = metadata.get('approver_user_ids', [])
+
+            # Convert to strings for comparison
+            approver_user_ids_str = [str(uid) for uid in approver_user_ids]
+            current_user_id_str = str(current_user_id)
+
+            if current_user_id_str in approver_user_ids_str:
+                can_approve = True
+                can_reject = True
+                # Delegate permission could be based on role/level
+                can_delegate = step_config.get('allow_delegation', False)
 
         return WorkflowStepDetail(
             # Core identification
