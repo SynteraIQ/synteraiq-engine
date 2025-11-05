@@ -286,11 +286,16 @@ class WorkflowDetailMapper(BaseDisplayMapper):
         if current_user_id and step_status == 'pending':
             # Check if user is in the list of approved approvers
             # This list is populated by resolving business roles to actual users
+            # Check both locations: context.resolved_assignees and metadata.approver_user_ids
+            resolved_assignees = step_context.get('resolved_assignees', [])
             metadata = step_context.get('metadata', {})
             approver_user_ids = metadata.get('approver_user_ids', [])
 
+            # Combine both lists
+            all_approvers = resolved_assignees + approver_user_ids
+
             # Convert to strings for comparison
-            approver_user_ids_str = [str(uid) for uid in approver_user_ids]
+            approver_user_ids_str = [str(uid) for uid in all_approvers if uid]
             current_user_id_str = str(current_user_id)
 
             if current_user_id_str in approver_user_ids_str:
