@@ -2361,32 +2361,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 })
 
             # Event 3: Approval History
-            if proposal.workflow_run_id:
-                try:
-                    from core_platform.services.finance.capex.approval import ApprovalService
-                    approval_service = ApprovalService(self.session)
-
-                    # Get approval history
-                    approval_history = await approval_service.get_proposal_approval_history(proposal_id)
-                    if approval_history.success and approval_history.data:
-                        for approval in approval_history.data.get("approvals", []):
-                            event_type = "approved" if approval.get("decision") == "APPROVED" else "rejected"
-                            timeline_events.append({
-                                "type": event_type,
-                                "timestamp": approval.get("completed_at") or approval.get("created_at"),
-                                "user_id": approval.get("approver_id"),
-                                "user_name": approval.get("approver_name", "Unknown"),
-                                "description": f"{approval.get('level', 'Level')} approval - {approval.get('decision', 'Unknown')}",
-                                "icon": "check-circle" if event_type == "approved" else "x-circle",
-                                "color": "green" if event_type == "approved" else "red",
-                                "metadata": {
-                                    "decision": approval.get("decision"),
-                                    "notes": approval.get("notes"),
-                                    "level": approval.get("level")
-                                }
-                            })
-                except Exception as e:
-                    logger.warning(f"Could not fetch approval history: {e}")
+            # TODO: Fetch from WorkflowQueryService.get_workflow_detail() when needed
+            # if proposal.workflow_run_id:
+            #     Get step_runs and build approval timeline
 
             # Event 4: Status Changes
             if proposal.status == "APPROVED" and proposal.approved_at:
