@@ -139,7 +139,6 @@ ApprovalPermission = Literal[
 
 # Proposal Status
 PROPOSAL_STATUS_DRAFT = "draft"
-PROPOSAL_STATUS_SUBMITTED = "submitted"
 PROPOSAL_STATUS_PENDING_APPROVAL = "pending_approval"
 PROPOSAL_STATUS_APPROVED = "approved"
 PROPOSAL_STATUS_REJECTED = "rejected"
@@ -149,7 +148,6 @@ PROPOSAL_STATUS_WITHDRAWN = "withdrawn"
 
 ProposalStatus = Literal[
     "draft",
-    "submitted",
     "pending_approval",
     "approved",
     "rejected",
@@ -268,17 +266,23 @@ StepStatus = Literal[
 ]
 
 # Step Type
+STEP_TYPE_TRIGGER = "trigger"          # New: Workflow initiation step
 STEP_TYPE_APPROVAL = "approval"
+STEP_TYPE_AUTOMATION = "automation"    # New: Automated task step
+STEP_TYPE_CONDITIONAL = "conditional"  # New: Branching logic step
 STEP_TYPE_NOTIFICATION = "notification"
-STEP_TYPE_CONDITION = "condition"
+STEP_TYPE_CONDITION = "condition"       # Legacy: Use CONDITIONAL instead
 STEP_TYPE_ACTION = "action"
 STEP_TYPE_PARALLEL = "parallel"
 STEP_TYPE_WAIT = "wait"
 
 StepType = Literal[
+    "trigger",      # New typed step
     "approval",
+    "automation",   # New typed step
+    "conditional",  # New typed step
     "notification",
-    "condition",
+    "condition",    # Legacy
     "action",
     "parallel",
     "wait"

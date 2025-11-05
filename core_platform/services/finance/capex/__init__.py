@@ -25,7 +25,7 @@ from .proposal import (
 
 # Approval Services
 from .approval import (
-    ApprovalService,
+    ApprovalQueryService,
     ApprovalMatrixService,
 )
 
@@ -54,7 +54,7 @@ __all__ = [
     "AttachmentService",
 
     # Approval
-    "ApprovalService",
+    "ApprovalQueryService",
     "ApprovalMatrixService",
 
     # Budget

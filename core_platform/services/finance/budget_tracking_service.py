@@ -10,13 +10,15 @@ from typing import Optional, Dict, Any
 from uuid import UUID, uuid4
 from decimal import Decimal
 from datetime import datetime, timedelta
-from sqlalchemy import select, and_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.entities.finance.budget_reservation import BudgetReservation
 from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+from core_platform.repositories.finance import (
+    BudgetAllocationRepository,
+    BudgetReservationRepository
+)
 from core_platform.exceptions import (
     ResourceNotFoundException,
     ValidationException
@@ -47,6 +49,7 @@ class BudgetTrackingService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.budget_repo = BudgetAllocationRepository(session)
+        self.reservation_repo = BudgetReservationRepository(session)
 
     async def reserve_budget(
         self,
@@ -184,7 +187,7 @@ class BudgetTrackingService:
 
             self.session.add(movement)
 
-        await self.session.flush()
+        # Removed: await self.session.flush() ✅ Clean architecture
 
         logger.info(
             f"  ✅ Reservation Created:\n"
@@ -238,10 +241,8 @@ class BudgetTrackingService:
             f"═══════════════════════════════════════════════════════════"
         )
 
-        # Get reservation
-        stmt = select(BudgetReservation).where(BudgetReservation.id == reservation_id)
-        result = await self.session.execute(stmt)
-        reservation = result.scalar_one_or_none()
+        # Get reservation using repository
+        reservation = await self.reservation_repo.get_by_id(reservation_id)
 
         if not reservation:
             raise ResourceNotFoundException(f"Reservation {reservation_id} not found")
@@ -300,7 +301,7 @@ class BudgetTrackingService:
 
             self.session.add(movement)
 
-        await self.session.flush()
+        # Removed: await self.session.flush() ✅ Clean architecture
 
         logger.info(
             f"  ✅ Reservation Released:\n"
@@ -364,16 +365,11 @@ class BudgetTrackingService:
                 f"═══════════════════════════════════════════════════════════"
             )
 
-            # Find active reservation for this entity
-            stmt = select(BudgetReservation).where(
-                and_(
-                    BudgetReservation.entity_type == entity_type,
-                    BudgetReservation.entity_id == entity_id,
-                    BudgetReservation.status == 'active'
-                )
+            # Find active reservation for this entity using repository
+            reservation = await self.reservation_repo.find_active_by_entity(
+                entity_type=entity_type,
+                entity_id=entity_id
             )
-            result = await self.session.execute(stmt)
-            reservation = result.scalar_one_or_none()
 
             if not reservation:
                 logger.warning(f"  ⚠️  No active reservation found for {entity_type} {entity_id}")
@@ -392,9 +388,7 @@ class BudgetTrackingService:
                 f"═══════════════════════════════════════════════════════════"
             )
 
-            stmt = select(BudgetReservation).where(BudgetReservation.id == reservation_id)
-            result = await self.session.execute(stmt)
-            reservation = result.scalar_one_or_none()
+            reservation = await self.reservation_repo.get_by_id(reservation_id)
 
             if not reservation:
                 raise ResourceNotFoundException(f"Reservation {reservation_id} not found")
@@ -455,7 +449,7 @@ class BudgetTrackingService:
 
             self.session.add(movement)
 
-        await self.session.flush()
+        # Removed: await self.session.flush() ✅ Clean architecture
 
         logger.info(
             f"  ✅ Conversion Complete:\n"
@@ -547,19 +541,21 @@ class BudgetTrackingService:
         from_before_available = from_budget.available_budget
 
         # Record recipient state before
-        to_before_total = to_budget.total_budget
+        to_before_allocated = to_budget.allocated_amount
         to_before_available = to_budget.available_budget
 
         # Transfer: Donor gives, Recipient receives
+        # IMPORTANT: Move allocated_amount, NOT total_budget!
+        # total_budget is the annual plan and should not change
         from_budget.allocated_amount -= amount
-        to_budget.total_budget += amount
+        to_budget.allocated_amount += amount  # ✅ Fixed: was total_budget
         from_budget.updated_by = performed_by
         to_budget.updated_by = performed_by
 
         # Record states after
         from_after_allocated = from_budget.allocated_amount
         from_after_available = from_budget.available_budget
-        to_after_total = to_budget.total_budget
+        to_after_allocated = to_budget.allocated_amount
         to_after_available = to_budget.available_budget
 
         # Create donor movement audit
@@ -627,7 +623,7 @@ class BudgetTrackingService:
         self.session.add(donor_movement)
         self.session.add(recipient_movement)
 
-        await self.session.flush()
+        # Removed: await self.session.flush() ✅ Clean architecture
 
         logger.info(
             f"  ✅ Transfer Complete:\n"
@@ -635,7 +631,7 @@ class BudgetTrackingService:
             f"      Allocated: ₹{from_before_allocated:,.2f} → ₹{from_after_allocated:,.2f} (-₹{amount:,.2f})\n"
             f"      Available: ₹{from_before_available:,.2f} → ₹{from_after_available:,.2f} (+₹{amount:,.2f})\n"
             f"    Recipient:\n"
-            f"      Total: ₹{to_before_total:,.2f} → ₹{to_after_total:,.2f} (+₹{amount:,.2f})\n"
+            f"      Allocated: ₹{to_before_allocated:,.2f} → ₹{to_after_allocated:,.2f} (+₹{amount:,.2f})\n"
             f"      Available: ₹{to_before_available:,.2f} → ₹{to_after_available:,.2f} (+₹{amount:,.2f})"
         )
 
@@ -651,8 +647,8 @@ class BudgetTrackingService:
             },
             "recipient": {
                 "budget_id": str(to_budget_id),
-                "before_total": float(to_before_total),
-                "after_total": float(to_after_total),
+                "before_allocated": float(to_before_allocated),
+                "after_allocated": float(to_after_allocated),
                 "available": float(to_after_available)
             }
         })

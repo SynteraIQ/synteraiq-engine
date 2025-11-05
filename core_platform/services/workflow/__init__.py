@@ -1,38 +1,38 @@
 """
-Workflow Services - KISS Architecture (4,202 lines)
+Workflow Services - Clean Architecture
 
 Clean, organized workflow services following CQRS pattern.
 
 Structure:
-- core/: Approver resolution (216 lines)
-- definitions/: Workflow definitions + ReactFlow visual builder (1,387 lines)
-- execution/: CQRS services - Commands & Queries (2,588 lines)
+- core/: Approver resolution
+- definitions/: Workflow definitions + ReactFlow visual builder
+- execution/: CQRS services - Commands & Queries
 
 Services:
 - ApproverResolutionService: Domain-agnostic approver resolution
 - WorkflowDefinitionService: Workflow schema management
 - ReactFlowWorkflowService: Visual workflow builder (n8n-style)
-- WorkflowOrchestrationService: Commands (start, pause, resume, cancel)
-- WorkflowApprovalService: Commands (approve, reject)
+- WorkflowOrchestrationService: Workflow commands (start, pause, resume, cancel)
+- WorkflowStepOrchestrationService: Step commands (approve, reject, hold, release) - Temporal-first
 - WorkflowQueryService: Queries (get, list, search, history)
 - WorkflowStepTransitionService: Step queries
 
 Cleanup History:
+- Deleted: WorkflowApprovalService (907 lines, database-first logic)
 - Deleted: validation/, management/ (empty directories)
 - Deleted: analytics/, initialization/, registry/, search/ (orphaned)
-- Deleted: EntityValidationService (515 lines, dead code)
 """
 
 # Definition Services
 from .definitions.definition_service import WorkflowDefinitionService
 from .definitions.react_flow_workflow_service import ReactFlowWorkflowService
 
-# Execution Services (CQRS Pattern)
+# Execution Services (CQRS Pattern - Temporal-First)
 from .execution import (
-    WorkflowOrchestrationService,  # Commands: Start, pause, resume, cancel
-    WorkflowApprovalService,       # Commands: Approve, reject
-    WorkflowQueryService,          # Queries: Get, list, search
-    WorkflowStepTransitionService, # Queries: Get steps, transitions
+    WorkflowOrchestrationService,     # Commands: Start, pause, resume, cancel workflows
+    WorkflowStepOrchestrationService, # Commands: Approve, reject, hold, release steps (NEW!)
+    WorkflowQueryService,             # Queries: Get, list, search
+    WorkflowStepTransitionService,    # Queries: Get steps, transitions
 )
 
 # Core Services
@@ -46,9 +46,9 @@ __all__ = [
     "WorkflowDefinitionService",
     "ReactFlowWorkflowService",
 
-    # Execution (CQRS)
+    # Execution (CQRS - Temporal-First)
     "WorkflowOrchestrationService",
-    "WorkflowApprovalService",
+    "WorkflowStepOrchestrationService",
     "WorkflowQueryService",
     "WorkflowStepTransitionService",
 

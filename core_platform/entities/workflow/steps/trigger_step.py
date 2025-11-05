@@ -6,7 +6,7 @@ Works for any entity type (Proposal, PO, Contract, Leave Request, etc.).
 """
 
 from pydantic import Field
-from typing import Literal, Dict, Any
+from typing import Literal, Dict, Any, Optional, List
 from uuid import UUID
 from datetime import datetime
 
@@ -80,8 +80,11 @@ class TriggerStepConfig(BaseStepConfig):
         description="Why workflow was triggered (optional)"
     )
 
-    # Status (always completed for trigger)
-    status: Literal["completed"] = "completed"
+    # Status (always completed - trigger is a record of past action, not future action)
+    status: Literal["completed"] = Field(
+        default="completed",
+        description="Trigger steps are always completed (they record what already happened)"
+    )
 
     # Auto-complete flag
     auto_complete: bool = True

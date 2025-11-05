@@ -62,6 +62,33 @@ class StepRunRepository(BaseRepository[StepRun]):
         """
         return await self.find_by_workflow_run(workflow_run_id, status)
 
+    async def find_by_workflow_run_ids(
+        self,
+        workflow_run_ids: List[UUID]
+    ) -> List[StepRun]:
+        """
+        Batch fetch step runs for multiple workflow runs.
+
+        Args:
+            workflow_run_ids: List of workflow run UUIDs
+
+        Returns:
+            List of StepRun entities for all specified workflows
+        """
+        if not workflow_run_ids:
+            return []
+
+        stmt = select(StepRun).where(
+            StepRun.workflow_run_id.in_(workflow_run_ids)
+        ).order_by(
+            StepRun.workflow_run_id,
+            StepRun.sequence,
+            StepRun.created_at
+        )
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
     async def get_by_workflow_and_step_id(
         self,
         workflow_run_id: UUID,

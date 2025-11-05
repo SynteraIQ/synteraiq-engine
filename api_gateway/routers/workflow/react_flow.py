@@ -16,7 +16,7 @@ from core_platform.db.async_session import get_async_session
 from core_platform.services.workflow.definitions.react_flow_workflow_service import ReactFlowWorkflowService
 from core_platform.services.workflow import (
     WorkflowOrchestrationService,
-    WorkflowApprovalService,
+    WorkflowStepOrchestrationService,
     WorkflowQueryService
 )
 from core_platform.services.interfaces.service_protocols import ServiceResult
@@ -618,22 +618,13 @@ async def approve_workflow_step(
     }
     ```
     """
-    approval_service = WorkflowApprovalService(session)
+    approval_service = WorkflowStepOrchestrationService(session)
 
-    # Validate decision
-    # if decision.lower() not in ['approved', 'rejected']:
-    #     return {
-    #         "success": False,
-    #         "message": "Invalid decision. Must be 'approved' or 'rejected'",
-    #         "errors": ["Invalid decision value"],
-    #         "data": None
-    #     }
-
-    # Use approve_workflow_step from ApprovalService
-    # Note: ApprovalService automatically finds the current pending step
-    # The step_id from the URL is ignored as the service handles step resolution
-    result = await approval_service.approve_workflow_step(
+    # Use new approve_step method (Temporal-first)
+    # step_id is explicit in the URL path
+    result = await approval_service.approve_step(
         workflow_run_id=workflow_run_id,
+        step_id=step_id,
         user_id=current_user.id,
         comment='Approved by user'
     )

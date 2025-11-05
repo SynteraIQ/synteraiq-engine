@@ -15,7 +15,7 @@ RECOMMENDED USAGE:
 
 Creating Steps (Resolution Service):
     from core_platform.entities.workflow.steps import TriggerStepConfig
-    
+
     # Create with Pydantic (validation + IDE support)
     trigger = TriggerStepConfig(
         entity_type="CapExProposal",
@@ -24,15 +24,15 @@ Creating Steps (Resolution Service):
         assigned_to_users=[proposal.submitted_by],
         ...
     )
-    
+
     # Convert to dict for JSON storage
     step_dict = trigger.dict()  # Pydantic → dict
     steps.append(step_dict)
-    
+
 Reading Steps (Submission Service):
     # Read from DB (already dicts)
     workflow_steps = workflow_def.definition['step_groups'][0]['steps']
-    
+
     # Use dicts directly (NO parse_step_config)
     for step in workflow_steps:
         if step['type'] == 'trigger':
@@ -40,7 +40,7 @@ Reading Steps (Submission Service):
         elif step['type'] == 'approval':
             if step['assigned_to_type'] == 'business_role':
                 role = step['assigned_to_business_role']
-    
+
 Validation (Optional - Testing/Debugging):
     # Only use parse_step_config for validation
     try:
@@ -185,19 +185,19 @@ def validate_workflow_steps(step_dicts: List[dict]) -> List[BaseStepConfig]:
 def create_step_dict(step_config: BaseStepConfig) -> dict:
     """
     Create a validated step dict from Pydantic config.
-    
+
     RECOMMENDED for creating steps (Resolution Service).
-    
+
     Usage:
         trigger = TriggerStepConfig(...)
         step_dict = create_step_dict(trigger)  # Validated dict
         steps.append(step_dict)
-        
+
     This is just an alias for .dict() but makes code clearer.
-    
+
     Args:
         step_config: Typed step config (Pydantic)
-        
+
     Returns:
         Dict ready for JSON serialization
     """
@@ -243,23 +243,23 @@ __all__ = [
     "AssignmentType",
     "AssignmentResolutionContext",
     "resolve_assignment",
-    
+
     # Base class
     "BaseStepConfig",
-    
+
     # Step types
     "TriggerStepConfig",
     "ApprovalStepConfig",
     "AutomationStepConfig",
     "ConditionalStepConfig",
-    
+
     # Registry
     "STEP_TYPE_REGISTRY",
     "register_step_type",
-    
+
     # Creation (RECOMMENDED)
     "create_step_dict",
-    
+
     # Validation (OPTIONAL)
     "parse_step_config",
     "validate_workflow_steps",

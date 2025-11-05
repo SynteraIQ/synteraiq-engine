@@ -155,6 +155,12 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"📄 Proposal: {proposal.proposal_no} - {proposal.name}")
             logger.info(f"💰 Amount: {proposal.amount}, Category: {proposal.category}")
 
+            # Set submitted_by early (needed for workflow inputs)
+            if not proposal.submitted_by:
+                proposal.submitted_by = submitted_by
+                proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                proposal.notes_for_approval = notes
+
             # 2. Find default visual workflow for workspace
             logger.info(f"🔍 Looking for visual workflow in workspace {workspace_id}...")
 
@@ -243,9 +249,7 @@ class WorkflowSubmissionService(BaseService):
                 'workflow_name': workflow_def.name,
                 'submitted_at': datetime.now(timezone.utc).isoformat()
             }
-            proposal.submitted_by = submitted_by
-            proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
-            proposal.notes_for_approval = notes
+            # Note: submitted_by, submitted_at already set early in method
             proposal.updated_by = submitted_by
             # FastAPI will commit at end of request
 
@@ -329,6 +333,14 @@ class WorkflowSubmissionService(BaseService):
         logger.info("="*80)
 
         try:
+            # 0. Set submitted_by FIRST (needed for workflow resolution)
+            # This ensures workflow definition can access submitter details
+            if not proposal.submitted_by:
+                proposal.submitted_by = current_user_id
+                proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                proposal.notes_for_approval = notes
+                logger.info(f"✓ Set proposal.submitted_by = {current_user_id}")
+
             # 1. Get or create workflow definition
             logger.info(f"🔍 [STEP 1/4] Getting or creating workflow definition...")
             workflow_def = await self._get_or_create_workflow_definition(
@@ -374,10 +386,10 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"🏭 Workflow Definition: {workflow_def.id} - {workflow_def.name}")
             logger.info(f"🎯 Workflow Run: {workflow_run.id} (Run #{workflow_run.run_number})")
             logger.info(f"📋 Steps Created: {step_count}")
-            logger.info(f"📄 Proposal Status: {proposal.status} (unchanged - executor will update)")
-            logger.info(f"🔒 Is Locked: {proposal.is_locked} (unchanged - executor will lock)")
-            logger.info(f"⏱️ Temporal: {'Started: ' + temporal_workflow_id if temporal_workflow_id else 'Not started (database-only mode)'}")
-            logger.info(f"ℹ️  Next: Workflow executor will set status='pending_approval' and lock when processing starts")
+            logger.info(f"📄 Proposal Status: {proposal.status}")
+            logger.info(f"🔒 Is Locked: {proposal.is_locked}")
+            logger.info(f"⏱️  Temporal: {'Started: ' + temporal_workflow_id if temporal_workflow_id else 'Not started (database-only mode)'}")
+            logger.info(f"✅ Trigger step auto-completed, proposal ready for approval")
             logger.info("="*80)
 
             result_data = {
@@ -539,16 +551,41 @@ class WorkflowSubmissionService(BaseService):
             )
             return existing_run
 
+        # Runtime context (workflow-level data)
         context_data = {
-            "proposal_id": str(proposal.id),
+            "submission_notes": notes,  # User input
+            "submitted_at": (proposal.submitted_at or datetime.now(timezone.utc)).isoformat()
+        }
+
+        # Entity snapshot (immutable proposal state at submission)
+        from core_platform.repositories.core.user import UserRepository
+        user_repo = UserRepository(self.session)
+        submitter = None
+        if proposal.submitted_by:
+            submitter = await user_repo.get_by_id(proposal.submitted_by)
+        if not submitter and proposal.created_by:
+            submitter = await user_repo.get_by_id(proposal.created_by)
+
+        submitter_name = "Unknown User"
+        if submitter:
+            submitter_name = f"{submitter.first_name} {submitter.last_name}".strip()
+            if not submitter_name:
+                submitter_name = submitter.email or "Unknown User"
+
+        entity_snapshot = {
             "proposal_no": proposal.proposal_no,
-            "proposal_name": proposal.name,
-            "amount": float(str(proposal.amount)),
-            "approval_amount": float(str(proposal.amount)),
+            "name": proposal.name,
+            "amount": float(str(proposal.amount)),  # Will be in rupees after standardization
+            "currency": proposal.currency,
             "category": proposal.category,
             "priority": proposal.priority,
-            "submitter_id": str(current_user_id),
-            "submission_notes": notes
+            "department_id": str(proposal.department_id) if proposal.department_id else None,
+            "aop_project_id": str(proposal.aop_project_id) if proposal.aop_project_id else None,
+            "submitted_at": (proposal.submitted_at or datetime.now(timezone.utc)).isoformat(),
+            "submitted_by": str(proposal.submitted_by) if proposal.submitted_by else str(proposal.created_by),
+            "submitted_by_name": submitter_name,
+            "cross_util_type": proposal.cross_util_type or "none",
+            "description": proposal.description[:200] if proposal.description else None  # Truncate for snapshot
         }
 
         workflow_run = WorkflowRun(
@@ -559,12 +596,13 @@ class WorkflowSubmissionService(BaseService):
             run_number=run_number,
             entity_type="capex_proposal",
             entity_id=proposal.id,
-            current_step=None,
+            current_step=None,  # Will be set when first step starts
             status="running",
             started_at=datetime.now(timezone.utc).replace(tzinfo=None),
             started_by=current_user_id,
             created_by=current_user_id,
-            context=context_data
+            context=context_data,  # ✅ Minimal runtime data
+            entity_snapshot=entity_snapshot  # ✅ Immutable snapshot
         )
 
         self.session.add(workflow_run)
@@ -711,13 +749,62 @@ class WorkflowSubmissionService(BaseService):
             step_type = original_type
             if step_type == 'validation':
                 step_type = 'action'
-            elif step_type not in ['approval', 'notification', 'action', 'condition', 'parallel', 'sequential']:
+            elif step_type not in ['approval', 'notification', 'action', 'condition', 'parallel', 'sequential', 'trigger']:
                 step_type = 'action'
 
-            # Resolve assignees for this step
-            assigned_to = await self._resolve_step_assignees(
-                step, account_id, workspace_id, proposal
-            )
+            # Get initial status from step (typed steps set this)
+            initial_status = step.get('status', 'pending')
+
+            # Resolve assignees based on step type (dict access - fast, no conversion)
+            assigned_to = []
+
+            if step.get('type') == 'trigger':
+                # Trigger step: assigned_to_users already resolved in definition
+                assigned_to = [str(uid) for uid in step.get('assigned_to_users', [])]
+
+            elif step.get('type') == 'approval':
+                # Approval step: Use pre-resolved approver_user_ids from metadata
+                user_ids = step.get('metadata', {}).get('approver_user_ids', [])
+                assigned_to = [str(uid) for uid in user_ids]
+
+                # Fallback: If no pre-resolved users, use old resolution logic
+                if not assigned_to:
+                    assigned_to = await self._resolve_step_assignees(
+                        step, account_id, workspace_id, proposal
+                    )
+            else:
+                # Other step types: Use old resolution logic (backward compatible)
+                assigned_to = await self._resolve_step_assignees(
+                    step, account_id, workspace_id, proposal
+                )
+
+            # Determine actor_id and timestamps for trigger steps
+            actor_id = None
+            started_at = None
+            completed_at = None
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            if step_type == 'trigger':
+                # Trigger step is performed by the submitter
+                actor_id = proposal.submitted_by or proposal.created_by
+                # Auto-complete trigger steps immediately
+                if initial_status == 'completed':
+                    started_at = now
+                    completed_at = now
+
+            # Build minimal context (runtime data only, NO config duplication!)
+            step_context = {
+                'resolved_assignees': assigned_to,        # Computed at runtime
+                'assigned_on': now.isoformat(),          # When assigned
+            }
+
+            # Add step-type specific context
+            if step_type == 'trigger':
+                step_context['trigger_type'] = 'manual'
+                step_context['initiator_id'] = str(actor_id) if actor_id else None
+            elif step_type == 'approval':
+                step_context['business_role'] = step.get('business_role_code')
+                step_context['level'] = step.get('level_order')
 
             step_run = StepRun(
                 id=step_run_id,
@@ -727,19 +814,38 @@ class WorkflowSubmissionService(BaseService):
                 step_id=step_id,
                 step_name=step_name,
                 step_type=step_type,
-                status='pending',
-                context={
-                    'step_config': step,
-                    'proposal_id': str(proposal.id),
-                    'amount': float(str(proposal.amount)),
-                    'original_type': original_type,
-                    'assigned_to': assigned_to,
-                    'assigned_on': datetime.now(timezone.utc).isoformat(),
-                    'role': step.get('role', 'unknown')
-                },
+                sequence=idx,  # ✅ Set sequence for ordering
+                status=initial_status,
+                actor_id=actor_id,  # ✅ Set actor for trigger steps
+                started_at=started_at,  # ✅ Set timestamp for auto-complete
+                completed_at=completed_at,  # ✅ Set timestamp for auto-complete
+                context=step_context,  # ✅ Minimal runtime data only
                 created_by=current_user_id
             )
             self.session.add(step_run)
+
+            # If trigger step is auto-completed, update proposal status immediately
+            # (Don't wait for Temporal executor - it won't process completed steps)
+            if idx == 0 and step_type == 'trigger' and initial_status == 'completed':
+                logger.info(
+                    f"✓ Trigger step created as completed (sequence 0). "
+                    f"Updating proposal status immediately..."
+                )
+
+                # Use entity lifecycle handler
+                from .capex_workflow_lifecycle_handler import CapExProposalWorkflowLifecycleHandler
+                handler = CapExProposalWorkflowLifecycleHandler(self.session)
+
+                await handler.on_workflow_started(
+                    proposal_id=proposal.id,
+                    workflow_run_id=workflow_run.id,
+                    step_name=step_name
+                )
+
+                logger.info(
+                    f"✅ Proposal status updated: {proposal.status} "
+                    f"(triggered by auto-completed trigger step)"
+                )
 
         # FastAPI will commit at end of request
         logger.info(f"✓ Created {len(workflow_steps)} StepRuns")
@@ -755,56 +861,38 @@ class WorkflowSubmissionService(BaseService):
         notes: Optional[str]
     ):
         """
-        Link proposal to workflow infrastructure AND lock immediately.
+        Link proposal to workflow infrastructure.
 
-        CRITICAL: Lock proposal immediately to prevent race conditions:
-        - User editing proposal while workflow starts
-        - User deleting proposal (orphan workflow)
-        - User submitting again (duplicate workflows)
+        Note: Status and locking are handled by lifecycle handler in _create_step_runs()
+        when trigger step is created. This method just links the workflow references.
 
-        Status: 'draft' → 'submitted' (intermediate state)
-        Lock: False → True (immediate)
-
-        Activity will transition: 'submitted' → 'pending_approval' when processing starts
+        Lock: False → True (via handler)
+        Status: 'draft' → 'pending_approval' (via handler)
         """
 
-        logger.info(f"Linking proposal to workflow and locking...")
+        logger.info(f"Linking proposal to workflow...")
 
         # Link to workflow
         proposal.workflow_definition_id = workflow_def.id
         proposal.workflow_run_id = workflow_run.id
 
-        # LOCK IMMEDIATELY to prevent concurrent modifications
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        lock_timeout_minutes = 5  # Auto-recovery after 5 minutes if workflow doesn't start
-
-        proposal.status = 'submitted'  # Intermediate state (before 'pending_approval')
-        proposal.is_locked = True
-        proposal.locked_at = now
-        proposal.locked_by = current_user_id
-        proposal.lock_reason = 'workflow_submitted'
-        proposal.lock_timeout = now + timedelta(minutes=lock_timeout_minutes)
+        # Note: Status, locking handled by CapExProposalWorkflowLifecycleHandler
+        # when trigger step is created as 'completed' in _create_step_runs()
 
         proposal.workflow_state = {
             'workflow_run_id': str(workflow_run.id),
             'run_number': workflow_run.run_number,
-            'submitted_at': datetime.now(timezone.utc).isoformat(),
-            'status': 'submitted',  # Track in state too
-            'awaiting_executor': True  # Flag for executor to transition to 'pending_approval'
+            'submitted_at': datetime.now(timezone.utc).isoformat()
         }
-        proposal.submitted_by = current_user_id
-        proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
-        proposal.notes_for_approval = notes
+        # Note: submitted_by, submitted_at already set at start of submit_proposal_to_workflow()
+        # Note: status, is_locked already set by lifecycle handler in _create_step_runs()
         proposal.updated_by = current_user_id
         # FastAPI will commit at end of request
 
-        logger.info(f"✓ Proposal linked to workflow and LOCKED")
-        logger.info(f"  Status: draft → 'submitted' (locked for processing)")
-        logger.info(f"  Is Locked: True (prevents concurrent edits)")
-        logger.info(f"  Locked By: {current_user_id}")
-        logger.info(f"  Lock Timeout: {lock_timeout_minutes} minutes (auto-recovery if workflow fails)")
+        logger.info(f"✓ Proposal linked to workflow")
+        logger.info(f"  Status: {proposal.status} (set by lifecycle handler)")
+        logger.info(f"  Is Locked: {proposal.is_locked}")
         logger.info(f"  Workflow Run ID: {proposal.workflow_run_id}")
-        logger.info(f"  ℹ️  Workflow executor will transition to 'pending_approval' when first step starts")
 
     async def _resolve_step_assignees(
         self,

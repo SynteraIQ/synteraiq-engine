@@ -386,15 +386,24 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
             )
 
             await session.execute(stmt)
+
+            # ✅ Update workflow_run current_step
+            workflow_run.current_step = step_id
+            session.add(workflow_run)
+
             await session.commit()
 
-            # 🔒 Update proposal status and lock when FIRST step starts
-            # This is when workflow actually begins processing
-            await _update_proposal_on_first_step_start(
-                session, workflow_run, step_id, step_name
+            # 🔒 Notify entity about workflow start (first step only)
+            # Delegates to entity-specific handler for business logic
+            await _handle_entity_workflow_lifecycle_event(
+                session=session,
+                workflow_run=workflow_run,
+                event_type='started',
+                step_id=step_id,
+                step_name=step_name
             )
 
-            logger.info(f"Step {step_id} started for workflow {workflow_run_id}")
+            logger.info(f"Step {step_id} started for workflow {workflow_run_id} (current_step updated)")
 
             return {
                 "success": True,
@@ -531,7 +540,78 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
 
             sla_violated = False
 
+            # ✅ Update workflow progress_percentage
+            # Get total steps and completed steps
+            stmt_total = select(StepRun).where(StepRun.workflow_run_id == workflow_run_id)
+            result_total = await session.execute(stmt_total)
+            all_steps = result_total.scalars().all()
+
+            total_steps = len(all_steps)
+            completed_steps = sum(1 for s in all_steps if s.status in ['completed', 'approved', 'rejected', 'skipped'])
+
+            if total_steps > 0:
+                progress = int((completed_steps / total_steps) * 100)
+
+                # Get workflow_run to update progress
+                stmt_wf = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
+                result_wf = await session.execute(stmt_wf)
+                workflow_run = result_wf.scalar_one_or_none()
+
+                if workflow_run:
+                    workflow_run.progress_percentage = progress
+                    session.add(workflow_run)
+                    logger.info(f"Updated workflow {workflow_run_id} progress to {progress}%")
+
             await session.commit()
+
+            # ========== STEP-LEVEL SIDE EFFECTS ==========
+            # Handle side effects immediately when steps complete
+            # Don't wait for workflow completion!
+
+            # Get the step to check its config
+            stmt_step = select(StepRun).where(
+                (StepRun.workflow_run_id == workflow_run_id) &
+                (StepRun.step_id == step_id)
+            )
+            result_step = await session.execute(stmt_step)
+            step = result_step.scalar_one_or_none()
+
+            if step and step.config:
+                step_config = step.config
+
+                # Check if this is a cross-util allocation step
+                if step_config.get('entity_type') == 'CrossUtilizationRequest':
+                    cross_util_request_id = step_config.get('entity_id')
+
+                    if cross_util_request_id and status in ['approved', 'completed']:
+                        logger.info(f"🔄 Cross-util step completed - executing budget transfers")
+
+                        try:
+                            from core_platform.services.finance.capex.budget import CrossUtilizationService
+
+                            cu_service = CrossUtilizationService(session)
+
+                            # Execute budget transfers for this request
+                            transfer_result = await cu_service.execute_budget_transfers(
+                                request_id=UUID(cross_util_request_id),
+                                performed_by=UUID(params.get('performed_by', step.created_by))
+                            )
+
+                            logger.info(
+                                f"✅ Cross-util budget transfers executed | "
+                                f"request={cross_util_request_id} | "
+                                f"transferred={transfer_result.get('total_transferred', 0)}"
+                            )
+
+                            await session.commit()
+
+                        except Exception as e:
+                            logger.error(
+                                f"❌ Cross-util budget transfer failed: {str(e)}",
+                                exc_info=True
+                            )
+                            # Don't fail the step - log and continue
+                            # Budget can be manually corrected
 
             logger.info(f"Step {step_id} completed with status {status}")
 
@@ -774,99 +854,115 @@ async def update_workflow_current_step_activity(data: Dict[str, Any]) -> Dict[st
 
 # ==================== Helper Methods ====================
 
-async def _update_proposal_on_first_step_start(
+async def _handle_entity_workflow_lifecycle_event(
     session,
     workflow_run: 'WorkflowRun',
-    step_id: str,
-    step_name: str
+    event_type: str,
+    step_id: str = None,
+    step_name: str = None,
+    **kwargs
 ) -> None:
     """
-    Update CapEx proposal status to 'pending_approval' and lock it
-    when the FIRST step starts processing.
+    Route workflow lifecycle events to entity-specific handlers.
 
-    This is called by record_step_started() activity when workflow executor
-    picks up the first step, ensuring proposal is only locked/updated when
-    workflow actually begins processing.
+    This dispatcher delegates to entity-specific handler classes that
+    implement workflow lifecycle logic (status updates, locking, etc.)
+
+    ARCHITECTURE:
+    - Activity (Temporal domain) → owns workflow execution state
+    - Handler (Business domain) → owns entity business logic
+    - Clean separation → easy to test, easy to extend
+
+    CURRENT STATE (2025-11-04):
+    - Only CapExProposal handler exists
+    - Using simple if/else (1 entity type)
+
+    ADDING ENTITY #2 (e.g., PurchaseOrder):
+    Step 1: Create handler class
+      core_platform/services/procurement/workflow/
+        po_workflow_lifecycle_handler.py
+
+    Step 2: Add elif here:
+      elif workflow_run.entity_type == 'PurchaseOrder':
+          from core_platform.services.procurement.workflow import POWorkflowLifecycleHandler
+          handler = POWorkflowLifecycleHandler(session)
+          ...
+
+    Step 3: Done! No other changes needed.
+
+    FUTURE (3+ entities):
+    - Extract to EntityHandlerRegistry pattern
+    - See: docs/architecture/ENTITY_WORKFLOW_HANDLERS.md
 
     Args:
         session: Database session
         workflow_run: WorkflowRun entity
-        step_id: ID of the step being started
-        step_name: Name of the step being started
+        event_type: Lifecycle event ('started', 'completed', 'failed')
+        step_id: Step ID (for started event)
+        step_name: Step name (for started event)
+        **kwargs: Event-specific parameters
     """
     try:
-        # Only for CapEx proposals
-        if workflow_run.entity_type != "CapExProposal":
-            return
+        # Route to entity-specific handler
+        if workflow_run.entity_type == 'CapExProposal':
+            from core_platform.services.finance.capex.workflow import CapExProposalWorkflowLifecycleHandler
 
-        # Check if this is the first step (check if any other steps are running/completed)
-        from core_platform.entities.workflow import StepRun
+            handler = CapExProposalWorkflowLifecycleHandler(session)
 
-        stmt = select(StepRun).where(
-            StepRun.workflow_run_id == workflow_run.id,
-            StepRun.status.in_(['running', 'completed'])
-        )
-        result = await session.execute(stmt)
-        existing_started_steps = result.scalars().all()
+            if event_type == 'started':
+                # Check if this is the first step
+                from core_platform.entities.workflow import StepRun
 
-        # If other steps already started, this isn't the first step
-        if len(existing_started_steps) > 1:  # > 1 because current step is already in 'running'
-            logger.debug(f"Step {step_id} is not the first step, skipping proposal update")
-            return
+                stmt = select(StepRun).where(
+                    StepRun.workflow_run_id == workflow_run.id,
+                    StepRun.status.in_(['running', 'completed'])
+                )
+                result = await session.execute(stmt)
+                existing_started_steps = result.scalars().all()
 
-        # Get the proposal
-        from core_platform.entities.finance.capex import CapExProposal
+                # Only update entity on FIRST step
+                if len(existing_started_steps) <= 1:  # Only current step
+                    await handler.on_workflow_started(
+                        proposal_id=workflow_run.entity_id,
+                        workflow_run_id=workflow_run.id,
+                        step_name=step_name or step_id
+                    )
+                    await session.commit()
 
-        stmt = select(CapExProposal).where(CapExProposal.id == workflow_run.entity_id)
-        result = await session.execute(stmt)
-        proposal = result.scalar_one_or_none()
+            elif event_type == 'completed':
+                await handler.on_workflow_completed(
+                    proposal_id=workflow_run.entity_id,
+                    workflow_run_id=workflow_run.id,
+                    final_status=kwargs.get('final_status', 'completed')
+                )
+                await session.commit()
 
-        if not proposal:
-            logger.warning(f"Proposal {workflow_run.entity_id} not found, cannot update status")
-            return
+            elif event_type == 'failed':
+                await handler.on_workflow_failed(
+                    proposal_id=workflow_run.entity_id,
+                    workflow_run_id=workflow_run.id,
+                    error=kwargs.get('error', '')
+                )
+                await session.commit()
 
-        # Check if proposal already processed (idempotent)
-        if proposal.status == 'pending_approval' and proposal.is_locked:
-            logger.debug(f"Proposal {proposal.id} already set to pending_approval and locked")
-            return
+        # FUTURE: Add more entity types here (copy pattern above)
+        # elif workflow_run.entity_type == 'PurchaseOrder':
+        #     from core_platform.services.procurement.workflow import POWorkflowLifecycleHandler
+        #     handler = POWorkflowLifecycleHandler(session)
+        #     if event_type == 'started':
+        #         await handler.on_workflow_started(...)
+        #     ...
 
-        # Update proposal: Set status and lock
-        proposal.status = 'pending_approval'
-        proposal.is_locked = True
-        proposal.locked_at = datetime.now(timezone.utc).replace(tzinfo=None)
-        proposal.locked_by = workflow_run.started_by
-        proposal.lock_reason = 'workflow_started'
-        proposal.lock_timeout = None  # Clear timeout - workflow is now healthy
-        proposal.workflow_state = {
-            **(proposal.workflow_state or {}),
-            'awaiting_executor': False,  # No longer waiting
-            'first_step_started': step_name,
-            'first_step_started_at': datetime.now(timezone.utc).isoformat()
-        }
-
-        await session.commit()
-
-        logger.info(
-            f"✅ Proposal {proposal.id} updated on first step start",
-            extra={
-                "proposal_id": str(proposal.id),
-                "proposal_no": proposal.proposal_no,
-                "new_status": "pending_approval",
-                "is_locked": True,
-                "first_step": step_name,
-                "step_id": step_id
-            }
-        )
+        else:
+            # No handler registered for this entity type
+            logger.debug(f"No workflow lifecycle handler for entity type: {workflow_run.entity_type}")
 
     except Exception as e:
         logger.error(
-            f"Failed to update proposal on first step start: {e}",
-            exc_info=True,
-            extra={
-                "workflow_run_id": str(workflow_run.id),
-                "step_id": step_id,
-                "entity_type": workflow_run.entity_type
-            }
+            f"Error handling workflow lifecycle event | "
+            f"entity_type: {workflow_run.entity_type} | "
+            f"event: {event_type} | "
+            f"error: {e}",
+            exc_info=True
         )
-        # Don't raise - this is a non-critical enhancement
-        # Workflow can continue even if proposal update fails
+        # Don't raise - workflow should continue even if entity update fails
