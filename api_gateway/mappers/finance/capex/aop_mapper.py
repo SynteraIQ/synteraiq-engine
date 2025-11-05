@@ -80,11 +80,11 @@ class AOPMapper(BaseDisplayMapper):
         estimate = float(year.estimate or 0)
         likely = float(year.likely or 0)
         approved = float(year.approved or 0)
-        
+
         # Use entity's available_amount property (correct calculation!)
         # available_amount = planned - allocated_amount - reserved_amount - actuals_till_date
         available = float(year.available_amount)
-        
+
         # Also get reserved and allocated for display
         reserved = float(year.reserved_amount or 0)
         allocated = float(year.allocated_amount or 0)
@@ -224,14 +224,14 @@ class AOPMapper(BaseDisplayMapper):
         raw_total_planned = 0.0
         raw_total_approved = 0.0
         raw_total_actuals = 0.0
-        
+
         if hasattr(project, 'years') and project.years:
             for year in project.years:
                 raw_total_planned += float(year.planned or 0)
                 raw_total_approved += float(year.approved or 0)
                 raw_total_actuals += float(year.actuals_till_date or 0)
             raw_total_budget = raw_total_planned  # Total budget = planned
-        
+
         # Calculate raw balance
         raw_balance = raw_total_planned - raw_total_actuals
 

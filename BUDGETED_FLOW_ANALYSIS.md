@@ -1,5 +1,26 @@
 # Budgeted Proposal Flow Analysis
 
+**Date:** November 5, 2025  
+**Status:** ✅ Verification Complete - 1 Critical Bug Found
+
+---
+
+## 🚨 VERIFICATION SUMMARY
+
+| Issue # | Area | Status | Severity | Action Required |
+|---------|------|--------|----------|-----------------|
+| #1 | Budget Validation | ✅ **FIXED** | High | None (commit 25e53691) |
+| #2 | Budget Field Mapping | 🚨 **CRITICAL BUG** | **Critical** | **Fix `reserved_amount` usage** |
+| #3 | Matrix Matching | ✅ **VERIFIED** | Medium | None |
+| #4 | Workflow Generation | ❓ **NEEDS TESTING** | Medium | Test with various amounts |
+| #5 | Budget Finalization | ❓ **NEEDS VERIFICATION** | High | Test approval flow |
+
+**Critical Finding:**  
+🚨 Draft proposals are updating `allocated_amount` instead of `reserved_amount`!  
+See **BUDGETED_FLOW_VERIFICATION.md** for detailed analysis and fix plan.
+
+---
+
 ## Flow Comparison
 
 ### Unbudgeted Flow (Working ✅)
@@ -58,71 +79,105 @@
 
 ## Areas to Check
 
-### 1. Budget Validation During Creation
+### 1. Budget Validation During Creation ✅ FIXED
+
+**Status:** ✅ **RESOLVED** (Commit 25e53691)
+
 ```python
-# File: proposal_service.py (lines 769-802)
-if category == "budgeted" and aop_project_id:
-    aop_project = await self._aop_repo.get_by_id(aop_project_id)
-    available_budget = aop_project.total_allocated - aop_project.total_current_plan
-    
-    if amount > available_budget:
-        raise ValidationException("Amount exceeds available AOP budget")
+# File: proposal_service.py (line 769)
+# ✅ NOW CORRECTLY USES available_amount property
+available_budget = aop_year.available_amount
+# = planned - allocated_amount - reserved_amount - actuals_till_date
 ```
 
-**Potential Issues:**
-- □ Are we using the correct available budget calculation?
-- □ Should we check `available_amount` from `aop_project_years`?
-- □ What if budget was reserved by another draft proposal?
+**Verification:**
+- ✅ Now using correct available budget calculation
+- ✅ Uses `available_amount` from `aop_project_years`
+- ✅ Accounts for budget reserved by draft proposals
 
-### 2. Budget Reservation During Draft Creation
+### 2. Budget Reservation During Draft Creation 🚨 CRITICAL BUG
+
+**Status:** 🚨 **BROKEN - WRONG FIELD UPDATED**
+
 ```python
-# File: proposal_service.py
-# Should reserve budget in aop_project_years.reserved_amount
+# File: proposal_service.py (lines 307, 354)
+# ❌ CURRENT (WRONG):
+budget_allocation.allocated_amount += absolute_amount  # Should be reserved!
+project_year.allocated_amount += absolute_amount       # Should be reserved!
+
+# ✅ SHOULD BE:
+budget_allocation.reserved_amount += absolute_amount   # For drafts
+project_year.reserved_amount += absolute_amount        # For drafts
 ```
 
-**Potential Issues:**
-- □ Is budget being reserved for budgeted drafts?
-- □ Is `reserved_amount` being updated correctly?
-- □ Can we create multiple drafts that over-reserve?
+**Critical Issues Found:**
+- 🚨 Budget is updating `allocated_amount` instead of `reserved_amount`
+- 🚨 Semantic confusion: `allocated` = approved, `reserved` = drafts/pending
+- 🚨 May cause double-counting when proposals are approved
+- ✅ Multiple drafts do accumulate (but in wrong field)
 
-### 3. Approval Matrix Matching
+**See:** `BUDGETED_FLOW_VERIFICATION.md` for detailed analysis and fix plan
+
+### 3. Approval Matrix Matching ✅ VERIFIED
+
+**Status:** ✅ **WORKING CORRECTLY**
+
 ```python
 # File: capex_workflow_resolution_service.py (lines 248-258)
 proposal_conditions = {
-    "amount": float(amount_in_rupees),  # Absolute rupees
+    "amount": float(amount_in_rupees),  # ✅ Uses absolute rupees
     "is_budgeted": (proposal.category == 'budgeted'),
 }
+
+# File: approval_matrix_repository.py (line 177)
+# ✅ Checks is_budgeted first (optimization)
+if required_is_budgeted is not None:
+    if matrix.is_budgeted != required_is_budgeted:
+        return False
 ```
 
-**Potential Issues:**
-- □ Is amount conversion working correctly?
-- □ Are matrix conditions using absolute rupees?
-- □ Is is_budgeted check happening first (optimization)?
+**Verification:**
+- ✅ Amount conversion working correctly (Lacs → Rupees)
+- ✅ Matrix conditions use absolute rupees
+- ✅ is_budgeted check happens first (optimization)
 
-### 4. Workflow Step Generation
+### 4. Workflow Step Generation ❓ NEEDS TESTING
+
+**Status:** ❓ **NOT YET TESTED**
+
 ```python
-# Different approval steps based on amount?
-# - Small amounts: HOD only
-# - Medium amounts: HOD → VP
-# - Large amounts: HOD → VP → CFO
+# File: capex_workflow_resolution_service.py
+# ✅ Code exists to generate approval steps based on matrix
+# Uses TriggerStepConfig and ApprovalStepConfig
 ```
 
-**Potential Issues:**
-- □ Are different matrices configured with different approval levels?
-- □ Are approval steps being generated correctly?
-- □ Are approver assignments working?
+**Need to Verify:**
+- ❓ Are multiple matrices configured in DB for different amounts?
+- ❓ Are approval steps being generated correctly?
+- ❓ Are approver assignments working?
 
-### 5. Budget Finalization on Approval
+**Testing Required:** Create proposals of different amounts (₹3L, ₹10L, ₹50L) and verify workflow steps
+
+### 5. Budget Finalization on Approval ❓ NEEDS VERIFICATION
+
+**Status:** ❓ **NOT YET VERIFIED**
+
 ```python
-# On final approval:
-# reserved_amount → allocated_amount
-# reserved_amount = 0
+# Expected behavior on final approval:
+# 1. reserved_amount → allocated_amount
+# 2. reserved_amount = 0
+# 3. Create budget movement record
 ```
 
-**Potential Issues:**
-- □ Is this handled by Temporal activity?
-- □ Is `handle_approval_decision_activity` updating budgets?
-- □ Are budget movements being created?
+**Need to Verify:**
+- ❓ Is this handled by Temporal activity or lifecycle handler?
+- ❓ Does it move from reserved → allocated correctly?
+- ❓ Are budget movements being created?
+
+**Testing Required:** Submit and approve a proposal, check:
+- `aop_project_years.reserved_amount` (should decrease)
+- `aop_project_years.allocated_amount` (should increase)
+- `capex_budget_movements` (should have approval record)
 
 ## Testing Steps for Budgeted Flow
 
