@@ -227,7 +227,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         IMPORTANT: Drafts reserve budget, not allocate it!
         - reserved_amount = Drafts + Pending proposals
         - allocated_amount = Approved/finalized proposals
-        
+
         Budget Lifecycle:
         1. Draft Created → reserved_amount increases
         2. Submitted → reserved_amount (no change)
@@ -405,7 +405,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         Only for draft/returned proposals that can still be edited.
         Adjusts the reserved_amount by the difference (NOT allocated_amount).
-        
+
         IMPORTANT: Editable proposals reserve budget, not allocate it!
         """
         logger.info("="*80)
