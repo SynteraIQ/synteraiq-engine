@@ -307,25 +307,10 @@ class ApprovalService:
 
         return enriched
 
-    async def get_user_roles_and_permissions(self, user_id: UUID, account_id: UUID) -> Tuple[List[str], List[str]]:
-        """
-        Get user roles and permissions.
-
-        DEPRECATED: Use rbac_service.get_user_roles_and_permissions directly.
-        Kept for backward compatibility.
-
-        Args:
-            user_id: User UUID
-            account_id: Account UUID
-
-        Returns:
-            Tuple of (user_roles, user_permissions)
-        """
-        # Check if user has approve permission
-        return await self.permission_service.check_permission(user_id, "approval.approve", account_id)
-
-
-
+    # ============================================================================
+    # REMOVED: get_user_roles_and_permissions (18 lines)
+    # ❌ DEPRECATED - Use rbac_service directly
+    # ============================================================================
 
     async def reject_workflow_step(
         self,
@@ -489,52 +474,11 @@ class ApprovalService:
                 errors=[str(e)]
             )
 
-    async def approve_proposal(
-        self,
-        proposal_id: UUID,
-        user_id: UUID,
-        reason: Optional[str] = None,
-        metadata: Optional[Dict[str, Any]] = None
-    ) -> ServiceResult[Dict[str, Any]]:
-        """Approve a proposal (high-level wrapper)."""
-        try:
-            # Convert proposal_id to step_id format for approve_step
-            # The approve_step method handles both formats
-            step_id = f"STEP-{proposal_id}"
-
-            # Use existing approve_step method
-            result = await self.approve_step(
-                step_id=step_id,
-                user_id=user_id,
-                comment=reason or "Approved"
-            )
-
-            if result.status != ServiceResultStatus.SUCCESS:
-                return result  # Return the error result from approve_step
-
-            # Extract data from the result
-            result_data = result.data or {}
-
-            return ServiceResult.success_result(
-                message="Proposal approved successfully",
-                data={
-                    "proposal_id": str(proposal_id),
-                    "approved_by": str(user_id),
-                    "approved_at": datetime.now().isoformat(),
-                    "reason": reason,
-                    "next_step": result_data.get("next_step"),
-                    "is_complete": result_data.get("workflow_complete", False)
-                }
-            )
-
-        except Exception as e:
-            logger.error(f"Error approving proposal: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to approve proposal",
-                errors=[str(e)]
-            )
-
-
+    # ============================================================================
+    # REMOVED: approve_proposal (46 lines)
+    # ❌ Calls non-existent approve_step() method - dead code
+    # ✅ Use: approve_workflow_step() instead
+    # ============================================================================
 
     async def delegate_approval(
         self,
@@ -571,58 +515,7 @@ class ApprovalService:
                 errors=[str(e)]
             )
 
-    async def get_approval_history(
-        self,
-        proposal_id: UUID,
-        account_id: UUID
-    ) -> ServiceResult[List[Dict[str, Any]]]:
-        """
-        Get approval history for a proposal.
 
-        Delegates to WorkflowQueryService to get step history.
-        """
-        try:
-            # Get proposal first
-            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
-
-            if not proposal:
-                return ServiceResult.error_result(
-                    message="Proposal not found",
-                    errors=["Proposal does not exist"]
-                )
-
-            if not proposal.workflow_run_id:
-                return ServiceResult.success_result(
-                    message="No workflow history - proposal not yet submitted",
-                    data=[]
-                )
-
-            # Delegate to WorkflowQueryService for step runs
-            steps_result = await self.workflow_query.get_step_runs_for_workflow(
-                workflow_run_id=proposal.workflow_run_id,
-                account_id=account_id
-            )
-
-            if not steps_result.success:
-                return ServiceResult.error_result(
-                    message="Failed to get workflow history",
-                    errors=steps_result.errors
-                )
-
-            # Extract step runs from result
-            step_runs = steps_result.data if isinstance(steps_result.data, list) else []
-
-            return ServiceResult.success_result(
-                message=f"Found {len(step_runs)} approval history entries",
-                data=step_runs
-            )
-
-        except Exception as e:
-            logger.error(f"Error getting approval history: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to get approval history",
-                errors=[str(e)]
-            )
 
     @audit_event(
         event_type="proposal.held",
