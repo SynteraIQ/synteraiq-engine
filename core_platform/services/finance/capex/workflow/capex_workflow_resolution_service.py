@@ -209,17 +209,26 @@ class CapExWorkflowResolutionService:
 
         Args:
             amount: Amount in display unit
-            currency: Unit (Lacs, L, Cr, Crores, INR)
+            currency: Unit (Lacs, L, Cr, Crores, INR, etc.)
 
         Returns:
             Amount in absolute rupees
         """
-        if currency in ['Lacs', 'L']:
+        # Normalize currency (case-insensitive, strip whitespace)
+        normalized = currency.strip().upper() if currency else 'INR'
+
+        # Check for Lacs/Lakhs variants
+        if normalized in ['LACS', 'L', 'LAC', 'LAKHS', 'LAKH']:
             return amount * Decimal('100000')  # 1 Lakh = 1,00,000
-        elif currency in ['Cr', 'Crores']:
+        # Check for Crores variants
+        elif normalized in ['CR', 'CRORES', 'CRORE']:
             return amount * Decimal('10000000')  # 1 Crore = 1,00,00,000
         else:
-            # Default: assume already in rupees (INR)
+            # Default: assume already in rupees (INR, Rupees, etc.)
+            logger.warning(
+                f"Unknown currency unit: '{currency}' (normalized: '{normalized}'). "
+                f"Assuming amount is already in absolute rupees."
+            )
             return amount
 
     async def _match_approval_matrix(
