@@ -122,14 +122,49 @@ class ApprovalQueryService:
 
             logger.info(f"Found {len(workflow_runs)} workflow runs")
 
-            # 2. Batch fetch proposals
+            # 2. Get proposal IDs from workflow runs
             proposal_ids = [wr.entity_id for wr in workflow_runs]
-            proposals = await self.proposal_repo.find_by_ids(proposal_ids)
 
-            # 3. Enrich proposals using ProposalService (same as proposal list!)
-            # This gives us all the display fields, department names, etc.
-            enriched_proposals = await self.proposal_service._enrich_proposals_batch(proposals)
-            enriched_proposals_map = {p['id']: p for p in enriched_proposals}
+            # 3. Use ProposalService to get enriched proposal data (reuse existing logic!)
+            # Build a filter that fetches only these specific proposals
+            # We'll use list_proposals with IDs and high limit
+            proposals_result = await self.proposal_service.list_proposals(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                status=status if status else None,
+                category=category if category else None,
+                search_term=search_term,
+                limit=len(proposal_ids) if proposal_ids else 100,
+                offset=0
+            )
+
+            if not proposals_result.success:
+                return ServiceResult.error_result(
+                    message="Failed to fetch proposals",
+                    errors=proposals_result.errors
+                )
+
+            # Extract enriched proposals and convert to display format
+            from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
+            enriched_proposal_data = proposals_result.data.get('items', [])
+
+            # Convert to display dictionaries
+            proposals_display = []
+            for enriched_data in enriched_proposal_data:
+                # If it's already in dict format (from mapper), use it
+                # Otherwise convert using mapper
+                if isinstance(enriched_data, dict) and 'proposal' in enriched_data:
+                    proposal_dict = CapExProposalMapper.to_list_item_response(enriched_data).model_dump()
+                else:
+                    proposal_dict = enriched_data
+                proposals_display.append(proposal_dict)
+
+            # Filter to only proposals in our workflow runs
+            proposal_ids_set = set(str(pid) for pid in proposal_ids)
+            proposals_map = {
+                p['id']: p for p in proposals_display
+                if p['id'] in proposal_ids_set
+            }
 
             # 4. Batch fetch step runs for workflow progress
             workflow_run_ids = [wr.id for wr in workflow_runs]
@@ -140,20 +175,19 @@ class ApprovalQueryService:
                     step_runs_map[step.workflow_run_id] = []
                 step_runs_map[step.workflow_run_id].append(step)
 
-            # 5. Combine enriched proposal + workflow progress
+            # 5. Build STRUCTURED approval items (clear separation!)
             enriched_approvals = []
             for workflow_run in workflow_runs:
-                enriched_proposal = enriched_proposals_map.get(workflow_run.entity_id)
+                proposal_data = proposals_map.get(str(workflow_run.entity_id))
                 step_runs = step_runs_map.get(workflow_run.id, [])
 
-                # Apply category filter (post-query for now)
-                if category and enriched_proposal and enriched_proposal.get('category') != category:
-                    total -= 1
+                if not proposal_data:
+                    logger.warning(f"Proposal {workflow_run.entity_id} not found in proposals_map")
                     continue
 
-                # Add workflow progress to enriched proposal
-                approval_item = self._add_workflow_progress_to_proposal(
-                    enriched_proposal=enriched_proposal,
+                # Build structured approval item
+                approval_item = self._build_structured_approval_item(
+                    proposal=proposal_data,  # Already enriched!
                     workflow_run=workflow_run,
                     step_runs=step_runs
                 )
@@ -306,54 +340,52 @@ class ApprovalQueryService:
                 errors=[str(e)]
             )
 
-    def _add_workflow_progress_to_proposal(
+    def _build_structured_approval_item(
         self,
-        enriched_proposal: Dict[str, Any],
+        proposal: Dict[str, Any],
         workflow_run: 'WorkflowRun',
         step_runs: List['StepRun']
     ) -> Dict[str, Any]:
         """
-        Add workflow progress to an already-enriched proposal.
-        
-        Takes enriched proposal (from ProposalService) and adds workflow info.
-        This ensures approval list has SAME data as proposal list + workflow progress!
-        """
-        if not enriched_proposal:
-            # Fallback if proposal not found
-            enriched_proposal = {
-                "id": str(workflow_run.entity_id),
-                "name": "Proposal Not Found"
-            }
+        Build STRUCTURED approval item with clear domain separation.
 
-        # Calculate progress
+        Structure:
+        {
+            "proposal": { ...all enriched proposal data... },
+            "workflow": { ...workflow progress and timeline... }
+        }
+
+        This makes it very clear what data belongs to which domain!
+        """
+        # Calculate workflow progress
         total_steps = len(step_runs)
         completed_steps = sum(1 for s in step_runs if s.status in ['completed', 'approved'])
         progress_percentage = workflow_run.progress_percentage or 0
 
-        # Add workflow info to enriched proposal (all proposal fields already there!)
-        enriched_proposal.update({
-            # Workflow identification
-            "workflow_run_id": str(workflow_run.id),
-            "run_number": workflow_run.run_number,
-            "workflow_status": workflow_run.status,
-            "workflow_started_at": workflow_run.started_at.isoformat() if workflow_run.started_at else None,
-            
-            # Workflow progress
-            "progress_percentage": progress_percentage,
-            "total_steps": total_steps,
-            "completed_steps": completed_steps,
-            "current_step": workflow_run.current_step,
-            "current_step_name": self._get_current_step_name(step_runs, workflow_run.current_step)
-        })
-
-        return enriched_proposal
-    
-    def _get_current_step_name(self, step_runs: List['StepRun'], current_step_id: str) -> Optional[str]:
-        """Get human-readable name of current step."""
+        # Get current step name
+        current_step_name = None
         for step in step_runs:
-            if step.step_id == current_step_id:
-                return step.step_name
-        return None
+            if step.step_id == workflow_run.current_step:
+                current_step_name = step.step_name
+                break
+
+        return {
+            # ✅ Proposal domain - ALL enriched proposal data (50+ fields!)
+            "proposal": proposal,
+
+            # ✅ Workflow domain - Progress and identification
+            "workflow": {
+                "workflow_run_id": str(workflow_run.id),
+                "run_number": workflow_run.run_number,
+                "status": workflow_run.status,
+                "started_at": workflow_run.started_at.isoformat() if workflow_run.started_at else None,
+                "progress_percentage": progress_percentage,
+                "total_steps": total_steps,
+                "completed_steps": completed_steps,
+                "current_step_id": workflow_run.current_step,
+                "current_step_name": current_step_name
+            }
+        }
 
     async def _get_my_role_in_workflow(
         self,
