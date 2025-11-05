@@ -26,12 +26,15 @@ Disabled Endpoints (2) - Nice-to-have features:
 - GET    /workflows/runs/analytics - needs WorkflowQueryService.get_analytics
 """
 
+import logging
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 from datetime import datetime
 from fastapi import APIRouter, Query, Body, status, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
@@ -468,6 +471,32 @@ async def get_workflow_run(
     # Use existing mapper to convert to dict format (includes steps properly)
     result = WorkflowMapper.to_run_detail_dict(service_result.data)
 
+    # Enrich steps with user-specific permissions (can_approve, can_reject)
+    if result.get('steps') and current_user:
+        user_id_str = str(current_user.id)
+        logger.info(f"🔍 Checking permissions for user: {user_id_str}")
+
+        for step in result['steps']:
+            # Default to no permissions
+            step['can_approve'] = False
+            step['can_reject'] = False
+
+            # Check if user can act on this step
+            if step.get('status') == 'pending' and step.get('context'):
+                assigned_to = step['context'].get('assigned_to', [])
+                # Convert all assigned_to items to strings for comparison
+                assigned_to_strs = [str(uid) for uid in assigned_to]
+
+                logger.info(f"  Step '{step.get('step_name')}' (status={step.get('status')}): assigned_to={assigned_to_strs}")
+
+                # If current user is assigned to this step, grant permissions
+                if user_id_str in assigned_to_strs:
+                    step['can_approve'] = True
+                    step['can_reject'] = True
+                    logger.info(f"    ✅ User CAN act on this step")
+                else:
+                    logger.info(f"    ❌ User CANNOT act on this step")
+
     return handler.success_response(
         data=result,
         message="Workflow run retrieved"
@@ -522,40 +551,55 @@ async def get_workflow_detail(
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
 
-    # Add permission fields to steps using DYNAMIC resolution
-    # This ensures current organizational structure is always used
-    from core_platform.services.workflow.assignment_resolver import AssignmentResolver
-    assignment_resolver = AssignmentResolver(session)
-
+    # Add permission fields to steps based on already-resolved assignments
+    # The workflow engine already resolved assignments and stored them in step.context.assigned_to
     data = service_result.data
     steps = data.get('steps', [])
-    workflow_context = data.get('workflow_run', {}).get('context', {})
+    user_id_str = str(current_user.id)
 
-    # Add can_approve/can_reject permissions to each step using dynamic resolution
+    logger.info(f"🔍 [Detail] Checking permissions for user: {user_id_str}")
+
+    # Add can_approve/can_reject permissions to each step
     for step in steps:
         step_context = step.get('context', {})
-        step_config = step_context.get('step_config', {})
         step_status = step.get('status', '')
 
-        # Check if current user can approve/reject using dynamic resolution
+        # Default to no permissions
         can_approve = False
         can_reject = False
         can_delegate = False
+        assigned_to = []
 
         if step_status == 'pending':
-            # Use AssignmentResolver to check if user is currently assigned
-            # This respects current organizational structure (roles, business roles, etc.)
-            is_assigned = await assignment_resolver.is_user_assigned(
-                user_id=current_user.id,
-                step_config=step_config,
-                context=workflow_context,
-                account_id=current_user.account_id
-            )
+            # Check the already-resolved assigned_to array
+            assigned_to = step_context.get('assigned_to', [])
+            assigned_to_strs = [str(uid) for uid in assigned_to]
 
-            if is_assigned:
+            logger.info(f"  Step '{step.get('step_name')}' (status={step_status}): assigned_to={assigned_to_strs}")
+
+            if user_id_str in assigned_to_strs:
                 can_approve = True
                 can_reject = True
-                can_delegate = step_config.get('allows_delegation', False)
+                can_delegate = step_context.get('step_config', {}).get('allows_delegation', False)
+                logger.info(f"    ✅ User CAN act on this step")
+            else:
+                logger.info(f"    ❌ User CANNOT act on this step (user {user_id_str} not in {assigned_to_strs})")
+
+            # Resolve assigned_to user IDs to names for UI display
+            if assigned_to:
+                from core_platform.repositories.core.user import UserRepository
+                user_repo = UserRepository(session)
+                assigned_names = []
+                for user_id in assigned_to:
+                    try:
+                        user = await user_repo.get_by_id(user_id)
+                        if user:
+                            assigned_names.append(user.full_name or user.email)
+                    except:
+                        pass
+
+                if assigned_names:
+                    step_context['assigned_to_names'] = assigned_names
 
         # Add permission fields to step
         step['can_approve'] = can_approve
