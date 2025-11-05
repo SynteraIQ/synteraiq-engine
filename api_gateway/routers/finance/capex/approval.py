@@ -162,7 +162,7 @@ async def get_approval_detail(
 ) -> Dict[str, Any]:
     """
     Get COMPLETE approval detail for decision-making.
-    
+
     Returns everything approver needs in ONE API call:
     - Complete proposal details (all fields, attachments, justification)
     - Budget information
@@ -172,11 +172,11 @@ async def get_approval_detail(
     - My role (am I the current approver?)
     - Available actions (can I approve/reject/hold?)
     - SLA information (urgency, deadline)
-    
+
     This is the "Note for Approval" view - all context for decision-making.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     # ✅ Single service call - orchestrates proposal + workflow data
     # Service handles RBAC internally (router doesn't call multiple services)
     service_result = await handler.execute_service(
@@ -187,13 +187,13 @@ async def get_approval_detail(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not service_result.success:
         return handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "DETAIL_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Approval detail retrieved"
