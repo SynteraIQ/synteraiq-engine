@@ -209,7 +209,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             # Assume already in absolute rupees (INR, etc.)
             return amount
 
-    async def _update_budget_allocation_on_proposal_creation(
+    async def _reserve_budget_on_proposal_creation(
         self,
         session: AsyncSession,
         account_id: UUID,
@@ -222,14 +222,24 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         aop_project_id: Optional[UUID] = None
     ) -> None:
         """
-        Update budget tracking when a proposal is created - increases allocated_amount.
+        Reserve budget when a proposal is created as draft - increases reserved_amount.
+
+        IMPORTANT: Drafts reserve budget, not allocate it!
+        - reserved_amount = Drafts + Pending proposals
+        - allocated_amount = Approved/finalized proposals
+        
+        Budget Lifecycle:
+        1. Draft Created → reserved_amount increases
+        2. Submitted → reserved_amount (no change)
+        3. Approved → reserved_amount decreases, allocated_amount increases
+        4. Rejected → reserved_amount decreases (budget released)
 
         Updates TWO places:
         1. budget_allocations table (for cross-util visibility)
         2. aop_project_years table (for project budget display)
         """
         logger.info("="*80)
-        logger.info("💰 UPDATING BUDGET ON PROPOSAL CREATION")
+        logger.info("💰 RESERVING BUDGET ON PROPOSAL CREATION")
         logger.info("="*80)
         logger.info(f"  Amount (proposal): ₹{amount:,.2f} {currency}")
 
@@ -301,10 +311,11 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 logger.info(f"     Allocated: ₹{budget_state_before['allocated']:,.2f}")
                 logger.info(f"     Reserved:  ₹{budget_state_before['reserved']:,.2f}")
                 logger.info(f"     Available: ₹{budget_state_before['available']:,.2f}")
-                logger.info(f"  🔄 Adding ₹{absolute_amount:,.2f} to allocated_amount...")
+                logger.info(f"  🔄 Adding ₹{absolute_amount:,.2f} to reserved_amount (draft reservation)...")
 
-                # Update allocated_amount (Budget Requested) - use absolute amount
-                budget_allocation.allocated_amount += absolute_amount
+                # Update reserved_amount for draft - use absolute amount
+                # IMPORTANT: Drafts reserve budget, not allocate it!
+                budget_allocation.reserved += absolute_amount
 
                 # Capture AFTER state
                 budget_state_after = {
@@ -348,10 +359,11 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     logger.info(f"     Reserved:  ₹{project_year.reserved_amount:,.2f}")
                     logger.info(f"     Actuals:   ₹{project_year.actuals_till_date:,.2f}")
                     logger.info(f"     Available: ₹{project_year.available_amount:,.2f}")
-                    logger.info(f"  🔄 Adding ₹{absolute_amount:,.2f} to allocated_amount...")
+                    logger.info(f"  🔄 Adding ₹{absolute_amount:,.2f} to reserved_amount (draft reservation)...")
 
-                    # Update allocated_amount - use absolute amount
-                    project_year.allocated_amount += absolute_amount
+                    # Update reserved_amount for draft - use absolute amount
+                    # IMPORTANT: Drafts reserve budget, not allocate it!
+                    project_year.reserved_amount += absolute_amount
 
                     logger.info(f"  📊 AFTER:")
                     logger.info(f"     Planned:   ₹{project_year.planned:,.2f}")
@@ -389,13 +401,15 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         new_amount: Decimal
     ) -> None:
         """
-        Update budget allocation when proposal amount changes.
+        Update budget reservation when proposal amount changes.
 
         Only for draft/returned proposals that can still be edited.
-        Adjusts the allocated_amount by the difference.
+        Adjusts the reserved_amount by the difference (NOT allocated_amount).
+        
+        IMPORTANT: Editable proposals reserve budget, not allocate it!
         """
         logger.info("="*80)
-        logger.info("💰 UPDATING BUDGET ON PROPOSAL AMOUNT CHANGE")
+        logger.info("💰 UPDATING BUDGET RESERVATION ON PROPOSAL AMOUNT CHANGE")
         logger.info("="*80)
         logger.info(f"  Proposal ID: {proposal.id}")
         logger.info(f"  Proposal No: {proposal.proposal_no}")
@@ -423,9 +437,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             return  # No change
 
         if amount_diff > 0:
-            logger.info(f"  📈 INCREASE: Adding ₹{amount_diff:,.2f} to allocated budget")
+            logger.info(f"  📈 INCREASE: Adding ₹{amount_diff:,.2f} to reserved budget")
         else:
-            logger.info(f"  📉 DECREASE: Removing ₹{abs(amount_diff):,.2f} from allocated budget")
+            logger.info(f"  📉 DECREASE: Removing ₹{abs(amount_diff):,.2f} from reserved budget")
 
         logger.info(f"  Category: {proposal.category}")
         logger.info(f"  AOP Project ID: {proposal.aop_project_id}")
@@ -459,9 +473,11 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     logger.info(f"     Allocated: ₹{budget_allocation.allocated_amount:,.2f}")
                     logger.info(f"     Reserved:  ₹{budget_allocation.reserved:,.2f}")
                     logger.info(f"     Available: ₹{budget_allocation.available_budget:,.2f}")
-                    logger.info(f"  🔄 Adjusting by: ₹{amount_diff:,.2f}")
+                    logger.info(f"  🔄 Adjusting reserved by: ₹{amount_diff:,.2f}")
 
-                    budget_allocation.allocated_amount += amount_diff
+                    # Update reserved_amount for draft/returned proposals
+                    # IMPORTANT: Editable proposals reserve budget, not allocate it!
+                    budget_allocation.reserved += amount_diff
 
                     logger.info(f"  📊 AFTER:")
                     logger.info(f"     Allocated: ₹{budget_allocation.allocated_amount:,.2f}")
@@ -496,9 +512,11 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     logger.info(f"     Reserved:  ₹{project_year.reserved_amount:,.2f}")
                     logger.info(f"     Actuals:   ₹{project_year.actuals_till_date:,.2f}")
                     logger.info(f"     Available: ₹{project_year.available_amount:,.2f}")
-                    logger.info(f"  🔄 Adjusting by: ₹{amount_diff:,.2f}")
+                    logger.info(f"  🔄 Adjusting reserved by: ₹{amount_diff:,.2f}")
 
-                    project_year.allocated_amount += amount_diff
+                    # Update reserved_amount for draft/returned proposals
+                    # IMPORTANT: Editable proposals reserve budget, not allocate it!
+                    project_year.reserved_amount += amount_diff
 
                     logger.info(f"  📊 AFTER:")
                     logger.info(f"     Planned:   ₹{project_year.planned:,.2f}")
@@ -533,9 +551,12 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         proposal: CapExProposal
     ) -> None:
         """
-        Release budget allocation when proposal is deleted/cancelled.
+        Release budget reservation when proposal is deleted/cancelled.
 
-        Decreases allocated_amount (for draft) or reserved_amount (for submitted).
+        IMPORTANT: Releases from reserved_amount for both drafts and submitted proposals!
+        - Draft: reserved_amount decreases (budget was never allocated)
+        - Submitted/Pending: reserved_amount decreases (budget was never allocated)
+        - Approved: Should NOT delete (use different flow to decrease allocated_amount)
         """
         logger.info("="*80)
         logger.info("💸 RELEASING BUDGET ON PROPOSAL DELETION")
@@ -555,14 +576,13 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             logger.info(f"  Amount (absolute): ₹{amount:,.2f}")
 
             # Determine which bucket to release from
-            if proposal.status == 'draft':
-                field_to_release = 'allocated_amount'
-                logger.info(f"  📌 Release from: allocated_amount (draft proposal)")
-            elif proposal.status in ['pending_approval', 'submitted']:
+            # IMPORTANT: Both drafts and pending proposals use reserved_amount!
+            if proposal.status in ['draft', 'pending_approval', 'submitted']:
                 field_to_release = 'reserved_amount'
-                logger.info(f"  📌 Release from: reserved_amount (submitted proposal)")
+                logger.info(f"  📌 Release from: reserved_amount ({proposal.status} proposal)")
             else:
                 logger.info(f"  ⏭️ Proposal in '{proposal.status}' status - no budget to release")
+                logger.info(f"     Only draft/pending proposals can be deleted")
                 logger.info("="*80)
                 return
 
@@ -1269,8 +1289,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         session.add(proposal)
         # FastAPI will commit at end of request - no manual flush needed
 
-        # Update budget allocation - increase allocated_amount (Budget Requested)
-        await self._update_budget_allocation_on_proposal_creation(
+        # Reserve budget for draft - increase reserved_amount
+        await self._reserve_budget_on_proposal_creation(
             session=session,
             account_id=account_id,
             workspace_id=workspace_id,
@@ -1849,6 +1869,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         creator_name = await self._get_user_display_name(created_by)
 
         # Query budget allocation to get current (after) state
+        # IMPORTANT: Drafts update reserved_amount, not allocated_amount!
+        before_reserved = Decimal(0)
+        after_reserved = Decimal(0)
         before_allocated = Decimal(0)
         after_allocated = Decimal(0)
         before_available = Decimal(0)
@@ -1866,15 +1889,18 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
                 if budget_allocation:
                     # Current state is AFTER (budget already updated)
-                    after_allocated = budget_allocation.allocated_amount
+                    after_reserved = budget_allocation.reserved  # Draft reserves budget!
+                    after_allocated = budget_allocation.allocated_amount  # No change for draft
                     after_available = budget_allocation.available_budget
 
-                    # Before state = current - proposal amount
-                    before_allocated = after_allocated - proposal.amount
+                    # Before state = current - proposal amount (for reserved)
+                    before_reserved = after_reserved - proposal.amount
+                    before_allocated = after_allocated  # No change for draft
                     before_available = after_available + proposal.amount
 
                     logger.info(
                         f"  📊 Budget state: "
+                        f"reserved {before_reserved} → {after_reserved}, "
                         f"allocated {before_allocated} → {after_allocated}, "
                         f"available {before_available} → {after_available}"
                     )
@@ -1893,14 +1919,16 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             amount=proposal.amount,
             currency=proposal.currency,
             fiscal_year=proposal.fiscal_year,
-            before_allocated=before_allocated,
-            after_allocated=after_allocated,
+            before_reserved=before_reserved,       # Draft reserves budget
+            after_reserved=after_reserved,         # Draft reserves budget
+            before_allocated=before_allocated,     # No change for draft (stays 0)
+            after_allocated=after_allocated,       # No change for draft (stays 0)
             before_available=before_available,
             after_available=after_available,
             cross_util_request_id=None,
             performed_by=created_by,
             performed_at=datetime.now(),
-            reason=f"Proposal created as draft by {creator_name}",
+            reason=f"Proposal created as draft - budget reserved by {creator_name}",
             context={
                 "created_by_name": creator_name,
                 "proposal_no": proposal.proposal_no,
