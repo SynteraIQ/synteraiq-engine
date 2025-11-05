@@ -27,7 +27,8 @@ from api_gateway.contracts.v1.common.pagination import (
 )
 from api_gateway.utils.pagination_helper import build_paginated_response
 
-from core_platform.services.finance.capex import ApprovalService
+# ApprovalService deleted - using workflow services directly
+from core_platform.services.workflow.execution import WorkflowQueryService, WorkflowApprovalService
 router = APIRouter(prefix="/playbooks/{playbook_slug}/approvals", tags=["Approvals"])
 
 
@@ -80,22 +81,14 @@ async def search_approvals_get(
 
     handler = ServiceHandler(session, current_user)
 
-    # Determine user_id filter (if my_approvals=true)
-    filter_user_id = current_user.id if my_approvals else approver_id
-
-    # ✅ Use ApprovalService.list_approvals (SINGLE service for all approval operations)
+    # ✅ Use WorkflowQueryService (workflow domain service)
     service_result = await handler.execute_service(
-        service_class=ApprovalService,
-        method_name="list_approvals",
+        service_class=WorkflowQueryService,
+        method_name="list_workflow_runs_with_enrichment",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        user_id=filter_user_id,  # ✅ Filter by user if my_approvals=true
+        entity_type='capex_proposal',  # ✅ CapEx approvals only
         status=status,
-        category=category,  # ✅ Pass category filter
-        level=level,
-        approver_id=approver_id,
-        entity_type=entity_type,
-        entity_id=entity_id,
         search_term=search,
         date_from=date_from,
         date_to=date_to,
@@ -334,60 +327,9 @@ async def release_workflow(
 
 
 # ============================================================================
-# Delegate Approval
+# REMOVED: Delegate Approval (56 lines)
+# ❌ Was calling ApprovalService.delegate_approval (now deleted)
+# ✅ TODO: Re-implement using WorkflowApprovalService.delegate_step() when needed
 # ============================================================================
-@router.post("/{proposal_id}/delegate")
-async def delegate_approval(
-    proposal_id: UUID,
-    delegate_to: UUID = Body(..., description="User ID to delegate to"),
-    note: str = Body(None, description="Delegation note"),
-    _: bool = Depends(PermissionChecker("capex.proposal.delegate")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Delegate approval to another user with full transaction safety."""
-
-    handler = ServiceHandler(session, current_user)
-
-    # Use transaction for complex operation
-    # ServiceHandler manages transactions
-    # Step 1: Verify proposal exists and user has approval rights
-    check_result = await handler.execute_service(
-        service_class=ApprovalService,
-        method_name="get_user_approval",
-        proposal_id=proposal_id,
-        user_id=current_user.id
-    )
-
-    if not check_result.success or not check_result.data:
-        handler.error_response(
-            message=f"Approval not found for proposal {proposal_id}",
-            code="NOT_FOUND",
-            status_code=404
-        )
-
-    # Step 2: Delegate the approval
-    service_result = await handler.execute_service(
-        service_class=ApprovalService,
-        method_name="delegate_approval",
-        proposal_id=proposal_id,
-        from_user_id=current_user.id,
-        to_user_id=delegate_to,
-        note=note
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "DELEGATE_ERROR"
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message="Approval delegated successfully",
-        meta={
-            "delegated_to": str(delegate_to)
-        }
-    )
 
 
