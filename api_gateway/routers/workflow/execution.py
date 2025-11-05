@@ -38,7 +38,6 @@ from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from core_platform.db.async_session import get_async_session
 from api_gateway.validators.workflow.execution import WorkflowExecutionValidator
 from api_gateway.mappers.workflow.workflow import WorkflowMapper
-from api_gateway.mappers.workflow.workflow_detail_mapper import WorkflowDetailMapper
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.pagination_helper import build_paginated_response
 
@@ -523,22 +522,45 @@ async def get_workflow_detail(
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
 
-    # Map to flattened UI-friendly format with permissions
+    # Add permission fields to steps using the mapper logic
     data = service_result.data
+    steps = data.get('steps', [])
 
-    # Mapper expects workflow_run to include steps
-    workflow_run = data.get('workflow_run', {})
-    workflow_run['steps'] = data.get('steps', [])
+    # Add can_approve/can_reject permissions to each step
+    for step in steps:
+        step_context = step.get('context', {})
+        step_status = step.get('status', '')
 
-    mapped_result = WorkflowDetailMapper.to_workflow_detail(
-        workflow_run=workflow_run,
-        users_map=data.get('users_map', {}),
-        workspace_info=data.get('workspace_info', {}),
-        current_user_id=str(current_user.id)
-    )
+        # Check if current user can approve/reject
+        can_approve = False
+        can_reject = False
+        can_delegate = False
 
+        if str(current_user.id) and step_status == 'pending':
+            # Check resolved_assignees and metadata.approver_user_ids
+            resolved_assignees = step_context.get('resolved_assignees', [])
+            metadata = step_context.get('metadata', {})
+            approver_user_ids = metadata.get('approver_user_ids', [])
+
+            # Combine both lists
+            all_approvers = resolved_assignees + approver_user_ids
+            approver_user_ids_str = [str(uid) for uid in all_approvers if uid]
+            current_user_id_str = str(current_user.id)
+
+            if current_user_id_str in approver_user_ids_str:
+                can_approve = True
+                can_reject = True
+                can_delegate = step_context.get('step_config', {}).get('allow_delegation', False)
+
+        # Add permission fields to step
+        step['can_approve'] = can_approve
+        step['can_reject'] = can_reject
+        step['can_delegate'] = can_delegate
+        step['can_comment'] = True  # Everyone can comment
+
+    # Return the original structure with added permissions
     return handler.success_response(
-        data=mapped_result,
+        data=data,
         message="Workflow detail retrieved"
     )
 
