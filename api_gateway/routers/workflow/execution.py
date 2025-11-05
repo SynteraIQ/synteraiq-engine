@@ -31,6 +31,7 @@ from uuid import UUID
 from datetime import datetime
 from fastapi import APIRouter, Query, Body, status, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import BaseModel, Field
 
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
@@ -56,6 +57,34 @@ router = APIRouter(
         404: {"description": "Not found"}
     }
 )
+
+
+# ============================================================================
+# Request Models (for step actions)
+# ============================================================================
+
+class ApproveStepRequest(BaseModel):
+    """Request for approving a workflow step"""
+    comment: Optional[str] = Field(None, description="Optional approval comment")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "comment": "Approved - looks good"
+            }
+        }
+
+
+class RejectStepRequest(BaseModel):
+    """Request for rejecting a workflow step"""
+    reason: Optional[str] = Field(None, description="Rejection reason (recommended)")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "reason": "Insufficient budget justification"
+            }
+        }
 
 
 # ============================================================================
@@ -698,6 +727,123 @@ async def complete_step_run(
 
     return handler.success_response(
         message="Step completed successfully"
+    )
+
+
+# ============================================================================
+# Approve Workflow Step (Semantic Action - Temporal First)
+# ============================================================================
+@router.post("/{run_id}/steps/{step_id}/approve")
+async def approve_step(
+    run_id: UUID,
+    step_id: str,
+    request: ApproveStepRequest = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.execute")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Approve a specific workflow step (GENERIC - works for all entity types).
+
+    This is the SINGLE endpoint for all approval actions:
+    - CapEx proposal approvals
+    - Purchase order approvals
+    - Invoice approvals
+    - Any future entity approvals
+
+    Flow:
+    1. Validates user can approve (RBAC)
+    2. Sends signal to Temporal
+    3. Temporal calls activity
+    4. Activity updates domain entity (CapEx, PO, etc.)
+
+    Database updates happen via Temporal activities (Temporal-first!).
+    """
+    handler = ServiceHandler(session, current_user)
+
+    # Import the service with Temporal-first logic
+    # TODO: Update WorkflowApprovalService to be Temporal-first
+    #       (currently it updates DB first, then sends signal)
+    from core_platform.services.finance.capex import ApprovalOrchestrationService
+
+    service_result = await handler.execute_service(
+        service_class=ApprovalOrchestrationService,
+        method_name="approve_step",
+        workflow_run_id=run_id,
+        step_id=step_id,
+        user_id=current_user.id,
+        comment=request.comment,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
+    )
+
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "APPROVE_ERROR"
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message="Approval signal sent successfully"
+    )
+
+
+# ============================================================================
+# Reject Workflow Step (Semantic Action - Temporal First)
+# ============================================================================
+@router.post("/{run_id}/steps/{step_id}/reject")
+async def reject_step(
+    run_id: UUID,
+    step_id: str,
+    request: RejectStepRequest = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.execute")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Reject a specific workflow step (GENERIC - works for all entity types).
+
+    This is the SINGLE endpoint for all rejection actions:
+    - CapEx proposal rejections
+    - Purchase order rejections
+    - Invoice rejections
+    - Any future entity rejections
+
+    Flow:
+    1. Validates user can reject (RBAC)
+    2. Sends signal to Temporal
+    3. Temporal calls activity
+    4. Activity updates domain entity (CapEx, PO, etc.)
+
+    Database updates happen via Temporal activities (Temporal-first!).
+    """
+    handler = ServiceHandler(session, current_user)
+
+    # Import the service with Temporal-first logic
+    # TODO: Update WorkflowApprovalService to be Temporal-first
+    from core_platform.services.finance.capex import ApprovalOrchestrationService
+
+    service_result = await handler.execute_service(
+        service_class=ApprovalOrchestrationService,
+        method_name="reject_step",
+        workflow_run_id=run_id,
+        step_id=step_id,
+        user_id=current_user.id,
+        reason=request.reason,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
+    )
+
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "REJECT_ERROR"
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message="Rejection signal sent successfully"
     )
 
 

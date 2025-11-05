@@ -1,8 +1,21 @@
 """
-Approval Router - Migrated to ServiceHandler
+Approval Router - QUERIES ONLY (Read-Only)
 
-Complete migration to the ServiceHandler pattern.
-Handles approval workflows and delegation.
+Provides approval listing and detail views for CapEx proposals.
+For approval ACTIONS (approve/reject/hold/release), use Workflow Execution Router.
+
+ENDPOINTS:
+- GET  /approvals/search                 → List approvals with enrichment
+- GET  /approvals/{workflow_run_id}      → Complete approval detail
+
+ACTIONS (Use Workflow Router):
+- POST /workflows/runs/{run_id}/steps/{step_id}/approve → Generic approval
+- POST /workflows/runs/{run_id}/steps/{step_id}/reject  → Generic rejection
+
+ARCHITECTURE:
+- This router: CapEx domain (knows about proposals)
+- Workflow router: Workflow domain (generic actions)
+- Clean separation: Queries vs Actions
 """
 
 from typing import Dict, Any, List, Optional
@@ -11,7 +24,6 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, Body, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel, Field
 
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
@@ -30,41 +42,8 @@ from api_gateway.utils.pagination_helper import build_paginated_response
 
 # Approval queries - orchestrates proposal + workflow data
 from core_platform.services.finance.capex import ApprovalQueryService
-# Workflow actions - approve/reject/hold/release
-from core_platform.services.workflow.execution import WorkflowApprovalService
+
 router = APIRouter(prefix="/playbooks/{playbook_slug}/approvals", tags=["Approvals"])
-
-
-# ============================================================================
-# Request Models
-# ============================================================================
-
-class ApprovalDecisionRequest(BaseModel):
-    """Request for approval decision (consistent with signals router)"""
-    step_id: str = Field(..., description="Workflow step ID to approve")
-    comment: Optional[str] = Field(None, description="Optional approval comment")
-
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "step_id": "approval_step_1",
-                "comment": "Approved - looks good"
-            }
-        }
-
-
-class RejectionDecisionRequest(BaseModel):
-    """Request for rejection decision"""
-    step_id: str = Field(..., description="Workflow step ID to reject")
-    reason: Optional[str] = Field(None, description="Rejection reason (recommended)")
-
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "step_id": "approval_step_1",
-                "reason": "Insufficient budget justification"
-            }
-        }
 
 
 # ============================================================================
@@ -234,118 +213,27 @@ async def get_approval_detail(
 
 
 # ============================================================================
-# Approve Workflow Step (ORCHESTRATION - RBAC + Signal)
+# REMOVED: Approve/Reject Endpoints (MOVED to Workflow Execution Router)
 # ============================================================================
-@router.post("/{workflow_run_id}/approve")
-async def approve_workflow_step(
-    workflow_run_id: UUID,
-    request: ApprovalDecisionRequest = Body(...),
-    _: bool = Depends(PermissionChecker("capex.approval.approve")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Approve specific workflow step.
-
-    Frontend sends:
-    - workflow_run_id (from approval list response: workflow.workflow_run_id)
-    - step_id (from approval list response: workflow.current_step_id)
-
-    This endpoint:
-    1. Validates user permissions (RBAC)
-    2. Validates step is approvable
-    3. Sends signal to Temporal
-    4. Returns enriched response for UI
-
-    Database updates happen via Temporal activities (not here!).
-    This ensures consistency and recoverability.
-    """
-    handler = ServiceHandler(session, current_user)
-
-    # Use ApprovalOrchestrationService (RBAC + signal sending)
-    from core_platform.services.finance.capex import ApprovalOrchestrationService
-
-    service_result = await handler.execute_service(
-        service_class=ApprovalOrchestrationService,
-        method_name="approve_step",
-        workflow_run_id=workflow_run_id,
-        step_id=request.step_id,
-        user_id=current_user.id,
-        comment=request.comment,
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id
-    )
-
-    if not service_result.success:
-        return handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "APPROVE_ERROR"
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message="Approval signal sent successfully"
-    )
-
+# ❌ REMOVED: POST /{workflow_run_id}/approve (55 lines)
+# ❌ REMOVED: POST /{workflow_run_id}/reject (58 lines)
+#
+# ✅ Workflow actions belong in workflow domain, not CapEx domain!
+# ✅ Use generic workflow execution endpoints instead:
+#
+#    POST /api/v1/workflows/runs/{run_id}/steps/{step_id}/approve
+#    POST /api/v1/workflows/runs/{run_id}/steps/{step_id}/reject
+#
+# Benefits:
+#    ✅ Single implementation for ALL entity types
+#    ✅ CapEx, PurchaseOrders, Invoices use same endpoints
+#    ✅ Clean domain separation (queries in CapEx, actions in Workflow)
+#    ✅ No duplication when adding new playbooks
+#
+# ============================================================================
 
 # ============================================================================
-# Reject Workflow Step (ORCHESTRATION - RBAC + Signal)
-# ============================================================================
-@router.post("/{workflow_run_id}/reject")
-async def reject_workflow_step(
-    workflow_run_id: UUID,
-    request: RejectionDecisionRequest = Body(...),
-    _: bool = Depends(PermissionChecker("capex.approval.approve")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Reject specific workflow step.
-
-    Frontend sends:
-    - workflow_run_id (from approval list response: workflow.workflow_run_id)
-    - step_id (from approval list response: workflow.current_step_id)
-
-    This endpoint:
-    1. Validates user permissions (RBAC)
-    2. Validates step is rejectable
-    3. Sends rejection signal to Temporal
-    4. Returns enriched response for UI
-
-    Database updates happen via Temporal activities (not here!).
-    This ensures consistency and recoverability.
-    """
-    handler = ServiceHandler(session, current_user)
-
-    # Use ApprovalOrchestrationService (RBAC + signal sending)
-    from core_platform.services.finance.capex import ApprovalOrchestrationService
-
-    service_result = await handler.execute_service(
-        service_class=ApprovalOrchestrationService,
-        method_name="reject_step",
-        workflow_run_id=workflow_run_id,
-        step_id=request.step_id,
-        user_id=current_user.id,
-        reason=request.reason,
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id
-    )
-
-    if not service_result.success:
-        return handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "REJECT_ERROR"
-        )
-
-    return handler.success_response(
-        data=service_result.data,
-        message="Rejection signal sent successfully"
-    )
-
-
-
-# ============================================================================
-# Hold Workflow (TODO - Migrate to ApprovalOrchestrationService)
+# Hold Workflow (TODO - Will be in workflow execution router)
 # ============================================================================
 # TODO: Implement hold_step() in ApprovalOrchestrationService
 #       Similar to approve_step/reject_step but sends "hold" signal
