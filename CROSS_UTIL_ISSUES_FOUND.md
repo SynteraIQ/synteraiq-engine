@@ -1,7 +1,7 @@
 # Cross-Utilization - Issues Found & Fixed
 
-**Date:** November 5, 2025  
-**Status:** ✅ P0 Issues Fixed, P1/P2 Documented  
+**Date:** November 5, 2025
+**Status:** ✅ P0 Issues Fixed, P1/P2 Documented
 **Updated:** November 5, 2025 (P0 fixes committed)
 
 ---
@@ -18,8 +18,8 @@
 | #7 | Manual Transfer | 📝 **DOCUMENTED** | 🟡 MED | P1 |
 | #6 | Missing aop_project_years | 📝 **DOCUMENTED** | 🟡 MED | P2 |
 
-**P0 Fixes: 3/3 Complete ✅**  
-**P1 Fixes: 0/3 (after testing)**  
+**P0 Fixes: 3/3 Complete ✅**
+**P1 Fixes: 0/3 (after testing)**
 **P2 Fixes: 0/1 (future enhancement)**
 
 ---
@@ -87,7 +87,7 @@ to_budget.total_budget += amount
 1. **Inconsistent Field Usage:**
    - Donor: Decreases `allocated_amount`
    - Recipient: Increases `total_budget` (not allocated_amount!)
-   
+
 2. **Semantic Confusion:**
    - Should decrease donor's `reserved` first (if using reservation pattern)
    - Then decrease donor's `allocated`
@@ -124,7 +124,7 @@ recipient.allocated += amount         ⏳ Should happen here
 
 ### Issue #3: Early Conversion on Donor HOD Approval ✅ FIXED
 
-**Status:** ✅ **FIXED** (Commit fb21b309)  
+**Status:** ✅ **FIXED** (Commit fb21b309)
 **File:** `cross_utilization_service.py`, line 829
 
 **Current Code:**
@@ -132,7 +132,7 @@ recipient.allocated += amount         ⏳ Should happen here
 async def approve_donor_hod(...):
     # Update allocation status
     allocation.status = 'approved'
-    
+
     # ❌ TOO EARLY! Should wait for final approval
     await self.budget_tracking.convert_reservation_to_allocation(
         entity_type='CrossUtilizationAllocation',
@@ -153,7 +153,7 @@ async def approve_donor_hod(...):
 async def approve_donor_hod(...):
     # Just update allocation status
     allocation.status = 'approved'
-    
+
     # DON'T convert yet - keep budget reserved!
     # Conversion happens only on FINAL workflow approval
 ```
@@ -179,16 +179,16 @@ class CrossUtilWorkflowLifecycleHandler:
         if final_status == 'approved':
             # Execute budget transfers
             await _execute_budget_transfers(request_id)
-            
+
             # For each allocation:
             # 1. Convert reservation to allocation (donor side)
             # 2. Transfer from donor → recipient
             # 3. Create audit trails
-        
+
         elif final_status in ['rejected', 'cancelled']:
             # Release all reservations
             await _release_all_reservations(request_id)
-    
+
     async def on_workflow_failed(request_id, error):
         # Release all reservations
         await _release_all_reservations(request_id)
@@ -210,7 +210,7 @@ class CrossUtilWorkflowLifecycleHandler:
 
 ### Issue #5: Transfer Updates Wrong Field (Recipient) ✅ FIXED
 
-**Status:** ✅ **FIXED** (Commit fb21b309)  
+**Status:** ✅ **FIXED** (Commit fb21b309)
 **File:** `budget_tracking_service.py`, line 555
 
 **Current Code:**
@@ -241,13 +241,13 @@ to_budget.allocated_amount += amount
 Donor Department (Engineering):
   total_budget: ₹100L (plan for the year)
   allocated_amount: ₹60L (proposals approved)
-  
+
 Transfer ₹5L to Finance Dept:
-  
+
   WRONG (Current):
     Engineering.allocated: ₹60L → ₹55L ✅
     Finance.total_budget: ₹80L → ₹85L ❌ (plan shouldn't change!)
-  
+
   CORRECT (Expected):
     Engineering.allocated: ₹60L → ₹55L ✅
     Finance.allocated: ₹50L → ₹55L ✅
@@ -322,7 +322,7 @@ Transfer ₹5L to Finance Dept:
 ```python
 # File: api_gateway/routers/finance/capex/cross_utilization.py
 # Endpoint: POST /api/v1/playbooks/capex/cross-utilization/{id}/execute-transfer
-# 
+#
 # Problem: Manual endpoint, not part of workflow!
 ```
 
@@ -384,16 +384,16 @@ Transfer ₹5L to Finance Dept:
 1. Allocation Created (allocate_from_projects):
    donor_project.reserved_amount: 0 → ₹5L          ✅ Reserve from donor
    budget_allocations.reserved: 0 → ₹5L            ✅ Reserve in table
-   
+
 2. Donor HOD Approves (approve_donor_hod):
    donor_project.reserved_amount: ₹5L → ₹5L        ✅ Stay reserved (don't convert!)
    allocation.status: pending → approved           ✅ Mark as approved
-   
+
 3. Final Approval (workflow completes):
    donor_project.reserved_amount: ₹5L → 0          ⏳ Release reservation
    donor_project.allocated_amount: X → X-5L        ⏳ Decrease donor allocated
    recipient_dept.allocated_amount: Y → Y+5L       ⏳ Increase recipient allocated
-   
+
 4. Rejection at Any Stage:
    donor_project.reserved_amount: ₹5L → 0          ⏳ Release reservation
    allocation.status: * → rejected                 ✅ Mark as rejected
@@ -418,6 +418,6 @@ Transfer ₹5L to Finance Dept:
 
 ---
 
-**Last Updated:** November 5, 2025  
+**Last Updated:** November 5, 2025
 **Status:** Ready for fix planning
 

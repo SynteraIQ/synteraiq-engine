@@ -564,6 +564,55 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
 
             await session.commit()
 
+            # ========== STEP-LEVEL SIDE EFFECTS ==========
+            # Handle side effects immediately when steps complete
+            # Don't wait for workflow completion!
+
+            # Get the step to check its config
+            stmt_step = select(StepRun).where(
+                (StepRun.workflow_run_id == workflow_run_id) &
+                (StepRun.step_id == step_id)
+            )
+            result_step = await session.execute(stmt_step)
+            step = result_step.scalar_one_or_none()
+
+            if step and step.config:
+                step_config = step.config
+
+                # Check if this is a cross-util allocation step
+                if step_config.get('entity_type') == 'CrossUtilizationRequest':
+                    cross_util_request_id = step_config.get('entity_id')
+
+                    if cross_util_request_id and status in ['approved', 'completed']:
+                        logger.info(f"🔄 Cross-util step completed - executing budget transfers")
+
+                        try:
+                            from core_platform.services.finance.capex.budget import CrossUtilizationService
+
+                            cu_service = CrossUtilizationService(session)
+
+                            # Execute budget transfers for this request
+                            transfer_result = await cu_service.execute_budget_transfers(
+                                request_id=UUID(cross_util_request_id),
+                                performed_by=UUID(params.get('performed_by', step.created_by))
+                            )
+
+                            logger.info(
+                                f"✅ Cross-util budget transfers executed | "
+                                f"request={cross_util_request_id} | "
+                                f"transferred={transfer_result.get('total_transferred', 0)}"
+                            )
+
+                            await session.commit()
+
+                        except Exception as e:
+                            logger.error(
+                                f"❌ Cross-util budget transfer failed: {str(e)}",
+                                exc_info=True
+                            )
+                            # Don't fail the step - log and continue
+                            # Budget can be manually corrected
+
             logger.info(f"Step {step_id} completed with status {status}")
 
             return {
