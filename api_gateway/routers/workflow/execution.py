@@ -524,8 +524,16 @@ async def get_workflow_detail(
             )
 
     # Map to flattened UI-friendly format with permissions
-    mapped_result = WorkflowDetailMapper.to_ui_dict(
-        service_result.data,
+    data = service_result.data
+
+    # Mapper expects workflow_run to include steps
+    workflow_run = data.get('workflow_run', {})
+    workflow_run['steps'] = data.get('steps', [])
+
+    mapped_result = WorkflowDetailMapper.to_workflow_detail(
+        workflow_run=workflow_run,
+        users_map=data.get('users_map', {}),
+        workspace_info=data.get('workspace_info', {}),
         current_user_id=str(current_user.id)
     )
 
