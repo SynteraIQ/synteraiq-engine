@@ -233,98 +233,25 @@ async def get_approval_detail(
 # ============================================================================
 
 # ============================================================================
-# Hold Workflow (TODO - Will be in workflow execution router)
+# REMOVED: Hold/Release Endpoints (MOVED to Workflow Execution Router)
 # ============================================================================
-# TODO: Implement hold_step() in ApprovalOrchestrationService
-#       Similar to approve_step/reject_step but sends "hold" signal
-@router.post("/{workflow_run_id}/hold")
-async def hold_workflow(
-    workflow_run_id: UUID,
-    request: Optional[Dict[str, Any]] = Body(None),
-    _: bool = Depends(PermissionChecker("capex.approval.approve")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Put a workflow on hold (pause it).
-
-    This endpoint delegates to the generic workflow execution service.
-    """
-    handler = ServiceHandler(session, current_user)
-
-    # Extract reason from request body
-    reason = request.get("reason") if request else None
-
-    # Use WorkflowOrchestrationService directly
-    from core_platform.services.workflow.execution import WorkflowOrchestrationService
-
-    service_result = await handler.execute_service(
-        service_class=WorkflowOrchestrationService,
-        method_name="pause_workflow",
-        workflow_run_id=workflow_run_id,
-        user_id=current_user.id,
-        reason=reason
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "HOLD_ERROR"
-        )
-
-    return handler.success_response(
-        data=service_result.data if isinstance(service_result.data, dict) else {"status": "on_hold"},
-        message="Workflow paused successfully"
-    )
-
-
+# ❌ REMOVED: POST /{workflow_run_id}/hold (40 lines)
+# ❌ REMOVED: POST /{workflow_run_id}/release (40 lines)
+#
+# ✅ Use generic workflow execution endpoints instead:
+#    POST /api/v1/workflows/runs/{run_id}/steps/{step_id}/hold
+#    POST /api/v1/workflows/runs/{run_id}/steps/{step_id}/release
+#
+# Benefits:
+#    ✅ Consistent with approve/reject
+#    ✅ Generic (works for all entity types)
+#    ✅ Single implementation
 # ============================================================================
-# Release Workflow (TODO - Migrate to ApprovalOrchestrationService)
-# ============================================================================
-# TODO: Implement release_step() in ApprovalOrchestrationService
-#       Similar to approve_step/reject_step but sends "release" signal
-@router.post("/{workflow_run_id}/release")
-async def release_workflow(
-    workflow_run_id: UUID,
-    request: Optional[Dict[str, Any]] = Body(None),
-    _: bool = Depends(PermissionChecker("capex.approval.approve")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Release a workflow from hold (resume it).
-
-    This endpoint delegates to the generic workflow execution service.
-    """
-    handler = ServiceHandler(session, current_user)
-
-    # Use WorkflowOrchestrationService directly
-    from core_platform.services.workflow.execution import WorkflowOrchestrationService
-
-    service_result = await handler.execute_service(
-        service_class=WorkflowOrchestrationService,
-        method_name="resume_workflow",
-        workflow_run_id=workflow_run_id,
-        user_id=current_user.id
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "RELEASE_ERROR"
-        )
-
-    return handler.success_response(
-        data=service_result.data if isinstance(service_result.data, dict) else {"status": "running"},
-        message="Workflow resumed successfully"
-    )
-
-
 
 # ============================================================================
 # REMOVED: Delegate Approval (56 lines)
 # ❌ Was calling ApprovalService.delegate_approval (now deleted)
-# ✅ TODO: Re-implement using WorkflowApprovalService.delegate_step() when needed
+# ✅ TODO: Re-implement as generic workflow delegation when needed
 # ============================================================================
 
 

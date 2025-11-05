@@ -43,8 +43,7 @@ from api_gateway.utils.pagination_helper import build_paginated_response
 
 from core_platform.services.workflow import (
     WorkflowOrchestrationService,
-    WorkflowStepOrchestrationService,  # NEW - Temporal-first
-    WorkflowApprovalService,  # OLD - database-first (still used by old endpoint)
+    WorkflowStepOrchestrationService,
     WorkflowQueryService,
 )
 from core_platform.services.finance.capex import CapExProposalService
@@ -84,6 +83,30 @@ class RejectStepRequest(BaseModel):
         json_schema_extra = {
             "example": {
                 "reason": "Insufficient budget justification"
+            }
+        }
+
+
+class HoldStepRequest(BaseModel):
+    """Request for holding a workflow step"""
+    reason: Optional[str] = Field(None, description="Hold reason (recommended)")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "reason": "Waiting for additional information"
+            }
+        }
+
+
+class ReleaseStepRequest(BaseModel):
+    """Request for releasing a workflow step from hold"""
+    comment: Optional[str] = Field(None, description="Optional release comment")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "comment": "Additional information received, resuming"
             }
         }
 
@@ -670,65 +693,23 @@ async def get_step_run(
 
 
 # ============================================================================
-# Update Step Run (Manual Action)
+# REMOVED: Update Step Run (Manual Action) - REPLACED by semantic endpoints
 # ============================================================================
-@router.post("/{run_id}/steps/{step_id}/complete")
-async def complete_step_run(
-    run_id: UUID,
-    step_id: UUID,
-    request_data: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("workflow.execute")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Complete a manual step run.
-
-    - Used for human approval steps
-    - Records decision and comments
-    - Triggers workflow continuation
-    - Supports: approved, rejected, hold, release
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    # Validate input
-    validated_data = WorkflowExecutionValidator.validate_complete_step_run(request_data)
-
-    # Execute service (session already manages transaction via dependency)
-    service_result = await handler.execute_service(
-        service_class=WorkflowApprovalService,
-        method_name="complete_manual_step",
-        run_id=run_id,
-        step_id=step_id,
-        decision=validated_data["decision"],
-        comments=validated_data.get("comments"),
-        completed_by=current_user.id,
-        account_id=current_user.account_id
-    )
-
-    if not service_result.success:
-        if "not found" in service_result.message.lower():
-            handler.error_response(
-                message=f"Step run {step_id} not found",
-                code="NOT_FOUND",
-                status_code=404
-            )
-        elif "cannot complete" in service_result.message.lower():
-            handler.error_response(
-                message=service_result.message,
-                code="COMPLETE_FORBIDDEN",
-                status_code=403
-            )
-        else:
-            handler.error_response(
-                message=service_result.message,
-                code=service_result.errors[0] if service_result.errors else "COMPLETE_ERROR"
-            )
-
-    return handler.success_response(
-        message="Step completed successfully"
-    )
+# ❌ REMOVED: POST /{run_id}/steps/{step_id}/complete (60 lines)
+#
+# This was a generic "complete" endpoint that accepted decision in body.
+# Replaced by semantic endpoints for better clarity:
+#
+# ✅ Use instead:
+#    POST /{run_id}/steps/{step_id}/approve
+#    POST /{run_id}/steps/{step_id}/reject
+#
+# Benefits:
+#    ✅ Clearer intent (approve vs reject in URL)
+#    ✅ Better API documentation
+#    ✅ Easier to understand
+#    ✅ Consistent with business terminology
+# ============================================================================
 
 
 # ============================================================================
@@ -842,6 +823,92 @@ async def reject_step(
 
 
 # ============================================================================
+# Hold Workflow Step (Semantic Action - Temporal First)
+# ============================================================================
+@router.post("/{run_id}/steps/{step_id}/hold")
+async def hold_step(
+    run_id: UUID,
+    step_id: str,
+    request: HoldStepRequest = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.execute")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Put a specific workflow step on hold (GENERIC - works for all entity types).
+
+    Use when approval decision requires additional information.
+    Workflow will pause until step is released.
+    """
+    handler = ServiceHandler(session, current_user)
+
+    service_result = await handler.execute_service(
+        service_class=WorkflowStepOrchestrationService,
+        method_name="hold_step",
+        workflow_run_id=run_id,
+        step_id=step_id,
+        user_id=current_user.id,
+        reason=request.reason,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
+    )
+
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "HOLD_ERROR"
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message="Hold signal sent successfully"
+    )
+
+
+# ============================================================================
+# Release Workflow Step (Semantic Action - Temporal First)
+# ============================================================================
+@router.post("/{run_id}/steps/{step_id}/release")
+async def release_step(
+    run_id: UUID,
+    step_id: str,
+    request: ReleaseStepRequest = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.execute")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Release a specific workflow step from hold (GENERIC - works for all entity types).
+
+    Resumes workflow execution after hold.
+    Step continues to next step or completes workflow.
+    """
+    handler = ServiceHandler(session, current_user)
+
+    service_result = await handler.execute_service(
+        service_class=WorkflowStepOrchestrationService,
+        method_name="release_step",
+        workflow_run_id=run_id,
+        step_id=step_id,
+        user_id=current_user.id,
+        comment=request.comment,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
+    )
+
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "RELEASE_ERROR"
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message="Release signal sent successfully"
+    )
+
+
+# ============================================================================
 # Get Workflow Run History
 # ============================================================================
 @router.get("/{run_id}/history")
@@ -950,70 +1017,20 @@ async def get_pending_actions(
 
 
 # ============================================================================
-# Bulk Complete Actions
+# REMOVED: Bulk Complete Actions - REPLACED by individual approve/reject calls
 # ============================================================================
-@router.post("/bulk-complete")
-async def bulk_complete_actions(
-    actions: List[Dict[str, Any]] = Body(..., description="List of actions to complete"),
-    _: bool = Depends(PermissionChecker("workflow.execute")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Complete multiple workflow actions at once.
-
-    - Batch approve/reject multiple steps
-    - Useful for bulk approvals
-    - Transactional - all or nothing
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    results = {
-        "total": len(actions),
-        "succeeded": 0,
-        "failed": 0,
-        "errors": []
-    }
-
-    # Process each action (session already manages transaction via dependency)
-    for action in actions:
-        try:
-            # Validate action data
-            validated_data = WorkflowExecutionValidator.validate_complete_step_run(action)
-
-            service_result = await handler.execute_service(
-                service_class=WorkflowApprovalService,
-                method_name="complete_manual_step",
-                run_id=action["run_id"],
-                step_id=action["step_id"],
-                decision=validated_data["decision"],
-                comments=validated_data.get("comments"),
-                completed_by=current_user.id,
-                account_id=current_user.account_id
-            )
-
-            if service_result.success:
-                results["succeeded"] += 1
-            else:
-                results["failed"] += 1
-                results["errors"].append({
-                    "run_id": str(action["run_id"]),
-                    "step_id": str(action["step_id"]),
-                    "error": service_result.message
-                })
-        except Exception as e:
-            results["failed"] += 1
-            results["errors"].append({
-                "run_id": str(action.get("run_id", "unknown")),
-                "step_id": str(action.get("step_id", "unknown")),
-                "error": str(e)
-            })
-
-    return handler.success_response(
-        data=results,
-        message=f"Bulk completion: {results['succeeded']}/{results['total']} succeeded"
-    )
+# ❌ REMOVED: POST /bulk-complete (75 lines)
+#
+# This endpoint used old WorkflowApprovalService (database-first).
+# For bulk approvals, frontend should:
+#   1. Call individual approve/reject endpoints
+#   2. Handle responses individually
+#   3. Show progress (X of Y completed)
+#
+# Future enhancement (if needed):
+#   POST /bulk-approve with array of {run_id, step_id, comment}
+#   Using WorkflowStepOrchestrationService (Temporal-first)
+# ============================================================================
 
 
 # ============================================================================

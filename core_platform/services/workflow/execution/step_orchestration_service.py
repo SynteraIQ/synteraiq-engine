@@ -358,6 +358,254 @@ class WorkflowStepOrchestrationService:
                 errors=[str(e)]
             )
 
+    async def hold_step(
+        self,
+        workflow_run_id: UUID,
+        step_id: str,
+        user_id: UUID,
+        reason: Optional[str] = None,
+        account_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Put a workflow step on hold (GENERIC - works for all entities).
+
+        Similar to approve_step but sends 'hold' decision.
+
+        Args:
+            workflow_run_id: Workflow run ID
+            step_id: Step ID to hold (explicit!)
+            user_id: User putting on hold
+            reason: Hold reason (recommended)
+            account_id: Account ID (for RBAC)
+            workspace_id: Workspace ID (for RBAC)
+
+        Returns:
+            ServiceResult with hold details
+        """
+        try:
+            logger.info(
+                f"═══════════════════════════════════════════════════════════\n"
+                f"⏸️  WORKFLOW STEP ORCHESTRATION - HOLD\n"
+                f"═══════════════════════════════════════════════════════════\n"
+                f"Workflow: {workflow_run_id}\n"
+                f"Step: {step_id}\n"
+                f"User: {user_id}\n"
+                f"Action: HOLD\n"
+                f"═══════════════════════════════════════════════════════════"
+            )
+
+            # Same validation logic as approve/reject
+            workflow_run = await self.workflow_run_repo.get_by_id(workflow_run_id)
+            if not workflow_run:
+                return ServiceResult.error_result(
+                    message="Workflow run not found",
+                    errors=["WORKFLOW_NOT_FOUND"]
+                )
+
+            all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
+
+            target_step = None
+            for step in all_steps:
+                if step.step_id == step_id:
+                    target_step = step
+                    break
+
+            if not target_step:
+                return ServiceResult.error_result(
+                    message=f"Step '{step_id}' not found in workflow",
+                    errors=["STEP_NOT_FOUND"]
+                )
+
+            logger.info(f"Target step: {target_step.step_name} (status={target_step.status})")
+
+            can_hold, rbac_error = await self._validate_can_act_on_step(
+                user_id=user_id,
+                step_run=target_step,
+                workflow_run=workflow_run
+            )
+
+            if not can_hold:
+                logger.warning(f"❌ RBAC DENIED: {rbac_error}")
+                return ServiceResult.error_result(
+                    message=rbac_error or "Not authorized to hold this step",
+                    errors=["UNAUTHORIZED_HOLD"]
+                )
+
+            if target_step.status not in ["pending", "running", "waiting"]:
+                return ServiceResult.error_result(
+                    message=f"Step cannot be held (status: {target_step.status})",
+                    errors=["STEP_NOT_HOLDABLE"],
+                    metadata={"current_status": target_step.status}
+                )
+
+            # Send signal to Temporal
+            await self._ensure_temporal_client()
+
+            signal_data = {
+                "step_id": step_id,
+                "decision": "hold",
+                "user_id": str(user_id),
+                "comment": reason,
+                "timestamp": datetime.utcnow().isoformat()
+            }
+
+            try:
+                workflow_handle = self._temporal_client.get_workflow_handle(
+                    workflow_id=str(workflow_run_id)
+                )
+                await workflow_handle.signal("approval_decision", signal_data)
+                logger.info(f"✅ Hold signal sent to Temporal")
+            except Exception as e:
+                logger.error(f"❌ Failed to send hold signal to Temporal: {e}")
+                return ServiceResult.error_result(
+                    message="Failed to send hold signal",
+                    errors=["SIGNAL_FAILED"],
+                    metadata={"error": str(e)}
+                )
+
+            return ServiceResult.success_result(
+                message=f"Hold signal sent for step '{target_step.step_name}'",
+                data={
+                    "workflow_run_id": str(workflow_run_id),
+                    "step_id": step_id,
+                    "step_name": target_step.step_name,
+                    "held_by": str(user_id),
+                    "hold_reason": reason,
+                    "signal_sent_at": datetime.utcnow().isoformat(),
+                    "note": "Database updates will be performed by Temporal activities"
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Error in hold orchestration: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to orchestrate hold",
+                errors=[str(e)]
+            )
+
+    async def release_step(
+        self,
+        workflow_run_id: UUID,
+        step_id: str,
+        user_id: UUID,
+        comment: Optional[str] = None,
+        account_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Release a workflow step from hold (GENERIC - works for all entities).
+
+        Similar to approve_step but sends 'release' decision.
+
+        Args:
+            workflow_run_id: Workflow run ID
+            step_id: Step ID to release (explicit!)
+            user_id: User releasing from hold
+            comment: Optional release comment
+            account_id: Account ID (for RBAC)
+            workspace_id: Workspace ID (for RBAC)
+
+        Returns:
+            ServiceResult with release details
+        """
+        try:
+            logger.info(
+                f"═══════════════════════════════════════════════════════════\n"
+                f"▶️  WORKFLOW STEP ORCHESTRATION - RELEASE\n"
+                f"═══════════════════════════════════════════════════════════\n"
+                f"Workflow: {workflow_run_id}\n"
+                f"Step: {step_id}\n"
+                f"User: {user_id}\n"
+                f"Action: RELEASE\n"
+                f"═══════════════════════════════════════════════════════════"
+            )
+
+            workflow_run = await self.workflow_run_repo.get_by_id(workflow_run_id)
+            if not workflow_run:
+                return ServiceResult.error_result(
+                    message="Workflow run not found",
+                    errors=["WORKFLOW_NOT_FOUND"]
+                )
+
+            all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
+
+            target_step = None
+            for step in all_steps:
+                if step.step_id == step_id:
+                    target_step = step
+                    break
+
+            if not target_step:
+                return ServiceResult.error_result(
+                    message=f"Step '{step_id}' not found in workflow",
+                    errors=["STEP_NOT_FOUND"]
+                )
+
+            logger.info(f"Target step: {target_step.step_name} (status={target_step.status})")
+
+            can_release, rbac_error = await self._validate_can_act_on_step(
+                user_id=user_id,
+                step_run=target_step,
+                workflow_run=workflow_run
+            )
+
+            if not can_release:
+                logger.warning(f"❌ RBAC DENIED: {rbac_error}")
+                return ServiceResult.error_result(
+                    message=rbac_error or "Not authorized to release this step",
+                    errors=["UNAUTHORIZED_RELEASE"]
+                )
+
+            # Send signal to Temporal
+            await self._ensure_temporal_client()
+
+            signal_data = {
+                "step_id": step_id,
+                "decision": "release",
+                "user_id": str(user_id),
+                "comment": comment,
+                "timestamp": datetime.utcnow().isoformat()
+            }
+
+            try:
+                workflow_handle = self._temporal_client.get_workflow_handle(
+                    workflow_id=str(workflow_run_id)
+                )
+                await workflow_handle.signal("approval_decision", signal_data)
+                logger.info(f"✅ Release signal sent to Temporal")
+            except Exception as e:
+                logger.error(f"❌ Failed to send release signal to Temporal: {e}")
+                return ServiceResult.error_result(
+                    message="Failed to send release signal",
+                    errors=["SIGNAL_FAILED"],
+                    metadata={"error": str(e)}
+                )
+
+            next_steps = [s for s in all_steps if s.sequence > target_step.sequence]
+            next_step_name = next_steps[0].step_name if next_steps else None
+
+            return ServiceResult.success_result(
+                message=f"Release signal sent for step '{target_step.step_name}'",
+                data={
+                    "workflow_run_id": str(workflow_run_id),
+                    "step_id": step_id,
+                    "step_name": target_step.step_name,
+                    "released_by": str(user_id),
+                    "comment": comment,
+                    "next_step": next_step_name,
+                    "signal_sent_at": datetime.utcnow().isoformat(),
+                    "note": "Database updates will be performed by Temporal activities"
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Error in release orchestration: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to orchestrate release",
+                errors=[str(e)]
+            )
+
     async def _validate_can_act_on_step(
         self,
         user_id: UUID,
