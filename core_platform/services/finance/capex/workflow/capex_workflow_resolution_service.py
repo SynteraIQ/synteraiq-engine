@@ -442,7 +442,7 @@ class CapExWorkflowResolutionService:
             initiator_email=submitter_email,
             triggered_at=proposal.submitted_at or datetime.now(timezone.utc),
             assigned_to_users=[initiator_id],
-            status="pending",  # ✅ Start as pending, workflow will auto-complete
+            # status defaults to 'completed' - trigger is a record of past action
             metadata={
                 "proposal_no": proposal.proposal_no,
                 "amount": float(proposal.amount),
