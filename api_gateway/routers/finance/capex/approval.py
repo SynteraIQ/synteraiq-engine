@@ -201,7 +201,7 @@ async def get_approval_detail(
 
 
 # ============================================================================
-# Approve Workflow Step (NEW - delegates to workflow execution)
+# Approve Workflow Step (ORCHESTRATION - RBAC + Signal)
 # ============================================================================
 @router.post("/{workflow_run_id}/approve")
 async def approve_workflow_step(
@@ -212,41 +212,49 @@ async def approve_workflow_step(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
-    Approve the current pending step in a workflow.
+    Approve CapEx proposal workflow step.
 
-    This endpoint delegates to the generic workflow execution service.
-    It finds the current pending step and completes it with 'approved' decision.
+    This endpoint:
+    1. Validates user permissions (RBAC)
+    2. Checks approval context (proposal, workflow, step)
+    3. Sends signal to Temporal
+    4. Returns enriched response for UI
+
+    Database updates happen via Temporal activities (not here!).
+    This ensures consistency and recoverability.
     """
     handler = ServiceHandler(session, current_user)
 
     # Get comment from request body
-    comment = request_body.get("reason") or request_body.get("comment", "Approved")
+    comment = request_body.get("reason") or request_body.get("comment")
 
-    # Use WorkflowApprovalService directly
-    from core_platform.services.workflow.execution import WorkflowApprovalService
+    # Use ApprovalOrchestrationService (RBAC + signal sending)
+    from core_platform.services.finance.capex import ApprovalOrchestrationService
 
     service_result = await handler.execute_service(
-        service_class=WorkflowApprovalService,
-        method_name="approve_workflow_step",
+        service_class=ApprovalOrchestrationService,
+        method_name="approve_step",
         workflow_run_id=workflow_run_id,
         user_id=current_user.id,
-        comment=comment
+        comment=comment,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
     )
 
     if not service_result.success:
-        handler.error_response(
+        return handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "APPROVE_ERROR"
         )
 
     return handler.success_response(
         data=service_result.data,
-        message="Step approved successfully"
+        message="Approval signal sent successfully"
     )
 
 
 # ============================================================================
-# Reject Workflow Step (NEW - delegates to workflow execution)
+# Reject Workflow Step (ORCHESTRATION - RBAC + Signal)
 # ============================================================================
 @router.post("/{workflow_run_id}/reject")
 async def reject_workflow_step(
@@ -257,43 +265,53 @@ async def reject_workflow_step(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
-    Reject the current pending step in a workflow.
-
-    This endpoint delegates to the generic workflow execution service.
-    It finds the current pending step and completes it with 'rejected' decision.
+    Reject CapEx proposal workflow step.
+    
+    This endpoint:
+    1. Validates user permissions (RBAC)
+    2. Checks approval context (proposal, workflow, step)
+    3. Sends rejection signal to Temporal
+    4. Returns enriched response for UI
+    
+    Database updates happen via Temporal activities (not here!).
+    This ensures consistency and recoverability.
     """
     handler = ServiceHandler(session, current_user)
 
-    # Get reason from request body (required for rejection)
-    reason = request_body.get("reason") or request_body.get("comment", "Rejected")
+    # Get reason from request body (recommended for rejection)
+    reason = request_body.get("reason") or request_body.get("comment")
 
-    # Use WorkflowApprovalService directly
-    from core_platform.services.workflow.execution import WorkflowApprovalService
+    # Use ApprovalOrchestrationService (RBAC + signal sending)
+    from core_platform.services.finance.capex import ApprovalOrchestrationService
 
     service_result = await handler.execute_service(
-        service_class=WorkflowApprovalService,
-        method_name="reject_workflow_step",
+        service_class=ApprovalOrchestrationService,
+        method_name="reject_step",
         workflow_run_id=workflow_run_id,
         user_id=current_user.id,
-        reason=reason
+        reason=reason,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
     )
 
     if not service_result.success:
-        handler.error_response(
+        return handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "REJECT_ERROR"
         )
 
     return handler.success_response(
         data=service_result.data,
-        message="Step rejected successfully"
+        message="Rejection signal sent successfully"
     )
 
 
 
 # ============================================================================
-# Hold Workflow (NEW - delegates to workflow execution)
+# Hold Workflow (TODO - Migrate to ApprovalOrchestrationService)
 # ============================================================================
+# TODO: Implement hold_step() in ApprovalOrchestrationService
+#       Similar to approve_step/reject_step but sends "hold" signal
 @router.post("/{workflow_run_id}/hold")
 async def hold_workflow(
     workflow_run_id: UUID,
@@ -336,8 +354,10 @@ async def hold_workflow(
 
 
 # ============================================================================
-# Release Workflow (NEW - delegates to workflow execution)
+# Release Workflow (TODO - Migrate to ApprovalOrchestrationService)
 # ============================================================================
+# TODO: Implement release_step() in ApprovalOrchestrationService
+#       Similar to approve_step/reject_step but sends "release" signal
 @router.post("/{workflow_run_id}/release")
 async def release_workflow(
     workflow_run_id: UUID,
