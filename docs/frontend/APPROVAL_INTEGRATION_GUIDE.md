@@ -60,11 +60,11 @@ export const useApprovalList = (myApprovalsOnly: boolean = true) => {
       const response = await fetch(
         `/api/v1/playbooks/capex/approvals/search?my_approvals=${myApprovalsOnly}&page=1&page_size=100`
       );
-      
+
       if (!response.ok) {
         throw new Error('Failed to fetch approvals');
       }
-      
+
       return response.json() as Promise<ApprovalListResponse>;
     },
     refetchInterval: 30000, // Refresh every 30 seconds
@@ -226,7 +226,7 @@ export const ApprovalCard = ({ approval }: ApprovalCardProps) => {
         step_id: approval.workflow.current_step_id,
         comment: comment || undefined,
       });
-      
+
       toast.success(`Approved ${approval.proposal.proposal_no}`);
     } catch (error) {
       toast.error(error.message);
@@ -239,14 +239,14 @@ export const ApprovalCard = ({ approval }: ApprovalCardProps) => {
       <p>Amount: {approval.proposal.amount_display}</p>
       <p>Department: {approval.proposal.department_name}</p>
       <p>Current Step: {approval.workflow.current_step_name}</p>
-      
+
       <textarea
         value={comment}
         onChange={(e) => setComment(e.target.value)}
         placeholder="Add approval comment (optional)"
         className="w-full p-2 border rounded"
       />
-      
+
       <Button
         onClick={handleApprove}
         loading={approveStep.isPending}
@@ -346,7 +346,7 @@ const RejectButton = ({ approval }: { approval: ApprovalItem }) => {
         step_id: approval.workflow.current_step_id,
         reason: reason,
       });
-      
+
       toast.success(`Rejected ${approval.proposal.proposal_no}`);
       setShowDialog(false);
     } catch (error) {
@@ -368,10 +368,10 @@ const RejectButton = ({ approval }: { approval: ApprovalItem }) => {
           <DialogHeader>
             <DialogTitle>Reject Proposal</DialogTitle>
           </DialogHeader>
-          
+
           <div className="space-y-4">
             <p>Rejecting: {approval.proposal.proposal_no}</p>
-            
+
             <textarea
               value={reason}
               onChange={(e) => setReason(e.target.value)}
@@ -380,7 +380,7 @@ const RejectButton = ({ approval }: { approval: ApprovalItem }) => {
               rows={4}
             />
           </div>
-          
+
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowDialog(false)}>
               Cancel
@@ -763,7 +763,7 @@ export const ApprovalList = () => {
           toast.success('Put on hold successfully!');
           break;
       }
-      
+
       setAction(null);
       setComment('');
       setSelectedApproval(null);
@@ -775,7 +775,7 @@ export const ApprovalList = () => {
   return (
     <div className="space-y-4">
       <h2 className="text-2xl font-bold">My Approvals</h2>
-      
+
       {approvals?.items.map((approval) => (
         <div key={approval.workflow.workflow_run_id} className="border rounded-lg p-4">
           {/* Proposal Info */}
@@ -816,7 +816,7 @@ export const ApprovalList = () => {
             >
               Approve
             </Button>
-            
+
             <Button
               variant="destructive"
               onClick={() => {
@@ -827,7 +827,7 @@ export const ApprovalList = () => {
             >
               Reject
             </Button>
-            
+
             <Button
               variant="outline"
               onClick={() => {
@@ -852,7 +852,7 @@ export const ApprovalList = () => {
               {action === 'hold' && 'Put On Hold'}
             </DialogTitle>
           </DialogHeader>
-          
+
           <div className="space-y-4">
             <p>
               Proposal: {selectedApproval?.proposal.proposal_no}
@@ -860,7 +860,7 @@ export const ApprovalList = () => {
             <p>
               Current Step: {selectedApproval?.workflow.current_step_name}
             </p>
-            
+
             <textarea
               value={comment}
               onChange={(e) => setComment(e.target.value)}
@@ -875,7 +875,7 @@ export const ApprovalList = () => {
               rows={4}
             />
           </div>
-          
+
           <DialogFooter>
             <Button variant="outline" onClick={() => setAction(null)}>
               Cancel
