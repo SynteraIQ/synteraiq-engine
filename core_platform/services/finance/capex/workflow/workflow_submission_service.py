@@ -386,10 +386,10 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"🏭 Workflow Definition: {workflow_def.id} - {workflow_def.name}")
             logger.info(f"🎯 Workflow Run: {workflow_run.id} (Run #{workflow_run.run_number})")
             logger.info(f"📋 Steps Created: {step_count}")
-            logger.info(f"📄 Proposal Status: {proposal.status} (unchanged - executor will update)")
-            logger.info(f"🔒 Is Locked: {proposal.is_locked} (unchanged - executor will lock)")
-            logger.info(f"⏱️ Temporal: {'Started: ' + temporal_workflow_id if temporal_workflow_id else 'Not started (database-only mode)'}")
-            logger.info(f"ℹ️  Next: Workflow executor will set status='pending_approval' and lock when processing starts")
+            logger.info(f"📄 Proposal Status: {proposal.status}")
+            logger.info(f"🔒 Is Locked: {proposal.is_locked}")
+            logger.info(f"⏱️  Temporal: {'Started: ' + temporal_workflow_id if temporal_workflow_id else 'Not started (database-only mode)'}")
+            logger.info(f"✅ Trigger step auto-completed, proposal ready for approval")
             logger.info("="*80)
 
             result_data = {
@@ -824,6 +824,29 @@ class WorkflowSubmissionService(BaseService):
             )
             self.session.add(step_run)
 
+            # If trigger step is auto-completed, update proposal status immediately
+            # (Don't wait for Temporal executor - it won't process completed steps)
+            if idx == 0 and step_type == 'trigger' and initial_status == 'completed':
+                logger.info(
+                    f"✓ Trigger step created as completed (sequence 0). "
+                    f"Updating proposal status immediately..."
+                )
+
+                # Use entity lifecycle handler
+                from .capex_workflow_lifecycle_handler import CapExProposalWorkflowLifecycleHandler
+                handler = CapExProposalWorkflowLifecycleHandler(self.session)
+
+                await handler.on_workflow_started(
+                    proposal_id=proposal.id,
+                    workflow_run_id=workflow_run.id,
+                    step_name=step_name
+                )
+
+                logger.info(
+                    f"✅ Proposal status updated: {proposal.status} "
+                    f"(triggered by auto-completed trigger step)"
+                )
+
         # FastAPI will commit at end of request
         logger.info(f"✓ Created {len(workflow_steps)} StepRuns")
 
@@ -838,54 +861,38 @@ class WorkflowSubmissionService(BaseService):
         notes: Optional[str]
     ):
         """
-        Link proposal to workflow infrastructure AND lock immediately.
+        Link proposal to workflow infrastructure.
 
-        CRITICAL: Lock proposal immediately to prevent race conditions:
-        - User editing proposal while workflow starts
-        - User deleting proposal (orphan workflow)
-        - User submitting again (duplicate workflows)
+        Note: Status and locking are handled by lifecycle handler in _create_step_runs()
+        when trigger step is created. This method just links the workflow references.
 
-        Status: 'draft' → 'submitted' (intermediate state)
-        Lock: False → True (immediate)
-
-        Activity will transition: 'submitted' → 'pending_approval' when processing starts
+        Lock: False → True (via handler)
+        Status: 'draft' → 'pending_approval' (via handler)
         """
 
-        logger.info(f"Linking proposal to workflow and locking...")
+        logger.info(f"Linking proposal to workflow...")
 
         # Link to workflow
         proposal.workflow_definition_id = workflow_def.id
         proposal.workflow_run_id = workflow_run.id
 
-        # LOCK IMMEDIATELY to prevent concurrent modifications
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        lock_timeout_minutes = 5  # Auto-recovery after 5 minutes if workflow doesn't start
-
-        proposal.status = 'submitted'  # Intermediate state (before 'pending_approval')
-        proposal.is_locked = True
-        proposal.locked_at = now
-        proposal.locked_by = current_user_id
-        proposal.lock_reason = 'workflow_submitted'
-        proposal.lock_timeout = now + timedelta(minutes=lock_timeout_minutes)
+        # Note: Status, locking handled by CapExProposalWorkflowLifecycleHandler
+        # when trigger step is created as 'completed' in _create_step_runs()
 
         proposal.workflow_state = {
             'workflow_run_id': str(workflow_run.id),
             'run_number': workflow_run.run_number,
-            'submitted_at': datetime.now(timezone.utc).isoformat(),
-            'status': 'submitted',  # Track in state too
-            'awaiting_executor': True  # Flag for executor to transition to 'pending_approval'
+            'submitted_at': datetime.now(timezone.utc).isoformat()
         }
         # Note: submitted_by, submitted_at already set at start of submit_proposal_to_workflow()
+        # Note: status, is_locked already set by lifecycle handler in _create_step_runs()
         proposal.updated_by = current_user_id
         # FastAPI will commit at end of request
 
-        logger.info(f"✓ Proposal linked to workflow and LOCKED")
-        logger.info(f"  Status: draft → 'submitted' (locked for processing)")
-        logger.info(f"  Is Locked: True (prevents concurrent edits)")
-        logger.info(f"  Locked By: {current_user_id}")
-        logger.info(f"  Lock Timeout: {lock_timeout_minutes} minutes (auto-recovery if workflow fails)")
+        logger.info(f"✓ Proposal linked to workflow")
+        logger.info(f"  Status: {proposal.status} (set by lifecycle handler)")
+        logger.info(f"  Is Locked: {proposal.is_locked}")
         logger.info(f"  Workflow Run ID: {proposal.workflow_run_id}")
-        logger.info(f"  ℹ️  Workflow executor will transition to 'pending_approval' when first step starts")
 
     async def _resolve_step_assignees(
         self,

@@ -80,10 +80,10 @@ class TriggerStepConfig(BaseStepConfig):
         description="Why workflow was triggered (optional)"
     )
 
-    # Status (pending initially, then auto-completed by workflow)
-    status: Literal["pending", "completed"] = Field(
-        default="pending",
-        description="Status: pending (initial) or completed (after auto-complete)"
+    # Status (always completed - trigger is a record of past action, not future action)
+    status: Literal["completed"] = Field(
+        default="completed",
+        description="Trigger steps are always completed (they record what already happened)"
     )
 
     # Auto-complete flag
