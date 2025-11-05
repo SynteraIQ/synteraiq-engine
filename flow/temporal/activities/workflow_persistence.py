@@ -381,59 +381,83 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                         if timeout_hours:
                             due_at = started_at + timedelta(hours=timeout_hours)
 
-            # ✅ Runtime Resolution: Resolve users for BUSINESS_ROLE assignment
+            # ✅ Runtime Resolution: Resolve users based on assignment_type
             if step_config and not assigned_to:
                 assignment_type = step_config.get("assignment_type")
 
-                if assignment_type == "BUSINESS_ROLE":
-                    business_role_id = step_config.get("business_role_id")
-                    business_role_code = step_config.get("business_role_code", "Unknown")
+                if assignment_type in ["ROLE", "BUSINESS_ROLE", "DYNAMIC"]:
+                    # Get assignment metadata
+                    role_info = (
+                        step_config.get('assigned_to_role') or
+                        step_config.get('business_role_code') or
+                        step_config.get('assigned_to_dynamic') or
+                        'N/A'
+                    )
 
-                    if business_role_id:
-                        logger.info(
-                            f"  🔄 Runtime resolution: Resolving users for BUSINESS_ROLE "
-                            f"{business_role_code} (id={business_role_id})"
+                    logger.info(
+                        f"  🔄 Runtime resolution: Resolving users for {assignment_type} "
+                        f"assignment ({role_info})"
+                    )
+
+                    try:
+                        # Import resolution utilities
+                        from core_platform.entities.workflow.steps.assignment_types import (
+                            AssignmentResolutionContext,
+                            resolve_assignment
                         )
 
-                        try:
-                            # Import resolution service
-                            from core_platform.services.workflow.core import ApproverResolutionService
-                            from core_platform.repositories.core import BusinessRoleRepository
+                        # Get entity for dynamic resolution
+                        entity = None
+                        entity_id = workflow_run.entity_id
+                        entity_type = workflow_run.entity_type
 
-                            # Resolve users
-                            business_role_repo = BusinessRoleRepository(session)
-                            approver_service = ApproverResolutionService(session, business_role_repo)
+                        # Load entity if needed for DYNAMIC resolution
+                        if assignment_type == "DYNAMIC" and entity_id:
+                            if entity_type == "capex_proposal":
+                                from core_platform.entities.finance.capex import CapExProposal
+                                from sqlalchemy import select
 
-                            approvers = await approver_service.resolve_approvers_for_role(
-                                business_role_id=UUID(business_role_id),
-                                account_id=workflow_run.account_id,
-                                department_id=workflow_run.entity_snapshot.get('department_id') if workflow_run.entity_snapshot else None,
-                                workspace_id=workflow_run.workspace_id
+                                stmt = select(CapExProposal).where(CapExProposal.id == entity_id)
+                                result = await session.execute(stmt)
+                                entity = result.scalar_one_or_none()
+
+                        # Create resolution context
+                        context = AssignmentResolutionContext(
+                            entity=entity,
+                            entity_type=entity_type,
+                            workspace_id=workflow_run.workspace_id,
+                            account_id=workflow_run.account_id,
+                            session=session
+                        )
+
+                        # Resolve assignment
+                        assigned_to = await resolve_assignment(
+                            assignment_type=assignment_type,
+                            assignment_config=step_config,
+                            context=context
+                        )
+
+                        if assigned_to:
+                            logger.info(
+                                f"  ✅ Resolved {len(assigned_to)} user(s) for {assignment_type} "
+                                f"assignment ({role_info})"
                             )
-
-                            if approvers:
-                                assigned_to = [str(user.id) for user in approvers]
-                                logger.info(
-                                    f"  ✅ Resolved {len(assigned_to)} user(s) for {business_role_code}: "
-                                    f"{[u.email for u in approvers]}"
-                                )
-                            else:
-                                # ⚠️ No users found - log warning but don't fail
-                                # Admin needs to assign users to this role
-                                logger.warning(
-                                    f"  ⚠️ No users found for BUSINESS_ROLE {business_role_code} "
-                                    f"in account {workflow_run.account_id}. "
-                                    f"Step will remain pending until users are assigned."
-                                )
-                                assigned_to = []
-
-                        except Exception as e:
-                            logger.error(
-                                f"  ❌ Failed to resolve users for BUSINESS_ROLE {business_role_code}: {e}",
-                                exc_info=True
+                        else:
+                            # ⚠️ No users found - log warning but don't fail
+                            logger.warning(
+                                f"  ⚠️ No users found for {assignment_type} assignment ({role_info}) "
+                                f"in account {workflow_run.account_id}. "
+                                f"Step will remain pending until users are assigned."
                             )
-                            # Don't fail the workflow - just log and continue
                             assigned_to = []
+
+                    except Exception as e:
+                        logger.error(
+                            f"  ❌ Failed to resolve users for {assignment_type} assignment ({role_info}): {e}",
+                            exc_info=True
+                        )
+                        # Don't fail the workflow - just log and continue
+                        assigned_to = []
 
             # Upsert step run (idempotent)
             # Note: assigned_to and due_at are stored in context metadata

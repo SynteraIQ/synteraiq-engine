@@ -83,7 +83,7 @@ if step_config and not assigned_to:
     if step_config.get("assignment_type") == "BUSINESS_ROLE":
         # Resolve users NOW (when step activates)
         approvers = await approver_service.resolve_approvers_for_role(...)
-        
+
         if approvers:
             assigned_to = [str(user.id) for user in approvers]
             logger.info(f"✅ Resolved {len(assigned_to)} users")
@@ -128,7 +128,7 @@ Check: assignment_type == "BUSINESS_ROLE"?
   ↓ YES
 Resolve users from business role NOW
   ↓
-Found users? 
+Found users?
   - YES: Assign to users, continue ✅
   - NO: Log warning, step waits ⚠️
 ```
@@ -288,7 +288,7 @@ INFO: ✅ Resolved 1 user(s) for VP: ['vp@example.com']
 ### Check Step Configuration
 ```sql
 -- Get workflow definition for a proposal
-SELECT 
+SELECT
     wd.name,
     wd.definition->'step_groups'->0->'steps' as steps
 FROM workflow_runs wr
@@ -304,7 +304,7 @@ WHERE wr.entity_id = '<proposal_id>';
 ### Check Step Runs
 ```sql
 -- Get step runs and their assigned users
-SELECT 
+SELECT
     step_name,
     status,
     context->'assigned_to' as assigned_users
@@ -319,8 +319,8 @@ WHERE workflow_run_id = '<workflow_run_id>';
 
 ## 📝 Commit Details
 
-**Commit:** `9984ef08`  
-**Branch:** `dev`  
+**Commit:** `9984ef08`
+**Branch:** `dev`
 **Message:** `feat: implement runtime user resolution for BUSINESS_ROLE assignments`
 
 **Files Changed:**
