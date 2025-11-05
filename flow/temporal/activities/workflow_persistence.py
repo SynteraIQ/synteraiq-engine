@@ -830,12 +830,12 @@ async def _handle_entity_workflow_lifecycle_event(
 
     ADDING ENTITY #2 (e.g., PurchaseOrder):
     Step 1: Create handler class
-      core_platform/services/procurement/purchase_order/
+      core_platform/services/procurement/workflow/
         po_workflow_lifecycle_handler.py
 
     Step 2: Add elif here:
       elif workflow_run.entity_type == 'PurchaseOrder':
-          from core_platform.services.procurement import POWorkflowLifecycleHandler
+          from core_platform.services.procurement.workflow import POWorkflowLifecycleHandler
           handler = POWorkflowLifecycleHandler(session)
           ...
 
@@ -856,7 +856,7 @@ async def _handle_entity_workflow_lifecycle_event(
     try:
         # Route to entity-specific handler
         if workflow_run.entity_type == 'CapExProposal':
-            from core_platform.services.finance.capex.proposal import CapExProposalWorkflowLifecycleHandler
+            from core_platform.services.finance.capex.workflow import CapExProposalWorkflowLifecycleHandler
 
             handler = CapExProposalWorkflowLifecycleHandler(session)
 
@@ -898,7 +898,7 @@ async def _handle_entity_workflow_lifecycle_event(
 
         # FUTURE: Add more entity types here (copy pattern above)
         # elif workflow_run.entity_type == 'PurchaseOrder':
-        #     from core_platform.services.procurement import POWorkflowLifecycleHandler
+        #     from core_platform.services.procurement.workflow import POWorkflowLifecycleHandler
         #     handler = POWorkflowLifecycleHandler(session)
         #     if event_type == 'started':
         #         await handler.on_workflow_started(...)

@@ -18,7 +18,7 @@ Provide a clean, extensible way for different entity types to handle workflow li
 
 **Files:**
 ```
-core_platform/services/finance/capex/proposal/
+core_platform/services/finance/capex/workflow/
   capex_workflow_lifecycle_handler.py   ← Handler implementation
 
 flow/temporal/activities/
@@ -33,7 +33,7 @@ flow/temporal/activities/
 ### **Step 1: Create Handler Class** (Copy Pattern)
 
 ```python
-# core_platform/services/procurement/purchase_order/po_workflow_lifecycle_handler.py
+# core_platform/services/procurement/workflow/po_workflow_lifecycle_handler.py
 
 from typing import Optional
 from uuid import UUID

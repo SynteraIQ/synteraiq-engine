@@ -227,7 +227,7 @@ Created migration + applied
 - `core_platform/entities/workflow/steps/conditional_step.py`
 
 **Services:**
-- `core_platform/services/finance/capex/proposal/capex_workflow_lifecycle_handler.py`
+- `core_platform/services/finance/capex/workflow/capex_workflow_lifecycle_handler.py`
 
 **Migrations:**
 - `alembic/versions/20251104_add_typed_workflow_steps.py`
