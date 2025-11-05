@@ -27,8 +27,10 @@ from api_gateway.contracts.v1.common.pagination import (
 )
 from api_gateway.utils.pagination_helper import build_paginated_response
 
-# ApprovalService deleted - using workflow services directly
-from core_platform.services.workflow.execution import WorkflowQueryService, WorkflowApprovalService
+# Approval queries - orchestrates proposal + workflow data
+from core_platform.services.finance.capex import ApprovalQueryService
+# Workflow actions - approve/reject/hold/release
+from core_platform.services.workflow.execution import WorkflowApprovalService
 router = APIRouter(prefix="/playbooks/{playbook_slug}/approvals", tags=["Approvals"])
 
 
@@ -81,19 +83,17 @@ async def search_approvals_get(
 
     handler = ServiceHandler(session, current_user)
 
-    # ✅ Use WorkflowQueryService (workflow domain service)
+    # ✅ Use ApprovalQueryService (orchestrates proposal + workflow)
+    # Single service call = Single RBAC check (no security holes!)
     service_result = await handler.execute_service(
-        service_class=WorkflowQueryService,
-        method_name="list_workflow_runs",
+        service_class=ApprovalQueryService,
+        method_name="list_approvals_for_user",
+        user_id=current_user.id if my_approvals else None,
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        entity_type='capex_proposal',  # ✅ CapEx approvals only
         status=status,
+        category=category,
         search_term=search,
-        date_from=date_from,
-        date_to=date_to,
-        sort_by=sort_by,
-        sort_order=sort_order,
         limit=page_size,
         offset=(page - 1) * page_size
     )

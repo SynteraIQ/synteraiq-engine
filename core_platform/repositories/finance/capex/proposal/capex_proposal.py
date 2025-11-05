@@ -59,6 +59,38 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def find_by_ids(
+        self,
+        proposal_ids: List[UUID],
+        account_id: Optional[UUID] = None
+    ) -> List[CapExProposal]:
+        """
+        Batch fetch proposals by IDs.
+        
+        Args:
+            proposal_ids: List of proposal UUIDs
+            account_id: Optional account UUID for security filtering
+        
+        Returns:
+            List of CapExProposal entities
+        """
+        if not proposal_ids:
+            return []
+        
+        stmt = select(CapExProposal).where(
+            CapExProposal.id.in_(proposal_ids)
+        ).options(
+            selectinload(CapExProposal.aop_project),
+            selectinload(CapExProposal.submitter),
+            selectinload(CapExProposal.department_entity)
+        )
+        
+        if account_id:
+            stmt = stmt.where(CapExProposal.account_id == account_id)
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
     async def update_proposal(
         self,
         proposal_id: UUID,
