@@ -65,16 +65,20 @@ class WorkflowRecoveryService(BaseService):
         max_recoveries: int = 100
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Find and recover proposals stuck in 'submitted' state with expired lock_timeout.
+        Find and recover proposals stuck in workflow with expired lock_timeout.
 
         This should be called by a scheduled job (e.g., every 1-5 minutes).
 
         Recovery Logic:
-        1. Find proposals with status='submitted' AND lock_timeout < now
+        1. Find proposals with lock_timeout < now (regardless of status)
         2. Check workflow run status in database
         3. Check Temporal workflow status (if available)
-        4. If workflow failed/not found, unlock proposal
+        4. If workflow failed/not found, unlock proposal and reset to draft
         5. If workflow is healthy but slow, extend timeout
+
+        Note: Since we removed 'submitted' status, proposals go straight to
+        'pending_approval'. Recovery handles cases where Temporal fails AFTER
+        the database transaction commits.
 
         Args:
             max_recoveries: Maximum proposals to recover per run
@@ -300,7 +304,7 @@ class WorkflowRecoveryService(BaseService):
         # Workflow completed - shouldn't be in 'submitted' state
         if workflow_run.status in ['completed', 'approved']:
             logger.error(
-                f"Proposal {proposal.id}: Workflow completed but proposal still submitted"
+                f"Proposal {proposal.id}: Workflow completed but proposal still in workflow state"
             )
             return "unlock"
 

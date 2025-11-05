@@ -31,7 +31,6 @@ from core_platform.constants import (
 # Import string constants from core_platform.constants
 from core_platform.constants import (
     PROPOSAL_STATUS_DRAFT,
-    PROPOSAL_STATUS_SUBMITTED,
     PROPOSAL_STATUS_PENDING_APPROVAL,
     PROPOSAL_STATUS_APPROVED,
     PROPOSAL_STATUS_REJECTED,
@@ -90,7 +89,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         # Check constraints for data integrity
         CheckConstraint('amount > 0', name='ck_capex_positive_amount'),
         CheckConstraint(
-            "status IN ('draft', 'submitted', 'pending_approval', 'approved', 'rejected', 'on_hold', 'cancelled')",
+            "status IN ('draft', 'pending_approval', 'approved', 'rejected', 'on_hold', 'cancelled', 'withdrawn')",
             name='ck_capex_valid_status'
         ),
         CheckConstraint(

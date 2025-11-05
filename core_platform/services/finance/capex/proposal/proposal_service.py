@@ -89,9 +89,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
     # Proposal Status State Machine
     VALID_STATUS_TRANSITIONS = {
-        'draft': ['submitted', 'pending_approval', 'cancelled'],  # Added 'submitted'
-        'submitted': ['pending_approval', 'draft', 'cancelled'],  # NEW: Intermediate state
-        'pending_approval': ['approved', 'rejected', 'returned', 'on_hold', 'cancelled'],
+        'draft': ['pending_approval', 'cancelled', 'withdrawn'],
+        'pending_approval': ['approved', 'rejected', 'returned', 'on_hold', 'cancelled', 'withdrawn'],
         'returned': ['pending_approval', 'draft', 'cancelled'],
         'approved': [],  # Terminal state
         'rejected': [],  # Terminal state

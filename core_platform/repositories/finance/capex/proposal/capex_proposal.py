@@ -576,14 +576,18 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         max_results: int = 100
     ) -> List[CapExProposal]:
         """
-        Find proposals stuck in 'submitted' state with expired lock_timeout.
+        Find proposals stuck with expired lock_timeout.
 
         Used by WorkflowRecoveryService for automatic recovery.
 
+        NOTE: With new architecture, proposals go straight to 'pending_approval'
+        in same transaction, so this should rarely find anything. Kept for
+        edge cases where Temporal crashes after DB commit.
+
         Criteria:
-        - status = 'submitted'
         - is_locked = True
         - lock_timeout < now (timeout expired)
+        - lock_timeout IS NOT NULL (if null, workflow is healthy)
         - deleted_at is NULL
 
         Args:
@@ -596,8 +600,8 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
 
         stmt = select(CapExProposal).where(
             and_(
-                CapExProposal.status == 'submitted',
                 CapExProposal.is_locked == True,
+                CapExProposal.lock_timeout.isnot(None),  # Has timeout set
                 CapExProposal.lock_timeout < now,  # Timeout expired
                 CapExProposal.deleted_at.is_(None)
             )

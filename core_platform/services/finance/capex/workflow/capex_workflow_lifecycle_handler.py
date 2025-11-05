@@ -77,17 +77,17 @@ class CapExProposalWorkflowLifecycleHandler:
                 code="PROPOSAL_NOT_FOUND"
             )
 
-        # Only update if still in 'submitted' state (idempotency)
-        if proposal.status != 'submitted':
+        # Only update if in 'draft' state (idempotency)
+        if proposal.status != 'draft':
             logger.warning(
-                f"Proposal {proposal_id} status is '{proposal.status}', expected 'submitted'. "
+                f"Proposal {proposal_id} status is '{proposal.status}', expected 'draft'. "
                 f"Skipping workflow start update (already processed)."
             )
             return
 
         logger.info(
             f"Updating proposal {proposal_id} on workflow start | "
-            f"status: submitted → pending_approval | "
+            f"status: {proposal.status} → pending_approval | "
             f"first_step: {step_name}"
         )
 

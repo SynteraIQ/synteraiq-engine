@@ -139,7 +139,6 @@ ApprovalPermission = Literal[
 
 # Proposal Status
 PROPOSAL_STATUS_DRAFT = "draft"
-PROPOSAL_STATUS_SUBMITTED = "submitted"
 PROPOSAL_STATUS_PENDING_APPROVAL = "pending_approval"
 PROPOSAL_STATUS_APPROVED = "approved"
 PROPOSAL_STATUS_REJECTED = "rejected"
@@ -149,7 +148,6 @@ PROPOSAL_STATUS_WITHDRAWN = "withdrawn"
 
 ProposalStatus = Literal[
     "draft",
-    "submitted",
     "pending_approval",
     "approved",
     "rejected",
