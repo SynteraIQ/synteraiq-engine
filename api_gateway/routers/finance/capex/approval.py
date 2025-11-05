@@ -84,7 +84,7 @@ async def search_approvals_get(
     # ✅ Use WorkflowQueryService (workflow domain service)
     service_result = await handler.execute_service(
         service_class=WorkflowQueryService,
-        method_name="list_workflow_runs_with_enrichment",
+        method_name="list_workflow_runs",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
         entity_type='capex_proposal',  # ✅ CapEx approvals only
