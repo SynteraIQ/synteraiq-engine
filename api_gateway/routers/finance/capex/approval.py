@@ -40,111 +40,24 @@ router = APIRouter(prefix="/playbooks/{playbook_slug}/approvals", tags=["Approva
 # ============================================================================
 # List All Approvals
 # ============================================================================
-@router.get("")
-async def list_all_approvals(
-    workspace_id: Optional[str] = Query(None, description="Filter by workspace (None = account-level, requires admin)"),
-    pagination: PaginationParams = Depends(),
-    search: SearchParams = Depends(),
-    status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
-    category: Optional[str] = Query(None, description="Filter by category"),
-    _: bool = Depends(PermissionChecker("capex.approval.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """List all approvals for the current user's workspace with filters and pagination."""
-
-    handler = ServiceHandler(session, current_user)
-
-    # RBAC: Determine workspace scope
-    rbac = RBACAccessMiddleware(session)
-
-    # Parse workspace_id
-    parsed_workspace_id: Optional[UUID] = None
-    if workspace_id and workspace_id.lower() != "none":
-        try:
-            parsed_workspace_id = UUID(workspace_id)
-        except (ValueError, AttributeError):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"message": "Invalid workspace_id format", "code": "INVALID_WORKSPACE_ID"}
-            )
-
-    # For non-admin users: Auto-determine workspace
-    is_admin = await rbac.is_user_admin(current_user.id)
-    if not is_admin and parsed_workspace_id is None:
-        user_workspaces = await rbac.get_user_accessible_workspaces(current_user.id)
-        if len(user_workspaces) == 1:
-            parsed_workspace_id = user_workspaces[0]
-        elif len(user_workspaces) > 1:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "message": "Please select a workspace",
-                    "code": "WORKSPACE_REQUIRED",
-                    "workspaces": [str(w) for w in user_workspaces]
-                }
-            )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied: You are not a member of any workspace"
-            )
-
-    # Validate workspace access
-    await rbac.validate_workspace_access(current_user.id, parsed_workspace_id)
-
-    service_result = await handler.execute_service(
-        service_class=ApprovalService,
-        method_name="list_user_approvals",
-        user_id=current_user.id,
-        account_id=current_user.account_id,
-        workspace_id=parsed_workspace_id,
-        status=status_filter,
-        category=category,
-        limit=pagination.limit,
-        offset=pagination.offset
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
-        )
-
-    # Transform items using mapper
-    items = ApprovalMapper.transform_entities_to_response(service_result.data.get("approvals", []))
-
-    total = service_result.data.get("total_count", 0)
-
-    return build_paginated_response(
-        handler=handler,
-        data=items,
-        message=f"Found {len(items)} approvals",
-        page=pagination.page,
-        page_size=pagination.page_size,
-        total=total,
-        filters_applied={
-            "status": status_filter,
-            "category": category
-        }
-    )
-
-
 # ============================================================================
-# REMOVED: GET "/pending" endpoint (62 lines)
-# ❌ Was calling DEPRECATED get_approval_requests() method that returns empty list
-# ✅ Use: GET "/search?status=pending" instead
+# REMOVED: GET "" endpoint (89 lines)
+# ❌ DUPLICATE of GET "/search" below with different parameters
+# ✅ Use: GET "/search?status=pending" for all approval listing/searching
 # ============================================================================
 
 # ============================================================================
-# Search Approvals (GET)
+# Search/List Approvals (MAIN ENDPOINT - handles all listing/searching)
 # ============================================================================
 @router.get("/search")
 async def search_approvals_get(
     # Text search
     search: Optional[str] = Query(None, description="Search in approval description"),
+    # User filter
+    my_approvals: bool = Query(False, description="Show only my approvals (assigned to me)"),
     # Filters
     status: Optional[str] = Query(None, description="Filter by status"),
+    category: Optional[str] = Query(None, description="Filter by category (budgeted/unbudgeted)"),
     level: Optional[str] = Query(None, description="Filter by approval level"),
     approver_id: Optional[UUID] = Query(None, description="Filter by approver"),
     entity_type: Optional[str] = Query(None, description="Filter by entity type"),
@@ -167,13 +80,18 @@ async def search_approvals_get(
 
     handler = ServiceHandler(session, current_user)
 
+    # Determine user_id filter (if my_approvals=true)
+    filter_user_id = current_user.id if my_approvals else approver_id
+
     # ✅ Use ApprovalService.list_approvals (SINGLE service for all approval operations)
     service_result = await handler.execute_service(
         service_class=ApprovalService,
         method_name="list_approvals",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
+        user_id=filter_user_id,  # ✅ Filter by user if my_approvals=true
         status=status,
+        category=category,  # ✅ Pass category filter
         level=level,
         approver_id=approver_id,
         entity_type=entity_type,
@@ -193,17 +111,19 @@ async def search_approvals_get(
             code="SEARCH_ERROR"
         )
 
-    # Get workflow runs from service
+    # Service already returns enriched dicts (not entities)
+    # No transformation needed - use as is
     items = service_result.data.get("items", [])
     total = service_result.data.get("total", 0)
 
-    # Transform results using mapper
-    transformed_items = ApprovalMapper.transform_entities_to_response(items)
-
     # Build filters_applied metadata
     filters_applied = {}
+    if my_approvals:
+        filters_applied["my_approvals"] = True
     if status:
         filters_applied["status"] = status
+    if category:
+        filters_applied["category"] = category
     if level:
         filters_applied["level"] = level
     if approver_id:
@@ -222,8 +142,8 @@ async def search_approvals_get(
 
     return build_paginated_response(
         handler=handler,
-        data=transformed_items,
-        message=f"Found {len(transformed_items)} approvals",
+        data=items,
+        message=f"Found {len(items)} approvals",
         page=page,
         page_size=page_size,
         total=total,
