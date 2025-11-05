@@ -191,11 +191,19 @@ class ApprovalService:
 
             logger.info(f"Found {len(workflow_runs)} workflow runs for user")
 
-            # Return minimal data - UI will fetch proposal details if needed
+            # Enrich with proposal and workflow progress
+            enriched_approvals = []
+
+            for workflow_run in workflow_runs:
+                enriched = await self._enrich_approval_for_list(workflow_run)
+                enriched_approvals.append(enriched)
+
+            logger.info(f"Enriched {len(enriched_approvals)} approvals")
+
             return ServiceResult.success_result(
                 message=f"Retrieved {len(workflow_runs)} approval requests",
                 data={
-                    "approvals": workflow_runs,
+                    "approvals": enriched_approvals,
                     "total_count": total_count,
                     "has_next": offset + limit < total_count,
                     "has_prev": offset > 0
@@ -209,6 +217,60 @@ class ApprovalService:
                 errors=[f"Error listing user approvals: {str(e)}"]
             )
 
+
+    async def _enrich_approval_for_list(self, workflow_run: 'WorkflowRun') -> Dict[str, Any]:
+        """
+        Enrich workflow run with proposal and workflow progress for list display.
+
+        Args:
+            workflow_run: WorkflowRun entity
+
+        Returns:
+            Enriched dict with proposal summary + workflow progress
+        """
+        from core_platform.repositories.finance.capex import CapExProposalRepository
+        from core_platform.repositories.workflow import StepRunRepository
+
+        enriched = {
+            "workflow_run_id": str(workflow_run.id),
+            "status": workflow_run.status,
+            "run_number": workflow_run.run_number,
+        }
+
+        # Get proposal details
+        if workflow_run.entity_type == 'capex_proposal':
+            proposal_repo = CapExProposalRepository(self.session)
+            proposal = await proposal_repo.get_by_id(workflow_run.entity_id)
+
+            if proposal:
+                enriched.update({
+                    "proposal_id": str(proposal.id),
+                    "proposal_no": proposal.proposal_no,
+                    "proposal_name": proposal.name,
+                    "amount": float(proposal.amount),
+                    "amount_display": f"₹{proposal.amount} {proposal.currency}",
+                    "category": proposal.category,
+                    "department_name": proposal.department_name if hasattr(proposal, 'department_name') else None,
+                    "submitted_by_name": proposal.submitted_by_name if hasattr(proposal, 'submitted_by_name') else None,
+                    "submitted_at": proposal.submitted_at.isoformat() if proposal.submitted_at else None,
+                })
+
+        # Get workflow progress
+        step_run_repo = StepRunRepository(self.session)
+        step_runs = await step_run_repo.find_by_workflow_run_id(workflow_run.id)
+
+        if step_runs:
+            total_steps = len(step_runs)
+            completed_steps = sum(1 for s in step_runs if s.status in ['completed', 'approved'])
+
+            enriched.update({
+                "total_steps": total_steps,
+                "completed_steps": completed_steps,
+                "progress_percentage": workflow_run.progress_percentage or 0,
+                "current_step_name": workflow_run.current_step
+            })
+
+        return enriched
 
     async def get_user_roles_and_permissions(self, user_id: UUID, account_id: UUID) -> Tuple[List[str], List[str]]:
         """
