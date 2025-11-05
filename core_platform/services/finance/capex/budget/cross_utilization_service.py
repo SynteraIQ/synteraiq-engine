@@ -823,19 +823,22 @@ class CrossUtilizationService:
 
         logger.info(f"  ✓ Donor HOD approval recorded for allocation {allocation_id}")
 
-        # Convert reservation to actual allocation using budget tracking service
-        logger.info(f"  - Converting budget reservation to allocation...")
-        try:
-            await self.budget_tracking.convert_reservation_to_allocation(
-                entity_type='CrossUtilizationAllocation',
-                entity_id=allocation_id,
-                converted_by=approved_by,
-                reason=f"Donor HOD approved cross-util allocation (notes: {notes or 'none'})"
-            )
-            logger.info(f"    ✓ Budget reservation converted to allocation")
-        except Exception as e:
-            logger.error(f"    ❌ Failed to convert reservation: {e}")
-            # Don't fail the approval, but log the error
+        # IMPORTANT: DON'T convert reservation yet!
+        # Budget stays in RESERVED state until final workflow approval.
+        #
+        # Budget Lifecycle:
+        # 1. Allocation created → donor.reserved += amount
+        # 2. Donor HOD approves → donor.reserved (no change, stays reserved!)
+        # 3. Final approval → donor.reserved -= amount, transfer executes
+        # 4. If rejected → donor.reserved -= amount (release)
+        #
+        # Conversion happens in CrossUtilWorkflowLifecycleHandler on workflow completion.
+        # This ensures budget can be properly released if senior approver rejects.
+
+        logger.info(
+            f"  ℹ️  Budget remains in RESERVED state until final workflow approval\n"
+            f"     (Conversion will happen on workflow completion)"
+        )
 
         # Check if all allocations for this request are approved
         request_id = allocation.request_id

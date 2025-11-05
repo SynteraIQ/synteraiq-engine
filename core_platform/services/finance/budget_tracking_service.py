@@ -547,19 +547,21 @@ class BudgetTrackingService:
         from_before_available = from_budget.available_budget
 
         # Record recipient state before
-        to_before_total = to_budget.total_budget
+        to_before_allocated = to_budget.allocated_amount
         to_before_available = to_budget.available_budget
 
         # Transfer: Donor gives, Recipient receives
+        # IMPORTANT: Move allocated_amount, NOT total_budget!
+        # total_budget is the annual plan and should not change
         from_budget.allocated_amount -= amount
-        to_budget.total_budget += amount
+        to_budget.allocated_amount += amount  # ✅ Fixed: was total_budget
         from_budget.updated_by = performed_by
         to_budget.updated_by = performed_by
 
         # Record states after
         from_after_allocated = from_budget.allocated_amount
         from_after_available = from_budget.available_budget
-        to_after_total = to_budget.total_budget
+        to_after_allocated = to_budget.allocated_amount
         to_after_available = to_budget.available_budget
 
         # Create donor movement audit
@@ -635,7 +637,7 @@ class BudgetTrackingService:
             f"      Allocated: ₹{from_before_allocated:,.2f} → ₹{from_after_allocated:,.2f} (-₹{amount:,.2f})\n"
             f"      Available: ₹{from_before_available:,.2f} → ₹{from_after_available:,.2f} (+₹{amount:,.2f})\n"
             f"    Recipient:\n"
-            f"      Total: ₹{to_before_total:,.2f} → ₹{to_after_total:,.2f} (+₹{amount:,.2f})\n"
+            f"      Allocated: ₹{to_before_allocated:,.2f} → ₹{to_after_allocated:,.2f} (+₹{amount:,.2f})\n"
             f"      Available: ₹{to_before_available:,.2f} → ₹{to_after_available:,.2f} (+₹{amount:,.2f})"
         )
 
@@ -651,8 +653,8 @@ class BudgetTrackingService:
             },
             "recipient": {
                 "budget_id": str(to_budget_id),
-                "before_total": float(to_before_total),
-                "after_total": float(to_after_total),
+                "before_allocated": float(to_before_allocated),
+                "after_allocated": float(to_after_allocated),
                 "available": float(to_after_available)
             }
         })
