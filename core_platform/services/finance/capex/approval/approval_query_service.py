@@ -72,7 +72,7 @@ class ApprovalQueryService:
         self,
         user_id: Optional[UUID],
         account_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         status: Optional[str] = None,
         category: Optional[str] = None,
         search_term: Optional[str] = None,
@@ -280,11 +280,13 @@ class ApprovalQueryService:
                     logger.warning(f"Proposal {workflow_run.entity_id} not found in proposals_map")
                     continue
 
-                # Build structured approval item
-                approval_item = self._build_structured_approval_item(
+                # Build structured approval item with user permissions
+                approval_item = await self._build_structured_approval_item(
                     proposal=proposal_data,  # Already enriched!
                     workflow_run=workflow_run,
-                    step_runs=step_runs
+                    step_runs=step_runs,
+                    user_id=user_id,
+                    account_id=account_id
                 )
 
                 enriched_approvals.append(approval_item)
@@ -448,11 +450,13 @@ class ApprovalQueryService:
                 errors=[str(e)]
             )
 
-    def _build_structured_approval_item(
+    async def _build_structured_approval_item(
         self,
         proposal: Dict[str, Any],
         workflow_run: 'WorkflowRun',
-        step_runs: List['StepRun']
+        step_runs: List['StepRun'],
+        user_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
         """
         Build STRUCTURED approval item with clear domain separation.
@@ -470,18 +474,25 @@ class ApprovalQueryService:
         completed_steps = sum(1 for s in step_runs if s.status in ['completed', 'approved'])
         progress_percentage = workflow_run.progress_percentage or 0
 
-        # Get current step name
+        # Find current step name
         current_step_name = None
         for step in step_runs:
             if step.step_id == workflow_run.current_step:
                 current_step_name = step.step_name
                 break
 
+        # If no current step, use first pending
+        if not current_step_name:
+            for step in step_runs:
+                if step.status == 'pending':
+                    current_step_name = step.step_name
+                    break
+
         return {
             # ✅ Proposal domain - ALL enriched proposal data (50+ fields!)
             "proposal": proposal,
 
-            # ✅ Workflow domain - Progress and identification
+            # ✅ Workflow domain - Progress and identification (no steps - use workflow API for that)
             "workflow": {
                 "workflow_run_id": str(workflow_run.id),
                 "run_number": workflow_run.run_number,
