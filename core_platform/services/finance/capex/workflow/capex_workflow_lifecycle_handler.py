@@ -20,10 +20,8 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories.finance.capex import CapExProposalRepository
-from core_platform.repositories.finance.capex.budget import (
-    BudgetAllocationRepository,
-    CapExBudgetMovementRepository
-)
+from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+from core_platform.repositories.finance.capex.budget import CapExBudgetMovementRepository
 from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
 from core_platform.exceptions import BusinessException
 from core_platform.utils.logging import get_logger

@@ -5,7 +5,7 @@ Dynamic role management with playbook support.
 """
 
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -89,8 +89,8 @@ async def create_business_role(
 async def list_business_roles(
     page: int = 1,
     page_size: int = 100,
-    playbook_id: UUID | None = None,
-    scope: str | None = None,
+    playbook_id: Optional[UUID] = None,
+    scope: Optional[str] = None,
     _: bool = Depends(PermissionChecker("system.admin")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -293,7 +293,7 @@ async def get_role_users(
 @role_map_router.get("/user/{user_id}", summary="Get user's roles")
 async def get_user_roles(
     user_id: UUID,
-    playbook_id: UUID | None = None,
+    playbook_id: Optional[UUID] = None,
     _: bool = Depends(PermissionChecker("system.admin")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)

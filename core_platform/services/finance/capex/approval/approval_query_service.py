@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.repositories.finance.capex import CapExProposalRepository
 from core_platform.repositories.workflow import WorkflowRunRepository, StepRunRepository
 from core_platform.services.interfaces.service_protocols import ServiceResult
+from core_platform.services.workflow.assignment_resolver import AssignmentResolver
 from core_platform.exceptions import BusinessException
 from core_platform.utils.logging import get_logger
 
@@ -54,6 +55,7 @@ class ApprovalQueryService:
         self.proposal_repo = CapExProposalRepository(session)
         self.workflow_run_repo = WorkflowRunRepository(session)
         self.step_run_repo = StepRunRepository(session)
+        self.assignment_resolver = AssignmentResolver(session)
 
         # Lazy-load proposal service for enrichment
         self._proposal_service = None
@@ -68,7 +70,7 @@ class ApprovalQueryService:
 
     async def list_approvals_for_user(
         self,
-        user_id: UUID,
+        user_id: Optional[UUID],
         account_id: UUID,
         workspace_id: UUID,
         status: Optional[str] = None,
@@ -81,13 +83,13 @@ class ApprovalQueryService:
         List approvals for a user with proposal summary and workflow progress.
 
         Orchestrates:
-        1. Fetch workflow runs (assigned to this user)
+        1. Fetch workflow runs (assigned to this user or all if user_id is None)
         2. Batch fetch proposals
         3. Batch fetch step runs for progress
         4. Combine into enriched response
 
         Args:
-            user_id: User to get approvals for
+            user_id: User to get approvals for (None = all approvals)
             account_id: Account ID (RBAC)
             workspace_id: Workspace ID (RBAC)
             status: Filter by status
@@ -108,63 +110,148 @@ class ApprovalQueryService:
             # TODO: RBAC check - user can access this workspace
             # await self.rbac_service.check_workspace_access(user_id, workspace_id)
 
-            # 1. Get workflow runs for this user
-            # TODO: Add assigned_to_user_id filter to repository
+            # 1. Get ALL workflow runs (we'll filter by user assignment in-memory)
+            # Note: We get more items initially to account for filtering
+            fetch_limit = limit * 3 if user_id else limit  # Fetch more when filtering
+
             workflow_runs, total = await self.workflow_run_repo.search_workflow_runs(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 entity_type='capex_proposal',
                 status=status,
                 search_term=search_term,
-                limit=limit,
+                limit=fetch_limit,
                 offset=offset
             )
 
-            logger.info(f"Found {len(workflow_runs)} workflow runs")
+            logger.info(f"Found {len(workflow_runs)} workflow runs (before user filtering)")
+
+            # 2. Filter by user assignment using dynamic resolution
+            if user_id:
+                logger.info(f"Filtering workflows for user_id={user_id}")
+                filtered_runs = []
+                for workflow_run in workflow_runs:
+                    # Get pending steps for this workflow
+                    steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run.id)
+                    pending_steps = [s for s in steps if s.status == 'pending']
+                    logger.debug(f"Workflow {workflow_run.id}: found {len(pending_steps)} pending steps")
+
+                    # Check if user is assigned to any pending step
+                    for step in pending_steps:
+                        # Check the assigned_to field in step context (already resolved by workflow engine)
+                        assigned_to = step.context.get('assigned_to', [])
+
+                        # Convert to strings for comparison (handle both UUID and string formats)
+                        assigned_to_strs = [str(uid) for uid in assigned_to]
+                        user_id_str = str(user_id)
+
+                        logger.debug(
+                            f"Step {step.step_name} (id={step.id}): "
+                            f"assigned_to={assigned_to_strs}, checking user={user_id_str}"
+                        )
+
+                        if user_id_str in assigned_to_strs:
+                            logger.info(
+                                f"✅ User {user_id_str} IS assigned to step '{step.step_name}' "
+                                f"in workflow {workflow_run.id}"
+                            )
+                            filtered_runs.append(workflow_run)
+                            break  # User is assigned, include this workflow
+                        else:
+                            logger.debug(
+                                f"❌ User {user_id_str} NOT assigned to step '{step.step_name}'"
+                            )
+
+                workflow_runs = filtered_runs[:limit]  # Apply limit after filtering
+                total = len(filtered_runs)
+                logger.info(f"Filtered to {len(workflow_runs)} workflows assigned to user")
+
+            logger.info(f"Returning {len(workflow_runs)} workflow runs")
 
             # 2. Get proposal IDs from workflow runs
             proposal_ids = [wr.entity_id for wr in workflow_runs]
+            logger.info(f"Need to fetch {len(proposal_ids)} proposals: {[str(pid) for pid in proposal_ids]}")
 
-            # 3. Use ProposalService to get enriched proposal data (reuse existing logic!)
-            # Build a filter that fetches only these specific proposals
-            # We'll use list_proposals with IDs and high limit
-            proposals_result = await self.proposal_service.list_proposals(
-                account_id=account_id,
-                workspace_id=workspace_id,
-                status=status if status else None,
-                category=category if category else None,
-                search_term=search_term,
-                limit=len(proposal_ids) if proposal_ids else 100,
-                offset=0
-            )
-
-            if not proposals_result.success:
-                return ServiceResult.error_result(
-                    message="Failed to fetch proposals",
-                    errors=proposals_result.errors
-                )
-
-            # Extract enriched proposals and convert to display format
+            # 3. Fetch each proposal individually by ID (ensures we get the correct proposals)
             from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
-            enriched_proposal_data = proposals_result.data.get('items', [])
+            proposals_map = {}
 
-            # Convert to display dictionaries
-            proposals_display = []
-            for enriched_data in enriched_proposal_data:
-                # If it's already in dict format (from mapper), use it
-                # Otherwise convert using mapper
-                if isinstance(enriched_data, dict) and 'proposal' in enriched_data:
-                    proposal_dict = CapExProposalMapper.to_list_item_response(enriched_data).model_dump()
-                else:
-                    proposal_dict = enriched_data
-                proposals_display.append(proposal_dict)
+            for proposal_id in proposal_ids:
+                try:
+                    logger.debug(f"Fetching proposal {proposal_id}...")
+                    proposal_result = await self.proposal_service.get_proposal_with_result(
+                        proposal_id=proposal_id,
+                        workspace_id=workspace_id
+                    )
 
-            # Filter to only proposals in our workflow runs
-            proposal_ids_set = set(str(pid) for pid in proposal_ids)
-            proposals_map = {
-                p['id']: p for p in proposals_display
-                if p['id'] in proposal_ids_set
-            }
+                    if proposal_result.success:
+                        proposal_data = proposal_result.data
+                        logger.debug(f"Proposal {proposal_id} type: {type(proposal_data).__name__}")
+
+                        # Helper to convert entity to dict without validation
+                        def entity_to_dict(obj):
+                            """Convert SQLAlchemy entity to dict, handling None values."""
+                            if isinstance(obj, dict):
+                                return obj
+
+                            result = {}
+                            # Get all table columns
+                            for col in obj.__table__.columns:
+                                value = getattr(obj, col.name, None)
+                                if value is not None:
+                                    if hasattr(value, 'isoformat'):
+                                        value = value.isoformat()
+                                    elif isinstance(value, UUID):
+                                        value = str(value)
+                                result[col.name] = value
+
+                            # Also include computed properties that might be loaded
+                            for attr_name in ['creator_display_name', 'department_name',
+                                            'workspace_name', 'current_approver_name',
+                                            'workflow_status', 'approval_level']:
+                                if hasattr(obj, attr_name):
+                                    value = getattr(obj, attr_name, None)
+                                    if value is not None:
+                                        result[attr_name] = value
+
+                            return result
+
+                        # Convert to dict and flatten if needed
+                        if isinstance(proposal_data, dict):
+                            # Check if dict has nested 'proposal' key (enriched format)
+                            if 'proposal' in proposal_data:
+                                logger.debug(f"Dict has 'proposal' key, flattening structure")
+                                nested_proposal = proposal_data['proposal']
+
+                                # If nested proposal is an entity, convert it
+                                if not isinstance(nested_proposal, dict):
+                                    proposal_dict = entity_to_dict(nested_proposal)
+                                else:
+                                    proposal_dict = nested_proposal
+
+                                # Merge any top-level enriched fields (like creator_name, department_name)
+                                for key, value in proposal_data.items():
+                                    if key != 'proposal' and key not in proposal_dict:
+                                        proposal_dict[key] = value
+                            else:
+                                # Direct dict, use as-is
+                                proposal_dict = proposal_data
+                            logger.debug(f"Using dict format")
+                        else:
+                            # It's an entity object
+                            logger.debug(f"Converting entity to dict")
+                            proposal_dict = entity_to_dict(proposal_data)
+
+                        proposals_map[str(proposal_id)] = proposal_dict
+                        proposal_name = proposal_dict.get('name', 'Unknown')
+                        logger.info(f"✅ Successfully fetched proposal {proposal_id} ({proposal_name})")
+                    else:
+                        logger.warning(f"❌ Failed to fetch proposal {proposal_id}: {proposal_result.message}")
+                except Exception as e:
+                    logger.error(f"❌ Error fetching proposal {proposal_id}: {e}", exc_info=True)
+                    continue
+
+            logger.info(f"Successfully fetched {len(proposals_map)} out of {len(proposal_ids)} proposals")
 
             # 4. Batch fetch step runs for workflow progress
             workflow_run_ids = [wr.id for wr in workflow_runs]
@@ -174,6 +261,14 @@ class ApprovalQueryService:
                 if step.workflow_run_id not in step_runs_map:
                     step_runs_map[step.workflow_run_id] = []
                 step_runs_map[step.workflow_run_id].append(step)
+
+            # Log step ordering for debugging
+            if step_runs_map:
+                sample_wf_id = list(step_runs_map.keys())[0]
+                sample_steps = step_runs_map[sample_wf_id]
+                logger.info(f"Step ordering for workflow {sample_wf_id}:")
+                for step in sample_steps:
+                    logger.info(f"  Seq {step.sequence}: {step.step_name} ({step.status})")
 
             # 5. Build STRUCTURED approval items (clear separation!)
             enriched_approvals = []
@@ -195,6 +290,19 @@ class ApprovalQueryService:
                 enriched_approvals.append(approval_item)
 
             logger.info(f"Enriched {len(enriched_approvals)} approvals")
+
+            # Log a sample approval item to debug frontend issues
+            if enriched_approvals:
+                sample = enriched_approvals[0]
+                logger.info(f"Sample approval item keys: {list(sample.keys())}")
+                if 'proposal' in sample:
+                    logger.info(f"Sample proposal keys: {list(sample['proposal'].keys())[:10]}")
+                    logger.info(f"Sample proposal.status: {sample['proposal'].get('status')}")
+                    logger.info(f"Sample proposal.category: {sample['proposal'].get('category')}")
+                    logger.info(f"Sample proposal.priority: {sample['proposal'].get('priority')}")
+                if 'workflow' in sample:
+                    logger.info(f"Sample workflow keys: {list(sample['workflow'].keys())}")
+                    logger.info(f"Sample workflow.status: {sample['workflow'].get('status')}")
 
             return ServiceResult.success_result(
                 message=f"Found {len(enriched_approvals)} approvals",
@@ -402,8 +510,9 @@ class ApprovalQueryService:
         for step in step_runs:
             # Check if assigned to me
             if step.context and isinstance(step.context, dict):
-                assignees = step.context.get('resolved_assignees', [])
-                if user_id in assignees or str(user_id) in assignees:
+                assignees = step.context.get('assigned_to', [])
+                assignees_strs = [str(uid) for uid in assignees]
+                if str(user_id) in assignees_strs:
                     my_step = step
                     break
 
