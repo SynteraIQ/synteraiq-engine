@@ -35,6 +35,7 @@ class BusinessRoleMapper:
             category=role.category,
             scope=role.scope,
             description=role.description,
+            user_count=getattr(role, 'user_count', None),
             created_at=role.created_at
         )
 

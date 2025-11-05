@@ -6,10 +6,11 @@ Data access layer for BusinessRole entities.
 
 from typing import Optional, List
 from uuid import UUID
-from sqlalchemy import select, and_
+from sqlalchemy import select, and_, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.core import BusinessRole
+from core_platform.entities.playbook import RoleMap
 from core_platform.repositories.base_repository import BaseRepository
 
 
@@ -60,7 +61,7 @@ class BusinessRoleRepository(BaseRepository[BusinessRole]):
         scope: Optional[str] = None
     ) -> List[BusinessRole]:
         """
-        List all business roles for an account.
+        List all business roles for an account with user counts.
 
         Args:
             account_id: Account ID
@@ -68,7 +69,7 @@ class BusinessRoleRepository(BaseRepository[BusinessRole]):
             scope: Optional scope filter ("account", "workspace", "department")
 
         Returns:
-            List of BusinessRoles
+            List of BusinessRoles with user_count attribute
         """
         conditions = [BusinessRole.account_id == account_id]
 
@@ -84,12 +85,44 @@ class BusinessRoleRepository(BaseRepository[BusinessRole]):
         if scope is not None:
             conditions.append(BusinessRole.scope == scope)
 
-        stmt = select(BusinessRole).where(and_(*conditions))
+        # Subquery to count users per role
+        user_count_subquery = (
+            select(
+                RoleMap.business_role_id,
+                func.count(RoleMap.id).label('user_count')
+            )
+            .where(RoleMap.deleted_at.is_(None))
+            .group_by(RoleMap.business_role_id)
+            .subquery()
+        )
+
+        # Main query with LEFT JOIN to include roles with 0 users
+        stmt = (
+            select(
+                BusinessRole,
+                func.coalesce(user_count_subquery.c.user_count, 0).label('user_count')
+            )
+            .outerjoin(
+                user_count_subquery,
+                BusinessRole.id == user_count_subquery.c.business_role_id
+            )
+            .where(and_(*conditions))
+        )
         stmt = self._apply_soft_delete_filter(stmt)
         stmt = stmt.order_by(BusinessRole.code)
 
         result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+
+        # Manually attach user_count to each role object
+        roles = []
+        for row in result:
+            role = row[0]  # BusinessRole object
+            user_count = row[1]  # user_count value
+            # Dynamically add user_count attribute
+            setattr(role, 'user_count', user_count)
+            roles.append(role)
+
+        return roles
 
     async def list_by_playbook(
         self,

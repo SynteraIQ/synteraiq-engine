@@ -208,6 +208,7 @@ class BusinessRoleResponse(BaseModel):
     category: Optional[str] = None
     scope: str
     description: Optional[str] = None
+    user_count: Optional[int] = None
     created_at: datetime
 
     class Config:
