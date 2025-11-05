@@ -590,6 +590,37 @@ class UserRoleRepository(AuditedRepository[UserRole]):
 
         return user_counts
 
+    async def get_user_ids_by_role_slug(
+        self,
+        role_slug: str,
+        account_id: UUID
+    ) -> List[UUID]:
+        """
+        Get user IDs with a specific role by role slug.
+
+        Args:
+            role_slug: Role slug (e.g., "admin", "finance_manager")
+            account_id: Account ID
+
+        Returns:
+            List of user IDs
+        """
+        stmt = (
+            select(UserRole.user_id)
+            .join(Role, Role.id == UserRole.role_id)
+            .where(
+                and_(
+                    Role.slug == role_slug,
+                    UserRole.account_id == account_id,
+                    Role.is_active == True,
+                    UserRole.deleted_at == None
+                )
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        return [row[0] for row in result.all()]
+
     def _get_scope_string(
         self,
         account_id: Optional[UUID],

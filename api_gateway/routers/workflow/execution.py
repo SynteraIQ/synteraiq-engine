@@ -522,35 +522,40 @@ async def get_workflow_detail(
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
 
-    # Add permission fields to steps using the mapper logic
+    # Add permission fields to steps using DYNAMIC resolution
+    # This ensures current organizational structure is always used
+    from core_platform.services.workflow.assignment_resolver import AssignmentResolver
+    assignment_resolver = AssignmentResolver(session)
+
     data = service_result.data
     steps = data.get('steps', [])
+    workflow_context = data.get('workflow_run', {}).get('context', {})
 
-    # Add can_approve/can_reject permissions to each step
+    # Add can_approve/can_reject permissions to each step using dynamic resolution
     for step in steps:
         step_context = step.get('context', {})
+        step_config = step_context.get('step_config', {})
         step_status = step.get('status', '')
 
-        # Check if current user can approve/reject
+        # Check if current user can approve/reject using dynamic resolution
         can_approve = False
         can_reject = False
         can_delegate = False
 
-        if str(current_user.id) and step_status == 'pending':
-            # Check resolved_assignees and metadata.approver_user_ids
-            resolved_assignees = step_context.get('resolved_assignees', [])
-            metadata = step_context.get('metadata', {})
-            approver_user_ids = metadata.get('approver_user_ids', [])
+        if step_status == 'pending':
+            # Use AssignmentResolver to check if user is currently assigned
+            # This respects current organizational structure (roles, business roles, etc.)
+            is_assigned = await assignment_resolver.is_user_assigned(
+                user_id=current_user.id,
+                step_config=step_config,
+                context=workflow_context,
+                account_id=current_user.account_id
+            )
 
-            # Combine both lists
-            all_approvers = resolved_assignees + approver_user_ids
-            approver_user_ids_str = [str(uid) for uid in all_approvers if uid]
-            current_user_id_str = str(current_user.id)
-
-            if current_user_id_str in approver_user_ids_str:
+            if is_assigned:
                 can_approve = True
                 can_reject = True
-                can_delegate = step_context.get('step_config', {}).get('allow_delegation', False)
+                can_delegate = step_config.get('allows_delegation', False)
 
         # Add permission fields to step
         step['can_approve'] = can_approve
