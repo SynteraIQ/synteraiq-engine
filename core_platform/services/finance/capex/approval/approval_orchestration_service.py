@@ -64,30 +64,32 @@ class ApprovalOrchestrationService:
     async def approve_step(
         self,
         workflow_run_id: UUID,
+        step_id: str,
         user_id: UUID,
         comment: Optional[str] = None,
         account_id: Optional[UUID] = None,
         workspace_id: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Approve the current pending step in a workflow.
-
+        Approve a specific workflow step.
+        
         This method:
-        1. Gets complete approval context
-        2. Validates RBAC (can user approve?)
+        1. Validates step exists and belongs to workflow
+        2. Validates RBAC (can user approve this step?)
         3. Validates state (is step approvable?)
         4. Sends signal to Temporal
         5. Returns enriched response (for UI)
-
+        
         Does NOT update database - that's done by Temporal activities!
-
+        
         Args:
             workflow_run_id: Workflow run ID
+            step_id: Step ID to approve (explicit!)
             user_id: User making the approval
             comment: Optional approval comment
             account_id: Account ID (for RBAC)
             workspace_id: Workspace ID (for RBAC)
-
+            
         Returns:
             ServiceResult with approval details
         """
@@ -97,11 +99,12 @@ class ApprovalOrchestrationService:
                 f"🎯 APPROVAL ORCHESTRATION\n"
                 f"═══════════════════════════════════════════════════════════\n"
                 f"Workflow: {workflow_run_id}\n"
+                f"Step: {step_id}\n"
                 f"User: {user_id}\n"
                 f"Action: APPROVE\n"
                 f"═══════════════════════════════════════════════════════════"
             )
-
+            
             # 1. Get workflow run
             workflow_run = await self.workflow_run_repo.get_by_id(workflow_run_id)
             if not workflow_run:
@@ -109,61 +112,62 @@ class ApprovalOrchestrationService:
                     message="Workflow run not found",
                     errors=["WORKFLOW_NOT_FOUND"]
                 )
-
-            # 2. Get current pending step
+            
+            # 2. Get all steps for this workflow
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
-            pending_steps = [
-                s for s in all_steps
-                if s.status in ["pending", "running", "waiting"]
-            ]
-            pending_steps.sort(key=lambda s: (s.sequence, s.created_at))
-
-            if not pending_steps:
+            
+            # 3. Find the specific step to approve
+            target_step = None
+            for step in all_steps:
+                if step.step_id == step_id:
+                    target_step = step
+                    break
+            
+            if not target_step:
                 return ServiceResult.error_result(
-                    message="No pending step found",
-                    errors=["NO_PENDING_STEP"]
+                    message=f"Step '{step_id}' not found in workflow",
+                    errors=["STEP_NOT_FOUND"]
                 )
+            
+            logger.info(f"Target step: {target_step.step_name} (status={target_step.status})")
 
-            current_step = pending_steps[0]
-            logger.info(f"Current step: {current_step.step_name} (status={current_step.status})")
-
-            # 3. RBAC validation
+            # 4. RBAC validation
             can_approve, rbac_error = await self._validate_can_approve(
                 user_id=user_id,
-                step_run=current_step,
+                step_run=target_step,
                 workflow_run=workflow_run
             )
-
+            
             if not can_approve:
                 logger.warning(f"❌ RBAC DENIED: {rbac_error}")
                 return ServiceResult.error_result(
                     message=rbac_error or "Not authorized to approve this step",
                     errors=["UNAUTHORIZED_APPROVAL"]
                 )
-
+            
             logger.info(f"✅ RBAC passed")
-
-            # 4. State validation
-            if current_step.status not in ["pending", "running", "waiting"]:
+            
+            # 5. State validation
+            if target_step.status not in ["pending", "running", "waiting"]:
                 return ServiceResult.error_result(
-                    message=f"Step is not approvable (status: {current_step.status})",
+                    message=f"Step is not approvable (status: {target_step.status})",
                     errors=["STEP_NOT_APPROVABLE"],
-                    metadata={"current_status": current_step.status}
+                    metadata={"current_status": target_step.status}
                 )
-
+            
             logger.info(f"✅ State validation passed")
-
-            # 5. Send signal to Temporal
+            
+            # 6. Send signal to Temporal
             await self._ensure_temporal_client()
-
+            
             signal_data = {
-                "step_id": current_step.step_id,
+                "step_id": step_id,  # Use the explicit step_id from request
                 "decision": "approved",
                 "user_id": str(user_id),
                 "comment": comment,
                 "timestamp": datetime.utcnow().isoformat()
             }
-
+            
             try:
                 workflow_handle = self._temporal_client.get_workflow_handle(
                     workflow_id=str(workflow_run_id)
@@ -177,9 +181,9 @@ class ApprovalOrchestrationService:
                     errors=["SIGNAL_FAILED"],
                     metadata={"error": str(e)}
                 )
-
-            # 6. Build enriched response
-            next_steps = [s for s in all_steps if s.sequence > current_step.sequence]
+            
+            # 7. Build enriched response
+            next_steps = [s for s in all_steps if s.sequence > target_step.sequence]
             next_step_name = next_steps[0].step_name if next_steps else None
 
             logger.info(
@@ -187,13 +191,13 @@ class ApprovalOrchestrationService:
                 f"✅ APPROVAL ORCHESTRATION COMPLETE\n"
                 f"═══════════════════════════════════════════════════════════"
             )
-
+            
             return ServiceResult.success_result(
-                message=f"Approval signal sent for step '{current_step.step_name}'",
+                message=f"Approval signal sent for step '{target_step.step_name}'",
                 data={
                     "workflow_run_id": str(workflow_run_id),
-                    "step_id": str(current_step.id),
-                    "step_name": current_step.step_name,
+                    "step_id": step_id,
+                    "step_name": target_step.step_name,
                     "approved_by": str(user_id),
                     "comment": comment,
                     "next_step": next_step_name,
@@ -212,23 +216,25 @@ class ApprovalOrchestrationService:
     async def reject_step(
         self,
         workflow_run_id: UUID,
+        step_id: str,
         user_id: UUID,
         reason: Optional[str] = None,
         account_id: Optional[UUID] = None,
         workspace_id: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Reject the current pending step in a workflow.
-
+        Reject a specific workflow step.
+        
         Similar to approve_step but sends 'rejected' decision.
-
+        
         Args:
             workflow_run_id: Workflow run ID
+            step_id: Step ID to reject (explicit!)
             user_id: User making the rejection
             reason: Rejection reason (recommended)
             account_id: Account ID (for RBAC)
             workspace_id: Workspace ID (for RBAC)
-
+            
         Returns:
             ServiceResult with rejection details
         """
@@ -238,11 +244,12 @@ class ApprovalOrchestrationService:
                 f"🚫 REJECTION ORCHESTRATION\n"
                 f"═══════════════════════════════════════════════════════════\n"
                 f"Workflow: {workflow_run_id}\n"
+                f"Step: {step_id}\n"
                 f"User: {user_id}\n"
                 f"Action: REJECT\n"
                 f"═══════════════════════════════════════════════════════════"
             )
-
+            
             # 1. Get workflow run
             workflow_run = await self.workflow_run_repo.get_by_id(workflow_run_id)
             if not workflow_run:
@@ -250,61 +257,62 @@ class ApprovalOrchestrationService:
                     message="Workflow run not found",
                     errors=["WORKFLOW_NOT_FOUND"]
                 )
-
-            # 2. Get current pending step
+            
+            # 2. Get all steps for this workflow
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
-            pending_steps = [
-                s for s in all_steps
-                if s.status in ["pending", "running", "waiting"]
-            ]
-            pending_steps.sort(key=lambda s: (s.sequence, s.created_at))
-
-            if not pending_steps:
+            
+            # 3. Find the specific step to reject
+            target_step = None
+            for step in all_steps:
+                if step.step_id == step_id:
+                    target_step = step
+                    break
+            
+            if not target_step:
                 return ServiceResult.error_result(
-                    message="No pending step found",
-                    errors=["NO_PENDING_STEP"]
+                    message=f"Step '{step_id}' not found in workflow",
+                    errors=["STEP_NOT_FOUND"]
                 )
+            
+            logger.info(f"Target step: {target_step.step_name} (status={target_step.status})")
 
-            current_step = pending_steps[0]
-            logger.info(f"Current step: {current_step.step_name} (status={current_step.status})")
-
-            # 3. RBAC validation (same as approve)
+            # 4. RBAC validation (same as approve)
             can_reject, rbac_error = await self._validate_can_approve(
                 user_id=user_id,
-                step_run=current_step,
+                step_run=target_step,
                 workflow_run=workflow_run
             )
-
+            
             if not can_reject:
                 logger.warning(f"❌ RBAC DENIED: {rbac_error}")
                 return ServiceResult.error_result(
                     message=rbac_error or "Not authorized to reject this step",
                     errors=["UNAUTHORIZED_REJECTION"]
                 )
-
+            
             logger.info(f"✅ RBAC passed")
-
-            # 4. State validation
-            if current_step.status not in ["pending", "running", "waiting"]:
+            
+            # 5. State validation
+            if target_step.status not in ["pending", "running", "waiting"]:
                 return ServiceResult.error_result(
-                    message=f"Step is not rejectable (status: {current_step.status})",
+                    message=f"Step is not rejectable (status: {target_step.status})",
                     errors=["STEP_NOT_REJECTABLE"],
-                    metadata={"current_status": current_step.status}
+                    metadata={"current_status": target_step.status}
                 )
-
+            
             logger.info(f"✅ State validation passed")
-
-            # 5. Send signal to Temporal
+            
+            # 6. Send signal to Temporal
             await self._ensure_temporal_client()
-
+            
             signal_data = {
-                "step_id": current_step.step_id,
+                "step_id": step_id,  # Use the explicit step_id from request
                 "decision": "rejected",
                 "user_id": str(user_id),
                 "comment": reason,
                 "timestamp": datetime.utcnow().isoformat()
             }
-
+            
             try:
                 workflow_handle = self._temporal_client.get_workflow_handle(
                     workflow_id=str(workflow_run_id)
@@ -318,19 +326,19 @@ class ApprovalOrchestrationService:
                     errors=["SIGNAL_FAILED"],
                     metadata={"error": str(e)}
                 )
-
+            
             logger.info(
                 f"═══════════════════════════════════════════════════════════\n"
                 f"✅ REJECTION ORCHESTRATION COMPLETE\n"
                 f"═══════════════════════════════════════════════════════════"
             )
-
+            
             return ServiceResult.success_result(
-                message=f"Rejection signal sent for step '{current_step.step_name}'",
+                message=f"Rejection signal sent for step '{target_step.step_name}'",
                 data={
                     "workflow_run_id": str(workflow_run_id),
-                    "step_id": str(current_step.id),
-                    "step_name": current_step.step_name,
+                    "step_id": step_id,
+                    "step_name": target_step.step_name,
                     "rejected_by": str(user_id),
                     "rejection_reason": reason,
                     "signal_sent_at": datetime.utcnow().isoformat(),

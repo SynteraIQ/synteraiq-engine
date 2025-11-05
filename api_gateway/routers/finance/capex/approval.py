@@ -11,6 +11,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, Body, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import BaseModel, Field
 
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
@@ -32,6 +33,38 @@ from core_platform.services.finance.capex import ApprovalQueryService
 # Workflow actions - approve/reject/hold/release
 from core_platform.services.workflow.execution import WorkflowApprovalService
 router = APIRouter(prefix="/playbooks/{playbook_slug}/approvals", tags=["Approvals"])
+
+
+# ============================================================================
+# Request Models
+# ============================================================================
+
+class ApprovalDecisionRequest(BaseModel):
+    """Request for approval decision (consistent with signals router)"""
+    step_id: str = Field(..., description="Workflow step ID to approve")
+    comment: Optional[str] = Field(None, description="Optional approval comment")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "step_id": "approval_step_1",
+                "comment": "Approved - looks good"
+            }
+        }
+
+
+class RejectionDecisionRequest(BaseModel):
+    """Request for rejection decision"""
+    step_id: str = Field(..., description="Workflow step ID to reject")
+    reason: Optional[str] = Field(None, description="Rejection reason (recommended)")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "step_id": "approval_step_1",
+                "reason": "Insufficient budget justification"
+            }
+        }
 
 
 # ============================================================================
@@ -206,17 +239,21 @@ async def get_approval_detail(
 @router.post("/{workflow_run_id}/approve")
 async def approve_workflow_step(
     workflow_run_id: UUID,
-    request_body: Dict[str, Any] = Body(default={}),
+    request: ApprovalDecisionRequest = Body(...),
     _: bool = Depends(PermissionChecker("capex.approval.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
-    Approve CapEx proposal workflow step.
+    Approve specific workflow step.
+
+    Frontend sends:
+    - workflow_run_id (from approval list response: workflow.workflow_run_id)
+    - step_id (from approval list response: workflow.current_step_id)
 
     This endpoint:
     1. Validates user permissions (RBAC)
-    2. Checks approval context (proposal, workflow, step)
+    2. Validates step is approvable
     3. Sends signal to Temporal
     4. Returns enriched response for UI
 
@@ -225,9 +262,6 @@ async def approve_workflow_step(
     """
     handler = ServiceHandler(session, current_user)
 
-    # Get comment from request body
-    comment = request_body.get("reason") or request_body.get("comment")
-
     # Use ApprovalOrchestrationService (RBAC + signal sending)
     from core_platform.services.finance.capex import ApprovalOrchestrationService
 
@@ -235,8 +269,9 @@ async def approve_workflow_step(
         service_class=ApprovalOrchestrationService,
         method_name="approve_step",
         workflow_run_id=workflow_run_id,
+        step_id=request.step_id,
         user_id=current_user.id,
-        comment=comment,
+        comment=request.comment,
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
@@ -259,17 +294,21 @@ async def approve_workflow_step(
 @router.post("/{workflow_run_id}/reject")
 async def reject_workflow_step(
     workflow_run_id: UUID,
-    request_body: Dict[str, Any] = Body(...),
+    request: RejectionDecisionRequest = Body(...),
     _: bool = Depends(PermissionChecker("capex.approval.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
-    Reject CapEx proposal workflow step.
+    Reject specific workflow step.
+
+    Frontend sends:
+    - workflow_run_id (from approval list response: workflow.workflow_run_id)
+    - step_id (from approval list response: workflow.current_step_id)
 
     This endpoint:
     1. Validates user permissions (RBAC)
-    2. Checks approval context (proposal, workflow, step)
+    2. Validates step is rejectable
     3. Sends rejection signal to Temporal
     4. Returns enriched response for UI
 
@@ -278,9 +317,6 @@ async def reject_workflow_step(
     """
     handler = ServiceHandler(session, current_user)
 
-    # Get reason from request body (recommended for rejection)
-    reason = request_body.get("reason") or request_body.get("comment")
-
     # Use ApprovalOrchestrationService (RBAC + signal sending)
     from core_platform.services.finance.capex import ApprovalOrchestrationService
 
@@ -288,8 +324,9 @@ async def reject_workflow_step(
         service_class=ApprovalOrchestrationService,
         method_name="reject_step",
         workflow_run_id=workflow_run_id,
+        step_id=request.step_id,
         user_id=current_user.id,
-        reason=reason,
+        reason=request.reason,
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
