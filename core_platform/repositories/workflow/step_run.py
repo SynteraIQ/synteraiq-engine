@@ -68,16 +68,16 @@ class StepRunRepository(BaseRepository[StepRun]):
     ) -> List[StepRun]:
         """
         Batch fetch step runs for multiple workflow runs.
-        
+
         Args:
             workflow_run_ids: List of workflow run UUIDs
-        
+
         Returns:
             List of StepRun entities for all specified workflows
         """
         if not workflow_run_ids:
             return []
-        
+
         stmt = select(StepRun).where(
             StepRun.workflow_run_id.in_(workflow_run_ids)
         ).order_by(
@@ -85,7 +85,7 @@ class StepRunRepository(BaseRepository[StepRun]):
             StepRun.sequence,
             StepRun.created_at
         )
-        
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
