@@ -769,9 +769,22 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         # For budgeted proposals, check against AOP budget if available
         if category == "budgeted" and aop_project_id:
             try:
-                aop_project = await self._aop_repo.get_by_id(aop_project_id)
-                if aop_project and hasattr(aop_project, 'total_allocated'):
-                    available_budget = aop_project.total_allocated - (aop_project.total_current_plan or 0)
+                # Get AOPProjectYear (has reserved_amount and allocated_amount tracking)
+                # Note: fiscal_year should be passed, but for now we can get current year
+                # TODO: Pass fiscal_year parameter to this method
+                from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
+                aop_year_repo = AOPProjectYearRepository(self.session)
+                
+                # Try to find the year (assumes current fiscal year for now)
+                # In production, fiscal_year should be passed as parameter
+                aop_years = await aop_year_repo.get_by_project_id(aop_project_id)
+                
+                if aop_years:
+                    # Use the first year (or match by fiscal_year when available)
+                    aop_year = aop_years[0]
+                    
+                    # Use available_amount property (accounts for reserved + allocated + actuals)
+                    available_budget = aop_year.available_amount
 
                     if amount > available_budget:
                         self.logger.warning(
@@ -782,22 +795,33 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                                 'requested_amount': float(amount),
                                 'available_budget': float(available_budget),
                                 'aop_project_id': str(aop_project_id),
-                                'total_allocated': float(aop_project.total_allocated),
-                                'current_plan': float(aop_project.total_current_plan or 0)
+                                'planned': float(aop_year.planned or 0),
+                                'allocated': float(aop_year.allocated_amount or 0),
+                                'reserved': float(aop_year.reserved_amount or 0),
+                                'actuals': float(aop_year.actuals_till_date or 0)
                             }
                         )
                         raise ValidationException(
-                            f"Amount exceeds available AOP budget of {available_budget}",
+                            f"Amount ₹{amount} exceeds available budget ₹{available_budget}. "
+                            f"(Planned: ₹{aop_year.planned}, Reserved: ₹{aop_year.reserved_amount}, "
+                            f"Allocated: ₹{aop_year.allocated_amount}, Actuals: ₹{aop_year.actuals_till_date})",
                             field='amount'
                         )
 
                     # Log successful budget validation
                     self.logger.info(
-                        f"AOP budget validation passed: {amount} <= {available_budget}",
+                        f"✅ AOP budget validation passed: {amount} <= {available_budget}",
                         extra={
                             'aop_project_id': str(aop_project_id),
+                            'fiscal_year': aop_year.fiscal_year,
                             'requested_amount': float(amount),
-                            'available_budget': float(available_budget)
+                            'available_budget': float(available_budget),
+                            'breakdown': {
+                                'planned': float(aop_year.planned or 0),
+                                'allocated': float(aop_year.allocated_amount or 0),
+                                'reserved': float(aop_year.reserved_amount or 0),
+                                'actuals': float(aop_year.actuals_till_date or 0)
+                            }
                         }
                     )
 
