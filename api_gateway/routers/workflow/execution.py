@@ -38,6 +38,7 @@ from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from core_platform.db.async_session import get_async_session
 from api_gateway.validators.workflow.execution import WorkflowExecutionValidator
 from api_gateway.mappers.workflow.workflow import WorkflowMapper
+from api_gateway.mappers.workflow.workflow_detail_mapper import WorkflowDetailMapper
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.pagination_helper import build_paginated_response
 
@@ -522,8 +523,14 @@ async def get_workflow_detail(
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
 
+    # Map to flattened UI-friendly format with permissions
+    mapped_result = WorkflowDetailMapper.to_ui_dict(
+        service_result.data,
+        current_user_id=str(current_user.id)
+    )
+
     return handler.success_response(
-        data=service_result.data,
+        data=mapped_result,
         message="Workflow detail retrieved"
     )
 
