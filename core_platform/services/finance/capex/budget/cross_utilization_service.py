@@ -571,6 +571,30 @@ class CrossUtilizationService:
                     f"Failed to reserve budget from {aop_project.name}: {str(e)}"
                 )
 
+            # Also reserve in aop_project_years (P2 enhancement)
+            logger.info(f"    - Also reserving in AOP project year table...")
+            from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
+
+            aop_year_repo = AOPProjectYearRepository(self.session)
+            aop_year = await aop_year_repo.find_by_project_and_year(
+                project_id=aop_project_id,
+                fiscal_year=fiscal_year
+            )
+
+            if aop_year:
+                logger.info(
+                    f"      Before: reserved=₹{aop_year.reserved_amount:,.2f}, "
+                    f"available=₹{aop_year.available_amount:,.2f}"
+                )
+                aop_year.reserved_amount += allocated_amount
+                self.session.add(aop_year)
+                logger.info(
+                    f"      After: reserved=₹{aop_year.reserved_amount:,.2f}, "
+                    f"available=₹{aop_year.available_amount:,.2f}"
+                )
+            else:
+                logger.warning(f"      ⚠️  No aop_project_year found for project {aop_project.name}, FY {fiscal_year}")
+
         # Update request total
         request.total_allocated = total_allocated
 

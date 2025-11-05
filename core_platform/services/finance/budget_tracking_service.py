@@ -10,13 +10,15 @@ from typing import Optional, Dict, Any
 from uuid import UUID, uuid4
 from decimal import Decimal
 from datetime import datetime, timedelta
-from sqlalchemy import select, and_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.entities.finance.budget_reservation import BudgetReservation
 from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+from core_platform.repositories.finance import (
+    BudgetAllocationRepository,
+    BudgetReservationRepository
+)
 from core_platform.exceptions import (
     ResourceNotFoundException,
     ValidationException
@@ -47,6 +49,7 @@ class BudgetTrackingService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.budget_repo = BudgetAllocationRepository(session)
+        self.reservation_repo = BudgetReservationRepository(session)
 
     async def reserve_budget(
         self,
@@ -184,7 +187,7 @@ class BudgetTrackingService:
 
             self.session.add(movement)
 
-        await self.session.flush()
+        # Removed: await self.session.flush() ✅ Clean architecture
 
         logger.info(
             f"  ✅ Reservation Created:\n"
@@ -238,10 +241,8 @@ class BudgetTrackingService:
             f"═══════════════════════════════════════════════════════════"
         )
 
-        # Get reservation
-        stmt = select(BudgetReservation).where(BudgetReservation.id == reservation_id)
-        result = await self.session.execute(stmt)
-        reservation = result.scalar_one_or_none()
+        # Get reservation using repository
+        reservation = await self.reservation_repo.get_by_id(reservation_id)
 
         if not reservation:
             raise ResourceNotFoundException(f"Reservation {reservation_id} not found")
@@ -300,7 +301,7 @@ class BudgetTrackingService:
 
             self.session.add(movement)
 
-        await self.session.flush()
+        # Removed: await self.session.flush() ✅ Clean architecture
 
         logger.info(
             f"  ✅ Reservation Released:\n"
@@ -364,16 +365,11 @@ class BudgetTrackingService:
                 f"═══════════════════════════════════════════════════════════"
             )
 
-            # Find active reservation for this entity
-            stmt = select(BudgetReservation).where(
-                and_(
-                    BudgetReservation.entity_type == entity_type,
-                    BudgetReservation.entity_id == entity_id,
-                    BudgetReservation.status == 'active'
-                )
+            # Find active reservation for this entity using repository
+            reservation = await self.reservation_repo.find_active_by_entity(
+                entity_type=entity_type,
+                entity_id=entity_id
             )
-            result = await self.session.execute(stmt)
-            reservation = result.scalar_one_or_none()
 
             if not reservation:
                 logger.warning(f"  ⚠️  No active reservation found for {entity_type} {entity_id}")
@@ -392,9 +388,7 @@ class BudgetTrackingService:
                 f"═══════════════════════════════════════════════════════════"
             )
 
-            stmt = select(BudgetReservation).where(BudgetReservation.id == reservation_id)
-            result = await self.session.execute(stmt)
-            reservation = result.scalar_one_or_none()
+            reservation = await self.reservation_repo.get_by_id(reservation_id)
 
             if not reservation:
                 raise ResourceNotFoundException(f"Reservation {reservation_id} not found")
@@ -455,7 +449,7 @@ class BudgetTrackingService:
 
             self.session.add(movement)
 
-        await self.session.flush()
+        # Removed: await self.session.flush() ✅ Clean architecture
 
         logger.info(
             f"  ✅ Conversion Complete:\n"
@@ -629,7 +623,7 @@ class BudgetTrackingService:
         self.session.add(donor_movement)
         self.session.add(recipient_movement)
 
-        await self.session.flush()
+        # Removed: await self.session.flush() ✅ Clean architecture
 
         logger.info(
             f"  ✅ Transfer Complete:\n"
