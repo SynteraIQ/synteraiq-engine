@@ -196,17 +196,28 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         Args:
             amount: Amount in display unit
-            currency: Unit (Lacs, L, Cr, Crores, INR)
+            currency: Unit (Lacs, L, Cr, Crores, INR, etc.) - case-insensitive
 
         Returns:
             Amount in absolute rupees
         """
-        if currency in ['Lacs', 'L']:
+        # Normalize currency (case-insensitive, strip whitespace)
+        normalized = currency.strip().upper() if currency else 'INR'
+
+        # Check for Lacs/Lakhs variants
+        if normalized in ['LACS', 'L', 'LAC', 'LAKHS', 'LAKH']:
             return amount * Decimal('100000')  # 1 Lakh = 1,00,000
-        elif currency in ['Cr', 'Crores']:
+        # Check for Crores variants
+        elif normalized in ['CR', 'CRORES', 'CRORE']:
             return amount * Decimal('10000000')  # 1 Crore = 1,00,00,000
         else:
-            # Assume already in absolute rupees (INR, etc.)
+            # Default: assume already in rupees (INR, Rupees, etc.)
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning(
+                f"Unknown currency unit: '{currency}' (normalized: '{normalized}'). "
+                f"Assuming amount is already in absolute rupees."
+            )
             return amount
 
     async def _reserve_budget_on_proposal_creation(

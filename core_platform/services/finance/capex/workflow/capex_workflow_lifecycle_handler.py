@@ -231,17 +231,22 @@ class CapExProposalWorkflowLifecycleHandler:
 
         Args:
             amount: Amount in proposal currency
-            currency: Currency unit (Lacs, Crores, INR)
+            currency: Currency unit (Lacs, Crores, INR, etc.) - case-insensitive
 
         Returns:
             Amount in absolute rupees
         """
-        if currency == 'Crores':
+        # Normalize currency (case-insensitive, strip whitespace)
+        normalized = currency.strip().upper() if currency else 'INR'
+
+        # Check for Lacs/Lakhs variants
+        if normalized in ['LACS', 'L', 'LAC', 'LAKHS', 'LAKH']:
+            return amount * Decimal('100000')  # 1 Lakh = 1,00,000
+        # Check for Crores variants
+        elif normalized in ['CR', 'CRORES', 'CRORE']:
             return amount * Decimal('10000000')  # 1 Crore = 1,00,00,000
-        elif currency == 'Lacs':
-            return amount * Decimal('100000')    # 1 Lac = 1,00,000
         else:
-            # Assume already in absolute rupees (INR, etc.)
+            # Assume already in absolute rupees (INR, Rupees, etc.)
             return amount
 
     async def _finalize_budget_on_approval(self, proposal) -> None:
