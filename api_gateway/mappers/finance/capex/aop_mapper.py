@@ -80,7 +80,14 @@ class AOPMapper(BaseDisplayMapper):
         estimate = float(year.estimate or 0)
         likely = float(year.likely or 0)
         approved = float(year.approved or 0)
-        available = planned - approved  # Calculate available budget
+        
+        # Use entity's available_amount property (correct calculation!)
+        # available_amount = planned - allocated_amount - reserved_amount - actuals_till_date
+        available = float(year.available_amount)
+        
+        # Also get reserved and allocated for display
+        reserved = float(year.reserved_amount or 0)
+        allocated = float(year.allocated_amount or 0)
 
         return {
             'id': year.id,
@@ -96,13 +103,17 @@ class AOPMapper(BaseDisplayMapper):
             'estimate': estimate,
             'likely': likely,
             'approved': approved,
-            'available_budget': available,
+            'reserved': reserved,  # Draft proposals
+            'allocated': allocated,  # Approved proposals
+            'available_budget': available,  # Correct: planned - allocated - reserved - actuals
             # Display fields (backend formatted)
             'planned_display': cls.format_currency(planned, currency),
             'actuals_till_date_display': cls.format_currency(actuals, currency),
             'estimate_display': cls.format_currency(estimate, currency),
             'likely_display': cls.format_currency(likely, currency),
             'approved_display': cls.format_currency(approved, currency),
+            'reserved_display': cls.format_currency(reserved, currency),
+            'allocated_display': cls.format_currency(allocated, currency),
             'available_budget_display': cls.format_currency(available, currency),
             'created_at': year.created_at,
             'updated_at': year.updated_at

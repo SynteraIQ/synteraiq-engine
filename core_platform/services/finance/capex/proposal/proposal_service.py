@@ -774,15 +774,15 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 # TODO: Pass fiscal_year parameter to this method
                 from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
                 aop_year_repo = AOPProjectYearRepository(self.session)
-                
+
                 # Try to find the year (assumes current fiscal year for now)
                 # In production, fiscal_year should be passed as parameter
                 aop_years = await aop_year_repo.get_by_project_id(aop_project_id)
-                
+
                 if aop_years:
                     # Use the first year (or match by fiscal_year when available)
                     aop_year = aop_years[0]
-                    
+
                     # Use available_amount property (accounts for reserved + allocated + actuals)
                     available_budget = aop_year.available_amount
 
