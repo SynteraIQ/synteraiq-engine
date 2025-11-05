@@ -648,12 +648,29 @@ class CapExBudgetService(BaseService):
                 f"Required: ₹{amount}"
             )
 
-        # 3. Deduct from source
+        # 3. Deduct from source budget_allocations
         source_budget.allocated_amount -= amount
         source_budget.committed_amount += amount
         await self._budget_repo.update_entity(source_budget)
 
-        logger.info(f"✅ Deducted ₹{amount} from project {from_project_id}")
+        logger.info(f"✅ Deducted ₹{amount} from project budget_allocations")
+
+        # 3b. Also update source aop_project_years (P2 enhancement)
+        source_project_year = await self._aop_year_repo.find_by_project_and_year(
+            project_id=from_project_id,
+            fiscal_year=fiscal_year
+        )
+
+        if source_project_year:
+            logger.info(
+                f"  Updating source AOP project year | "
+                f"allocated: ₹{source_project_year.allocated_amount:,.2f} → "
+                f"₹{source_project_year.allocated_amount - amount:,.2f}"
+            )
+            source_project_year.allocated_amount -= amount
+            self.session.add(source_project_year)
+        else:
+            logger.warning(f"  ⚠️  No aop_project_year found for project {from_project_id}, FY {fiscal_year}")
 
         # 4. Add to target department
         target_budget = await self._budget_repo.get_by_department_and_year(

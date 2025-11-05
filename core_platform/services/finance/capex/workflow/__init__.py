@@ -13,6 +13,6 @@ __all__ = [
     "CapExWorkflowResolutionService",        # Decides which workflow to use
     "WorkflowSubmissionService",              # Executes workflow submission
     "WorkflowRecoveryService",                # Recovers stuck workflows
-    "CapExProposalWorkflowLifecycleHandler",  # Handles workflow lifecycle events
+    "CapExProposalWorkflowLifecycleHandler",  # Handles proposal workflow lifecycle
 ]
 
