@@ -266,13 +266,13 @@ async def reject_workflow_step(
 ) -> Dict[str, Any]:
     """
     Reject CapEx proposal workflow step.
-    
+
     This endpoint:
     1. Validates user permissions (RBAC)
     2. Checks approval context (proposal, workflow, step)
     3. Sends rejection signal to Temporal
     4. Returns enriched response for UI
-    
+
     Database updates happen via Temporal activities (not here!).
     This ensures consistency and recoverability.
     """
