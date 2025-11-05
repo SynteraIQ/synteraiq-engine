@@ -55,6 +55,17 @@ class ApprovalQueryService:
         self.workflow_run_repo = WorkflowRunRepository(session)
         self.step_run_repo = StepRunRepository(session)
 
+        # Lazy-load proposal service for enrichment
+        self._proposal_service = None
+
+    @property
+    def proposal_service(self):
+        """Lazy-load ProposalService for enrichment."""
+        if self._proposal_service is None:
+            from core_platform.services.finance.capex.proposal import CapExProposalService
+            self._proposal_service = CapExProposalService(self.session)
+        return self._proposal_service
+
     async def list_approvals_for_user(
         self,
         user_id: UUID,
@@ -114,9 +125,13 @@ class ApprovalQueryService:
             # 2. Batch fetch proposals
             proposal_ids = [wr.entity_id for wr in workflow_runs]
             proposals = await self.proposal_repo.find_by_ids(proposal_ids)
-            proposals_map = {p.id: p for p in proposals}
 
-            # 3. Batch fetch step runs for progress
+            # 3. Enrich proposals using ProposalService (same as proposal list!)
+            # This gives us all the display fields, department names, etc.
+            enriched_proposals = await self.proposal_service._enrich_proposals_batch(proposals)
+            enriched_proposals_map = {p['id']: p for p in enriched_proposals}
+
+            # 4. Batch fetch step runs for workflow progress
             workflow_run_ids = [wr.id for wr in workflow_runs]
             all_step_runs = await self.step_run_repo.find_by_workflow_run_ids(workflow_run_ids)
             step_runs_map = {}
@@ -125,24 +140,25 @@ class ApprovalQueryService:
                     step_runs_map[step.workflow_run_id] = []
                 step_runs_map[step.workflow_run_id].append(step)
 
-            # 4. Enrich each approval
+            # 5. Combine enriched proposal + workflow progress
             enriched_approvals = []
             for workflow_run in workflow_runs:
-                proposal = proposals_map.get(workflow_run.entity_id)
+                enriched_proposal = enriched_proposals_map.get(workflow_run.entity_id)
                 step_runs = step_runs_map.get(workflow_run.id, [])
 
                 # Apply category filter (post-query for now)
-                if category and proposal and proposal.category != category:
+                if category and enriched_proposal and enriched_proposal.get('category') != category:
                     total -= 1
                     continue
 
-                enriched = self._build_approval_list_item(
+                # Add workflow progress to enriched proposal
+                approval_item = self._add_workflow_progress_to_proposal(
+                    enriched_proposal=enriched_proposal,
                     workflow_run=workflow_run,
-                    proposal=proposal,
                     step_runs=step_runs
                 )
 
-                enriched_approvals.append(enriched)
+                enriched_approvals.append(approval_item)
 
             logger.info(f"Enriched {len(enriched_approvals)} approvals")
 
@@ -290,41 +306,54 @@ class ApprovalQueryService:
                 errors=[str(e)]
             )
 
-    def _build_approval_list_item(
+    def _add_workflow_progress_to_proposal(
         self,
+        enriched_proposal: Dict[str, Any],
         workflow_run: 'WorkflowRun',
-        proposal: Optional['CapExProposal'],
         step_runs: List['StepRun']
     ) -> Dict[str, Any]:
-        """Build enriched item for approval list."""
+        """
+        Add workflow progress to an already-enriched proposal.
+        
+        Takes enriched proposal (from ProposalService) and adds workflow info.
+        This ensures approval list has SAME data as proposal list + workflow progress!
+        """
+        if not enriched_proposal:
+            # Fallback if proposal not found
+            enriched_proposal = {
+                "id": str(workflow_run.entity_id),
+                "name": "Proposal Not Found"
+            }
 
         # Calculate progress
         total_steps = len(step_runs)
         completed_steps = sum(1 for s in step_runs if s.status in ['completed', 'approved'])
         progress_percentage = workflow_run.progress_percentage or 0
 
-        return {
+        # Add workflow info to enriched proposal (all proposal fields already there!)
+        enriched_proposal.update({
+            # Workflow identification
             "workflow_run_id": str(workflow_run.id),
             "run_number": workflow_run.run_number,
-            "status": workflow_run.status,
-
-            # Proposal essentials
-            "proposal_id": str(proposal.id) if proposal else None,
-            "proposal_no": proposal.proposal_no if proposal else None,
-            "proposal_name": proposal.name if proposal else "Untitled",
-            "amount": float(proposal.amount) if proposal else 0,
-            "amount_display": f"₹{proposal.amount} {proposal.currency}" if proposal else "₹0",
-            "category": proposal.category if proposal else None,
-            "department_name": getattr(proposal, 'department_name', None) if proposal else None,
-            "submitted_by_name": getattr(proposal, 'submitted_by_name', None) if proposal else None,
-            "submitted_at": proposal.submitted_at.isoformat() if proposal and proposal.submitted_at else None,
-
+            "workflow_status": workflow_run.status,
+            "workflow_started_at": workflow_run.started_at.isoformat() if workflow_run.started_at else None,
+            
             # Workflow progress
             "progress_percentage": progress_percentage,
             "total_steps": total_steps,
             "completed_steps": completed_steps,
-            "current_step": workflow_run.current_step
-        }
+            "current_step": workflow_run.current_step,
+            "current_step_name": self._get_current_step_name(step_runs, workflow_run.current_step)
+        })
+
+        return enriched_proposal
+    
+    def _get_current_step_name(self, step_runs: List['StepRun'], current_step_id: str) -> Optional[str]:
+        """Get human-readable name of current step."""
+        for step in step_runs:
+            if step.step_id == current_step_id:
+                return step.step_name
+        return None
 
     async def _get_my_role_in_workflow(
         self,
