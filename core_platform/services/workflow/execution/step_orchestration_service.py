@@ -1,12 +1,14 @@
 """
-CapEx Approval Orchestration Service
+Workflow Step Orchestration Service (Generic, Temporal-First)
 
-Orchestrates approval actions (RBAC + Signal sending).
+Orchestrates workflow step actions (RBAC + Signal sending).
+Works for ALL entity types (CapEx, PurchaseOrders, Invoices, etc.).
+
 Does NOT update database - leaves that to Temporal activities.
 
 ARCHITECTURE:
 - Validates user permissions (RBAC)
-- Checks approval context (proposal, workflow, step)
+- Checks step context (workflow, step state)
 - Sends signal to Temporal
 - Returns enriched response for UI
 
@@ -22,34 +24,37 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.repositories.workflow import WorkflowRunRepository, StepRunRepository
-from core_platform.repositories.finance.capex import CapExProposalRepository
 from core_platform.exceptions import BusinessException
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 
-class ApprovalOrchestrationService:
+class WorkflowStepOrchestrationService:
     """
-    Orchestrates approval actions without database updates.
+    Generic orchestration service for workflow step actions.
 
     Responsibilities:
-    1. RBAC validation (can user approve?)
-    2. Context validation (is step approvable?)
+    1. RBAC validation (can user act on this step?)
+    2. State validation (is step actionable?)
     3. Signal sending (to Temporal)
     4. Response enrichment (for UI)
 
     NOT responsible for:
     - Database updates (handled by Temporal activities)
     - Workflow state transitions (handled by Temporal)
-    - Proposal status updates (handled by activities)
+    - Entity status updates (handled by activities)
+
+    GENERIC:
+    - Works for ALL entity types (CapEx, PO, Invoice, etc.)
+    - No domain-specific logic
+    - Dispatches to entity-specific activities via Temporal
     """
 
     def __init__(self, session: AsyncSession):
         self.session = session
         self.workflow_run_repo = WorkflowRunRepository(session)
         self.step_run_repo = StepRunRepository(session)
-        self.proposal_repo = CapExProposalRepository(session)
 
         # Lazy-load Temporal client
         self._temporal_client = None
@@ -71,7 +76,7 @@ class ApprovalOrchestrationService:
         workspace_id: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Approve a specific workflow step.
+        Approve a specific workflow step (GENERIC - works for all entities).
 
         This method:
         1. Validates step exists and belongs to workflow
@@ -96,7 +101,7 @@ class ApprovalOrchestrationService:
         try:
             logger.info(
                 f"═══════════════════════════════════════════════════════════\n"
-                f"🎯 APPROVAL ORCHESTRATION\n"
+                f"🎯 WORKFLOW STEP ORCHESTRATION - APPROVE\n"
                 f"═══════════════════════════════════════════════════════════\n"
                 f"Workflow: {workflow_run_id}\n"
                 f"Step: {step_id}\n"
@@ -132,7 +137,7 @@ class ApprovalOrchestrationService:
             logger.info(f"Target step: {target_step.step_name} (status={target_step.status})")
 
             # 4. RBAC validation
-            can_approve, rbac_error = await self._validate_can_approve(
+            can_approve, rbac_error = await self._validate_can_act_on_step(
                 user_id=user_id,
                 step_run=target_step,
                 workflow_run=workflow_run
@@ -161,7 +166,7 @@ class ApprovalOrchestrationService:
             await self._ensure_temporal_client()
 
             signal_data = {
-                "step_id": step_id,  # Use the explicit step_id from request
+                "step_id": step_id,
                 "decision": "approved",
                 "user_id": str(user_id),
                 "comment": comment,
@@ -223,7 +228,7 @@ class ApprovalOrchestrationService:
         workspace_id: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Reject a specific workflow step.
+        Reject a specific workflow step (GENERIC - works for all entities).
 
         Similar to approve_step but sends 'rejected' decision.
 
@@ -241,7 +246,7 @@ class ApprovalOrchestrationService:
         try:
             logger.info(
                 f"═══════════════════════════════════════════════════════════\n"
-                f"🚫 REJECTION ORCHESTRATION\n"
+                f"🚫 WORKFLOW STEP ORCHESTRATION - REJECT\n"
                 f"═══════════════════════════════════════════════════════════\n"
                 f"Workflow: {workflow_run_id}\n"
                 f"Step: {step_id}\n"
@@ -277,7 +282,7 @@ class ApprovalOrchestrationService:
             logger.info(f"Target step: {target_step.step_name} (status={target_step.status})")
 
             # 4. RBAC validation (same as approve)
-            can_reject, rbac_error = await self._validate_can_approve(
+            can_reject, rbac_error = await self._validate_can_act_on_step(
                 user_id=user_id,
                 step_run=target_step,
                 workflow_run=workflow_run
@@ -306,7 +311,7 @@ class ApprovalOrchestrationService:
             await self._ensure_temporal_client()
 
             signal_data = {
-                "step_id": step_id,  # Use the explicit step_id from request
+                "step_id": step_id,
                 "decision": "rejected",
                 "user_id": str(user_id),
                 "comment": reason,
@@ -353,27 +358,27 @@ class ApprovalOrchestrationService:
                 errors=[str(e)]
             )
 
-    async def _validate_can_approve(
+    async def _validate_can_act_on_step(
         self,
         user_id: UUID,
         step_run,
         workflow_run
     ) -> tuple[bool, Optional[str]]:
         """
-        Validate if user can approve/reject this step.
+        Validate if user can act on this step (GENERIC RBAC).
 
         Checks:
         1. User is assigned to this step
-        2. User has required business role
+        2. User has required business role (if specified)
         3. Previous steps are completed
 
         Args:
-            user_id: User attempting to approve
+            user_id: User attempting to act
             step_run: StepRun entity
             workflow_run: WorkflowRun entity
 
         Returns:
-            Tuple of (can_approve: bool, error_message: Optional[str])
+            Tuple of (can_act: bool, error_message: Optional[str])
         """
         logger.info(
             f"🔒 RBAC Validation:\n"
@@ -428,7 +433,7 @@ class ApprovalOrchestrationService:
         business_role_code: str
     ) -> bool:
         """
-        Check if user has the required business role.
+        Check if user has the required business role (GENERIC).
 
         Args:
             user_id: User ID

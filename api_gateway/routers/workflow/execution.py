@@ -43,7 +43,8 @@ from api_gateway.utils.pagination_helper import build_paginated_response
 
 from core_platform.services.workflow import (
     WorkflowOrchestrationService,
-    WorkflowApprovalService,
+    WorkflowStepOrchestrationService,  # NEW - Temporal-first
+    WorkflowApprovalService,  # OLD - database-first (still used by old endpoint)
     WorkflowQueryService,
 )
 from core_platform.services.finance.capex import CapExProposalService
@@ -761,13 +762,9 @@ async def approve_step(
     """
     handler = ServiceHandler(session, current_user)
 
-    # Import the service with Temporal-first logic
-    # TODO: Update WorkflowApprovalService to be Temporal-first
-    #       (currently it updates DB first, then sends signal)
-    from core_platform.services.finance.capex import ApprovalOrchestrationService
-
+    # Use WorkflowStepOrchestrationService (Temporal-first, generic)
     service_result = await handler.execute_service(
-        service_class=ApprovalOrchestrationService,
+        service_class=WorkflowStepOrchestrationService,
         method_name="approve_step",
         workflow_run_id=run_id,
         step_id=step_id,
@@ -820,12 +817,9 @@ async def reject_step(
     """
     handler = ServiceHandler(session, current_user)
 
-    # Import the service with Temporal-first logic
-    # TODO: Update WorkflowApprovalService to be Temporal-first
-    from core_platform.services.finance.capex import ApprovalOrchestrationService
-
+    # Use WorkflowStepOrchestrationService (Temporal-first, generic)
     service_result = await handler.execute_service(
-        service_class=ApprovalOrchestrationService,
+        service_class=WorkflowStepOrchestrationService,
         method_name="reject_step",
         workflow_run_id=run_id,
         step_id=step_id,
