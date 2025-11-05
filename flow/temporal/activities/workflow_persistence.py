@@ -322,8 +322,15 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
 
     async for session in get_async_session():
         try:
-            # Get workflow run to access snapshot
-            stmt = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
+            # Get workflow run with workflow definition eager loaded
+            from sqlalchemy.orm import selectinload
+            from core_platform.entities.workflow import WorkflowDefinition
+
+            stmt = (
+                select(WorkflowRun)
+                .options(selectinload(WorkflowRun.workflow_definition))
+                .where(WorkflowRun.id == workflow_run_id)
+            )
             result = await session.execute(stmt)
             workflow_run = result.scalar_one_or_none()
 
@@ -333,27 +340,100 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                     "error": f"Workflow run {workflow_run_id} not found"
                 }
 
-            # Extract step info from snapshot
+            # Extract step info from workflow definition (not entity_snapshot!)
             step_name = params.get("step_name", step_id)  # Default to step_id if not provided
             step_type = params.get("step_type", "action")  # Default to action if not provided
+            step_config = None
 
-            if workflow_run.entity_snapshot:
-                # entity_snapshot is already a dict from the database
-                snapshot_data = workflow_run.entity_snapshot
-                if isinstance(snapshot_data, dict):
-                    step_config = _find_step_in_snapshot(snapshot_data, step_id)
-                else:
-                    step_config = None
+            # Get step configuration from workflow definition
+            if workflow_run.workflow_definition and workflow_run.workflow_definition.definition:
+                definition = workflow_run.workflow_definition.definition
+
+                # Handle both flat 'steps' and nested 'step_groups' structures
+                workflow_steps = []
+                if isinstance(definition, dict):
+                    workflow_steps = definition.get('steps', [])
+
+                    # If no flat steps, check for step_groups
+                    if not workflow_steps and 'step_groups' in definition:
+                        for group in definition['step_groups']:
+                            if 'steps' in group:
+                                workflow_steps.extend(group['steps'])
+
+                # Find the step by step_id
+                for step in workflow_steps:
+                    if step.get('step_id') == step_id or step.get('id') == step_id:
+                        step_config = step
+                        break
 
                 if step_config:
-                    # Get step metadata from snapshot
+                    # Get step metadata from definition
                     step_name = step_config.get("name", step_name)
                     step_type = step_config.get("type", step_type)
 
                     # Extract timeout if not provided
-                    if not timeout_hours and "timeout_seconds" in step_config:
-                        timeout_hours = step_config["timeout_seconds"] / 3600
-                        due_at = started_at + timedelta(hours=timeout_hours)
+                    if not timeout_hours:
+                        if "timeout_seconds" in step_config:
+                            timeout_hours = step_config["timeout_seconds"] / 3600
+                        elif "sla_hours" in step_config:
+                            timeout_hours = step_config["sla_hours"]
+
+                        if timeout_hours:
+                            due_at = started_at + timedelta(hours=timeout_hours)
+
+            # ✅ Runtime Resolution: Resolve users for BUSINESS_ROLE assignment
+            if step_config and not assigned_to:
+                assignment_type = step_config.get("assignment_type")
+
+                if assignment_type == "BUSINESS_ROLE":
+                    business_role_id = step_config.get("business_role_id")
+                    business_role_code = step_config.get("business_role_code", "Unknown")
+
+                    if business_role_id:
+                        logger.info(
+                            f"  🔄 Runtime resolution: Resolving users for BUSINESS_ROLE "
+                            f"{business_role_code} (id={business_role_id})"
+                        )
+
+                        try:
+                            # Import resolution service
+                            from core_platform.services.workflow.core import ApproverResolutionService
+                            from core_platform.repositories.core import BusinessRoleRepository
+
+                            # Resolve users
+                            business_role_repo = BusinessRoleRepository(session)
+                            approver_service = ApproverResolutionService(session, business_role_repo)
+
+                            approvers = await approver_service.resolve_approvers_for_role(
+                                business_role_id=UUID(business_role_id),
+                                account_id=workflow_run.account_id,
+                                department_id=workflow_run.entity_snapshot.get('department_id') if workflow_run.entity_snapshot else None,
+                                workspace_id=workflow_run.workspace_id
+                            )
+
+                            if approvers:
+                                assigned_to = [str(user.id) for user in approvers]
+                                logger.info(
+                                    f"  ✅ Resolved {len(assigned_to)} user(s) for {business_role_code}: "
+                                    f"{[u.email for u in approvers]}"
+                                )
+                            else:
+                                # ⚠️ No users found - log warning but don't fail
+                                # Admin needs to assign users to this role
+                                logger.warning(
+                                    f"  ⚠️ No users found for BUSINESS_ROLE {business_role_code} "
+                                    f"in account {workflow_run.account_id}. "
+                                    f"Step will remain pending until users are assigned."
+                                )
+                                assigned_to = []
+
+                        except Exception as e:
+                            logger.error(
+                                f"  ❌ Failed to resolve users for BUSINESS_ROLE {business_role_code}: {e}",
+                                exc_info=True
+                            )
+                            # Don't fail the workflow - just log and continue
+                            assigned_to = []
 
             # Upsert step run (idempotent)
             # Note: assigned_to and due_at are stored in context metadata

@@ -310,7 +310,7 @@ class CapExWorkflowResolutionService:
                 f"role={role_code}"
             )
 
-            # Resolve approvers for this level using role_code
+            # Lookup business role by code (but DON'T resolve users yet!)
             try:
                 # First, lookup business role by code
                 business_role = await self.business_role_repo.find_by_code(
@@ -324,39 +324,41 @@ class CapExWorkflowResolutionService:
                         code="BUSINESS_ROLE_NOT_FOUND"
                     )
 
-                # Then resolve approvers using business_role_id
-                approvers = await self.approver_service.resolve_approvers_for_role(
-                    business_role_id=business_role.id,
-                    account_id=proposal.account_id,
-                    department_id=proposal.department_id,
-                    workspace_id=proposal.workspace_id
+                logger.info(
+                    f"  ✅ Business role found: {business_role.name} (id={business_role.id}) | "
+                    f"scope={business_role.scope}"
                 )
 
-                if not approvers:
-                    raise BusinessException(
-                        f"No approvers found for role '{role_code}' at level {level_num}",
-                        code="NO_APPROVERS_FOUND"
-                    )
+                # IMPORTANT: Don't resolve users now - resolve at RUNTIME when step activates!
+                # This allows:
+                # 1. Workflow definition to be created even if no users assigned yet
+                # 2. Dynamic resolution (if users change after submission)
+                # 3. Graceful error handling (step waits instead of workflow failing)
 
-                logger.info(f"  ✅ Resolved {len(approvers)} approver(s): {[u.email for u in approvers]}")
+                # Create approval step with BUSINESS_ROLE assignment
+                approval_step = ApprovalStepConfig(
+                    step_id=f"approval_level_{level_num}",
+                    name=f"Level {level_num}: {business_role.name}",
+                    description=level_data.get('description', f"{business_role.name} approval required"),
+                    assignment_type="BUSINESS_ROLE",  # ✅ Runtime resolution!
+                    business_role_id=str(business_role.id),
+                    business_role_code=role_code,
+                    business_role_name=business_role.name,
+                    level=level_num,
+                    decision_type=level_data.get('decision_type', 'any'),
+                    sla_hours=level_data.get('sla_hours', 24),
+                    can_delegate=level_data.get('can_delegate', False),
+                    is_parallel=level_data.get('is_parallel', False),
+                    # Don't set assigned_to, user_ids, user_names, user_emails
+                    # These will be resolved at runtime when step activates
+                )
 
-                # Create approval step
-                step = {
-                    "level_order": level_num,
-                    "business_role_code": role_code,
-                    "business_role_name": role_code,  # Can enhance later
-                    "approver_user_ids": [str(user.id) for user in approvers],
-                    "approver_names": [user.full_name for user in approvers],
-                    "approver_emails": [user.email for user in approvers],
-                    "sla_hours": level_data.get('sla_hours', 24),
-                    "can_delegate": level_data.get('can_delegate', False),
-                    "is_parallel": level_data.get('is_parallel', False)
-                }
-
-                approval_steps.append(step)
+                # Convert to dict for workflow definition
+                approval_step_dict = self._ensure_json_serializable(approval_step.dict())
+                approval_steps.append(approval_step_dict)
 
             except BusinessException as e:
-                logger.error(f"Failed to resolve approvers for level {level_num}: {e}")
+                logger.error(f"Failed to lookup business role for level {level_num}: {e}")
                 raise
 
         return approval_steps

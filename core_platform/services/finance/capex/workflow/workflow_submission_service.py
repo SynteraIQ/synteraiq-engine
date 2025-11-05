@@ -755,28 +755,40 @@ class WorkflowSubmissionService(BaseService):
             # Get initial status from step (typed steps set this)
             initial_status = step.get('status', 'pending')
 
-            # Resolve assignees based on step type (dict access - fast, no conversion)
+            # Resolve assignees based on assignment_type
             assigned_to = []
+            assignment_type = step.get('assignment_type')
 
-            if step.get('type') == 'trigger':
+            if assignment_type == 'BUSINESS_ROLE':
+                # ✅ Runtime resolution: Don't resolve users now!
+                # Store business role metadata for runtime resolution
+                # The workflow executor will resolve users when this step activates
+                logger.info(
+                    f"  Step '{step_name}' uses BUSINESS_ROLE assignment "
+                    f"(role={step.get('business_role_code', 'N/A')}) - users will be resolved at runtime"
+                )
+                assigned_to = []  # Empty - will be resolved when step activates
+
+            elif step.get('type') == 'trigger':
                 # Trigger step: assigned_to_users already resolved in definition
                 assigned_to = [str(uid) for uid in step.get('assigned_to_users', [])]
 
             elif step.get('type') == 'approval':
-                # Approval step: Use pre-resolved approver_user_ids from metadata
+                # Approval step with pre-resolved users (old format)
                 user_ids = step.get('metadata', {}).get('approver_user_ids', [])
                 assigned_to = [str(uid) for uid in user_ids]
 
                 # Fallback: If no pre-resolved users, use old resolution logic
-                if not assigned_to:
+                if not assigned_to and not assignment_type:
                     assigned_to = await self._resolve_step_assignees(
                         step, account_id, workspace_id, proposal
                     )
             else:
                 # Other step types: Use old resolution logic (backward compatible)
-                assigned_to = await self._resolve_step_assignees(
-                    step, account_id, workspace_id, proposal
-                )
+                if not assignment_type:  # Only if no assignment_type specified
+                    assigned_to = await self._resolve_step_assignees(
+                        step, account_id, workspace_id, proposal
+                    )
 
             # Determine actor_id and timestamps for trigger steps
             actor_id = None
