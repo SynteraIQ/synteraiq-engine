@@ -115,21 +115,21 @@ def register_step_type(type_name: str, step_class: Type[BaseStepConfig]) -> None
 def parse_step_config(config: dict) -> BaseStepConfig:
     """
     Deserialize step config from JSON to typed Pydantic model.
-    
+
     CENTRALIZED DESERIALIZATION - used by step_run.get_config()!
-    
+
     Supports TWO formats:
     1. Wrapped: {'type': 'approval', 'data': {...}}  (storage format)
     2. Direct: {'type': 'approval', ...}              (legacy format)
-    
+
     Usage:
         # From step_run entity:
         config = step_run.get_config()  # Calls this internally
-        
+
         # Or directly:
         from core_platform.entities.workflow.steps import parse_step_config
         config = parse_step_config(step_dict)
-        
+
         # Type-safe access:
         if isinstance(config, ApprovalStepConfig):
             print(config.assignment.role_code)  # ✅ Type-safe!

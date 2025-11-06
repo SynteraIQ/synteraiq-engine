@@ -46,21 +46,21 @@ from typing import Union
 
 class StepRun:
     # ... existing fields ...
-    
+
     def get_config(self) -> Union[ApprovalStepConfig, TriggerStepConfig, AutomationStepConfig]:
         """
         Deserialize step config from context to typed Pydantic model.
-        
+
         Returns:
             Typed step config (ApprovalStepConfig, TriggerStepConfig, etc.)
-            
+
         Raises:
             ValueError: If config is missing or invalid
-        
+
         Example:
             step_run = await repo.get_by_id(step_id)
             config = step_run.get_config()  # ✅ Returns ApprovalStepConfig!
-            
+
             # Type-safe access!
             if isinstance(config, ApprovalStepConfig):
                 print(config.assignment.role_code)  # IDE autocomplete works!
@@ -69,9 +69,9 @@ class StepRun:
         """
         if not self.context or 'config' not in self.context:
             raise ValueError(f"Step run {self.id} has no config in context")
-        
+
         config_wrapper = self.context['config']
-        
+
         # Support both formats:
         # NEW: {'type': 'approval', 'data': {...}}
         # OLD: Just the dict itself
@@ -81,21 +81,21 @@ class StepRun:
         else:
             # Old format or direct dict - try to parse
             return parse_step_config(config_wrapper)
-    
+
     def get_assignment_type(self) -> str:
         """
         Get assignment type without full deserialization (fast).
-        
+
         Returns:
             Assignment type: 'user', 'role', 'business_role', 'dynamic', 'none'
         """
         config = self.get_config()
         return config.assignment.type
-    
+
     def is_runtime_resolution(self) -> bool:
         """
         Check if this step requires runtime user resolution.
-        
+
         Returns:
             True if BUSINESS_ROLE, ROLE, or DYNAMIC assignment
         """
@@ -114,27 +114,27 @@ from core_platform.entities.workflow.steps import parse_step_config, ApprovalSte
 
 class StepRunRepository:
     # ... existing methods ...
-    
+
     async def get_with_config(
         self,
         step_run_id: UUID
     ) -> tuple[StepRun, Union[ApprovalStepConfig, TriggerStepConfig]]:
         """
         Get step_run and its deserialized config.
-        
+
         Returns:
             (step_run entity, typed step config)
-            
+
         Example:
             step_run, config = await repo.get_with_config(step_id)
-            
+
             if isinstance(config, ApprovalStepConfig):
                 print(config.assignment.role_code)
         """
         step_run = await self.get_by_id(step_run_id)
         if not step_run:
             raise ValueError(f"Step run {step_run_id} not found")
-        
+
         config = step_run.get_config()  # Uses method from Approach 1
         return step_run, config
 ```
@@ -178,10 +178,10 @@ if isinstance(config, ApprovalStepConfig):
             business_role_code=config.assignment.role_code,
             account_id=...
         )
-        
+
         # Update step_run
         step_run.assigned_to = [user.id for user in approvers]
-        
+
         logger.info(
             f"✅ Resolved {len(approvers)} users for "
             f"{config.assignment.role_name}"
@@ -202,14 +202,14 @@ class StepRunMapper:
     def to_response(step_run: StepRun) -> dict:
         # ✅ Centralized deserialization
         config = step_run.get_config()
-        
+
         response = {
             'id': str(step_run.id),
             'name': step_run.step_name,
             'type': step_run.step_type,
             'status': step_run.status,
         }
-        
+
         # ✅ Type-safe polymorphic handling
         if isinstance(config, ApprovalStepConfig):
             response['approval'] = {
@@ -217,7 +217,7 @@ class StepRunMapper:
                 'decision_type': config.decision_type,
                 'allows_delegation': config.allows_delegation,
             }
-            
+
             # ✅ Type-safe assignment info
             if isinstance(config.assignment, BusinessRoleAssignment):
                 response['assignment'] = {
@@ -230,7 +230,7 @@ class StepRunMapper:
                     'type': 'user',
                     'user_count': len(config.assignment.users)
                 }
-        
+
         return response
 ```
 
@@ -244,7 +244,7 @@ class StepRunMapper:
 async def _validate_can_act_on_step(user_id, step_run, workflow_run):
     # ✅ Centralized deserialization
     config = step_run.get_config()
-    
+
     # ✅ Type-safe access
     if isinstance(config, ApprovalStepConfig):
         if isinstance(config.assignment, BusinessRoleAssignment):
@@ -253,10 +253,10 @@ async def _validate_can_act_on_step(user_id, step_run, workflow_run):
                 user_id=user_id,
                 role_code=config.assignment.role_code
             )
-            
+
             if not has_role:
                 return False, f"User does not have {config.assignment.role_name} role"
-    
+
     return True, None
 ```
 
@@ -287,22 +287,22 @@ StepConfigUnion = Union[
 
 class StepRun:
     # ... existing fields ...
-    
+
     def get_config(self) -> StepConfigUnion:
         """
         Deserialize step configuration to typed Pydantic model.
-        
+
         Centralized deserialization - use this instead of direct JSON access!
-        
+
         Returns:
             Typed step config (ApprovalStepConfig, TriggerStepConfig, etc.)
-            
+
         Raises:
             ValueError: If config is missing or invalid
         """
         if not self.context or 'config' not in self.context:
             raise ValueError(f"Step run {self.id} has no config in context")
-        
+
         return parse_step_config(self.context['config'])
 ```
 
@@ -316,14 +316,14 @@ class StepRun:
 def parse_step_config(config: dict) -> StepConfigUnion:
     """
     Deserialize step config from JSON to typed Pydantic model.
-    
+
     Supports TWO formats:
     1. Wrapped: {'type': 'approval', 'data': {...}}
     2. Direct: {...} (with 'type' field)
-    
+
     Args:
         config: Step configuration dict (from step_run.context['config'])
-    
+
     Returns:
         Typed Pydantic model (ApprovalStepConfig, TriggerStepConfig, etc.)
     """
@@ -335,13 +335,13 @@ def parse_step_config(config: dict) -> StepConfigUnion:
         # Direct format
         step_type = config.get('type')
         step_data = config
-    
+
     # Get appropriate Pydantic class
     if step_type not in STEP_TYPE_REGISTRY:
         raise ValueError(f"Unknown step type: {step_type}")
-    
+
     step_class = STEP_TYPE_REGISTRY[step_type]
-    
+
     # Deserialize to Pydantic model
     return step_class.parse_obj(step_data)
 ```
