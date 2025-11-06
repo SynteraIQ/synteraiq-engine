@@ -81,11 +81,10 @@ tasks:
           echo "🛑 Shutting down services..."
           docker compose stop temporal-worker
           echo "✅ Services stopped"
-          exit 0
         }
 
-        # Set up signal handlers
-        trap cleanup SIGINT SIGTERM EXIT
+        # Set up signal handlers (use numeric values for compatibility)
+        trap cleanup INT TERM EXIT
 
         # Start API Gateway (foreground)
         echo "🚀 Starting API Gateway..."
