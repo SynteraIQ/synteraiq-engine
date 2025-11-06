@@ -624,7 +624,7 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 update(StepRun)
                 .where(
                     (StepRun.workflow_run_id == workflow_run_id) &
-                    (StepRun.step_id == step_id)
+                    (StepRun.step_definition_id == step_id)  # step_id parameter contains definition ID from Temporal
                 )
                 .values(
                     status=core_status,
@@ -705,7 +705,7 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             # Get the step to check its config
             stmt_step = select(StepRun).where(
                 (StepRun.workflow_run_id == workflow_run_id) &
-                (StepRun.step_id == step_id)
+                (StepRun.step_definition_id == step_id)  # step_id parameter contains definition ID from Temporal
             )
             result_step = await session.execute(stmt_step)
             step = result_step.scalar_one_or_none()

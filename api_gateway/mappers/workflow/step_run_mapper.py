@@ -94,9 +94,10 @@ class StepRunMapper(BaseDisplayMapper):
 
         return {
             # Core fields
-            'id': str(step_run.id),
+            'id': str(step_run.id),  # StepRun UUID (database primary key) - use this for API calls
+            'step_run_id': str(step_run.id),  # Alias for clarity - same as 'id'
             'workflow_run_id': str(step_run.workflow_run_id),
-            'step_id': step_run.step_id,
+            'step_definition_id': step_run.step_definition_id,  # Logical step ID from workflow definition (e.g., "approval_level_1")
             'step_name': step_run.step_name,
             'step_type': step_run.step_type,
             'status': step_run.status,

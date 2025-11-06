@@ -10,7 +10,7 @@ from typing import Optional, Dict, Any, List
 from uuid import UUID as UUIDType
 from sqlalchemy import (
     Column, String, Text, ForeignKey,
-    DateTime, Integer, JSON, Index, CheckConstraint, Boolean
+    DateTime, Integer, JSON, Index, CheckConstraint, Boolean, UniqueConstraint
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
@@ -62,6 +62,11 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         Index("ix_step_run_status", "status"),
         Index("ix_step_run_actor", "actor_id"),
         Index("ix_step_run_type_status", "step_type", "status"),
+        Index("ix_step_run_definition", "step_definition_id"),
+        UniqueConstraint(
+            "workflow_run_id", "step_definition_id",
+            name="uq_workflow_run_step_definition"
+        ),
     )
 
     # ========== Parent Workflow ==========
@@ -73,10 +78,10 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     )
 
     # ========== Step Identity ==========
-    step_id = Column(
+    step_definition_id = Column(
         String(100),
         nullable=False,
-        comment="Unique step identifier from workflow definition"
+        comment="Logical step identifier from workflow definition (e.g., 'approval_level_1'). Same across all instances of this workflow."
     )
 
     step_name = Column(

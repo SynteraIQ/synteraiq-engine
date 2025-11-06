@@ -177,7 +177,7 @@ class WorkflowStepOrchestrationService:
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
-                "step_id": target_step.step_id,  # Step definition ID for Temporal
+                "step_id": target_step.step_definition_id,  # Step definition ID for Temporal (e.g., "approval_level_1")
                 "decision": "approved",
                 "user_id": str(user_id),
                 "comment": comment,
@@ -185,10 +185,9 @@ class WorkflowStepOrchestrationService:
             }
 
             try:
-                # Temporal workflow ID uses "workflow-run-" prefix
-                temporal_workflow_id = f"workflow-run-{workflow_run_id}"
+                # Use the temporal_workflow_id from database (already retrieved above)
                 workflow_handle = self._temporal_client.get_workflow_handle(
-                    workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
+                    workflow_id=temporal_workflow_id
                 )
                 await workflow_handle.signal("approval_decision", signal_data)
                 logger.info(f"✅ Signal sent to Temporal workflow: {temporal_workflow_id}")
@@ -334,7 +333,7 @@ class WorkflowStepOrchestrationService:
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
-                "step_id": target_step.step_id,  # Step definition ID for Temporal
+                "step_id": target_step.step_definition_id,  # Step definition ID for Temporal (e.g., "approval_level_1")
                 "decision": "rejected",
                 "user_id": str(user_id),
                 "comment": reason,
@@ -342,10 +341,9 @@ class WorkflowStepOrchestrationService:
             }
 
             try:
-                # Temporal workflow ID uses "workflow-run-" prefix
-                temporal_workflow_id = f"workflow-run-{workflow_run_id}"
+                # Use the temporal_workflow_id from database (already retrieved above)
                 workflow_handle = self._temporal_client.get_workflow_handle(
-                    workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
+                    workflow_id=temporal_workflow_id
                 )
                 await workflow_handle.signal("approval_decision", signal_data)
                 logger.info(f"✅ Signal sent to Temporal workflow: {temporal_workflow_id}")
@@ -479,7 +477,7 @@ class WorkflowStepOrchestrationService:
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
-                "step_id": target_step.step_id,  # Step definition ID for Temporal
+                "step_id": target_step.step_definition_id,  # Step definition ID for Temporal (e.g., "approval_level_1")
                 "decision": "hold",
                 "user_id": str(user_id),
                 "comment": reason,
@@ -487,10 +485,9 @@ class WorkflowStepOrchestrationService:
             }
 
             try:
-                # Temporal workflow ID uses "workflow-run-" prefix
-                temporal_workflow_id = f"workflow-run-{workflow_run_id}"
+                # Use the temporal_workflow_id from database (already retrieved above)
                 workflow_handle = self._temporal_client.get_workflow_handle(
-                    workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
+                    workflow_id=temporal_workflow_id
                 )
                 await workflow_handle.signal("approval_decision", signal_data)
                 logger.info(f"✅ Hold signal sent to Temporal workflow: {temporal_workflow_id}")
@@ -610,7 +607,7 @@ class WorkflowStepOrchestrationService:
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
-                "step_id": target_step.step_id,  # Step definition ID for Temporal
+                "step_id": target_step.step_definition_id,  # Step definition ID for Temporal (e.g., "approval_level_1")
                 "decision": "release",
                 "user_id": str(user_id),
                 "comment": comment,
@@ -618,10 +615,9 @@ class WorkflowStepOrchestrationService:
             }
 
             try:
-                # Temporal workflow ID uses "workflow-run-" prefix
-                temporal_workflow_id = f"workflow-run-{workflow_run_id}"
+                # Use temporal_workflow_id from database (already retrieved above)
                 workflow_handle = self._temporal_client.get_workflow_handle(
-                    workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
+                    workflow_id=temporal_workflow_id
                 )
                 await workflow_handle.signal("approval_decision", signal_data)
                 logger.info(f"✅ Release signal sent to Temporal workflow: {temporal_workflow_id}")

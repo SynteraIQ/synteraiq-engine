@@ -118,7 +118,7 @@ async def update_step_status_activity(data: Dict[str, Any]) -> None:
         # Find the step run
         stmt = select(StepRun).where(
             StepRun.workflow_run_id == UUID(data["workflow_run_id"]),
-            StepRun.step_id == data["step_id"]
+            StepRun.step_definition_id == data["step_id"]  # data["step_id"] contains definition ID from Temporal
         )
         result = await session.execute(stmt)
         step_run = result.scalar_one_or_none()
@@ -226,7 +226,7 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
         logger.info(f"Verified workflow_run {workflow_run_id} exists")
         
         # Check if step runs already exist for this workflow
-        existing_query = select(StepRun.step_id).where(
+        existing_query = select(StepRun.step_definition_id).where(
             StepRun.workflow_run_id == workflow_run_id
         )
         result = await session.execute(existing_query)

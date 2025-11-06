@@ -759,7 +759,7 @@ class WorkflowQueryService(BaseService):
                     'event_type': event.event_type.value if hasattr(event.event_type, 'value') else str(event.event_type),
                     'timestamp': event.timestamp.isoformat() if event.timestamp else None,
                     'actor_type': event.actor_type,
-                    'step_id': event.step_id,
+                    'step_id': event.step_id if hasattr(event, 'step_id') else event.step_definition_id if hasattr(event, 'step_definition_id') else None,
                     'step_name': event.step_name,
                     'previous_state': event.previous_state,
                     'new_state': event.new_state,
@@ -850,7 +850,7 @@ class WorkflowQueryService(BaseService):
                 action = {
                     'id': str(step_run.id),
                     'type': 'step_action',
-                    'step_id': step_run.step_id,
+                    'step_definition_id': step_run.step_definition_id,
                     'step_name': step_run.step_name,
                     'step_type': step_run.step_type,
                     'status': step_run.status,

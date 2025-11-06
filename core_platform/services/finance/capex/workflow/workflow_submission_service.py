@@ -723,7 +723,7 @@ class WorkflowSubmissionService(BaseService):
         from core_platform.repositories.workflow import StepRunRepository
         step_run_repo = StepRunRepository(self.session)
         existing_step_runs = await step_run_repo.find_by_workflow_run_id(workflow_run.id)
-        existing_step_ids = {sr.step_id: sr for sr in existing_step_runs}
+        existing_step_ids = {sr.step_definition_id: sr for sr in existing_step_runs}
 
         if existing_step_runs:
             logger.info(
@@ -930,7 +930,7 @@ class WorkflowSubmissionService(BaseService):
                 workflow_run_id=workflow_run.id,
                 workspace_id=workspace_id,
                 account_id=account_id,
-                step_id=step_id,
+                step_definition_id=step_id,  # Logical step ID from workflow definition (e.g., "approval_level_1")
                 step_name=step_name,
                 step_type=step_type,
                 sequence=idx,  # ✅ Set sequence for ordering
@@ -1137,10 +1137,26 @@ class WorkflowSubmissionService(BaseService):
             step_groups = workflow_def.definition.get('step_groups', []) if isinstance(workflow_def.definition, dict) else []
             logger.info(f"📝 Workflow has {len(step_groups)} step group(s)")
 
+            # Fix step data for Temporal validation
+            for group in step_groups:
+                for step in group.get('steps', []):
+                    # Fix 1: Add agent_type if missing
+                    if 'agent_type' not in step:
+                        if step.get('type') == 'trigger':
+                            step['agent_type'] = 'trigger_agent'
+                        elif step.get('type') == 'approval':
+                            step['agent_type'] = 'approval_agent'
+                        else:
+                            step['agent_type'] = 'generic_agent'
+
+                    # Fix 2: Map 'trigger' type to valid StepType enum value
+                    if step.get('type') == 'trigger':
+                        step['type'] = 'start'  # Map trigger to 'start' type
+
             flow_workflow_def = FlowWorkflowDefinition(
                 name=workflow_def.name,
                 description=workflow_def.description or "",
-                version=workflow_def.version,
+                version=str(workflow_def.version),  # Fix 3: Convert version to string
                 step_groups=step_groups
             )
             logger.info(f"✅ Flow workflow definition created: {flow_workflow_def.name}")
