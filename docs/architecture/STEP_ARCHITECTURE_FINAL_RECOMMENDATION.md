@@ -103,7 +103,7 @@ class StepGroup(BaseModel):
 class WorkflowDefinitionData(BaseModel):
     """Workflow definition structure"""
     step_groups: List[StepGroup]
-    
+
     model_config = ConfigDict(
         extra="forbid",
         str_strip_whitespace=True
@@ -116,7 +116,7 @@ class CreateWorkflowRequest(BaseRequest):
     playbook_id: UUID
     entity_type: str
     definition: WorkflowDefinitionData  # ← Type-safe!
-    
+
 class UpdateWorkflowRequest(BaseRequest):
     """Update an existing workflow definition"""
     name: Optional[str] = Field(None, min_length=3, max_length=255)
@@ -137,10 +137,10 @@ async def create_workflow(
     # ✅ All required fields present
     # ✅ All patterns match
     # ✅ Assignment structures valid
-    
+
     workflow_dict = request.model_dump()
     result = await service.create_workflow_definition(workflow_dict)
-    
+
     return {"success": True, "data": result}
 ```
 
@@ -169,7 +169,7 @@ export interface ApprovalStepConfig {
   level?: number;
 }
 
-export type StepConfig = 
+export type StepConfig =
   | TriggerStepConfig
   | ApprovalStepConfig
   | AutomationStepConfig
@@ -214,11 +214,11 @@ step_types = [
 
 for step_class in step_types:
     schema = step_class.model_json_schema()
-    
+
     filename = output_dir / f"{step_class.__name__}.json"
     with open(filename, 'w') as f:
         json.dump(schema, f, indent=2)
-    
+
     print(f"✅ Exported {filename}")
 
 print(f"\n🎉 Exported {len(step_types)} step schemas")
@@ -340,7 +340,7 @@ json2ts schemas/*.json > types.ts
 - 10+ step types → Generated (scalable)
 - Frequent changes → Generated (less manual work)
 
-**Effort:** 
+**Effort:**
 - Manual: 30 minutes
 - Generated: 2-4 hours (one-time setup)
 
@@ -454,10 +454,10 @@ All use the **same Pydantic models** as source of truth! ✅
    ```bash
    # Partner downloads OpenAPI
    curl https://api.synteraiq.com/openapi.json > openapi.json
-   
+
    # Generates Java client
    openapi-generator generate -i openapi.json -g java -o client/
-   
+
    # Now they have ApprovalStepConfig in Java!
    ```
 
@@ -514,7 +514,7 @@ synteraiq-ui/apps/admin/
 
 **Adding Notification Step:**
 
-- **Before (no contracts):** 
+- **Before (no contracts):**
   - Write Pydantic model
   - Manually validate in service
   - Write OpenAPI docs manually
@@ -642,19 +642,19 @@ Create the API contracts (Phase 1) - should take 2-4 hours and give immediate be
 
 ## Questions?
 
-**Q: Do I need JSON Schema files?**  
+**Q: Do I need JSON Schema files?**
 A: No! Pydantic can export JSON Schema when needed.
 
-**Q: How do external consumers get schemas?**  
+**Q: How do external consumers get schemas?**
 A: They download your `/openapi.json` endpoint (FastAPI generates it).
 
-**Q: Should I generate TypeScript or write manually?**  
+**Q: Should I generate TypeScript or write manually?**
 A: Start manual (5 step types), switch to generated if it grows (10+).
 
-**Q: What if I want to add a new step type?**  
+**Q: What if I want to add a new step type?**
 A: Create Pydantic model → Register → Done! (15-30 min)
 
-**Q: Will this work with WorkflowBuilder?**  
+**Q: Will this work with WorkflowBuilder?**
 A: Yes! Builder can auto-generate forms from Pydantic schema.
 
 **Ready to implement!** 🚀
