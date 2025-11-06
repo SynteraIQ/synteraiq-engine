@@ -23,6 +23,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories.finance.capex import CapExProposalRepository
+from core_platform.repositories.workflow import WorkflowRunRepository
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.exceptions import BusinessException
 from core_platform.utils.logging import get_logger
@@ -51,6 +52,7 @@ class ApprovalQueryService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.proposal_repo = CapExProposalRepository(session)
+        self.workflow_run_repo = WorkflowRunRepository(session)  # ✅ For workflow run search only
 
         # Lazy-load services (dependency injection)
         self._proposal_service = None
@@ -119,104 +121,59 @@ class ApprovalQueryService:
             # TODO: RBAC check - user can access this workspace
             # await self.rbac_service.check_workspace_access(user_id, workspace_id)
 
-            # 1. Get ALL workflow runs (we'll filter by user assignment in-memory)
-            # Note: We get more items initially to account for filtering
-            fetch_limit = limit * 3 if user_id else limit  # Fetch more when filtering
-
+            # 1. Get workflow runs (entities - minimal repository usage)
+            # Note: WorkflowRunRepository is OK - it's for finding runs
+            # StepRunRepository is NOT OK - delegate to WorkflowQueryService!
+            
             workflow_runs, total = await self.workflow_run_repo.search_workflow_runs(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 entity_type='capex_proposal',
                 status=status,
                 search_term=search_term,
-                limit=fetch_limit,
+                limit=limit * 2 if my_approvals else limit,  # Fetch more for filtering
                 offset=offset
             )
 
             logger.info(f"Found {len(workflow_runs)} workflow runs (before user filtering)")
 
-            # 2. Filter by user assignment using dynamic resolution
-            if user_id:
+            # 2. Filter by user assignment if my_approvals=True
+            # ✅ Delegate to WorkflowQueryService for step details!
+            if my_approvals and user_id:
                 logger.info(f"Filtering workflows for user_id={user_id}")
                 filtered_runs = []
 
-                # Build a cache of workflow definitions to avoid repeated DB queries
-                workflow_defs_cache = {}
-
                 for workflow_run in workflow_runs:
-                    # ✅ Delegate to WorkflowQueryService instead of direct StepRun access
-                    workflow_detail_result = await self.workflow_query_service.get_workflow_detail(
+                    # Get workflow details (includes steps with resolved users)
+                    detail_result = await self.workflow_query_service.get_workflow_detail(
                         workflow_run_id=workflow_run.id,
                         account_id=account_id
                     )
-
-                    if not workflow_detail_result.success:
+                    
+                    if not detail_result.success:
                         logger.warning(f"Could not get workflow detail for {workflow_run.id}")
                         continue
-
-                    workflow_data = workflow_detail_result.data
+                    
+                    workflow_data = detail_result.data
                     steps = workflow_data.get('steps', [])
-                    pending_steps = [s for s in steps if s.get('status') == 'pending']
-                    logger.debug(f"Workflow {workflow_run.id}: found {len(pending_steps)} pending steps")
-
-                    # Get workflow definition (with caching)
-                    if workflow_run.workflow_id not in workflow_defs_cache:
-                        workflow_def = await self.workflow_definition_repo.get_by_id(workflow_run.workflow_id)
-                        workflow_defs_cache[workflow_run.workflow_id] = workflow_def
-                    else:
-                        workflow_def = workflow_defs_cache[workflow_run.workflow_id]
-
-                    if not workflow_def:
-                        logger.warning(f"Workflow definition {workflow_run.workflow_id} not found")
-                        continue
-
+                    
                     # Check if user is assigned to any pending step
-                    for step in pending_steps:
-                        # Use AssignmentResolver to check user assignment
-                        # This properly handles all assignment types: USER, ROLE, BUSINESS_ROLE, DYNAMIC
-
-                        # Get step configuration from workflow definition
-                        step_config = None
-                        if workflow_def.definition and isinstance(workflow_def.definition, dict):
-                            steps_config = workflow_def.definition.get('steps', [])
-                            for step_def in steps_config:
-                                if step_def.get('step_id') == step.step_id:
-                                    step_config = step_def
-                                    break
-
-                        if not step_config:
-                            logger.warning(
-                                f"Step config not found for step_id={step.step_id} "
-                                f"in workflow definition {workflow_def.id}"
-                            )
-                            continue
-
-                        logger.debug(
-                            f"Step {step.step_name} (id={step.id}): "
-                            f"type={step_config.get('assigned_to_type')}, "
-                            f"checking user={user_id}"
-                        )
-
-                        # Use the AssignmentResolver to properly check business role membership
-                        is_assigned = await self.assignment_resolver.is_user_assigned(
-                            user_id=user_id,
-                            step_config=step_config,
-                            context=step.context,
-                            account_id=account_id
-                        )
-
-                        if is_assigned:
-                            logger.info(
-                                f"✅ User {user_id} IS assigned to step '{step.step_name}' "
-                                f"in workflow {workflow_run.id} "
-                                f"(type: {step_config.get('assigned_to_type')})"
-                            )
-                            filtered_runs.append(workflow_run)
-                            break  # User is assigned, include this workflow
-                        else:
-                            logger.debug(
-                                f"❌ User {user_id} NOT assigned to step '{step.step_name}'"
-                            )
+                    user_has_pending_step = False
+                    for step in steps:
+                        if step.get('status') == 'pending':
+                            # ✅ WorkflowQueryService already includes assigned_to from helper methods!
+                            assigned_to = step.get('assigned_to', [])
+                            if str(user_id) in [str(uid) for uid in assigned_to]:
+                                user_has_pending_step = True
+                                logger.debug(
+                                    f"✅ User {user_id} assigned to step '{step.get('step_name')}' "
+                                    f"in workflow {workflow_run.id}"
+                                )
+                                break
+                    
+                    # Add to filtered list if user has pending step
+                    if user_has_pending_step:
+                        filtered_runs.append(workflow_run)
 
                 workflow_runs = filtered_runs[:limit]  # Apply limit after filtering
                 total = len(filtered_runs)
