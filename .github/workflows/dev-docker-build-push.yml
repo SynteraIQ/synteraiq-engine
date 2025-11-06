@@ -48,8 +48,9 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Docker metadata
-        id: meta
+      # === ENGINE IMAGE ===
+      - name: Docker metadata (Engine)
+        id: meta-engine
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ steps.lc.outputs.owner }}/engine
@@ -63,16 +64,47 @@ jobs:
             type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
             type=sha,prefix=${{ github.ref_name }}-
 
-      - name: Build & push to GHCR
+      - name: Build & push Engine to GHCR
         uses: docker/build-push-action@v5
         with:
           context: .
+          file: ./Dockerfile
           platforms: linux/amd64
           push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: ${{ steps.meta-engine.outputs.tags }}
+          labels: ${{ steps.meta-engine.outputs.labels }}
+          cache-from: type=gha,scope=engine
+          cache-to: type=gha,mode=max,scope=engine
+          build-args: |
+            BUILDKIT_CONTEXT_KEEP_GIT_DIR=true
+
+      # === WORKER IMAGE ===
+      - name: Docker metadata (Worker)
+        id: meta-worker
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ steps.lc.outputs.owner }}/worker
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
+            type=sha,prefix=${{ github.ref_name }}-
+
+      - name: Build & push Worker to GHCR
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile.worker
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta-worker.outputs.tags }}
+          labels: ${{ steps.meta-worker.outputs.labels }}
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,mode=max,scope=worker
           build-args: |
             BUILDKIT_CONTEXT_KEEP_GIT_DIR=true
 
@@ -112,13 +144,21 @@ jobs:
       - name: Summary
         if: github.event_name != 'pull_request'
         run: |
-          echo "## Docker Image Published 🐳" >> $GITHUB_STEP_SUMMARY
+          echo "## Docker Images Published 🐳" >> $GITHUB_STEP_SUMMARY
           echo "**Registry:** ${{ env.REGISTRY }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Engine Image" >> $GITHUB_STEP_SUMMARY
           echo "**Image:** ${{ env.REGISTRY }}/${{ steps.lc.outputs.owner }}/engine" >> $GITHUB_STEP_SUMMARY
-          echo "### All Tags Pushed:" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
+          echo "${{ steps.meta-engine.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Worker Image" >> $GITHUB_STEP_SUMMARY
+          echo "**Image:** ${{ env.REGISTRY }}/${{ steps.lc.outputs.owner }}/worker" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "${{ steps.meta-worker.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Tag chosen for deploy:** \`${{ steps.picktag.outputs.tag }}\`" >> $GITHUB_STEP_SUMMARY
 
       # ---- Deploy directly from GHCR on the droplet ---- 
@@ -149,22 +189,21 @@ jobs:
             fi
 
             # --- Login Docker to GHCR on the droplet ---
-            # Requires secrets: GHCR_USERNAME (GitHub username of the PAT owner), GHCR_PAT (PAT with read:packages)
             echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME }}" --password-stdin
 
-            # --- Pre-pull the image to surface auth/pull errors early ---
+            # --- Pull both images with same tag ---
+            echo "Pulling images with tag: ${TAG}"
             docker pull "ghcr.io/${OWNER}/engine:${TAG}"
+            docker pull "ghcr.io/${OWNER}/worker:${TAG}"
 
-            # --- Update image line in compose to the new GHCR tag (works whether it was DOCR or GHCR before) ---
-            # Replace any existing engine image reference to our new GHCR one
-            echo "Updating docker-compose.yml with new image: ghcr.io/${OWNER}/engine:${TAG}"
+            # --- Update image references in compose ---
+            echo "Updating docker-compose.yml image tags to: ${TAG}"
+            sed -i.bak -E "s|(ghcr\.io\|registry\.digitalocean\.com)/[^/]+/engine:[^ ]+|ghcr.io/${OWNER}/engine:${TAG}|g" "$COMPOSE_FILE"
+            sed -i.bak2 -E "s|(ghcr\.io\|registry\.digitalocean\.com)/[^/]+/worker:[^ ]+|ghcr.io/${OWNER}/worker:${TAG}|g" "$COMPOSE_FILE"
             
-            # More robust approach: replace any line containing engine image
-            sed -i.bak -E "s|image: +(ghcr\.io\|registry\.digitalocean\.com)/[^/]+/engine:[^ ]+|image: ghcr.io/${OWNER}/engine:${TAG}|g" "$COMPOSE_FILE"
-            
-            # Verify the change
-            echo "Updated compose file:"
-            grep "image.*engine" "$COMPOSE_FILE" || echo "No engine image found in compose file"
+            # Verify
+            echo "Updated images in compose file:"
+            grep -E "image:.*(engine|worker)" "$COMPOSE_FILE"
 
             # --- Restart stack ---
             if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
