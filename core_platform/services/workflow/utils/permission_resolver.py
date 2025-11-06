@@ -14,19 +14,21 @@ Design Principles:
 from typing import Tuple, List, Optional
 from uuid import UUID
 from datetime import datetime
+from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.entities.workflow.workflow_step_run import WorkflowStepRun
+from core_platform.entities.workflow.step_run import StepRun
 from core_platform.entities.workflow.steps import (
     ApprovalStepConfig,
     BusinessRoleAssignment,
     RoleAssignment,
     UserAssignment
 )
+from core_platform.entities.core.business_role import BusinessRole
+from core_platform.entities.playbook import RoleMap
 from core_platform.repositories.core import (
     UserRepository,
-    RoleRepository,
-    BusinessRoleMembershipRepository
+    RoleRepository
 )
 from core_platform.utils.logging import get_logger
 
@@ -48,12 +50,11 @@ class WorkflowPermissionResolver:
         self.session = session
         self.user_repo = UserRepository(session)
         self.role_repo = RoleRepository(session)
-        self.business_role_repo = BusinessRoleMembershipRepository(session)
 
     async def can_user_act_on_step(
         self,
         user_id: UUID,
-        step_run: WorkflowStepRun,
+        step_run: StepRun,
         action: str = "approve"
     ) -> Tuple[bool, str]:
         """
@@ -70,12 +71,18 @@ class WorkflowPermissionResolver:
         Returns:
             Tuple of (can_act: bool, reason: str)
         """
+        # Get assignment type from step configuration
+        try:
+            assignment_type = step_run.get_assignment_type() if hasattr(step_run, 'get_assignment_type') else 'unknown'
+        except Exception:
+            assignment_type = 'unknown'
+
         logger.info(
             f"🔒 Permission Check:\n"
             f"  User: {user_id}\n"
             f"  Step: {step_run.step_name} ({step_run.step_id})\n"
             f"  Action: {action}\n"
-            f"  Assignment Type: {step_run.assignment_type}"
+            f"  Assignment Type: {assignment_type}"
         )
 
         # Step 1: Check if step is in actionable state
@@ -129,7 +136,7 @@ class WorkflowPermissionResolver:
     async def _resolve_eligible_users(
         self,
         assignment: any,
-        step_run: WorkflowStepRun
+        step_run: StepRun
     ) -> Tuple[List[UUID], str]:
         """
         Resolve eligible users based on assignment type.
@@ -149,7 +156,7 @@ class WorkflowPermissionResolver:
             logger.info(f"  → Resolving business role: {assignment.role_code}")
             user_ids = await self._resolve_business_role_members(
                 assignment.role_code,
-                step_run.workflow_run.account_id
+                step_run.account_id  # Use direct account_id from TenantScopedMixin
             )
             return user_ids, "business_role"
 
@@ -158,7 +165,7 @@ class WorkflowPermissionResolver:
             logger.info(f"  → Resolving role: {assignment.role_name}")
             user_ids = await self._resolve_role_members(
                 assignment.role_id,
-                step_run.workflow_run.account_id
+                step_run.account_id  # Use direct account_id from TenantScopedMixin
             )
             return user_ids, "role"
 
@@ -187,18 +194,36 @@ class WorkflowPermissionResolver:
             List of user UUIDs with this business role
         """
         try:
-            memberships = await self.business_role_repo.find_by_role_code(
-                role_code=role_code,
-                account_id=account_id,
-                is_active=True
+            logger.info(f"  🔍 Querying business role members:")
+            logger.info(f"    Role Code: {role_code}")
+            logger.info(f"    Account ID: {account_id}")
+
+            # Query users with this business role code using RoleMap (user-business role junction)
+            stmt = select(RoleMap).join(
+                BusinessRole,
+                RoleMap.business_role_id == BusinessRole.id
+            ).where(
+                and_(
+                    BusinessRole.code == role_code,
+                    BusinessRole.account_id == account_id,
+                    RoleMap.deleted_at.is_(None)  # RoleMap uses soft delete
+                )
             )
 
-            user_ids = [m.user_id for m in memberships]
+            result = await self.session.execute(stmt)
+            role_maps = result.scalars().all()
+
+            user_ids = [rm.user_id for rm in role_maps]
             logger.info(f"  ✓ Found {len(user_ids)} users with business role '{role_code}'")
+            if user_ids:
+                logger.info(f"    User IDs: {[str(uid) for uid in user_ids[:5]]}")
+            else:
+                logger.warning(f"  ⚠️ No users found with business role '{role_code}' in account {account_id}")
+
             return user_ids
 
         except Exception as e:
-            logger.error(f"  ✗ Failed to resolve business role '{role_code}': {e}")
+            logger.error(f"  ✗ Failed to resolve business role '{role_code}': {e}", exc_info=True)
             return []
 
     async def _resolve_role_members(
@@ -234,7 +259,7 @@ class WorkflowPermissionResolver:
 
     async def resolve_and_cache_assignees(
         self,
-        step_run: WorkflowStepRun
+        step_run: StepRun
     ) -> List[UUID]:
         """
         Resolve eligible users and cache in step_run context.
@@ -283,7 +308,7 @@ class WorkflowPermissionResolver:
 async def can_user_approve_step(
     session: AsyncSession,
     user_id: UUID,
-    step_run: WorkflowStepRun
+    step_run: StepRun
 ) -> Tuple[bool, str]:
     """Check if user can approve a step."""
     resolver = WorkflowPermissionResolver(session)
@@ -293,7 +318,7 @@ async def can_user_approve_step(
 async def can_user_reject_step(
     session: AsyncSession,
     user_id: UUID,
-    step_run: WorkflowStepRun
+    step_run: StepRun
 ) -> Tuple[bool, str]:
     """Check if user can reject a step."""
     resolver = WorkflowPermissionResolver(session)
@@ -302,7 +327,7 @@ async def can_user_reject_step(
 
 async def resolve_step_assignees(
     session: AsyncSession,
-    step_run: WorkflowStepRun
+    step_run: StepRun
 ) -> List[UUID]:
     """Resolve all eligible users for a step."""
     resolver = WorkflowPermissionResolver(session)
