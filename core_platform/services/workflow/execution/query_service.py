@@ -640,42 +640,53 @@ class WorkflowQueryService(BaseService):
                         'email': user.email
                     }
 
-            # Fetch current user's roles for permission checks (service-to-service)
-            current_user_platform_roles = set()
-            current_user_business_roles = set()
+            # ✅ Use centralized WorkflowPermissionResolver for consistent permission checks
+            from core_platform.services.workflow.utils import WorkflowPermissionResolver
 
+            # Pre-compute permissions for all steps using the centralized resolver
+            step_permissions = {}
             if current_user_id:
-                from core_platform.services.core.user_service import UserService
+                resolver = WorkflowPermissionResolver(self.session)
 
-                user_service = UserService(self.session)
+                for step in steps:
+                    can_approve, approve_reason = await resolver.can_user_act_on_step(
+                        user_id=current_user_id,
+                        step_run=step,
+                        action="approve"
+                    )
+                    can_reject, reject_reason = await resolver.can_user_act_on_step(
+                        user_id=current_user_id,
+                        step_run=step,
+                        action="reject"
+                    )
 
-                # Get platform roles
-                platform_roles_result = await user_service.get_user_platform_role_identifiers(
-                    user_id=current_user_id,
-                    account_id=account_id
-                )
-                if platform_roles_result.success and platform_roles_result.data:
-                    current_user_platform_roles = platform_roles_result.data.get('identifiers', set())
-
-                # Get business roles
-                business_roles_result = await user_service.get_user_business_role_identifiers(
-                    user_id=current_user_id,
-                    account_id=account_id
-                )
-                if business_roles_result.success and business_roles_result.data:
-                    current_user_business_roles = business_roles_result.data.get('identifiers', set())
+                    step_permissions[str(step.id)] = {
+                        'can_approve': can_approve,
+                        'can_reject': can_reject,
+                        'can_delegate': False,  # TODO: Add delegation check to resolver
+                        'can_comment': True,  # Everyone can comment
+                        'approve_reason': approve_reason,
+                        'reject_reason': reject_reason
+                    }
 
             # Convert entities to dicts for serialization using mappers
             workflow_run_dict = WorkflowRunMapper.to_dict(workflow_run)
 
             steps_dicts = []
             for step in steps:
+                # Get pre-computed permissions for this step
+                permissions = step_permissions.get(str(step.id), {
+                    'can_approve': False,
+                    'can_reject': False,
+                    'can_delegate': False,
+                    'can_comment': True
+                })
+
                 step_dict = StepRunMapper.to_dict(
                     step,
                     users_map=users_map,
                     current_user_id=str(current_user_id) if current_user_id else None,
-                    current_user_platform_roles=current_user_platform_roles,
-                    current_user_business_roles=current_user_business_roles
+                    precomputed_permissions=permissions  # ✅ Pass pre-computed permissions
                 )
                 steps_dicts.append(step_dict)
 

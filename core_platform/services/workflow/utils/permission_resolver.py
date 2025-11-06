@@ -1,0 +1,334 @@
+"""
+Workflow Permission Resolver - Centralized RBAC Logic
+
+This utility provides consistent permission checking across all workflow services.
+Used by both Query (can_approve/can_reject) and Command (execute action) services.
+
+Design Principles:
+1. Single source of truth for permission logic
+2. Runtime resolution of assignments (business roles, roles, users)
+3. Clear error messages for debugging
+4. Consistent behavior across query and command services
+"""
+
+from typing import Tuple, List, Optional
+from uuid import UUID
+from datetime import datetime
+from sqlalchemy import select, and_
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core_platform.entities.workflow.step_run import StepRun
+from core_platform.entities.workflow.steps import (
+    ApprovalStepConfig,
+    BusinessRoleAssignment,
+    RoleAssignment,
+    UserAssignment
+)
+from core_platform.entities.core.business_role import BusinessRole
+from core_platform.entities.playbook import RoleMap
+from core_platform.repositories.core import (
+    UserRepository,
+    RoleRepository
+)
+from core_platform.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class WorkflowPermissionResolver:
+    """
+    Centralized resolver for workflow step permissions.
+
+    Handles all assignment types:
+    - business_role: Users with specific business role (CEO, CFO, HOD, etc.)
+    - role: Users with organizational role
+    - user: Specific user IDs
+    - dynamic: Runtime-resolved assignments
+    """
+
+    def __init__(self, session: AsyncSession):
+        self.session = session
+        self.user_repo = UserRepository(session)
+        self.role_repo = RoleRepository(session)
+
+    async def can_user_act_on_step(
+        self,
+        user_id: UUID,
+        step_run: StepRun,
+        action: str = "approve"
+    ) -> Tuple[bool, str]:
+        """
+        Check if user can perform action on workflow step.
+
+        This is the SINGLE SOURCE OF TRUTH for permission checks.
+        Used by both query and command services.
+
+        Args:
+            user_id: User attempting the action
+            step_run: The workflow step run
+            action: Action type (approve, reject, complete, etc.)
+
+        Returns:
+            Tuple of (can_act: bool, reason: str)
+        """
+        # Get assignment type from step configuration
+        try:
+            assignment_type = step_run.get_assignment_type() if hasattr(step_run, 'get_assignment_type') else 'unknown'
+        except Exception:
+            assignment_type = 'unknown'
+
+        logger.info(
+            f"🔒 Permission Check:\n"
+            f"  User: {user_id}\n"
+            f"  Step: {step_run.step_name} ({step_run.step_id})\n"
+            f"  Action: {action}\n"
+            f"  Assignment Type: {assignment_type}"
+        )
+
+        # Step 1: Check if step is in actionable state
+        if step_run.status not in ['pending', 'running', 'waiting']:
+            logger.info(f"  ❌ Step not actionable (status: {step_run.status})")
+            return False, f"Step is {step_run.status} and cannot be modified"
+
+        # Step 2: Get step configuration
+        try:
+            config = step_run.get_config()
+        except Exception as e:
+            logger.error(f"  ❌ Failed to get step config: {e}")
+            return False, "Invalid step configuration"
+
+        # Step 3: Check based on assignment type
+        if not isinstance(config, ApprovalStepConfig):
+            # Non-approval steps (triggers, notifications) have different rules
+            logger.info(f"  ℹ️ Non-approval step type: {type(config).__name__}")
+            return True, "Non-approval steps are always actionable"
+
+        assignment = config.assignment
+
+        # Step 4: Resolve eligible users based on assignment type
+        eligible_users, resolution_method = await self._resolve_eligible_users(
+            assignment,
+            step_run
+        )
+
+        logger.info(
+            f"  📋 Eligible users resolved:\n"
+            f"    Method: {resolution_method}\n"
+            f"    Count: {len(eligible_users)}\n"
+            f"    Users: {eligible_users[:3]}{'...' if len(eligible_users) > 3 else ''}"
+        )
+
+        # Step 5: Check if current user is eligible
+        if user_id in eligible_users:
+            logger.info(f"  ✅ User {user_id} is eligible")
+            return True, "User is authorized to act on this step"
+        else:
+            logger.warning(f"  ❌ User {user_id} not in eligible list")
+            if resolution_method == "business_role":
+                return False, f"You do not have the required business role: {assignment.role_name}"
+            elif resolution_method == "role":
+                return False, f"You do not have the required role: {assignment.role_name}"
+            elif resolution_method == "user":
+                return False, "You are not assigned to this step"
+            else:
+                return False, "You are not eligible to act on this step"
+
+    async def _resolve_eligible_users(
+        self,
+        assignment: any,
+        step_run: StepRun
+    ) -> Tuple[List[UUID], str]:
+        """
+        Resolve eligible users based on assignment type.
+
+        Returns:
+            Tuple of (user_ids: List[UUID], resolution_method: str)
+        """
+
+        # Check 1: Already resolved users (from context)
+        resolved_users = step_run.get_resolved_users()
+        if resolved_users:
+            logger.info(f"  ✓ Using pre-resolved users: {len(resolved_users)}")
+            return resolved_users, "pre_resolved"
+
+        # Check 2: Business Role Assignment
+        if isinstance(assignment, BusinessRoleAssignment):
+            logger.info(f"  → Resolving business role: {assignment.role_code}")
+            user_ids = await self._resolve_business_role_members(
+                assignment.role_code,
+                step_run.account_id  # Use direct account_id from TenantScopedMixin
+            )
+            return user_ids, "business_role"
+
+        # Check 3: Role Assignment
+        if isinstance(assignment, RoleAssignment):
+            logger.info(f"  → Resolving role: {assignment.role_name}")
+            user_ids = await self._resolve_role_members(
+                assignment.role_id,
+                step_run.account_id  # Use direct account_id from TenantScopedMixin
+            )
+            return user_ids, "role"
+
+        # Check 4: User Assignment
+        if isinstance(assignment, UserAssignment):
+            logger.info(f"  → Using direct user assignment: {len(assignment.users)} users")
+            return assignment.users, "user"
+
+        # Unknown assignment type
+        logger.warning(f"  ⚠️ Unknown assignment type: {type(assignment)}")
+        return [], "unknown"
+
+    async def _resolve_business_role_members(
+        self,
+        role_code: str,
+        account_id: UUID
+    ) -> List[UUID]:
+        """
+        Get all users with a specific business role.
+
+        Args:
+            role_code: Business role code (CEO, CFO, HOD, etc.)
+            account_id: Account context
+
+        Returns:
+            List of user UUIDs with this business role
+        """
+        try:
+            logger.info(f"  🔍 Querying business role members:")
+            logger.info(f"    Role Code: {role_code}")
+            logger.info(f"    Account ID: {account_id}")
+
+            # Query users with this business role code using RoleMap (user-business role junction)
+            stmt = select(RoleMap).join(
+                BusinessRole,
+                RoleMap.business_role_id == BusinessRole.id
+            ).where(
+                and_(
+                    BusinessRole.code == role_code,
+                    BusinessRole.account_id == account_id,
+                    RoleMap.deleted_at.is_(None)  # RoleMap uses soft delete
+                )
+            )
+
+            result = await self.session.execute(stmt)
+            role_maps = result.scalars().all()
+
+            user_ids = [rm.user_id for rm in role_maps]
+            logger.info(f"  ✓ Found {len(user_ids)} users with business role '{role_code}'")
+            if user_ids:
+                logger.info(f"    User IDs: {[str(uid) for uid in user_ids[:5]]}")
+            else:
+                logger.warning(f"  ⚠️ No users found with business role '{role_code}' in account {account_id}")
+
+            return user_ids
+
+        except Exception as e:
+            logger.error(f"  ✗ Failed to resolve business role '{role_code}': {e}", exc_info=True)
+            return []
+
+    async def _resolve_role_members(
+        self,
+        role_id: UUID,
+        account_id: UUID
+    ) -> List[UUID]:
+        """
+        Get all users with a specific organizational role.
+
+        Args:
+            role_id: Role UUID
+            account_id: Account context
+
+        Returns:
+            List of user UUIDs with this role
+        """
+        try:
+            # Get role with members
+            role = await self.role_repo.get_by_id(role_id)
+            if not role or role.account_id != account_id:
+                logger.warning(f"  ⚠️ Role {role_id} not found or wrong account")
+                return []
+
+            # Get user IDs from role members
+            user_ids = [member.user_id for member in role.members if member.is_active]
+            logger.info(f"  ✓ Found {len(user_ids)} users with role '{role.name}'")
+            return user_ids
+
+        except Exception as e:
+            logger.error(f"  ✗ Failed to resolve role {role_id}: {e}")
+            return []
+
+    async def resolve_and_cache_assignees(
+        self,
+        step_run: StepRun
+    ) -> List[UUID]:
+        """
+        Resolve eligible users and cache in step_run context.
+
+        This should be called when a step becomes active to pre-resolve
+        all eligible users and store them in the step context.
+
+        Args:
+            step_run: The workflow step run to resolve
+
+        Returns:
+            List of resolved user IDs
+        """
+        try:
+            config = step_run.get_config()
+            if not isinstance(config, ApprovalStepConfig):
+                return []
+
+            user_ids, method = await self._resolve_eligible_users(
+                config.assignment,
+                step_run
+            )
+
+            # Cache in step context for future queries
+            if user_ids and method != "pre_resolved":
+                step_run.update_context({
+                    'resolved_assignees': [str(uid) for uid in user_ids],
+                    'resolution_method': method,
+                    'resolved_at': datetime.utcnow().isoformat()
+                })
+                logger.info(
+                    f"  ✓ Cached {len(user_ids)} resolved assignees for step {step_run.step_id}"
+                )
+
+            return user_ids
+
+        except Exception as e:
+            logger.error(f"  ✗ Failed to resolve and cache assignees: {e}")
+            return []
+
+
+# ============================================================================
+# Convenience Functions (for backward compatibility)
+# ============================================================================
+
+async def can_user_approve_step(
+    session: AsyncSession,
+    user_id: UUID,
+    step_run: StepRun
+) -> Tuple[bool, str]:
+    """Check if user can approve a step."""
+    resolver = WorkflowPermissionResolver(session)
+    return await resolver.can_user_act_on_step(user_id, step_run, "approve")
+
+
+async def can_user_reject_step(
+    session: AsyncSession,
+    user_id: UUID,
+    step_run: StepRun
+) -> Tuple[bool, str]:
+    """Check if user can reject a step."""
+    resolver = WorkflowPermissionResolver(session)
+    return await resolver.can_user_act_on_step(user_id, step_run, "reject")
+
+
+async def resolve_step_assignees(
+    session: AsyncSession,
+    step_run: StepRun
+) -> List[UUID]:
+    """Resolve all eligible users for a step."""
+    resolver = WorkflowPermissionResolver(session)
+    return await resolver.resolve_and_cache_assignees(step_run)
