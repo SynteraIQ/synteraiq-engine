@@ -84,6 +84,7 @@ class ApprovalQueryService:
         user_id: Optional[UUID],
         account_id: UUID,
         workspace_id: Optional[UUID],
+        my_approvals: bool = False,  # ✅ Added parameter!
         status: Optional[str] = None,
         category: Optional[str] = None,
         search_term: Optional[str] = None,
@@ -103,7 +104,8 @@ class ApprovalQueryService:
             user_id: User to get approvals for (None = all approvals)
             account_id: Account ID (RBAC)
             workspace_id: Workspace ID (RBAC)
-            status: Filter by status
+            my_approvals: If True, filter to only approvals assigned to user_id
+            status: Filter by workflow status
             category: Filter by proposal category
             search_term: Search in proposal/workflow
             limit: Page size
@@ -115,7 +117,7 @@ class ApprovalQueryService:
         try:
             logger.info(
                 f"Listing approvals for user={user_id}, workspace={workspace_id}, "
-                f"status={status}, category={category}"
+                f"my_approvals={my_approvals}, status={status}, category={category}"
             )
 
             # TODO: RBAC check - user can access this workspace
@@ -124,7 +126,7 @@ class ApprovalQueryService:
             # 1. Get workflow runs (entities - minimal repository usage)
             # Note: WorkflowRunRepository is OK - it's for finding runs
             # StepRunRepository is NOT OK - delegate to WorkflowQueryService!
-            
+
             workflow_runs, total = await self.workflow_run_repo.search_workflow_runs(
                 account_id=account_id,
                 workspace_id=workspace_id,
@@ -149,14 +151,14 @@ class ApprovalQueryService:
                         workflow_run_id=workflow_run.id,
                         account_id=account_id
                     )
-                    
+
                     if not detail_result.success:
                         logger.warning(f"Could not get workflow detail for {workflow_run.id}")
                         continue
-                    
+
                     workflow_data = detail_result.data
                     steps = workflow_data.get('steps', [])
-                    
+
                     # Check if user is assigned to any pending step
                     user_has_pending_step = False
                     for step in steps:
@@ -170,7 +172,7 @@ class ApprovalQueryService:
                                     f"in workflow {workflow_run.id}"
                                 )
                                 break
-                    
+
                     # Add to filtered list if user has pending step
                     if user_has_pending_step:
                         filtered_runs.append(workflow_run)
@@ -592,5 +594,5 @@ class ApprovalQueryService:
             "hours_remaining": None,
             "is_overdue": False,
             "urgency_level": "normal"
-        }
+        } 
 
