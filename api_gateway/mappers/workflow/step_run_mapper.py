@@ -22,16 +22,22 @@ class StepRunMapper(BaseDisplayMapper):
     """
 
     @classmethod
-    def to_dict(cls, step_run: StepRun, users_map: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
+    def to_dict(
+        cls,
+        step_run: StepRun,
+        users_map: Optional[Dict[str, Dict[str, Any]]] = None,
+        current_user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
         """
         Convert StepRun entity to dict with display fields.
 
         Args:
             step_run: StepRun entity
             users_map: Optional map of user IDs to user info (name, email) for resolving names
+            current_user_id: Optional current user ID for computing permissions (can_approve, can_reject, etc.)
 
         Returns:
-            Dict with all fields including _display variants and flattened assignment info
+            Dict with all fields including _display variants, flattened assignment info, and permissions
         """
         users_map = users_map or {}
 
@@ -69,6 +75,37 @@ class StepRunMapper(BaseDisplayMapper):
             assigned_to_display = ', '.join(assigned_to_names) if assigned_to_names else 'Dynamic Assignment'
         elif assignment_type == 'none':
             assigned_to_display = 'System'
+
+        # Compute permissions based on current user and step status
+        can_approve = False
+        can_reject = False
+        can_delegate = False
+        can_comment = True  # Everyone can comment
+
+        if current_user_id and step_run.status == 'pending':
+            # Check if current user is in the resolved assignees
+            current_user_id_str = str(current_user_id)
+            resolved_user_ids_str = [str(uid) for uid in resolved_user_ids]
+
+            if current_user_id_str in resolved_user_ids_str:
+                can_approve = True
+                can_reject = True
+
+                # Check if delegation is allowed from step config
+                step_config = step_run.get_config() if hasattr(step_run, 'get_config') else None
+                if step_config:
+                    # Try to get allows_delegation from config
+                    if hasattr(step_config, 'allows_delegation'):
+                        can_delegate = step_config.allows_delegation
+                    elif isinstance(step_config, dict):
+                        can_delegate = step_config.get('allows_delegation', False)
+                else:
+                    # Fallback: check context for legacy format
+                    context = step_run.context if hasattr(step_run, 'context') and step_run.context else {}
+                    step_config_dict = context.get('step_config', {})
+                    if not step_config_dict:
+                        step_config_dict = context.get('config', {}).get('data', {})
+                    can_delegate = step_config_dict.get('allows_delegation', False)
 
         return {
             # Core fields
@@ -108,9 +145,9 @@ class StepRunMapper(BaseDisplayMapper):
             'created_at_display': cls.format_display_date(step_run.created_at, format_style="us") if step_run.created_at else None,
             'updated_at_display': cls.format_display_date(step_run.updated_at, format_style="us") if step_run.updated_at else None,
 
-            # Permissions (from entity helper methods if available)
-            'can_approve': step_run.can_approve if hasattr(step_run, 'can_approve') else False,
-            'can_reject': step_run.can_reject if hasattr(step_run, 'can_reject') else False,
-            'can_delegate': step_run.can_delegate if hasattr(step_run, 'can_delegate') else False,
-            'can_comment': step_run.can_comment if hasattr(step_run, 'can_comment') else True,
+            # Permissions (computed based on current user and step assignment)
+            'can_approve': can_approve,
+            'can_reject': can_reject,
+            'can_delegate': can_delegate,
+            'can_comment': can_comment,
         }

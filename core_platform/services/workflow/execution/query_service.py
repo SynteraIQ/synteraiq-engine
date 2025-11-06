@@ -645,7 +645,11 @@ class WorkflowQueryService(BaseService):
 
             steps_dicts = []
             for step in steps:
-                step_dict = StepRunMapper.to_dict(step, users_map=users_map)
+                step_dict = StepRunMapper.to_dict(
+                    step,
+                    users_map=users_map,
+                    current_user_id=str(current_user_id) if current_user_id else None
+                )
                 steps_dicts.append(step_dict)
 
             return ServiceResult.success_result(

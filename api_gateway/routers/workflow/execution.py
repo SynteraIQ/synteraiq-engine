@@ -576,66 +576,10 @@ async def get_workflow_detail(
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
 
-    # Add permission fields to steps based on already-resolved assignments
-    # The workflow engine already resolved assignments and stored them in step.context.assigned_to
-    data = service_result.data
-    steps = data.get('steps', [])
-    user_id_str = str(current_user.id)
-
-    logger.info(f"🔍 [Detail] Checking permissions for user: {user_id_str}")
-
-    # Add can_approve/can_reject permissions to each step
-    for step in steps:
-        step_context = step.get('context', {})
-        step_status = step.get('status', '')
-
-        # Default to no permissions
-        can_approve = False
-        can_reject = False
-        can_delegate = False
-        assigned_to = []
-
-        if step_status == 'pending':
-            # Check the already-resolved assignees array
-            # Try both 'resolved_assignees' (new) and 'assigned_to' (legacy) for backward compatibility
-            assigned_to = step_context.get('resolved_assignees', step_context.get('assigned_to', []))
-            assigned_to_strs = [str(uid) for uid in assigned_to]
-
-            logger.info(f"  Step '{step.get('step_name')}' (status={step_status}): resolved_assignees={assigned_to_strs}")
-
-            if user_id_str in assigned_to_strs:
-                can_approve = True
-                can_reject = True
-                can_delegate = step_context.get('step_config', {}).get('allows_delegation', False)
-                logger.info(f"    ✅ User CAN act on this step")
-            else:
-                logger.info(f"    ❌ User CANNOT act on this step (user {user_id_str} not in {assigned_to_strs})")
-
-            # Resolve assigned_to user IDs to names for UI display
-            if assigned_to:
-                from core_platform.repositories.core.user import UserRepository
-                user_repo = UserRepository(session)
-                assigned_names = []
-                for user_id in assigned_to:
-                    try:
-                        user = await user_repo.get_by_id(user_id)
-                        if user:
-                            assigned_names.append(user.full_name or user.email)
-                    except:
-                        pass
-
-                if assigned_names:
-                    step_context['assigned_to_names'] = assigned_names
-
-        # Add permission fields to step
-        step['can_approve'] = can_approve
-        step['can_reject'] = can_reject
-        step['can_delegate'] = can_delegate
-        step['can_comment'] = True  # Everyone can comment
-
-    # Return the original structure with added permissions
+    # Permissions are now computed in StepRunMapper based on current_user_id
+    # No need to add them here - the service and mapper handle it
     return handler.success_response(
-        data=data,
+        data=service_result.data,
         message="Workflow detail retrieved"
     )
 
