@@ -5,12 +5,11 @@ Flexible approval step supporting all assignment strategies.
 Works across all playbooks (CapEx, Procurement, Contracts, HR, etc.).
 """
 
-from pydantic import Field, validator
+from pydantic import Field
 from typing import Literal, Optional, Dict, Any
-from uuid import UUID
 
 from .base_step import BaseStepConfig
-from .assignment_types import AssignmentType
+from .assignment_types import UserAssignment, BusinessRoleAssignment, RoleAssignment, DynamicAssignment
 
 
 class ApprovalStepConfig(BaseStepConfig):
@@ -90,15 +89,15 @@ class ApprovalStepConfig(BaseStepConfig):
 
     @property
     def description(self) -> str:
-        """Generate human-readable description."""
-        if self.assigned_to_type == AssignmentType.BUSINESS_ROLE:
-            return f"Approval required from {self.assigned_to_business_role}"
-        elif self.assigned_to_type == AssignmentType.ROLE:
-            return f"Approval required from {self.assigned_to_role}"
-        elif self.assigned_to_type == AssignmentType.DYNAMIC:
-            return f"Approval required from {self.assigned_to_dynamic}"
-        elif self.assigned_to_type == AssignmentType.USER:
-            return f"Approval required from {len(self.assigned_to_users or [])} user(s)"
+        """Generate human-readable description based on polymorphic assignment."""
+        if isinstance(self.assignment, BusinessRoleAssignment):
+            return f"Approval required from {self.assignment.role_code} ({self.assignment.role_name or 'Business Role'})"
+        elif isinstance(self.assignment, RoleAssignment):
+            return f"Approval required from {self.assignment.role_slug} role"
+        elif isinstance(self.assignment, DynamicAssignment):
+            return f"Approval required from {self.assignment.path}"
+        elif isinstance(self.assignment, UserAssignment):
+            return f"Approval required from {len(self.assignment.users)} user(s)"
         else:
             return f"Approval required at level {self.level}"
 
@@ -113,8 +112,12 @@ class ApprovalStepConfig(BaseStepConfig):
                     "id": "cfo_approval",
                     "name": "CFO Approval",
                     "type": "approval",
-                    "assigned_to_type": "business_role",
-                    "assigned_to_business_role": "CFO",
+                    "assignment": {
+                        "type": "business_role",
+                        "role_code": "CFO",
+                        "role_id": "uuid-here",
+                        "role_name": "Chief Financial Officer"
+                    },
                     "level": 2,
                     "level_order": 1,
                     "status": "pending",
@@ -130,8 +133,10 @@ class ApprovalStepConfig(BaseStepConfig):
                     "id": "dept_head_approval",
                     "name": "Department Head Approval",
                     "type": "approval",
-                    "assigned_to_type": "dynamic",
-                    "assigned_to_dynamic": "entity.department.head",
+                    "assignment": {
+                        "type": "dynamic",
+                        "path": "entity.department.head"
+                    },
                     "level": 1,
                     "level_order": 1,
                     "status": "pending"
@@ -141,8 +146,10 @@ class ApprovalStepConfig(BaseStepConfig):
                     "id": "ceo_approval",
                     "name": "CEO Final Approval",
                     "type": "approval",
-                    "assigned_to_type": "user",
-                    "assigned_to_users": ["ceo-user-uuid"],
+                    "assignment": {
+                        "type": "user",
+                        "users": ["ceo-user-uuid"]
+                    },
                     "level": 3,
                     "level_order": 1,
                     "status": "pending"
@@ -152,8 +159,10 @@ class ApprovalStepConfig(BaseStepConfig):
                     "id": "admin_approval",
                     "name": "Admin Approval",
                     "type": "approval",
-                    "assigned_to_type": "role",
-                    "assigned_to_role": "admin",
+                    "assignment": {
+                        "type": "role",
+                        "role_slug": "admin"
+                    },
                     "level": 1,
                     "level_order": 1,
                     "status": "pending"

@@ -11,7 +11,7 @@ from typing import Optional, Dict, Any, List, Literal
 from uuid import UUID
 from datetime import datetime
 
-from .assignment_types import AssignmentType
+from .assignment_types import Assignment
 
 
 class BaseStepConfig(BaseModel, ABC):
@@ -32,30 +32,10 @@ class BaseStepConfig(BaseModel, ABC):
     name: str = Field(description="Human-readable step name")
     type: str = Field(description="Step type (trigger, approval, automation, etc.)")
 
-    # ========== Assignment (Common to All Steps) ==========
-    assigned_to_type: AssignmentType = Field(
-        description="How assignees are determined"
-    )
-
-    # Assignment targets (ONE will be populated based on assigned_to_type)
-    assigned_to_users: Optional[List[UUID]] = Field(
-        default=None,
-        description="User IDs (if assigned_to_type=USER)"
-    )
-
-    assigned_to_role: Optional[str] = Field(
-        default=None,
-        description="System role slug (if assigned_to_type=ROLE)"
-    )
-
-    assigned_to_business_role: Optional[str] = Field(
-        default=None,
-        description="Business role name (if assigned_to_type=BUSINESS_ROLE)"
-    )
-
-    assigned_to_dynamic: Optional[str] = Field(
-        default=None,
-        description="Dot notation path (if assigned_to_type=DYNAMIC)"
+    # ========== Assignment (Polymorphic - Clean!) ==========
+    assignment: Assignment = Field(
+        discriminator='type',
+        description="Step assignment (polymorphic: user, role, business_role, dynamic, none)"
     )
 
     # ========== Status Management ==========
@@ -108,39 +88,24 @@ class BaseStepConfig(BaseModel, ABC):
         description="Additional metadata (extensible)"
     )
 
-    # ========== Validators ==========
+    # ========== Helper Properties ==========
 
-    @validator('assigned_to_users')
-    def validate_user_assignment(cls, v, values):
-        """Ensure assigned_to_users is provided if type=USER."""
-        if values.get('assigned_to_type') == AssignmentType.USER:
-            if not v or len(v) == 0:
-                raise ValueError("assigned_to_users required for USER assignment type")
-        return v
+    @property
+    def assignment_type(self) -> str:
+        """Get assignment type as string (backward compatibility)."""
+        return self.assignment.type
 
-    @validator('assigned_to_role')
-    def validate_role_assignment(cls, v, values):
-        """Ensure assigned_to_role is provided if type=ROLE."""
-        if values.get('assigned_to_type') == AssignmentType.ROLE:
-            if not v:
-                raise ValueError("assigned_to_role required for ROLE assignment type")
-        return v
+    @property
+    def is_assigned_to_user(self) -> bool:
+        """Check if assigned to specific users."""
+        from .assignment_types import UserAssignment
+        return isinstance(self.assignment, UserAssignment)
 
-    @validator('assigned_to_business_role')
-    def validate_business_role_assignment(cls, v, values):
-        """Ensure assigned_to_business_role is provided if type=BUSINESS_ROLE."""
-        if values.get('assigned_to_type') == AssignmentType.BUSINESS_ROLE:
-            if not v:
-                raise ValueError("assigned_to_business_role required for BUSINESS_ROLE assignment type")
-        return v
-
-    @validator('assigned_to_dynamic')
-    def validate_dynamic_assignment(cls, v, values):
-        """Ensure assigned_to_dynamic is provided if type=DYNAMIC."""
-        if values.get('assigned_to_type') == AssignmentType.DYNAMIC:
-            if not v:
-                raise ValueError("assigned_to_dynamic required for DYNAMIC assignment type")
-        return v
+    @property
+    def is_runtime_resolution(self) -> bool:
+        """Check if assignment requires runtime resolution."""
+        from .assignment_types import RoleAssignment, BusinessRoleAssignment, DynamicAssignment
+        return isinstance(self.assignment, (RoleAssignment, BusinessRoleAssignment, DynamicAssignment))
 
     # ========== Helper Properties ==========
 

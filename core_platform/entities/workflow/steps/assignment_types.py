@@ -1,13 +1,103 @@
 """
 Workflow Step Assignment Types
 
-Defines how step assignees are determined - flexible enough for all playbooks.
+Polymorphic assignment design for type-safe, clean step configuration.
+Uses discriminated unions for maximum type safety.
 """
 
 from enum import Enum
-from typing import Optional, Any
+from typing import Optional, Any, Union, List, Literal
 from uuid import UUID
+from pydantic import BaseModel, Field
 
+
+# ========== Polymorphic Assignment Models ==========
+
+class UserAssignment(BaseModel):
+    """
+    Direct user assignment by ID.
+
+    Use when: Specific users must handle the step
+    Examples:
+    - CEO must approve all proposals > ₹50 Cr
+    - Specific committee members
+    - Named approvers in contract
+    """
+    type: Literal["user"] = "user"
+    users: List[UUID] = Field(description="List of assigned user UUIDs")
+
+
+class RoleAssignment(BaseModel):
+    """
+    System/platform role assignment.
+
+    Use when: Any user with a system role can handle it
+    Examples:
+    - Any 'admin' user
+    - Any 'hod' (Head of Department)
+    - Any 'manager' in workspace
+    """
+    type: Literal["role"] = "role"
+    role_slug: str = Field(description="System role slug (admin, hod, manager)")
+
+
+class BusinessRoleAssignment(BaseModel):
+    """
+    Domain-specific functional role assignment.
+
+    Use when: Functional position must approve (organizational chart)
+    Examples:
+    - CFO approval for budget
+    - CTO approval for tech purchases
+    - Legal Head review for contracts
+    - HR Head approval for hiring
+    """
+    type: Literal["business_role"] = "business_role"
+    role_code: str = Field(description="Business role code (CFO, VP, GM, CTO, etc.)")
+    role_id: Optional[UUID] = Field(None, description="Business role UUID (for faster resolution)")
+    role_name: Optional[str] = Field(None, description="Display name (Chief Financial Officer)")
+
+
+class DynamicAssignment(BaseModel):
+    """
+    Runtime resolution from entity properties.
+
+    Use when: Assignment depends on entity context
+    Examples:
+    - Proposal creator (entity.created_by)
+    - Department head (entity.department.head)
+    - Project manager (entity.project.manager)
+    - Vendor account manager (entity.vendor.account_manager)
+    """
+    type: Literal["dynamic"] = "dynamic"
+    path: str = Field(description="Dot notation path (entity.department.head)")
+
+
+class NoAssignment(BaseModel):
+    """
+    No assignment - auto-executed or system step.
+
+    Use when: No human action needed
+    Examples:
+    - Trigger step (auto-completed on submission)
+    - Budget validation (system checks)
+    - Send notification (automated)
+    - Update status (system action)
+    """
+    type: Literal["none"] = "none"
+
+
+# ========== Discriminated Union ==========
+Assignment = Union[
+    UserAssignment,
+    RoleAssignment,
+    BusinessRoleAssignment,
+    DynamicAssignment,
+    NoAssignment
+]
+
+
+# ========== Legacy Enum (Backward Compatibility) ==========
 
 class AssignmentType(str, Enum):
     """

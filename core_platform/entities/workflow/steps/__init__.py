@@ -52,9 +52,18 @@ Validation (Optional - Testing/Debugging):
 from typing import Dict, Type, Union, List
 from pydantic import ValidationError
 
-# Assignment types
+# Assignment types (polymorphic)
 from .assignment_types import (
+    # Polymorphic models
+    Assignment,
+    UserAssignment,
+    RoleAssignment,
+    BusinessRoleAssignment,
+    DynamicAssignment,
+    NoAssignment,
+    # Legacy enum
     AssignmentType,
+    # Resolution utilities
     AssignmentResolutionContext,
     resolve_assignment
 )
@@ -239,7 +248,15 @@ def validate_workflow_definition(definition: dict) -> List[BaseStepConfig]:
 # ============================================================================
 
 __all__ = [
-    # Assignment types
+    # Polymorphic Assignment Models (NEW!)
+    "Assignment",
+    "UserAssignment",
+    "RoleAssignment",
+    "BusinessRoleAssignment",
+    "DynamicAssignment",
+    "NoAssignment",
+
+    # Legacy Assignment Types (Backward Compatibility)
     "AssignmentType",
     "AssignmentResolutionContext",
     "resolve_assignment",

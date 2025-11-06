@@ -5,13 +5,13 @@ Entity-agnostic step that shows who/what initiated the workflow.
 Works for any entity type (Proposal, PO, Contract, Leave Request, etc.).
 """
 
-from pydantic import Field
+from pydantic import Field, validator
 from typing import Literal, Dict, Any, Optional, List
 from uuid import UUID
 from datetime import datetime
 
 from .base_step import BaseStepConfig
-from .assignment_types import AssignmentType
+from .assignment_types import UserAssignment
 
 
 class TriggerStepConfig(BaseStepConfig):
@@ -32,9 +32,8 @@ class TriggerStepConfig(BaseStepConfig):
     # Step type (fixed)
     type: Literal["trigger"] = "trigger"
 
-    # Assignment (always user - the initiator)
-    assigned_to_type: Literal[AssignmentType.USER] = AssignmentType.USER
-    assigned_to_users: list[UUID] = Field(description="Initiator user ID")
+    # Note: assignment field comes from BaseStepConfig
+    # It will be set to UserAssignment with initiator_id in __init__
 
     # Entity context (generic - works for any entity)
     entity_type: str = Field(
@@ -93,6 +92,19 @@ class TriggerStepConfig(BaseStepConfig):
     icon: str = "🚀"
     color: str = "green"
 
+    @validator('assignment', pre=True, always=True)
+    def set_assignment_to_initiator(cls, v, values):
+        """
+        Auto-set assignment to UserAssignment with initiator_id.
+        Trigger steps are always assigned to the initiator.
+        """
+        # If assignment is not explicitly set, create UserAssignment
+        if v is None or (isinstance(v, dict) and not v):
+            initiator_id = values.get('initiator_id')
+            if initiator_id:
+                return UserAssignment(users=[initiator_id])
+        return v
+
     @property
     def description(self) -> str:
         """
@@ -116,6 +128,10 @@ class TriggerStepConfig(BaseStepConfig):
                     "id": "trigger_submit",
                     "name": "Proposal Submitted",
                     "type": "trigger",
+                    "assignment": {
+                        "type": "user",
+                        "users": ["3e737000-b486-4056-8e2f-b8c1a085d020"]
+                    },
                     "entity_type": "CapExProposal",
                     "entity_id": "74fd7960-f189-4bae-a576-4b631796e85a",
                     "entity_number": "CAPEX-2025-001",
@@ -126,8 +142,6 @@ class TriggerStepConfig(BaseStepConfig):
                     "initiator_role": "Project Manager",
                     "trigger_type": "manual",
                     "triggered_at": "2025-11-04T09:32:16Z",
-                    "assigned_to_type": "user",
-                    "assigned_to_users": ["3e737000-b486-4056-8e2f-b8c1a085d020"],
                     "status": "completed"
                 },
                 {
@@ -135,6 +149,10 @@ class TriggerStepConfig(BaseStepConfig):
                     "id": "trigger_submit",
                     "name": "Purchase Order Created",
                     "type": "trigger",
+                    "assignment": {
+                        "type": "user",
+                        "users": ["user-uuid"]
+                    },
                     "entity_type": "PurchaseOrder",
                     "entity_id": "uuid",
                     "entity_number": "PO-2025-001",
@@ -143,8 +161,6 @@ class TriggerStepConfig(BaseStepConfig):
                     "initiator_name": "Procurement Team",
                     "trigger_type": "manual",
                     "triggered_at": "2025-11-04T10:00:00Z",
-                    "assigned_to_type": "user",
-                    "assigned_to_users": ["user-uuid"],
                     "status": "completed"
                 }
             ]
