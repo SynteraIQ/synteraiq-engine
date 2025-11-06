@@ -35,7 +35,7 @@ class CreateProposalRequest(BaseRequest):
     name: str = Field(..., min_length=3, max_length=255)
     amount: Decimal = Field(..., gt=0, description="Amount in rupees")
     priority: Literal["low", "medium", "high", "critical"]
-    
+
 @router.post("/proposals")
 async def create_proposal(request: CreateProposalRequest):
     # ✅ Guaranteed valid by the time we reach here!
@@ -54,7 +54,7 @@ class CreateProposalRequest(BaseRequest):
     amount: Decimal = Field(..., gt=0, description="Amount in rupees")
     category: Literal["budgeted", "unbudgeted"]
     priority: Literal["low", "medium", "high", "critical"]
-    
+
     @model_validator(mode='after')
     def validate_budgeted_category(self):
         """If budgeted, aop_project_id is required"""
@@ -163,7 +163,7 @@ class BaseResponse(BaseModel):
 # All responses extend base
 class ProposalResponse(BaseResponse):
     data: Dict[str, Any]
-    
+
 # Every endpoint returns consistent structure
 {
   "success": true,
@@ -370,17 +370,17 @@ class CreateProposalRequest(BaseRequest):
 @router.post("/proposals")
 async def create_proposal(request: CreateProposalRequest):
     # request is guaranteed valid!
-    
+
     # Call service
     proposal_entity = await service.create_proposal(
         name=request.name,
         amount=request.amount,
         # ...
     )
-    
+
     # Mapper transforms entity to API format
     response_dict = CapExProposalMapper.to_dict(proposal_entity)
-    
+
     return response_dict
 
 # Mapper: Transforms entity to client format
@@ -446,7 +446,7 @@ class CapExProposalMapper:
    class CreateProposalRequest(BaseRequest):
        def calculate_roi(self):  # Business logic!
            return self.revenue / self.cost
-   
+
    # ✅ Good - Keep in service layer
    ```
 
@@ -454,7 +454,7 @@ class CapExProposalMapper:
    ```python
    # ❌ Bad
    from core_platform.entities.proposal import CapExProposal
-   
+
    class ProposalRequest(BaseRequest):
        proposal: CapExProposal  # Wrong layer!
    ```
@@ -465,7 +465,7 @@ class CapExProposalMapper:
    @router.get("/proposals/{id}")
    async def get_proposal(id: UUID) -> CapExProposal:
        return await service.get(id)  # Exposes internal structure!
-   
+
    # ✅ Good
    @router.get("/proposals/{id}")
    async def get_proposal(id: UUID) -> Dict[str, Any]:
@@ -499,7 +499,7 @@ async def create_proposal(
         raise HTTPException(400, "Amount must be positive")
     if priority not in ["low", "medium", "high"]:
         raise HTTPException(400, "Invalid priority")
-    
+
     # Call service
     result = await service.create_proposal(
         name=name,
@@ -507,7 +507,7 @@ async def create_proposal(
         amount=amount,
         # ...
     )
-    
+
     return {"success": True, "data": result}
 ```
 
@@ -529,12 +529,12 @@ async def create_proposal(
 ):
     # No manual validation needed!
     # All guaranteed valid by Pydantic
-    
+
     # Call service (cleaner!)
     result = await service.create_proposal(
         **request.to_service_dict()  # Converts to dict for service
     )
-    
+
     return {"success": True, "data": result}
 ```
 
