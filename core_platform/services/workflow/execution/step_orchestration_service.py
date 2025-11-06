@@ -21,7 +21,6 @@ from typing import Dict, Any, Optional
 from uuid import UUID
 from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
-from temporalio.exceptions import WorkflowNotFoundError
 from temporalio.service import RPCError
 
 from core_platform.services.interfaces.service_protocols import ServiceResult
@@ -106,8 +105,9 @@ class WorkflowStepOrchestrationService:
         """
         error_str = str(error)
 
-        # Check for specific error patterns
-        if isinstance(error, WorkflowNotFoundError) or "workflow execution already completed" in error_str:
+        # Check for workflow completion errors (most common case)
+        # RPCError with "workflow execution already completed" message
+        if "workflow execution already completed" in error_str:
             logger.error(
                 f"❌ Workflow already completed\n"
                 f"   Workflow ID: {workflow_id}\n"
@@ -127,6 +127,7 @@ class WorkflowStepOrchestrationService:
                 }
             )
 
+        # Check for other RPC communication errors
         elif isinstance(error, RPCError):
             rpc_code = getattr(error, 'status', 'UNKNOWN')
             logger.error(
