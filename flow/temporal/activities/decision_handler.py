@@ -40,19 +40,19 @@ async def handle_approval_decision_activity(params: Dict[str, Any]) -> Dict[str,
     Raises:
         Exception: If business logic execution fails
     """
-    entity_type = params.get("entity_type")
-    entity_id = params.get("entity_id")
+    entity_type = params.get("entity_type") or "Unknown"
+    entity_id = params.get("entity_id") or "Unknown"
     action = params.get("action", "approval")
-    decided_by = params.get("decided_by")
+    decided_by = params.get("decided_by") or "Unknown"
     comment = params.get("comment", "")
 
     logger.info(
         f"┌─────────────────────────────────────────────────────────┐\n"
         f"│ 🎯 HANDLING APPROVAL DECISION                            │\n"
         f"├─────────────────────────────────────────────────────────┤\n"
-        f"│ Entity Type: {entity_type:41s} │\n"
+        f"│ Entity Type: {str(entity_type)[:41]:41s} │\n"
         f"│ Entity ID: {str(entity_id)[:43]:43s} │\n"
-        f"│ Action: {action:48s} │\n"
+        f"│ Action: {str(action)[:48]:48s} │\n"
         f"│ Decided By: {str(decided_by)[:44]:44s} │\n"
         f"└─────────────────────────────────────────────────────────┘"
     )
@@ -223,19 +223,19 @@ async def handle_rejection_decision_activity(params: Dict[str, Any]) -> Dict[str
     Raises:
         Exception: If business logic execution fails
     """
-    entity_type = params.get("entity_type")
-    entity_id = params.get("entity_id")
-    decided_by = params.get("decided_by")
+    entity_type = params.get("entity_type") or "Unknown"
+    entity_id = params.get("entity_id") or "Unknown"
+    decided_by = params.get("decided_by") or "Unknown"
     reason = params.get("reason", "No reason provided")
 
     logger.info(
         f"┌─────────────────────────────────────────────────────────┐\n"
         f"│ ❌ HANDLING REJECTION DECISION                           │\n"
         f"├─────────────────────────────────────────────────────────┤\n"
-        f"│ Entity Type: {entity_type:41s} │\n"
+        f"│ Entity Type: {str(entity_type)[:41]:41s} │\n"
         f"│ Entity ID: {str(entity_id)[:43]:43s} │\n"
         f"│ Decided By: {str(decided_by)[:44]:44s} │\n"
-        f"│ Reason: {reason[:48]:48s} │\n"
+        f"│ Reason: {str(reason)[:48]:48s} │\n"
         f"└─────────────────────────────────────────────────────────┘"
     )
 

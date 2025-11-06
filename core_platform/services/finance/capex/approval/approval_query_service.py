@@ -118,6 +118,8 @@ class ApprovalQueryService:
                 entity_type='capex_proposal',
                 status=status,
                 search_term=search_term,
+                sort_by='created_at',  # Sort by creation date
+                sort_order='desc',     # Most recent first
                 limit=limit * 2 if my_approvals else limit,
                 offset=offset
             )
@@ -159,12 +161,19 @@ class ApprovalQueryService:
             proposals = await self.proposal_repo.find_by_ids(proposal_ids, account_id)
             enriched_proposals = await self.proposal_service._enrich_proposals_batch(proposals)
 
-            # Flatten enriched proposals
+            # Create a map of proposal_id -> enriched_proposal for fast lookup
+            # enriched has a 'proposal' key containing the entity
+            enriched_map = {str(p['proposal'].id): p for p in enriched_proposals}
+
+            # Flatten enriched proposals IN THE SAME ORDER as workflow_runs (preserves sort order)
             from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
             flattened_proposals = []
-            for enriched in enriched_proposals:
-                flattened = CapExProposalMapper.transform_entity_to_response_dict(enriched)
-                flattened_proposals.append(flattened)
+            for wr in workflow_runs:
+                enriched = enriched_map.get(str(wr.entity_id))
+                if enriched:
+                    # Transform enriched proposal (entity + metadata) to response dict
+                    flattened = CapExProposalMapper.transform_entity_to_response_dict(enriched)
+                    flattened_proposals.append(flattened)
 
             logger.info(f"Returning {len(flattened_proposals)} enriched proposals")
 

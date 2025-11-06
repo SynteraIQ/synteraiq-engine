@@ -586,10 +586,12 @@ class DefinitionExecutorWorkflow:
                 }
             )
 
-            # Update step status to completed
+            # Update step status based on step type
+            # Approval steps should be marked as "approved", others as "completed"
+            step_status = "approved" if step.type.value == "approval" else "completed"
             await self._update_step_status(
                 step_id=step.id,
-                status="completed",
+                status=step_status,
                 completed_at=step_end_time.replace(tzinfo=None),
                 result=result.outputs
             )

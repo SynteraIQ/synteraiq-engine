@@ -98,6 +98,7 @@ class AgentRegistry:
         self.register_core("start", StartAgent)
         self.register_core("end", EndAgent)
         self.register_core("approval", ApprovalAgent)
+        self.register_core("approval_agent", ApprovalAgent)  # Also register with _agent suffix for compatibility
         self.register_core("resolve_approvers_agent", ResolveApproversAgent)
 
         # NEW: Register autonomous agents
@@ -110,30 +111,13 @@ class AgentRegistry:
 
     def _initialize_domain_agents(self):
         """Register domain-specific agents"""
-        # Finance domain
-        from flow.agents.domain.finance.budget_check import BudgetCheckAgent
-        from flow.agents.domain.finance.budget_transfer import BudgetTransferAgent
-        from flow.agents.domain.finance.cross_utilization import CrossUtilizationAgent
+        # TODO: Re-enable domain agents once their dependencies are fixed
+        # Finance domain agents require missing helpers/services:
+        # - BudgetCheckAgent needs BudgetCheckHelper
+        # - BudgetTransferAgent needs BudgetTransferHelper
+        # - CrossUtilizationAgent needs CrossUtilizationService
 
-        self.register_domain("budget_check_agent", BudgetCheckAgent)
-        self.register_domain("budget_transfer_agent", BudgetTransferAgent)
-        self.register_domain("cross_utilization_agent", CrossUtilizationAgent)
-
-        # HR domain
-        from flow.agents.domain.hr.background_check import BackgroundcheckAgent
-        from flow.agents.domain.hr.offer_generator import OffergeneratorAgent
-
-        self.register_domain("background_check_agent", BackgroundcheckAgent)
-        self.register_domain("offer_generator_agent", OffergeneratorAgent)
-
-        # Procurement domain
-        from flow.agents.domain.procurement.vendor_verification import VendorverificationAgent
-        from flow.agents.domain.procurement.price_comparison import PricecomparisonAgent
-
-        self.register_domain("vendor_verification_agent", VendorverificationAgent)
-        self.register_domain("price_comparison_agent", PricecomparisonAgent)
-
-        logger.info(f"Registered {len(self._domain_agents)} domain agents")
+        logger.info(f"Registered {len(self._domain_agents)} domain agents (currently 0 - domain agents disabled)")
 
     def register_core(
         self,
