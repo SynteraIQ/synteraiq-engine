@@ -82,7 +82,7 @@ async def list_projects(
             account_id=current_user.account_id,
             workspace_id=ctx.workspace_id,
             search=search_term,
-            department=str(department_id) if department_id else None,
+            department_id=department_id,
             status=status,
             fiscal_year=fiscal_year,
             limit=page_size,

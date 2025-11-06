@@ -158,10 +158,11 @@ class TestFiscalYearFilter:
         aop_service._project_repo.count_by_account.return_value = 1
 
         # Call with multiple filters
+        department_id = uuid4()
         result = await aop_service.list_projects(
             account_id=account_id,
             workspace_id=workspace_id,
-            department="IT",
+            department_id=department_id,
             status="active",
             fiscal_year=2024,
             search="Project"
@@ -298,11 +299,12 @@ class TestFiscalYearFilter:
         aop_service._project_repo.count_by_account.return_value = 0
 
         # Call with fiscal year
+        department_id = uuid4()
         result = await aop_service.list_projects(
             account_id=account_id,
             workspace_id=workspace_id,
             fiscal_year=2024,
-            department="IT",
+            department_id=department_id,
             status="active"
         )
 
