@@ -344,21 +344,21 @@ class CapExWorkflowResolutionService:
                 approval_step = ApprovalStepConfig(
                     id=f"approval_level_{level_num}",
                     name=f"Level {level_num}: {business_role.name}",
-                    
+
                     # ✅ Polymorphic assignment (clean!)
                     assignment=BusinessRoleAssignment(
                         role_code=role_code,
                         role_id=business_role.id,
                         role_name=business_role.name
                     ),
-                    
+
                     # Approval-specific fields
                     level=level_num,
                     level_order=level_data.get('level_order', 1),
                     decision_type=level_data.get('decision_type', 'any'),
                     sla_hours=level_data.get('sla_hours', 72),
                     allows_delegation=level_data.get('can_delegate', True),
-                    
+
                     # Optional metadata
                     metadata={
                         'is_parallel': level_data.get('is_parallel', False)
@@ -456,24 +456,24 @@ class CapExWorkflowResolutionService:
         trigger_step = TriggerStepConfig(
             id="trigger_submit",
             name="Proposal Submitted",
-            
+
             # ✅ Polymorphic assignment (auto-set by validator from initiator_id)
             assignment=UserAssignment(users=[initiator_id]),
-            
+
             # Entity context
             entity_type="CapExProposal",
             entity_id=proposal.id,
             entity_number=proposal.proposal_no,
             entity_name=proposal.name,
-            
+
             # Initiator details
             initiator_id=initiator_id,
             initiator_name=submitter_name,
             initiator_email=submitter_email,
-            
+
             # Trigger details
             triggered_at=proposal.submitted_at or datetime.now(timezone.utc),
-            
+
             # Metadata (entity-specific)
             metadata={
                 "proposal_no": proposal.proposal_no,

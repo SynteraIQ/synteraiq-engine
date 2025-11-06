@@ -751,14 +751,14 @@ class WorkflowSubmissionService(BaseService):
             step_name = step.get('name', f'Step {idx+1}')
             original_type = step.get('type', 'approval')
 
-            # Debug: Log step structure for BUSINESS_ROLE steps
-            if step.get('assigned_to_type') == 'business_role' or step.get('type') == 'approval':
+            # Debug: Log step structure for approval steps
+            if step.get('type') == 'approval':
+                assignment = step.get('assignment', {})
                 logger.debug(
                     f"  📋 Step '{step_name}' structure:\n"
-                    f"     - assigned_to_type: {step.get('assigned_to_type')}\n"
-                    f"     - assigned_to_business_role: {step.get('assigned_to_business_role')}\n"
-                    f"     - business_role_code: {step.get('business_role_code')}\n"
-                    f"     - metadata: {step.get('metadata', {})}\n"
+                    f"     - type: {step.get('type')}\n"
+                    f"     - assignment.type: {assignment.get('type')}\n"
+                    f"     - assignment: {assignment}\n"
                     f"     - All keys: {list(step.keys())}"
                 )
 
@@ -772,24 +772,42 @@ class WorkflowSubmissionService(BaseService):
             # Get initial status from step (typed steps set this)
             initial_status = step.get('status', 'pending')
 
-            # Resolve assignees based on assigned_to_type
-            # Note: Pydantic models use 'assigned_to_type', not 'assignment_type'
+            # ✅ Resolve assignees - support BOTH polymorphic and legacy formats
             assigned_to = []
-            assigned_to_type = step.get('assigned_to_type')  # ✅ Pydantic field name
-
-            # Debug: Log step structure if assigned_to_type is missing but step has assignment info
-            if not assigned_to_type and step.get('type') == 'approval':
-                has_metadata = bool(step.get('metadata', {}))
-                has_business_role = bool(step.get('assigned_to_business_role') or step.get('business_role_code'))
-                if has_metadata or has_business_role:
-                    logger.warning(
-                        f"⚠️ Step '{step_name}' is missing 'assigned_to_type' field but has assignment info! "
-                        f"This might cause legacy resolution. Step keys: {list(step.keys())}"
+            
+            # Check for NEW polymorphic assignment format first
+            assignment = step.get('assignment')
+            
+            if assignment and isinstance(assignment, dict):
+                # ✅ NEW polymorphic format!
+                assignment_type = assignment.get('type')
+                logger.debug(f"  Step '{step_name}' uses polymorphic assignment: {assignment_type}")
+                
+                if assignment_type == 'user':
+                    # Direct user assignment - resolve now (static)
+                    user_ids = assignment.get('users', [])
+                    assigned_to = [str(uid) for uid in user_ids]
+                    logger.info(f"  USER assignment: {len(assigned_to)} users (static)")
+                
+                elif assignment_type in ['role', 'business_role', 'dynamic']:
+                    # Runtime resolution: Don't resolve users now!
+                    role_info = (
+                        assignment.get('role_slug') or 
+                        assignment.get('role_code') or 
+                        assignment.get('path') or 
+                        'N/A'
                     )
-
-            if assigned_to_type:
-                # ✅ Typed step with explicit assigned_to_type
-                # Note: assigned_to_type values are lowercase enum strings: 'user', 'role', 'business_role', 'dynamic', 'none'
+                    logger.info(f"  {assignment_type.upper()} assignment: {role_info} (runtime resolution)")
+                    assigned_to = []  # Empty - will be resolved when step activates
+                
+                elif assignment_type == 'none':
+                    logger.info(f"  NONE assignment - auto-executed")
+                    assigned_to = []
+            
+            # Legacy format fallback (OLD assigned_to_type field)
+            elif step.get('assigned_to_type'):
+                assigned_to_type = step.get('assigned_to_type')
+                logger.debug(f"  Step '{step_name}' uses legacy assigned_to_type format: {assigned_to_type}")
 
                 if assigned_to_type == 'user':
                     # Direct user assignment - resolve now (static)
@@ -802,10 +820,7 @@ class WorkflowSubmissionService(BaseService):
 
                 elif assigned_to_type in ['role', 'business_role', 'dynamic']:
                     # Runtime resolution: Don't resolve users now!
-                    # Store metadata for runtime resolution
-                    # The workflow executor will resolve users when this step activates
-                      step.get('assigned_to_business_role') or
-                        step.get('business_role_code') = (
+                    role_info = (
                         step.get('assigned_to_role') or
                         step.get('assigned_to_business_role') or
                         step.get('business_role_code') or
@@ -887,25 +902,28 @@ class WorkflowSubmissionService(BaseService):
                     completed_at = now
 
             # Build step context
-            # Strategy: Store COMPLETE step config + runtime execution state
-            # This gives runtime resolution all the info it needs!
+            # Store in clean deserializable format: {type, data}
+            # Mappers and runtime can deserialize back to Pydantic models
             step_context = {
-                # Runtime execution state
-                'assigned_on': now.isoformat(),
-                'resolved_assignees': assigned_to if assigned_to_type == 'user' else [],
-
-                # Complete step configuration (for runtime resolution)
-                # This includes: assigned_to_type, assigned_to_business_role, assigned_to_role, etc.
-                'step_config': step  # ✅ Store entire step dict!
+                'config': {
+                    'type': step_type,  # Discriminator for deserialization
+                    'data': step        # Complete step config (ApprovalStepConfig, TriggerStepConfig, etc.)
+                }
             }
-
-            # Add step-type specific context for quick access
-            if step_type == 'trigger':
-                step_context['trigger_type'] = 'manual'
-                step_context['initiator_id'] = str(actor_id) if actor_id else None
-            elif step_type == 'approval':
-                step_context['level'] = step.get('level') or step.get('level_order')
-                # Don't duplicate - all info is in step_config already
+            
+            # Store resolved_assignees separately (runtime state, not config)
+            # For USER type: static (resolved now)
+            # For BUSINESS_ROLE/ROLE/DYNAMIC: empty (resolved at runtime)
+            assignment_obj = step.get('assignment')
+            if assignment_obj and isinstance(assignment_obj, dict):
+                # New polymorphic format
+                if assignment_obj.get('type') == 'user':
+                    step_context['resolved_assignees'] = assigned_to  # Static
+                else:
+                    step_context['resolved_assignees'] = []  # Runtime resolution
+            else:
+                # Legacy format or no assignment
+                step_context['resolved_assignees'] = assigned_to
 
             step_run = StepRun(
                 id=step_run_id,
