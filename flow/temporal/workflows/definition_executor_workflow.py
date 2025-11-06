@@ -159,18 +159,33 @@ class DefinitionExecutorWorkflow:
         start_time = workflow.now()
 
         workflow.logger.info(
-            f"Starting universal workflow execution",
-            extra={
-                "workflow_run_id": str(self.workflow_run_id),
-                "workflow_name": self.workflow_name,
-                "entity_type": input.entity_type,
-                "entity_id": str(input.entity_id),
-                "step_groups": len(input.workflow_definition.step_groups)
-            }
+            f"\n{'='*80}\n"
+            f"🎬 TEMPORAL WORKFLOW EXECUTION STARTED\n"
+            f"{'='*80}\n"
+            f"⚙️  Workflow Run ID: {self.workflow_run_id}\n"
+            f"📊 Workflow Name: {self.workflow_name}\n"
+            f"🎯 Entity Type: {input.entity_type}\n"
+            f"🆔 Entity ID: {input.entity_id}\n"
+            f"📁 Step Groups: {len(input.workflow_definition.step_groups)}\n"
+            f"🏢 Account: {input.account_id}\n"
+            f"🏢 Workspace: {input.workspace_id}\n"
+            f"👤 Started By: {input.started_by}\n"
+            f"⏰ Start Time: {start_time.isoformat() if start_time else 'N/A'}\n"
+            f"{'='*80}"
         )
+
+        # Log step groups detail
+        for i, group in enumerate(input.workflow_definition.step_groups, 1):
+            steps_count = len(group.steps) if hasattr(group, 'steps') and group.steps else 0
+            workflow.logger.info(
+                f"📦 Step Group {i}: "
+                f"Type={group.execution_type if hasattr(group, 'execution_type') else 'sequential'}, "
+                f"Steps={steps_count}"
+            )
 
         try:
             # Record workflow start in database
+            workflow.logger.info("💾 Recording workflow start in database...")
             await workflow.execute_activity(
                 "record_workflow_started",
                 args=[{
@@ -180,6 +195,7 @@ class DefinitionExecutorWorkflow:
                 task_queue=ACTIVITY_TASK_QUEUE,
                 start_to_close_timeout=timedelta(seconds=10)
             )
+            workflow.logger.info("✅ Workflow start recorded in database")
 
             # Track workflow start event
             await self._track_event(

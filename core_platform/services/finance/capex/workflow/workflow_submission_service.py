@@ -1019,8 +1019,22 @@ class WorkflowSubmissionService(BaseService):
         Raises:
             BusinessException: If Temporal is unavailable or workflow fails to start
         """
+        logger.info(
+            f"\n{'='*80}\n"
+            f"🚀 STARTING TEMPORAL WORKFLOW\n"
+            f"{'='*80}\n"
+            f"📋 Proposal: {proposal.proposal_no} (ID: {proposal.id})\n"
+            f"⚙️  Workflow Run ID: {workflow_run.id}\n"
+            f"📊 Workflow Definition: {workflow_def.name} (v{workflow_def.version})\n"
+            f"🎯 Entity Type: capex_proposal\n"
+            f"💰 Amount: {proposal.amount} {proposal.currency or 'INR'}\n"
+            f"📁 Category: {proposal.category}\n"
+            f"{'='*80}"
+        )
+
         try:
             # Import Temporal client and workflow
+            logger.info("📦 Importing Temporal client and workflow classes...")
             from flow.temporal.client import get_temporal_client
             from flow.temporal.workflows.definition_executor_workflow import DefinitionExecutorWorkflow
             from flow.temporal.models import WorkflowInput
@@ -1028,7 +1042,9 @@ class WorkflowSubmissionService(BaseService):
             from uuid import UUID
 
             # Get Temporal client
+            logger.info("🔌 Connecting to Temporal server...")
             client = await get_temporal_client()
+            logger.info("✅ Temporal client connected successfully")
 
             # Prepare entity data snapshot
             entity_data = {
@@ -1042,18 +1058,24 @@ class WorkflowSubmissionService(BaseService):
                 "department_id": str(proposal.department_id) if proposal.department_id else None,
                 "status": proposal.status
             }
+            logger.info(f"📸 Entity snapshot prepared: {len(entity_data)} fields")
 
             # Convert database WorkflowDefinition to flow.core.models.WorkflowDefinition
             # Note: workflow_def.definition should contain the step_groups structure
+            step_groups = workflow_def.definition.get('step_groups', []) if isinstance(workflow_def.definition, dict) else []
+            logger.info(f"📝 Workflow has {len(step_groups)} step group(s)")
+
             flow_workflow_def = FlowWorkflowDefinition(
                 name=workflow_def.name,
                 description=workflow_def.description or "",
                 version=workflow_def.version,
-                step_groups=workflow_def.definition.get('step_groups', []) if isinstance(workflow_def.definition, dict) else []
+                step_groups=step_groups
             )
+            logger.info(f"✅ Flow workflow definition created: {flow_workflow_def.name}")
 
             # Workflow ID format
             temporal_workflow_id = f"capex-{proposal.proposal_no}-{workflow_run.id}"
+            logger.info(f"🆔 Temporal Workflow ID: {temporal_workflow_id}")
 
             # Create WorkflowInput object
             workflow_input = WorkflowInput(
@@ -1070,8 +1092,20 @@ class WorkflowSubmissionService(BaseService):
                     "submission_notes": workflow_run.context.get('submission_notes') if workflow_run.context else None
                 }
             )
+            logger.info(
+                f"📦 WorkflowInput created:\n"
+                f"   - Entity: {workflow_input.entity_type} ({workflow_input.entity_id})\n"
+                f"   - Workflow Run: {workflow_input.workflow_run_id}\n"
+                f"   - Account: {workflow_input.account_id}\n"
+                f"   - Workspace: {workflow_input.workspace_id}\n"
+                f"   - Started By: {workflow_input.started_by}"
+            )
 
             # Start workflow in Temporal
+            logger.info(f"⏳ Starting Temporal workflow: {temporal_workflow_id}...")
+            logger.info(f"   Task Queue: {TEMPORAL_TASK_QUEUE}")
+            logger.info(f"   Workflow: DefinitionExecutorWorkflow")
+
             handle = await client.start_workflow(
                 DefinitionExecutorWorkflow.run,
                 args=[workflow_input],
@@ -1079,11 +1113,36 @@ class WorkflowSubmissionService(BaseService):
                 task_queue=TEMPORAL_TASK_QUEUE
             )
 
-            logger.info(f"Started Temporal DefinitionExecutorWorkflow: {handle.id}")
+            logger.info(
+                f"\n{'='*80}\n"
+                f"✅ TEMPORAL WORKFLOW STARTED SUCCESSFULLY!\n"
+                f"{'='*80}\n"
+                f"🆔 Workflow ID: {handle.id}\n"
+                f"📋 Proposal: {proposal.proposal_no}\n"
+                f"⚙️  Run ID: {workflow_run.id}\n"
+                f"🎯 Status: RUNNING in Temporal\n"
+                f"{'='*80}\n"
+            )
             return handle.id
 
         except ImportError as e:
-            logger.error(f"❌ Temporal client not available (import error): {e}", exc_info=True)
+            logger.error(
+                f"\n{'='*80}\n"
+                f"❌ TEMPORAL IMPORT ERROR - CLIENT NOT AVAILABLE\n"
+                f"{'='*80}\n"
+                f"Error: {str(e)}\n"
+                f"Proposal: {proposal.proposal_no}\n"
+                f"Workflow Run: {workflow_run.id}\n"
+                f"\n"
+                f"POSSIBLE CAUSES:\n"
+                f"1. Temporal client not installed: pip install temporalio\n"
+                f"2. Missing temporal client module\n"
+                f"3. Import path error\n"
+                f"\n"
+                f"ACTION: Check Temporal dependencies\n"
+                f"{'='*80}\n",
+                exc_info=True
+            )
             raise BusinessException(
                 message="Workflow orchestration system not configured properly",
                 error_code="WORKFLOW_SYSTEM_NOT_CONFIGURED",
@@ -1091,14 +1150,44 @@ class WorkflowSubmissionService(BaseService):
             )
         except RuntimeError as e:
             # Temporal server not running
-            logger.error(f"❌ Temporal server not available: {e}", exc_info=True)
+            logger.error(
+                f"\n{'='*80}\n"
+                f"❌ TEMPORAL SERVER UNAVAILABLE\n"
+                f"{'='*80}\n"
+                f"Error: {str(e)}\n"
+                f"Proposal: {proposal.proposal_no}\n"
+                f"Workflow Run: {workflow_run.id}\n"
+                f"\n"
+                f"POSSIBLE CAUSES:\n"
+                f"1. Temporal server not running\n"
+                f"2. Connection timeout\n"
+                f"3. Wrong server address/port\n"
+                f"\n"
+                f"ACTION: Start Temporal server\n"
+                f"Command: temporal server start-dev\n"
+                f"{'='*80}\n",
+                exc_info=True
+            )
             raise BusinessException(
                 message="Workflow orchestration service unavailable",
                 error_code="WORKFLOW_SERVICE_UNAVAILABLE",
                 details={"reason": str(e)}
             )
         except Exception as e:
-            logger.error(f"❌ Failed to start Temporal workflow: {e}", exc_info=True)
+            logger.error(
+                f"\n{'='*80}\n"
+                f"❌ FAILED TO START TEMPORAL WORKFLOW\n"
+                f"{'='*80}\n"
+                f"Error Type: {type(e).__name__}\n"
+                f"Error: {str(e)}\n"
+                f"Proposal: {proposal.proposal_no} (ID: {proposal.id})\n"
+                f"Workflow Run: {workflow_run.id}\n"
+                f"Workflow Def: {workflow_def.name} (v{workflow_def.version})\n"
+                f"\n"
+                f"TRANSACTION WILL ROLLBACK - Proposal remains unlocked\n"
+                f"{'='*80}\n",
+                exc_info=True
+            )
             raise BusinessException(
                 message="Failed to start approval workflow",
                 error_code="WORKFLOW_START_FAILED",
