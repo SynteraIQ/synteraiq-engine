@@ -340,7 +340,7 @@ class CapExWorkflowResolutionService:
                     id=f"approval_level_{level_num}",  # ✅ 'id' not 'step_id'
                     name=f"Level {level_num}: {business_role.name}",
                     description=level_data.get('description', f"{business_role.name} approval required"),
-                    assigned_to_type="BUSINESS_ROLE",  # ✅ 'assigned_to_type' not 'assignment_type'
+                    assigned_to_type="business_role",  # ✅ lowercase enum value, not "BUSINESS_ROLE"
                     assigned_to_business_role=role_code,  # ✅ Role code for BUSINESS_ROLE type
                     level=level_num,
                     level_order=level_data.get('level_order', 1),  # ✅ Required field!

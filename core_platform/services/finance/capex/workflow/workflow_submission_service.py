@@ -761,8 +761,9 @@ class WorkflowSubmissionService(BaseService):
 
             if assignment_type:
                 # ✅ Typed step with explicit assignment_type
+                # Note: assignment_type values are lowercase enum strings: 'user', 'role', 'business_role', 'dynamic', 'none'
 
-                if assignment_type == 'USER':
+                if assignment_type == 'user':
                     # Direct user assignment - resolve now (static)
                     user_ids = step.get('assigned_to_users', [])
                     assigned_to = [str(uid) for uid in user_ids]
@@ -771,23 +772,24 @@ class WorkflowSubmissionService(BaseService):
                         f"({len(assigned_to)} users) - static assignment"
                     )
 
-                elif assignment_type in ['ROLE', 'BUSINESS_ROLE', 'DYNAMIC']:
+                elif assignment_type in ['role', 'business_role', 'dynamic']:
                     # Runtime resolution: Don't resolve users now!
                     # Store metadata for runtime resolution
                     # The workflow executor will resolve users when this step activates
                     role_info = (
                         step.get('assigned_to_role') or
+                        step.get('assigned_to_business_role') or
                         step.get('business_role_code') or
                         step.get('assigned_to_dynamic') or
                         'N/A'
                     )
                     logger.info(
-                        f"  Step '{step_name}' uses {assignment_type} assignment "
+                        f"  Step '{step_name}' uses {assignment_type.upper()} assignment "
                         f"({role_info}) - users will be resolved at runtime"
                     )
                     assigned_to = []  # Empty - will be resolved when step activates
 
-                elif assignment_type == 'NONE':
+                elif assignment_type == 'none':
                     # No assignment - system/auto step
                     logger.info(
                         f"  Step '{step_name}' uses NONE assignment - "

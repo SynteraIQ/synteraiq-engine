@@ -385,57 +385,90 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
             if step_config and not assigned_to:
                 assignment_type = step_config.get("assignment_type")
 
-                if assignment_type in ["ROLE", "BUSINESS_ROLE", "DYNAMIC"]:
+                # Note: assignment_type values are lowercase enum strings: 'user', 'role', 'business_role', 'dynamic', 'none'
+                if assignment_type in ["role", "business_role", "dynamic"]:
                     # Get assignment metadata
                     role_info = (
                         step_config.get('assigned_to_role') or
+                        step_config.get('assigned_to_business_role') or
                         step_config.get('business_role_code') or
                         step_config.get('assigned_to_dynamic') or
                         'N/A'
                     )
 
                     logger.info(
-                        f"  🔄 Runtime resolution: Resolving users for {assignment_type} "
+                        f"  🔄 Runtime resolution: Resolving users for {assignment_type.upper()} "
                         f"assignment ({role_info})"
                     )
 
                     try:
-                        # Import resolution utilities
-                        from core_platform.entities.workflow.steps.assignment_types import (
-                            AssignmentResolutionContext,
-                            resolve_assignment
-                        )
+                        # BUSINESS_ROLE: Use ApproverResolutionService (we have business_role_id in metadata)
+                        if assignment_type == "business_role":
+                            from core_platform.services.workflow.core import ApproverResolutionService
+                            from core_platform.repositories.core import BusinessRoleRepository
 
-                        # Get entity for dynamic resolution
-                        entity = None
-                        entity_id = workflow_run.entity_id
-                        entity_type = workflow_run.entity_type
+                            business_role_id = step_config.get('metadata', {}).get('business_role_id')
+                            if not business_role_id:
+                                # Fallback: try direct field
+                                business_role_id = step_config.get('business_role_id')
 
-                        # Load entity if needed for DYNAMIC resolution
-                        if assignment_type == "DYNAMIC" and entity_id:
-                            if entity_type == "capex_proposal":
-                                from core_platform.entities.finance.capex import CapExProposal
-                                from sqlalchemy import select
+                            if business_role_id:
+                                business_role_repo = BusinessRoleRepository(session)
+                                approver_service = ApproverResolutionService(session)
 
-                                stmt = select(CapExProposal).where(CapExProposal.id == entity_id)
-                                result = await session.execute(stmt)
-                                entity = result.scalar_one_or_none()
+                                approvers = await approver_service.resolve_approvers_for_role(
+                                    business_role_id=UUID(business_role_id),
+                                    account_id=workflow_run.account_id,
+                                    department_id=workflow_run.entity_snapshot.get('department_id') if workflow_run.entity_snapshot else None,
+                                    workspace_id=workflow_run.workspace_id
+                                )
 
-                        # Create resolution context
-                        context = AssignmentResolutionContext(
-                            entity=entity,
-                            entity_type=entity_type,
-                            workspace_id=workflow_run.workspace_id,
-                            account_id=workflow_run.account_id,
-                            session=session
-                        )
+                                assigned_to = [str(user.id) for user in approvers] if approvers else []
+                            else:
+                                logger.warning(f"  ⚠️ No business_role_id found in step config for {role_info}")
+                                assigned_to = []
 
-                        # Resolve assignment
-                        assigned_to = await resolve_assignment(
-                            assignment_type=assignment_type,
-                            assignment_config=step_config,
-                            context=context
-                        )
+                        else:
+                            # ROLE, DYNAMIC: Use generic resolve_assignment
+                            from core_platform.entities.workflow.steps.assignment_types import (
+                                AssignmentType,
+                                AssignmentResolutionContext,
+                                resolve_assignment
+                            )
+
+                            # Get entity for dynamic resolution
+                            entity = None
+                            entity_id = workflow_run.entity_id
+                            entity_type = workflow_run.entity_type
+
+                            # Load entity if needed for DYNAMIC resolution
+                            if assignment_type == "dynamic" and entity_id:
+                                if entity_type == "capex_proposal":
+                                    from core_platform.entities.finance.capex import CapExProposal
+                                    from sqlalchemy import select
+
+                                    stmt = select(CapExProposal).where(CapExProposal.id == entity_id)
+                                    result = await session.execute(stmt)
+                                    entity = result.scalar_one_or_none()
+
+                            # Create resolution context
+                            context = AssignmentResolutionContext(
+                                entity=entity,
+                                entity_type=entity_type,
+                                workspace_id=workflow_run.workspace_id,
+                                account_id=workflow_run.account_id,
+                                session=session
+                            )
+
+                            # Convert string to AssignmentType enum
+                            assignment_type_enum = AssignmentType(assignment_type)
+
+                            # Resolve assignment
+                            assigned_to = await resolve_assignment(
+                                assignment_type=assignment_type_enum,
+                                assignment_config=step_config,
+                                context=context
+                            )
 
                         if assigned_to:
                             logger.info(
