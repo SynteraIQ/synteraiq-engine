@@ -39,7 +39,7 @@ class UserRepository(BaseRepository[User]):
             User if found, None otherwise
         """
         from core_platform.entities.core.rbac import Role, RolePermission
-        
+
         stmt = select(User).where(
             and_(
                 User.id == user_id
@@ -68,7 +68,7 @@ class UserRepository(BaseRepository[User]):
             User if found, None otherwise
         """
         from core_platform.entities.core.rbac import Role, RolePermission
-        
+
         stmt = select(User).where(
             and_(
                 User.email == email.lower()
@@ -228,6 +228,76 @@ class UserRepository(BaseRepository[User]):
 
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+
+    async def get_users_by_roles_bulk(
+        self,
+        role_slugs: List[str],
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None
+    ) -> Dict[str, List[User]]:
+        """
+        Batch fetch users for multiple role slugs in a single query.
+
+        This method eliminates N+1 queries when resolving users for multiple workflow steps.
+
+        Args:
+            role_slugs: List of role slugs to fetch users for
+            account_id: Account ID
+            workspace_id: Optional workspace ID to filter by workspace membership
+
+        Returns:
+            Dictionary mapping role_slug -> list of users
+
+        Example:
+            result = await repo.get_users_by_roles_bulk(['manager', 'vp', 'ceo'], account_id)
+            # Returns: {'manager': [user1, user2], 'vp': [user3], 'ceo': [user4]}
+        """
+        from core_platform.entities.core.rbac import Role
+
+        if not role_slugs:
+            return {}
+
+        # Query: Users with any of these roles in the account
+        # Returns (role_slug, user) tuples
+        stmt = select(Role.slug, User).join(
+            UserRole,
+            User.id == UserRole.user_id
+        ).join(
+            Role,
+            UserRole.role_id == Role.id
+        ).where(
+            and_(
+                UserRole.account_id == account_id,
+                Role.slug.in_(role_slugs),  # ✅ Batch fetch all roles at once
+                UserRole.deleted_at.is_(None),
+                User.status == 'active'
+            )
+        ).distinct()
+
+        # If workspace specified, filter by workspace membership
+        if workspace_id:
+            stmt = stmt.join(
+                WorkspaceMembership,
+                User.id == WorkspaceMembership.user_id
+            ).where(
+                WorkspaceMembership.workspace_id == workspace_id,
+                WorkspaceMembership.status == 'active'
+            )
+
+        stmt = stmt.options(
+            selectinload(User.user_roles).selectinload(UserRole.role)
+        )
+
+        result = await self.session.execute(stmt)
+        rows = result.all()
+
+        # Group users by role slug
+        users_by_role: Dict[str, List[User]] = {slug: [] for slug in role_slugs}
+        for role_slug, user in rows:
+            if role_slug in users_by_role:
+                users_by_role[role_slug].append(user)
+
+        return users_by_role
 
     async def get_users_by_role_slug_and_workspace(
         self,

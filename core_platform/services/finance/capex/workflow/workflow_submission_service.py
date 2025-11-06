@@ -727,6 +727,51 @@ class WorkflowSubmissionService(BaseService):
 
         logger.info(f"  Creating {len(workflow_steps)} StepRun entities...")
 
+        # ✅ PERFORMANCE OPTIMIZATION: Batch fetch users for all roles upfront (eliminates N+1 query)
+        # Collect all unique role slugs from legacy steps (non-polymorphic assignment)
+        role_slugs_to_fetch = set()
+        for step in workflow_steps:
+            # Skip if step uses new polymorphic assignment (runtime resolution)
+            if step.get('assignment') and isinstance(step.get('assignment'), dict):
+                continue  # Will be resolved at runtime
+
+            # Skip if step uses new assigned_to_type field (runtime resolution for non-USER types)
+            assigned_to_type = step.get('assigned_to_type')
+            if assigned_to_type and assigned_to_type != 'user':
+                continue  # Will be resolved at runtime
+
+            # Legacy format: collect role slugs
+            role = step.get('role')
+            if role and role != 'unknown':
+                role_slugs_to_fetch.add(role)
+
+        # Batch fetch users for all roles in ONE query
+        users_by_role: Dict[str, List] = {}
+        if role_slugs_to_fetch:
+            logger.info(
+                f"  ⚡ Batch fetching users for {len(role_slugs_to_fetch)} role(s): "
+                f"{', '.join(role_slugs_to_fetch)}"
+            )
+
+            from core_platform.repositories.core.user import UserRepository
+            user_repo = UserRepository(self.session)
+
+            # Determine workspace filter
+            # Global roles (admin, account_admin, account_owner) don't need workspace filter
+            global_roles = {'admin', 'account_admin', 'account_owner'}
+            needs_workspace = any(r not in global_roles for r in role_slugs_to_fetch)
+            ws_id = workspace_id if needs_workspace else None
+
+            users_by_role = await user_repo.get_users_by_roles_bulk(
+                role_slugs=list(role_slugs_to_fetch),
+                account_id=account_id,
+                workspace_id=ws_id
+            )
+
+            # Log results
+            for role_slug, users in users_by_role.items():
+                logger.info(f"    ✓ {role_slug}: {len(users)} user(s)")
+
         # Import for deterministic ID generation
         from uuid import uuid5, NAMESPACE_DNS
 
@@ -887,15 +932,15 @@ class WorkflowSubmissionService(BaseService):
                     user_ids = step.get('metadata', {}).get('approver_user_ids', [])
                     assigned_to = [str(uid) for uid in user_ids]
 
-                    # Fallback: If no pre-resolved users, use old resolution logic
+                    # Fallback: If no pre-resolved users, use cached user data (batch fetched)
                     if not assigned_to:
                         assigned_to = await self._resolve_step_assignees(
-                            step, account_id, workspace_id, proposal
+                            step, account_id, workspace_id, proposal, users_by_role
                         )
             else:
-                # Other legacy step types: Use old resolution logic (backward compatible)
+                # Other legacy step types: Use cached user data (batch fetched)
                 assigned_to = await self._resolve_step_assignees(
-                    step, account_id, workspace_id, proposal
+                    step, account_id, workspace_id, proposal, users_by_role
                 )
 
             # Determine actor_id and timestamps for trigger steps
@@ -1029,16 +1074,20 @@ class WorkflowSubmissionService(BaseService):
         step: Dict[str, Any],
         account_id: UUID,
         workspace_id: UUID,
-        proposal: CapExProposal
+        proposal: CapExProposal,
+        users_by_role: Dict[str, List] = None
     ) -> List[str]:
         """
         Resolve which users should be assigned to a workflow step.
+
+        ✅ OPTIMIZED: Uses pre-fetched users_by_role cache to avoid N+1 queries.
 
         Args:
             step: Step configuration
             account_id: Account ID
             workspace_id: Workspace ID
             proposal: The proposal being processed
+            users_by_role: Pre-fetched users grouped by role (from batch fetch)
 
         Returns:
             List of user IDs as strings
@@ -1047,30 +1096,32 @@ class WorkflowSubmissionService(BaseService):
             assigned_users = []
             role = step.get('role', 'unknown')
 
-            logger.info(f"Resolving assignees for step {step.get('name', 'Unknown')} with role: {role}")
+            logger.debug(f"Resolving assignees for step {step.get('name', 'Unknown')} with role: {role}")
 
-            # Helper to query users by role slug using repository
-            async def _users_for_role_slug(role_slug: str) -> List[str]:
+            # 1) Try to use cached users first (batch fetch optimization)
+            if users_by_role and role in users_by_role:
+                users = users_by_role[role]
+                assigned_users = [str(user.id) for user in users]
+                logger.debug(f"✓ Found {len(assigned_users)} users from cache for role {role}")
+
+            # 2) Fallback: if not in cache, query individually (backward compatibility)
+            elif role and role != 'unknown':
+                logger.debug(f"Role {role} not in cache, querying individually...")
                 user_repo = UserRepository(self.session)
 
                 # For non-global roles, filter by workspace membership
-                ws_id = None if role_slug in ['admin', 'account_admin', 'account_owner'] else workspace_id
+                ws_id = None if role in ['admin', 'account_admin', 'account_owner'] else workspace_id
 
                 users = await user_repo.get_users_by_role_slug_and_workspace(
-                    role_slug=role_slug,
+                    role_slug=role,
                     account_id=account_id,
                     workspace_id=ws_id
                 )
 
-                return [str(user.id) for user in users]
+                assigned_users = [str(user.id) for user in users]
+                logger.debug(f"Found {len(assigned_users)} users with role {role}")
 
-            # 1) If role provided on step, resolve normally
-            if role and role != 'unknown':
-                # Find users with this role in the account/workspace
-                assigned_users = await _users_for_role_slug(role)
-                logger.info(f"Found {len(assigned_users)} users with role {role}: {assigned_users}")
-
-            # 2) Fallback: if no users found, assign to proposal creator or admin
+            # 3) Fallback: if no users found, assign to proposal creator
             if not assigned_users:
                 logger.warning(f"No users found for role {role}, falling back to proposal creator")
                 if proposal.created_by:
