@@ -596,11 +596,12 @@ async def get_workflow_detail(
         assigned_to = []
 
         if step_status == 'pending':
-            # Check the already-resolved assigned_to array
-            assigned_to = step_context.get('assigned_to', [])
+            # Check the already-resolved assignees array
+            # Try both 'resolved_assignees' (new) and 'assigned_to' (legacy) for backward compatibility
+            assigned_to = step_context.get('resolved_assignees', step_context.get('assigned_to', []))
             assigned_to_strs = [str(uid) for uid in assigned_to]
 
-            logger.info(f"  Step '{step.get('step_name')}' (status={step_status}): assigned_to={assigned_to_strs}")
+            logger.info(f"  Step '{step.get('step_name')}' (status={step_status}): resolved_assignees={assigned_to_strs}")
 
             if user_id_str in assigned_to_strs:
                 can_approve = True
