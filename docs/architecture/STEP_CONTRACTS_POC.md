@@ -120,45 +120,45 @@ Assignment = Union[UserAssignment, BusinessRoleAssignment]
 
 class ApprovalStep(BaseModel):
     """Human approval step configuration"""
-    
+
     type: Literal['approval'] = Field(
-        ..., 
+        ...,
         description='Step type identifier'
     )
-    
+
     step_id: constr(regex=r'^step_[a-z0-9_]+$') = Field(
         ...,
         description='Unique step identifier within workflow',
         examples=['step_approval_cfo', 'step_approval_hod']
     )
-    
+
     step_name: constr(min_length=1, max_length=100) = Field(
         ...,
         description='Human-readable step name displayed in UI',
         examples=['CFO Approval', 'Department Head Review']
     )
-    
+
     description: constr(max_length=500) | None = Field(
         None,
         description='Optional detailed description of what this step does'
     )
-    
+
     assignment: Assignment = Field(
         ...,
         description='Who is assigned to perform this approval'
     )
-    
+
     status: Literal['pending', 'in_progress', 'completed', 'failed', 'on_hold'] = Field(
         'pending',
         description='Current execution status'
     )
-    
+
     level: int | None = Field(
         None,
         ge=1,
         description='Approval level (1=L1, 2=L2, etc.)'
     )
-    
+
     decision_type: Literal['approve_reject', 'approve_reject_modify'] = Field(
         'approve_reject',
         description='Type of decision required'
@@ -184,37 +184,37 @@ export interface ApprovalStep {
    * Step type identifier
    */
   type: "approval";
-  
+
   /**
    * Unique step identifier within workflow
    */
   step_id: string; // pattern: ^step_[a-z0-9_]+$
-  
+
   /**
    * Human-readable step name displayed in UI
    */
   step_name: string; // minLength: 1, maxLength: 100
-  
+
   /**
    * Optional detailed description of what this step does
    */
   description?: string; // maxLength: 500
-  
+
   /**
    * Who is assigned to perform this approval
    */
   assignment: UserAssignment | BusinessRoleAssignment;
-  
+
   /**
    * Current execution status
    */
   status?: "pending" | "in_progress" | "completed" | "failed" | "on_hold";
-  
+
   /**
    * Approval level (1=L1, 2=L2, etc.)
    */
   level?: number; // minimum: 1
-  
+
   /**
    * Type of decision required
    */
@@ -244,23 +244,23 @@ export function generateNodeSchemaFromJsonSchema(
   jsonSchema: any
 ): NodeSchema {
   const fields: Record<string, DataFieldSchema> = {};
-  
+
   // Convert JSON Schema properties to DataFieldSchema
   for (const [key, prop] of Object.entries(jsonSchema.properties || {})) {
     fields[key] = convertPropertyToFieldSchema(key, prop);
   }
-  
+
   return {
     type: jsonSchema.properties.type.const,
     category: 'approval',
     label: jsonSchema.title,
     description: jsonSchema.description,
     icon: 'CheckCircle',
-    
+
     dataSchema: {
       fields: fields
     },
-    
+
     constraints: {
       draggable: true,
       connectable: true,
@@ -269,7 +269,7 @@ export function generateNodeSchemaFromJsonSchema(
       canAdd: true,
       canDuplicate: false
     },
-    
+
     validation: {
       requiredFields: jsonSchema.required || []
     }
@@ -288,7 +288,7 @@ function convertPropertyToFieldSchema(
     editable: true,
     visible: true
   };
-  
+
   // Add type-specific constraints
   if (property.enum) {
     baseSchema.options = property.enum.map(v => ({
@@ -296,32 +296,32 @@ function convertPropertyToFieldSchema(
       value: v
     }));
   }
-  
+
   if (property.minLength) {
     baseSchema.validation = {
       ...baseSchema.validation,
       minLength: property.minLength
     };
   }
-  
+
   if (property.maxLength) {
     baseSchema.validation = {
       ...baseSchema.validation,
       maxLength: property.maxLength
     };
   }
-  
+
   if (property.pattern) {
     baseSchema.validation = {
       ...baseSchema.validation,
       pattern: property.pattern
     };
   }
-  
+
   if (property.examples && property.examples.length > 0) {
     baseSchema.placeholder = property.examples[0];
   }
-  
+
   return baseSchema;
 }
 
@@ -372,9 +372,9 @@ mkdir -p "$OUTPUT_DIR"
 for schema in "$SCHEMAS_DIR"/*.schema.json; do
   basename=$(basename "$schema" .schema.json)
   output_file="$OUTPUT_DIR/${basename//-/_}.py"
-  
+
   echo "Generating $output_file from $schema..."
-  
+
   datamodel-codegen \
     --input "$schema" \
     --output "$output_file" \
@@ -401,9 +401,9 @@ mkdir -p "$OUTPUT_DIR"
 for schema in "$SCHEMAS_DIR"/*.schema.json; do
   basename=$(basename "$schema" .schema.json)
   output_file="$OUTPUT_DIR/$basename.generated.ts"
-  
+
   echo "Generating $output_file from $schema..."
-  
+
   json2ts "$schema" > "$output_file"
 done
 

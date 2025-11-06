@@ -20,7 +20,7 @@ As we introduce many step types (Trigger, Approval, Automation, Conditional, Not
 ```
 BaseStepConfig (Pydantic)
 ├── TriggerStepConfig
-├── ApprovalStepConfig  
+├── ApprovalStepConfig
 ├── AutomationStepConfig
 └── ConditionalStepConfig
 ```
@@ -103,7 +103,7 @@ interface ApprovalStepData {
 
 ### Issue #2: Schema Duplication
 - **Backend:** Pydantic field definitions (Python)
-- **Frontend:** `DataFieldSchema` definitions (TypeScript)  
+- **Frontend:** `DataFieldSchema` definitions (TypeScript)
 - **Impact:** Must maintain in sync manually, prone to drift
 
 ### Issue #3: No Single Source of Truth
@@ -391,29 +391,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
-      
+
       - name: Setup Python
         uses: actions/setup-python@v4
         with:
           python-version: '3.11'
-      
+
       - name: Setup Node
         uses: actions/setup-node@v3
         with:
           node-version: '18'
-      
+
       - name: Install Python tools
         run: pip install datamodel-code-generator
-      
+
       - name: Install TypeScript tools
         run: npm install -g json-schema-to-typescript
-      
+
       - name: Generate Python models
         run: ./scripts/generate-step-models-python.sh
-      
+
       - name: Generate TypeScript types
         run: ./scripts/generate-step-models-typescript.sh
-      
+
       - name: Commit generated code
         run: |
           git config --local user.email "action@github.com"
@@ -473,13 +473,13 @@ import json
 async def get_step_schemas():
     """Get all step type schemas for workflow builder"""
     schemas_dir = Path("schemas/workflow/steps")
-    
+
     schemas = {}
     for schema_file in schemas_dir.glob("*.schema.json"):
         step_type = schema_file.stem.replace("-step", "")
         with open(schema_file) as f:
             schemas[step_type] = json.load(f)
-    
+
     return {
         "success": True,
         "data": {
