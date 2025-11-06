@@ -43,33 +43,13 @@ services:
       - ./dynamicconfig:/etc/temporal/config/dynamicconfig
     networks:
       - synteraiq
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "tctl", "--address", "temporal:7233", "workflow", "list"]
       interval: 30s
       timeout: 10s
-  # temporal:
-  #   image: temporalio/auto-setup:1.22.7
-  #   container_name: synteraiq_temporal
-  #   environment:
-  #     - DB=postgresql
-  #     - DB_PORT=5432
-  #     - POSTGRES_USER=postgres
-  #     - POSTGRES_PWD=postgres
-  #     - POSTGRES_SEEDS=postgres
-  #     - POSTGRES_DB=synteraiq_engine
-  #     - TEMPORAL_ADDRESS=0.0.0.0:7233
-  #   ports:
-  #     - "7233:7233"
-  #   depends_on:
-  #     - postgres
-  #   networks:
-  #     - synteraiq
-  #   restart: unless-stopped
-  # # healthcheck:
-  # #   test: ["CMD", "tctl", "--address", "127.0.0.1:7233", "cluster", "health"]
-  # #   interval: 30s
-  # #   timeout: 10s
-  # #   retries: 3
+      retries: 3
+      start_period: 30s
 
   # Temporal Web UI
   temporal-web:
@@ -82,10 +62,17 @@ services:
     ports:
       - "8233:8088"
     depends_on:
-      - temporal
+      temporal:
+        condition: service_healthy
     networks:
       - synteraiq
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8088"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
 
   # Redis Cache
   redis:
@@ -106,59 +93,40 @@ services:
       start_period: 10s
     command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
 
-# engineapi:
-#   build:
-#     context: .
-#     dockerfile: Dockerfile
-#   container_name: synteraiq_engine
-#   ports:
-#     - "5001:5001"
-#   depends_on:
-#     - postgres
-#     - temporal
-#   environment:
-#     # Match .env.example database environment variables
-#     DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/synteraiq_engine"
-#     DB_HOST: postgres
-#     DB_PORT: 5432
-#     DB_USER: postgres
-#     OPENAI_API_KEY: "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"
-#     DB_PASSWORD: postgres
-#     DB_NAME: synteraiq_engine
-#     RUN_MIGRATIONS: true
-#     INIT_TEST_DATA: true
-#     TEMPORAL_HOST: "temporal:7233"
-#   networks:
-#     - synteraiq
-
-# # Temporal Worker (Python)
-#   temporal-worker:
-#     build:
-#       context: .
-#       dockerfile: Dockerfile.worker
-#     container_name: synteraiq_temporal_worker
-#     environment:
-#       - TEMPORAL_HOST=temporal:7233
-#       - TEMPORAL_NAMESPACE=default
-#       - TEMPORAL_TASK_QUEUE=workflow-queue
-#       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/synteraiq_engine
-#     depends_on:
-#       - temporal
-#       - postgres
-#     networks:
-#       - synteraiq
-#     restart: unless-stopped
-#   restart: unless-stopped
-#   healthcheck:
-#     test: ["CMD", "ps", "aux", "|", "grep", "main"]
-#     interval: 30s
-#     timeout: 10s
-#     retries: 3
+  # Temporal Worker (Python) - Development
+  temporal-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: synteraiq_temporal_worker
+    env_file:
+      - .env  # Load environment variables from .env file
+    environment:
+      # Override/add worker-specific variables
+      - TEMPORAL_HOST=temporal:7233
+      - TEMPORAL_NAMESPACE=default
+      - TEMPORAL_TASK_QUEUE=workflow-execution-queue
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/synteraiq_engine
+      - API_HOST=host.docker.internal:8000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # Linux compatibility
+    depends_on:
+      temporal:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - synteraiq
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "flow.temporal.worker"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
 
 volumes:
   postgres_data:
-    driver: local
-  temporal_data:
     driver: local
   redis_data:
     driver: local
