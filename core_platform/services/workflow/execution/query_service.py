@@ -69,8 +69,7 @@ class WorkflowQueryService(BaseService):
             ServiceResult containing WorkflowRun if found
         """
         try:
-            # Use repository (proper architecture!)
-            workflow_run = await self._run_repo.get_by_id_with_steps(workflow_run_id)
+            workflow_run = await self._run_repo.get_by_id(workflow_run_id)
 
             # Validate account_id for security
             if workflow_run and workflow_run.account_id != account_id:
@@ -88,94 +87,6 @@ class WorkflowQueryService(BaseService):
             logger.error(f"Failed to get workflow run: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to retrieve workflow run",
-                errors=[f"System error: {str(e)}"],
-                metadata={"workflow_run_id": str(workflow_run_id)}
-            )
-
-    async def _get_current_approval_step_internal(
-        self,
-        workflow_run_id: UUID,
-        account_id: UUID,
-        user_id: Optional[UUID] = None
-    ) -> Optional[StepRun]:
-        """
-        Internal method: Get the current step waiting for approval.
-        Returns entity directly for service-to-service calls.
-
-        Args:
-            workflow_run_id: Workflow run ID
-            account_id: Account ID for security
-            user_id: Optional user ID to filter by assignment
-
-        Returns:
-            Current StepRun waiting for approval or None
-        """
-        try:
-            # Use repository (proper architecture!)
-            step_runs = await self._step_repo.find_by_workflow_run(
-                workflow_run_id=workflow_run_id,
-                status=None  # Get all, we'll filter manually
-            )
-
-            # Filter for approval steps with proper status
-            approval_steps = [
-                step for step in step_runs
-                if (step.account_id == account_id and
-                    step.step_type == 'approval' and
-                    step.status in ['pending', 'running', 'waiting'])
-            ]
-
-            # Sort by creation date (oldest first)
-            approval_steps.sort(key=lambda s: s.created_at)
-
-            # Filter by assigned user if provided
-            if user_id and approval_steps:
-                for step_run in approval_steps:
-                    # ✅ Use helper method instead of direct context access
-                    if step_run.is_assigned_to_user(user_id):
-                        return step_run
-                return None  # No step assigned to this user
-
-            # Return first step if no user filter
-            return approval_steps[0] if approval_steps else None
-
-        except Exception as e:
-            logger.error(f"Failed to get current approval step: {e}", exc_info=True)
-            raise BusinessException(f"Failed to retrieve current approval step: {str(e)}")
-
-    # Read-only operations don't need transactions
-    async def get_current_approval_step(
-        self,
-        workflow_run_id: UUID,
-        account_id: UUID,
-        user_id: Optional[UUID] = None
-    ) -> ServiceResult[Optional[StepRun]]:
-        """
-        Router-facing method: Get the current step waiting for approval.
-        Returns ServiceResult for API boundary.
-
-        Args:
-            workflow_run_id: Workflow run ID
-            account_id: Account ID for security
-            user_id: Optional user ID to filter by assignment
-
-        Returns:
-            ServiceResult containing Current StepRun waiting for approval
-        """
-        try:
-            step_run = await self._get_current_approval_step_internal(workflow_run_id, account_id, user_id)
-            return ServiceResult.success_result(
-                message="Found current approval step" if step_run else "No pending approval step",
-                data=step_run,
-                metadata={
-                    "workflow_run_id": str(workflow_run_id),
-                    "has_pending_approval": step_run is not None
-                }
-            )
-        except Exception as e:
-            logger.error(f"Failed to get current approval step: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to retrieve current approval step",
                 errors=[f"System error: {str(e)}"],
                 metadata={"workflow_run_id": str(workflow_run_id)}
             )

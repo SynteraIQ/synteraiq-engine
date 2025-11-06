@@ -270,28 +270,6 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         result = await self.session.execute(query)
         return result.scalar_one_or_none()
 
-    async def get_by_id_with_steps(
-        self,
-        workflow_run_id: UUID
-    ) -> Optional[WorkflowRun]:
-        """
-        Get a workflow run by ID with steps preloaded.
-
-        Args:
-            workflow_run_id: ID of the workflow run
-
-        Returns:
-            WorkflowRun with steps relationship loaded or None
-        """
-        query = (
-            select(WorkflowRun)
-            .where(WorkflowRun.id == workflow_run_id)
-            .options(selectinload(WorkflowRun.steps))
-        )
-
-        result = await self.session.execute(query)
-        return result.scalar_one_or_none()
-
     async def count_by_workspace_and_year(
         self,
         workspace_id: Optional[UUID],
