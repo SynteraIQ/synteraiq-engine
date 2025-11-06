@@ -15,15 +15,6 @@ from flow.core.models import Step
 from flow.temporal.models import ApprovalDecision
 
 
-class ApprovalRejectedException(Exception):
-    """Custom exception for approval rejections (not a failure, but a business decision)"""
-    def __init__(self, step_id: str, comment: str, decided_by: str):
-        self.step_id = step_id
-        self.comment = comment
-        self.decided_by = decided_by
-        super().__init__(f"Approval rejected for step {step_id}: {comment}")
-
-
 # Task queue for activities
 ACTIVITY_TASK_QUEUE = "workflow-execution-queue"
 
@@ -35,7 +26,7 @@ async def wait_for_approval_decision(
     workflow_state: Any,
     track_event_func,
     update_step_status_func
-) -> None:
+) -> str:
     """
     Wait for approval decision signal and handle post-approval logic.
 
@@ -47,8 +38,11 @@ async def wait_for_approval_decision(
         track_event_func: Function to track events
         update_step_status_func: Function to update step status
 
+    Returns:
+        Decision: "approved", "rejected", or "release"
+
     Raises:
-        Exception: If approval is rejected or times out
+        Exception: If approval times out
     """
     timeout_hours = step.inputs.get("timeout_hours", 72)
 
@@ -117,8 +111,8 @@ async def wait_for_approval_decision(
                     "released_at": new_decision.decided_at.isoformat() if hasattr(new_decision.decided_at, 'isoformat') else str(new_decision.decided_at),
                     "release_comment": new_decision.comment
                 })
-                # After release, workflow continues waiting for approval (return without completing step)
-                return
+                # After release, workflow continues waiting for approval (return None to indicate waiting)
+                return "waiting"
 
             # If approved/rejected directly (without release), use that decision
             workflow.logger.info(f"Processing {new_decision.decision} decision after hold")
@@ -189,13 +183,9 @@ async def wait_for_approval_decision(
             start_to_close_timeout=timedelta(seconds=30)
         )
 
-        # If rejected, raise custom exception so workflow can handle it properly
-        if decision.decision == "rejected":
-            raise ApprovalRejectedException(
-                step_id=step.id,
-                comment=decision.comment or "No reason provided",
-                decided_by=str(decision.actor_id)
-            )
+        # Return the decision (caller will check and handle rejection)
+        # No exception - rejection is a business decision, not an error
+        return decision.decision
 
     except asyncio.TimeoutError:
         workflow.logger.warning(f"Approval timed out for step {step.id}")

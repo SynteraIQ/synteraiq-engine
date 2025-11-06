@@ -48,7 +48,6 @@ from flow.temporal.workflows.helpers import (
     track_workflow_event,
     update_step_status,
     wait_for_approval_decision,
-    ApprovalRejectedException,
     execute_step_with_agent,
     execute_regular_step
 )
@@ -559,9 +558,47 @@ class DefinitionExecutorWorkflow:
 
             # Check if step requires waiting for approval based on step type
             # Don't import agents in workflow - keep workflow deterministic
+            approval_decision = None
             if step.type.value == "approval":
                 # Approval steps need to wait for signals
-                await self._wait_for_approval(step, None)
+                approval_decision = await self._wait_for_approval(step, None)
+
+                # Handle rejection - stop workflow with rejected status
+                if approval_decision == "rejected":
+                    workflow.logger.info(f"Step approval rejected - stopping workflow")
+
+                    # Mark as rejected (not failed or completed)
+                    self.state.failed_steps.append(step.id)
+
+                    # Calculate rejection time
+                    step_end_time = workflow.now()
+
+                    # Track rejection event was already done in approval_handler
+
+                    # Update step status to rejected (was already done in approval_handler)
+
+                    # Update workflow run status to rejected
+                    await workflow.execute_activity(
+                        "record_workflow_completed",
+                        args=[{
+                            "workflow_run_id": str(self.workflow_run_id),
+                            "status": "rejected",
+                            "outputs": self.state.outputs,
+                            "final_comments": "Workflow rejected during approval"
+                        }],
+                        task_queue=ACTIVITY_TASK_QUEUE,
+                        start_to_close_timeout=timedelta(seconds=30)
+                    )
+
+                    # Return rejected workflow output
+                    return WorkflowOutput(
+                        workflow_run_id=self.workflow_run_id,
+                        status=WorkflowStatus.FAILED,  # Use FAILED as enum doesn't have REJECTED
+                        completed_steps=self.state.completed_steps,
+                        failed_steps=self.state.failed_steps,
+                        outputs=self.state.outputs,
+                        error="Workflow rejected during approval"
+                    )
 
             # Store outputs in context
             self.state.outputs[step.id] = result.outputs
@@ -589,7 +626,7 @@ class DefinitionExecutorWorkflow:
 
             # Update step status based on step type
             # Approval steps should be marked as "approved", others as "completed"
-            step_status = "approved" if step.type.value == "approval" else "completed"
+            step_status = "approved" if step.type.value == "approval" and approval_decision == "approved" else "completed"
             await self._update_step_status(
                 step_id=step.id,
                 status=step_status,
@@ -607,49 +644,6 @@ class DefinitionExecutorWorkflow:
                     "duration_ms": result.duration_ms
                 }
             )
-
-        except ApprovalRejectedException as e:
-            # Handle rejection separately from failures (rejection is a business decision, not an error)
-            workflow.logger.info(
-                f"Step approval rejected",
-                extra={
-                    "step_id": step.id,
-                    "step_name": step.name,
-                    "rejected_by": e.decided_by,
-                    "reason": e.comment
-                }
-            )
-
-            # Mark as rejected (not failed)
-            self.state.failed_steps.append(step.id)  # Still add to failed_steps to stop workflow
-
-            # Calculate rejection time
-            step_end_time = workflow.now()
-
-            # Track rejection
-            await self._track_event(
-                event_type="step_rejected",
-                step_id=step.id,
-                step_name=step.name,
-                metadata={
-                    "rejected_by": e.decided_by,
-                    "reason": e.comment
-                }
-            )
-
-            # Update step status to rejected
-            await self._update_step_status(
-                step_id=step.id,
-                status="rejected",
-                completed_at=step_end_time.replace(tzinfo=None),
-                error_message=e.comment
-            )
-
-            # Update state
-            await self._update_state()
-
-            # Re-raise to stop workflow execution
-            raise
 
         except Exception as e:
             workflow.logger.error(
@@ -709,7 +703,7 @@ class DefinitionExecutorWorkflow:
 
     async def _wait_for_approval(self, step: Step, agent: Any):
         """Wait for approval decision signal (wrapper)"""
-        await wait_for_approval_decision(
+        return await wait_for_approval_decision(
             step,
             self.workflow_run_id,
             self._approval_decisions,
