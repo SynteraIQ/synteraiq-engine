@@ -3,6 +3,7 @@ StepRun Entity to Response Mapper
 
 Handles conversion between StepRun entity and response dicts.
 Ensures all display fields (_display) are included.
+Flattens assignment information from context.config.data.assignment.
 """
 
 from typing import Dict, Any, Optional
@@ -17,19 +18,58 @@ class StepRunMapper(BaseDisplayMapper):
     Mapper for StepRun entities to response dicts.
 
     Provides display-formatted fields for all datetime values.
+    Flattens nested assignment information for easier frontend consumption.
     """
 
     @staticmethod
-    def to_dict(step_run: StepRun) -> Dict[str, Any]:
+    def to_dict(step_run: StepRun, users_map: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
         """
         Convert StepRun entity to dict with display fields.
 
         Args:
             step_run: StepRun entity
+            users_map: Optional map of user IDs to user info (name, email) for resolving names
 
         Returns:
-            Dict with all fields including _display variants
+            Dict with all fields including _display variants and flattened assignment info
         """
+        users_map = users_map or {}
+
+        # Extract assignment information using helper methods
+        assignment_info = step_run.get_assignment_info() if hasattr(step_run, 'get_assignment_info') else {}
+        assignment_type = assignment_info.get('type') if assignment_info else None
+
+        # Extract resolved user IDs
+        resolved_user_ids = step_run.get_resolved_users() if hasattr(step_run, 'get_resolved_users') else []
+
+        # Map user IDs to names
+        assigned_to_names = []
+        for user_id in resolved_user_ids:
+            user_info = users_map.get(str(user_id))
+            if user_info and user_info.get('name'):
+                assigned_to_names.append(user_info['name'])
+
+        # Build assigned_to display string based on assignment type
+        assigned_to_display = None
+        if assignment_type == 'user' and assigned_to_names:
+            assigned_to_display = ', '.join(assigned_to_names)
+        elif assignment_type == 'business_role':
+            role_name = assignment_info.get('role_name') or assignment_info.get('role_code')
+            if assigned_to_names:
+                assigned_to_display = f"{role_name} ({', '.join(assigned_to_names)})"
+            else:
+                assigned_to_display = f"{role_name} (Unassigned)" if role_name else "Business Role (Unassigned)"
+        elif assignment_type == 'role':
+            role_name = assignment_info.get('role_name') or assignment_info.get('role_code')
+            if assigned_to_names:
+                assigned_to_display = f"{role_name} ({', '.join(assigned_to_names)})"
+            else:
+                assigned_to_display = f"{role_name} (Unassigned)" if role_name else "Role (Unassigned)"
+        elif assignment_type == 'dynamic':
+            assigned_to_display = ', '.join(assigned_to_names) if assigned_to_names else 'Dynamic Assignment'
+        elif assignment_type == 'none':
+            assigned_to_display = 'System'
+
         return {
             # Core fields
             'id': str(step_run.id),
@@ -42,7 +82,13 @@ class StepRunMapper(BaseDisplayMapper):
             # Actor
             'actor_id': str(step_run.actor_id) if hasattr(step_run, 'actor_id') and step_run.actor_id else None,
 
-            # Context (includes config and resolved_assignees)
+            # Assignment (flattened from context.config.data.assignment)
+            'assignment_type': assignment_type,
+            'assignment': assignment_info,  # Full assignment object (polymorphic)
+            'assigned_to_ids': [str(uid) for uid in resolved_user_ids],  # Resolved user IDs
+            'assigned_to': assigned_to_display,  # Display string for UI
+
+            # Context (includes config and resolved_assignees - kept for backward compatibility)
             'context': step_run.context if hasattr(step_run, 'context') and step_run.context else {},
 
             # Result
@@ -68,4 +114,3 @@ class StepRunMapper(BaseDisplayMapper):
             'can_delegate': step_run.can_delegate if hasattr(step_run, 'can_delegate') else False,
             'can_comment': step_run.can_comment if hasattr(step_run, 'can_comment') else True,
         }
-

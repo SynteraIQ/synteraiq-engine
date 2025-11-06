@@ -642,10 +642,10 @@ class WorkflowQueryService(BaseService):
 
             # Convert entities to dicts for serialization using mappers
             workflow_run_dict = WorkflowRunMapper.to_dict(workflow_run)
-            
+
             steps_dicts = []
             for step in steps:
-                step_dict = StepRunMapper.to_dict(step)
+                step_dict = StepRunMapper.to_dict(step, users_map=users_map)
                 steps_dicts.append(step_dict)
 
             return ServiceResult.success_result(
