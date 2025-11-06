@@ -23,8 +23,8 @@ class StepRunMapper(BaseDisplayMapper):
 
     @classmethod
     def to_dict(
-        cls, 
-        step_run: StepRun, 
+        cls,
+        step_run: StepRun,
         users_map: Optional[Dict[str, Dict[str, Any]]] = None,
         current_user_id: Optional[str] = None,
         current_user_platform_roles: Optional[set] = None,
@@ -32,14 +32,14 @@ class StepRunMapper(BaseDisplayMapper):
     ) -> Dict[str, Any]:
         """
         Convert StepRun entity to dict with display fields.
-        
+
         Args:
             step_run: StepRun entity
             users_map: Optional map of user IDs to user info (name, email) for resolving names
             current_user_id: Optional current user ID for computing permissions (can_approve, can_reject, etc.)
             current_user_platform_roles: Optional set of platform role IDs/slugs/names the current user has
             current_user_business_roles: Optional set of business role IDs/codes/names the current user has
-            
+
         Returns:
             Dict with all fields including _display variants, flattened assignment info, and permissions
         """
@@ -117,17 +117,17 @@ class StepRunMapper(BaseDisplayMapper):
                 role_id = assignment_info.get('role_id')
                 role_slug = assignment_info.get('role_slug')
                 role_name = assignment_info.get('role_name')
-                
+
                 has_role = (
                     (role_id and str(role_id) in current_user_platform_roles) or
                     (role_slug and role_slug in current_user_platform_roles) or
                     (role_name and role_name in current_user_platform_roles)
                 )
-                
+
                 # Also check resolved_user_ids (if runtime resolution was done)
                 resolved_user_ids_str = [str(uid) for uid in resolved_user_ids]
                 is_resolved = current_user_id_str in resolved_user_ids_str
-                
+
                 user_has_permission = has_role or is_resolved
 
             elif assignment_type == 'dynamic':

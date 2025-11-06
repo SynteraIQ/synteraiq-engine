@@ -643,12 +643,12 @@ class WorkflowQueryService(BaseService):
             # Fetch current user's roles for permission checks (service-to-service)
             current_user_platform_roles = set()
             current_user_business_roles = set()
-            
+
             if current_user_id:
                 from core_platform.services.core.user_service import UserService
-                
+
                 user_service = UserService(self.session)
-                
+
                 # Get platform roles
                 platform_roles_result = await user_service.get_user_platform_role_identifiers(
                     user_id=current_user_id,
@@ -656,7 +656,7 @@ class WorkflowQueryService(BaseService):
                 )
                 if platform_roles_result.success and platform_roles_result.data:
                     current_user_platform_roles = platform_roles_result.data.get('identifiers', set())
-                
+
                 # Get business roles
                 business_roles_result = await user_service.get_user_business_role_identifiers(
                     user_id=current_user_id,
@@ -671,7 +671,7 @@ class WorkflowQueryService(BaseService):
             steps_dicts = []
             for step in steps:
                 step_dict = StepRunMapper.to_dict(
-                    step, 
+                    step,
                     users_map=users_map,
                     current_user_id=str(current_user_id) if current_user_id else None,
                     current_user_platform_roles=current_user_platform_roles,
