@@ -103,6 +103,7 @@ async def search_approvals_get(
         user_id=current_user.id if my_approvals else None,
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
+        my_approvals=my_approvals,
         status=status,
         category=category,
         search_term=search,

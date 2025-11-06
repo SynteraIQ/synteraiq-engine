@@ -723,6 +723,137 @@ class WorkflowQueryService(BaseService):
                 metadata={"account_id": str(account_id)}
             )
 
+    async def filter_workflow_runs_by_user_assignment(
+        self,
+        workflow_run_ids: List[UUID],
+        user_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult[List[UUID]]:
+        """
+        Filter workflow runs to only those where user is assigned to any approval step.
+
+        Checks ApprovalStepConfig in step context to see if user matches assignment:
+        - USER assignment: Direct user_id match
+        - ROLE assignment: User has the required role
+        - BUSINESS_ROLE assignment: User has the required business_role
+
+        Args:
+            workflow_run_ids: List of workflow run IDs to filter
+            user_id: User ID to check assignments for
+            account_id: Account ID for RBAC
+
+        Returns:
+            ServiceResult with list of workflow_run_ids where user is assigned
+        """
+        try:
+            if not workflow_run_ids:
+                return ServiceResult.success_result(
+                    message="No workflows to filter",
+                    data=[]
+                )
+
+            logger.info(f"Filtering {len(workflow_run_ids)} workflows for user {user_id}")
+
+            # 1. Batch fetch all step runs for these workflows
+            step_runs = await self._step_repo.find_by_workflow_run_ids(workflow_run_ids)
+            logger.info(f"Found {len(step_runs)} total steps across workflows")
+
+            # 2. Get user's roles and business_roles from RBAC
+            from core_platform.repositories.core.user_role import UserRoleRepository
+            from core_platform.repositories.playbook.role_map import RoleMapRepository
+
+            user_role_repo = UserRoleRepository(self.session)
+            role_map_repo = RoleMapRepository(self.session)
+
+            user_roles = await user_role_repo.get_user_roles(user_id, account_id)
+            user_role_names = {ur.name for ur in user_roles}
+
+            # Get business roles
+            role_maps = await role_map_repo.find_by_user(user_id, account_id)
+            user_business_role_names = {rm.business_role.name for rm in role_maps if rm.business_role}
+
+            logger.info(f"User has roles: {user_role_names}, business_roles: {user_business_role_names}")
+
+            # 3. Check each step's assignment
+            matching_workflow_ids = set()
+
+            for step_run in step_runs:
+                if step_run.step_type != 'approval':
+                    continue
+
+                step_config = step_run.get_config()
+                if not step_config:
+                    logger.debug(f"Step {step_run.id} has no config")
+                    continue
+
+                assignment = step_config.assignment
+                if not assignment:
+                    logger.debug(f"Step {step_run.id} has no assignment")
+                    continue
+
+                is_assigned = False
+
+                if assignment.type == 'user':
+                    if str(assignment.user_id) == str(user_id):
+                        is_assigned = True
+                        logger.info(
+                            f"✓ USER match: step '{step_run.step_name}' "
+                            f"assigned to user {user_id}"
+                        )
+
+                elif assignment.type == 'role':
+                    if assignment.role_name in user_role_names:
+                        is_assigned = True
+                        logger.info(
+                            f"✓ ROLE match: step '{step_run.step_name}' "
+                            f"requires '{assignment.role_name}', user has it"
+                        )
+                    else:
+                        logger.debug(
+                            f"✗ ROLE no match: step requires '{assignment.role_name}', "
+                            f"user has {user_role_names}"
+                        )
+
+                elif assignment.type == 'business_role':
+                    if assignment.business_role_name in user_business_role_names:
+                        is_assigned = True
+                        logger.info(
+                            f"✓ BUSINESS_ROLE match: step '{step_run.step_name}' "
+                            f"requires '{assignment.business_role_name}', user has it"
+                        )
+                    else:
+                        logger.debug(
+                            f"✗ BUSINESS_ROLE no match: step requires '{assignment.business_role_name}', "
+                            f"user has {user_business_role_names}"
+                        )
+
+                if is_assigned:
+                    matching_workflow_ids.add(step_run.workflow_run_id)
+                    logger.info(
+                        f"→ Workflow {step_run.workflow_run_id} matched for user"
+                    )
+
+            filtered_ids = list(matching_workflow_ids)
+            logger.info(f"Filtered to {len(filtered_ids)} workflows where user is assigned")
+
+            return ServiceResult.success_result(
+                message=f"Filtered to {len(filtered_ids)} workflows",
+                data=filtered_ids,
+                metadata={
+                    "total_workflows": len(workflow_run_ids),
+                    "filtered_workflows": len(filtered_ids),
+                    "user_id": str(user_id)
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to filter workflows by user assignment: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to filter workflows",
+                errors=[f"System error: {str(e)}"],
+                metadata={"user_id": str(user_id)}
+            )
+
     async def get_workflow_run_with_steps(
         self,
         run_id: UUID,
