@@ -781,7 +781,12 @@ class WorkflowQueryService(BaseService):
                 if step_run.step_type != 'approval':
                     continue
 
-                step_config = step_run.get_config()
+                try:
+                    step_config = step_run.get_config()
+                except Exception as e:
+                    logger.debug(f"Could not parse config for step {step_run.id}: {e}")
+                    continue
+
                 if not step_config:
                     logger.debug(f"Step {step_run.id} has no config")
                     continue
