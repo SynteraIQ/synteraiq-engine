@@ -511,61 +511,6 @@ class WorkflowQueryService(BaseService):
                 metadata={"user_id": str(user_id)}
             )
 
-    async def get_workflow_run_with_steps(
-        self,
-        run_id: UUID,
-        account_id: UUID,
-        include_steps: bool = True
-    ) -> ServiceResult[Dict[str, Any]]:
-        """
-        Get workflow run with its steps.
-
-        Args:
-            run_id: Workflow run ID
-            account_id: Account ID for tenant isolation
-            include_steps: Whether to include step runs
-
-        Returns:
-            ServiceResult with workflow run and steps
-        """
-        try:
-            logger.info(f"Getting workflow run {run_id} with steps={include_steps}")
-
-            # Get the workflow run
-            run_result = await self.get_workflow_run(run_id, account_id)
-            if not run_result.success:
-                return run_result
-
-            workflow_run = run_result.data
-
-            # Get steps conditionally
-            steps = []
-            if include_steps:
-                from core_platform.services.workflow.execution.step_query_service import StepRunQueryService
-                step_service = StepRunQueryService(self.session)
-                steps = await step_service.get_steps_for_run(run_id)
-
-            return ServiceResult.success_result(
-                message="Workflow run retrieved successfully",
-                data={
-                    'workflow_run': workflow_run,
-                    'steps': steps
-                },
-                metadata={
-                    "run_id": str(run_id),
-                    "status": workflow_run.status if workflow_run else None,
-                    "steps_count": len(steps)
-                }
-            )
-
-        except Exception as e:
-            logger.error(f"Failed to get workflow run with steps: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to get workflow run",
-                errors=[f"System error: {str(e)}"],
-                metadata={"run_id": str(run_id), "error_type": type(e).__name__}
-            )
-
     async def get_workflow_detail(
         self,
         run_id: UUID,
@@ -759,7 +704,7 @@ class WorkflowQueryService(BaseService):
                     'event_type': event.event_type.value if hasattr(event.event_type, 'value') else str(event.event_type),
                     'timestamp': event.timestamp.isoformat() if event.timestamp else None,
                     'actor_type': event.actor_type,
-                    'step_id': event.step_id if hasattr(event, 'step_id') else event.step_definition_id if hasattr(event, 'step_definition_id') else None,
+                    'step_id': event.step_id,
                     'step_name': event.step_name,
                     'previous_state': event.previous_state,
                     'new_state': event.new_state,
@@ -850,7 +795,7 @@ class WorkflowQueryService(BaseService):
                 action = {
                     'id': str(step_run.id),
                     'type': 'step_action',
-                    'step_definition_id': step_run.step_definition_id,
+                    'step_id': step_run.step_id,
                     'step_name': step_run.step_name,
                     'step_type': step_run.step_type,
                     'status': step_run.status,
