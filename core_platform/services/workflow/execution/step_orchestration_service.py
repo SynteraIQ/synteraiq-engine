@@ -21,6 +21,8 @@ from typing import Dict, Any, Optional
 from uuid import UUID
 from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.exceptions import WorkflowNotFoundError
+from temporalio.service import RPCError
 
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.repositories.workflow import WorkflowRunRepository, StepRunRepository
@@ -65,6 +67,104 @@ class WorkflowStepOrchestrationService:
             from flow.temporal.client import get_temporal_client
             self._temporal_client = await get_temporal_client()
             logger.info("Temporal client initialized")
+
+    def _handle_temporal_error(self, error: Exception, action: str, workflow_id: str) -> ServiceResult:
+        """
+        Convert Temporal errors to user-friendly ServiceResult errors.
+
+        TODO - TECH DEBT: Enhance error tracking and correlation
+        --------------------------------------------------------
+        Current limitation: We only log errors locally without correlating them
+        with Temporal's workflow history events.
+
+        Future improvement:
+        1. Query Temporal workflow history to get full context
+        2. Correlate our error logs with Temporal event timeline
+        3. Create unified error view combining:
+           - Application logs (this error)
+           - Temporal workflow history
+           - Database state at time of error
+        4. Store error context in dedicated error_log table for analysis
+        5. Build error dashboard showing correlation across all sources
+
+        This will enable:
+        - Better debugging (see full timeline)
+        - Pattern detection (common error paths)
+        - Root cause analysis (what led to error)
+        - Metrics/alerting on error patterns
+
+        Related: See Temporal workflow history API for event correlation
+        --------------------------------------------------------
+
+        Args:
+            error: The exception raised by Temporal
+            action: The action being performed (e.g., "approval", "rejection")
+            workflow_id: The Temporal workflow ID
+
+        Returns:
+            ServiceResult with user-friendly error message
+        """
+        error_str = str(error)
+
+        # Check for specific error patterns
+        if isinstance(error, WorkflowNotFoundError) or "workflow execution already completed" in error_str:
+            logger.error(
+                f"❌ Workflow already completed\n"
+                f"   Workflow ID: {workflow_id}\n"
+                f"   Action: {action}\n"
+                f"   Reason: This workflow has already finished (completed, failed, or cancelled).\n"
+                f"   The step may have been already processed or the workflow was terminated.\n"
+                f"   Check Temporal UI for workflow history: http://localhost:8233"
+            )
+            return ServiceResult.error_result(
+                message=f"Cannot {action}: Workflow has already completed",
+                errors=["WORKFLOW_ALREADY_COMPLETED"],
+                metadata={
+                    "workflow_id": workflow_id,
+                    "action": action,
+                    "reason": "The workflow has finished execution and can no longer receive signals",
+                    "troubleshooting": "Check workflow status in Temporal UI or create a new workflow instance"
+                }
+            )
+
+        elif isinstance(error, RPCError):
+            rpc_code = getattr(error, 'status', 'UNKNOWN')
+            logger.error(
+                f"❌ Temporal RPC error\n"
+                f"   Workflow ID: {workflow_id}\n"
+                f"   Action: {action}\n"
+                f"   RPC Code: {rpc_code}\n"
+                f"   Error: {error_str}"
+            )
+            return ServiceResult.error_result(
+                message=f"Communication error with workflow engine during {action}",
+                errors=["TEMPORAL_RPC_ERROR"],
+                metadata={
+                    "workflow_id": workflow_id,
+                    "action": action,
+                    "rpc_code": str(rpc_code),
+                    "error": error_str
+                }
+            )
+
+        else:
+            # Generic error
+            logger.error(
+                f"❌ Unexpected error sending signal\n"
+                f"   Workflow ID: {workflow_id}\n"
+                f"   Action: {action}\n"
+                f"   Error: {error_str}",
+                exc_info=True
+            )
+            return ServiceResult.error_result(
+                message=f"Failed to send {action} signal to workflow",
+                errors=["SIGNAL_FAILED"],
+                metadata={
+                    "workflow_id": workflow_id,
+                    "action": action,
+                    "error": error_str
+                }
+            )
 
     async def approve_step(
         self,
@@ -192,12 +292,7 @@ class WorkflowStepOrchestrationService:
                 await workflow_handle.signal("approval_decision", signal_data)
                 logger.info(f"✅ Signal sent to Temporal workflow: {temporal_workflow_id}")
             except Exception as e:
-                logger.error(f"❌ Failed to send signal to Temporal: {e}")
-                return ServiceResult.error_result(
-                    message="Failed to send approval signal",
-                    errors=["SIGNAL_FAILED"],
-                    metadata={"error": str(e)}
-                )
+                return self._handle_temporal_error(e, "approval", temporal_workflow_id)
 
             # 7. Build enriched response
             next_steps = [s for s in all_steps if s.sequence > target_step.sequence]
@@ -348,12 +443,7 @@ class WorkflowStepOrchestrationService:
                 await workflow_handle.signal("approval_decision", signal_data)
                 logger.info(f"✅ Signal sent to Temporal workflow: {temporal_workflow_id}")
             except Exception as e:
-                logger.error(f"❌ Failed to send signal to Temporal: {e}")
-                return ServiceResult.error_result(
-                    message="Failed to send rejection signal",
-                    errors=["SIGNAL_FAILED"],
-                    metadata={"error": str(e)}
-                )
+                return self._handle_temporal_error(e, "rejection", temporal_workflow_id)
 
             logger.info(
                 f"═══════════════════════════════════════════════════════════\n"
@@ -492,12 +582,7 @@ class WorkflowStepOrchestrationService:
                 await workflow_handle.signal("approval_decision", signal_data)
                 logger.info(f"✅ Hold signal sent to Temporal workflow: {temporal_workflow_id}")
             except Exception as e:
-                logger.error(f"❌ Failed to send hold signal to Temporal: {e}")
-                return ServiceResult.error_result(
-                    message="Failed to send hold signal",
-                    errors=["SIGNAL_FAILED"],
-                    metadata={"error": str(e)}
-                )
+                return self._handle_temporal_error(e, "hold", temporal_workflow_id)
 
             return ServiceResult.success_result(
                 message=f"Hold signal sent for step '{target_step.step_name}'",
@@ -622,12 +707,7 @@ class WorkflowStepOrchestrationService:
                 await workflow_handle.signal("approval_decision", signal_data)
                 logger.info(f"✅ Release signal sent to Temporal workflow: {temporal_workflow_id}")
             except Exception as e:
-                logger.error(f"❌ Failed to send release signal to Temporal: {e}")
-                return ServiceResult.error_result(
-                    message="Failed to send release signal",
-                    errors=["SIGNAL_FAILED"],
-                    metadata={"error": str(e)}
-                )
+                return self._handle_temporal_error(e, "release", temporal_workflow_id)
 
             next_steps = [s for s in all_steps if s.sequence > target_step.sequence]
             next_step_name = next_steps[0].step_name if next_steps else None
