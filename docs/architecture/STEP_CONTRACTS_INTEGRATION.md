@@ -8,7 +8,7 @@ You have **TWO** different but related contract systems:
 1. API Contracts (HTTP Layer)
    ↓
    Validate workflow API requests/responses
-   
+
 2. Step Configs (Domain Layer)
    ↓
    Validate step data structures
@@ -163,10 +163,10 @@ async def create_workflow(
     # - Correct step types
     # - Valid assignment structures
     # - Required fields present
-    
+
     # Convert to dict for service layer
     workflow_dict = request.model_dump()
-    
+
     result = await service.create_workflow_definition(workflow_dict)
     return result
 ```
@@ -213,7 +213,7 @@ async def create_workflow_definition(self, workflow_data: Dict[str, Any]):
     # Validate steps using domain models
     definition = workflow_data['definition']
     validated_steps = validate_workflow_definition(definition)  # Pydantic
-    
+
     # Now create workflow
     workflow_def = WorkflowDefinition(...)
 ```
@@ -394,7 +394,7 @@ async def create_workflow(request: CreateWorkflowRequest):
    ```python
    # Current (too generic)
    definition: Dict[str, Any]
-   
+
    # Should be (type-safe)
    definition: WorkflowDefinitionData
    ```
@@ -458,10 +458,10 @@ async def create_workflow(
     request: CreateWorkflowRequest  # ← Already validated!
 ):
     # No validation needed here, Pydantic did it!
-    
+
     workflow_dict = request.model_dump()
     result = await service.create_workflow_definition(workflow_dict)
-    
+
     return {"success": True, "data": result}
 ```
 
@@ -470,13 +470,13 @@ async def create_workflow(
 async def create_workflow_definition(self, workflow_data: Dict[str, Any]):
     # Data is already validated by API contract
     # Just business logic here
-    
+
     workflow_def = WorkflowDefinition(
         name=workflow_data['name'],
         definition=workflow_data['definition'],
         # ...
     )
-    
+
     await self._repo.create(workflow_def)
     return workflow_def
 ```
@@ -545,10 +545,10 @@ async def create_workflow_definition(self, workflow_data: Dict[str, Any]):
    ```python
    # api_gateway/contracts/v1/workflow/definition.py
    from core_platform.entities.workflow.steps import *
-   
+
    class WorkflowDefinitionData(BaseModel):
        step_groups: List[StepGroup]
-   
+
    class CreateWorkflowRequest(BaseRequest):
        name: str
        definition: WorkflowDefinitionData
