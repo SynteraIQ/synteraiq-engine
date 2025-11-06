@@ -123,7 +123,7 @@ class WorkflowDefinitionStatus(str, Enum):
 class CreateWorkflowDefinitionRequest(BaseRequest):
     """
     Request to create a new workflow definition.
-    
+
     The workflow definition includes typed, validated steps using Pydantic models.
     All step types, assignments, and configurations are validated at the HTTP layer.
     """
@@ -134,46 +134,46 @@ class CreateWorkflowDefinitionRequest(BaseRequest):
         description="Workflow name",
         examples=["CapEx Approval Workflow", "Purchase Order Flow"]
     )
-    
+
     description: Optional[str] = Field(
         None,
         max_length=1000,
         description="Workflow description"
     )
-    
+
     definition: WorkflowDefinitionData = Field(
         ...,
         description="Workflow definition with typed, validated steps"
     )
-    
+
     # Metadata fields (kept for backward compatibility)
     category: Optional[str] = Field(
         None,
         max_length=100,
         description="Workflow category"
     )
-    
+
     tags: Optional[List[str]] = Field(
         default_factory=list,
         description="Workflow tags for categorization"
     )
-    
+
     metadata: Optional[Dict[str, Any]] = Field(
         default_factory=dict,
         description="Additional metadata"
     )
-    
+
     requires_dop: Optional[bool] = Field(
         False,
         description="Requires DOP approval"
     )
-    
+
     sla_days: Optional[int] = Field(
         None,
         ge=1,
         description="SLA in days"
     )
-    
+
     tat_hours: Optional[int] = Field(
         None,
         ge=1,
@@ -184,7 +184,7 @@ class CreateWorkflowDefinitionRequest(BaseRequest):
 class UpdateWorkflowDefinitionRequest(BaseRequest):
     """
     Request to update an existing workflow definition.
-    
+
     All fields are optional. Only provided fields will be updated.
     """
     name: Optional[str] = Field(
@@ -193,51 +193,51 @@ class UpdateWorkflowDefinitionRequest(BaseRequest):
         max_length=255,
         description="Workflow name"
     )
-    
+
     description: Optional[str] = Field(
         None,
         max_length=1000,
         description="Workflow description"
     )
-    
+
     definition: Optional[WorkflowDefinitionData] = Field(
         None,
         description="Workflow definition with typed, validated steps"
     )
-    
+
     category: Optional[str] = Field(
         None,
         max_length=100,
         description="Workflow category"
     )
-    
+
     tags: Optional[List[str]] = Field(
         None,
         description="Workflow tags"
     )
-    
+
     metadata: Optional[Dict[str, Any]] = Field(
         None,
         description="Additional metadata"
     )
-    
+
     requires_dop: Optional[bool] = Field(
         None,
         description="Requires DOP approval"
     )
-    
+
     sla_days: Optional[int] = Field(
         None,
         ge=1,
         description="SLA in days"
     )
-    
+
     tat_hours: Optional[int] = Field(
         None,
         ge=1,
         description="Turnaround time in hours"
     )
-    
+
     is_active: Optional[bool] = Field(
         None,
         description="Whether the workflow is active"
@@ -265,7 +265,7 @@ class ValidationResult(BaseModel):
 class WorkflowDefinitionResponse(BaseResponse):
     """
     Response for a workflow definition.
-    
+
     Includes the typed workflow definition with all validated steps.
     """
     id: UUID
@@ -275,20 +275,20 @@ class WorkflowDefinitionResponse(BaseResponse):
     slug: str
     description: Optional[str]
     status: WorkflowDefinitionStatus
-    
+
     # Typed workflow definition (not generic dict!)
     definition: WorkflowDefinitionData = Field(
         ...,
         description="Workflow definition with typed steps"
     )
-    
+
     category: Optional[str]
     tags: List[str]
     requires_dop: bool
     sla_days: Optional[int]
     tat_hours: Optional[int]
     metadata: Dict[str, Any]
-    
+
     # Audit fields
     created_by: UUID
     updated_by: Optional[UUID]
@@ -296,11 +296,11 @@ class WorkflowDefinitionResponse(BaseResponse):
     published_by: Optional[UUID]
     created_at: datetime
     updated_at: datetime
-    
+
     # Permission flags
     is_editable: bool
     can_publish: bool
-    
+
     # Validation status
     validation_status: Optional[str]
 
