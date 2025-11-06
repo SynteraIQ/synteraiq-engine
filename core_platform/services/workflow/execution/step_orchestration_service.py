@@ -121,16 +121,16 @@ class WorkflowStepOrchestrationService:
             # 2. Get all steps for this workflow
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
 
-            # 3. Find the specific step to approve
+            # 3. Find the specific step to approve (by step run UUID)
             target_step = None
             for step in all_steps:
-                if step.step_id == step_id:
+                if str(step.id) == str(step_id):
                     target_step = step
                     break
 
             if not target_step:
                 return ServiceResult.error_result(
-                    message=f"Step '{step_id}' not found in workflow",
+                    message=f"Step run '{step_id}' not found in workflow",
                     errors=["STEP_NOT_FOUND"]
                 )
 
@@ -162,7 +162,7 @@ class WorkflowStepOrchestrationService:
 
             logger.info(f"✅ State validation passed")
 
-            # 6. Send signal to Temporal
+            # 6. Send signal to Temporal (use step definition ID, not step run UUID)
             await self._ensure_temporal_client()
             
             # Get Temporal workflow ID (not the database workflow_run_id!)
@@ -177,7 +177,7 @@ class WorkflowStepOrchestrationService:
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
-                "step_id": step_id,
+                "step_id": target_step.step_id,  # Step definition ID for Temporal
                 "decision": "approved",
                 "user_id": str(user_id),
                 "comment": comment,
@@ -185,6 +185,8 @@ class WorkflowStepOrchestrationService:
             }
 
             try:
+                # Temporal workflow ID uses "workflow-run-" prefix
+                temporal_workflow_id = f"workflow-run-{workflow_run_id}"
                 workflow_handle = self._temporal_client.get_workflow_handle(
                     workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
                 )
@@ -277,16 +279,16 @@ class WorkflowStepOrchestrationService:
             # 2. Get all steps for this workflow
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
 
-            # 3. Find the specific step to reject
+            # 3. Find the specific step to reject (by step run UUID)
             target_step = None
             for step in all_steps:
-                if step.step_id == step_id:
+                if str(step.id) == str(step_id):
                     target_step = step
                     break
 
             if not target_step:
                 return ServiceResult.error_result(
-                    message=f"Step '{step_id}' not found in workflow",
+                    message=f"Step run '{step_id}' not found in workflow",
                     errors=["STEP_NOT_FOUND"]
                 )
 
@@ -318,7 +320,7 @@ class WorkflowStepOrchestrationService:
 
             logger.info(f"✅ State validation passed")
 
-            # 6. Send signal to Temporal
+            # 6. Send signal to Temporal (use step definition ID, not step run UUID)
             await self._ensure_temporal_client()
             
             # Get Temporal workflow ID
@@ -332,7 +334,7 @@ class WorkflowStepOrchestrationService:
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
-                "step_id": step_id,
+                "step_id": target_step.step_id,  # Step definition ID for Temporal
                 "decision": "rejected",
                 "user_id": str(user_id),
                 "comment": reason,
@@ -340,6 +342,8 @@ class WorkflowStepOrchestrationService:
             }
 
             try:
+                # Temporal workflow ID uses "workflow-run-" prefix
+                temporal_workflow_id = f"workflow-run-{workflow_run_id}"
                 workflow_handle = self._temporal_client.get_workflow_handle(
                     workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
                 )
@@ -426,15 +430,16 @@ class WorkflowStepOrchestrationService:
 
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
 
+            # Find step by step run UUID
             target_step = None
             for step in all_steps:
-                if step.step_id == step_id:
+                if str(step.id) == str(step_id):
                     target_step = step
                     break
 
             if not target_step:
                 return ServiceResult.error_result(
-                    message=f"Step '{step_id}' not found in workflow",
+                    message=f"Step run '{step_id}' not found in workflow",
                     errors=["STEP_NOT_FOUND"]
                 )
 
@@ -460,7 +465,7 @@ class WorkflowStepOrchestrationService:
                     metadata={"current_status": target_step.status}
                 )
 
-            # Send signal to Temporal
+            # Send signal to Temporal (use step definition ID, not step run UUID)
             await self._ensure_temporal_client()
             
             # Get Temporal workflow ID
@@ -474,7 +479,7 @@ class WorkflowStepOrchestrationService:
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
-                "step_id": step_id,
+                "step_id": target_step.step_id,  # Step definition ID for Temporal
                 "decision": "hold",
                 "user_id": str(user_id),
                 "comment": reason,
@@ -482,6 +487,8 @@ class WorkflowStepOrchestrationService:
             }
 
             try:
+                # Temporal workflow ID uses "workflow-run-" prefix
+                temporal_workflow_id = f"workflow-run-{workflow_run_id}"
                 workflow_handle = self._temporal_client.get_workflow_handle(
                     workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
                 )
@@ -561,15 +568,16 @@ class WorkflowStepOrchestrationService:
 
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
 
+            # Find step by step run UUID
             target_step = None
             for step in all_steps:
-                if step.step_id == step_id:
+                if str(step.id) == str(step_id):
                     target_step = step
                     break
 
             if not target_step:
                 return ServiceResult.error_result(
-                    message=f"Step '{step_id}' not found in workflow",
+                    message=f"Step run '{step_id}' not found in workflow",
                     errors=["STEP_NOT_FOUND"]
                 )
 
@@ -588,7 +596,7 @@ class WorkflowStepOrchestrationService:
                     errors=["UNAUTHORIZED_RELEASE"]
                 )
 
-            # Send signal to Temporal
+            # Send signal to Temporal (use step definition ID, not step run UUID)
             await self._ensure_temporal_client()
             
             # Get Temporal workflow ID
@@ -602,7 +610,7 @@ class WorkflowStepOrchestrationService:
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
-                "step_id": step_id,
+                "step_id": target_step.step_id,  # Step definition ID for Temporal
                 "decision": "release",
                 "user_id": str(user_id),
                 "comment": comment,
@@ -610,6 +618,8 @@ class WorkflowStepOrchestrationService:
             }
 
             try:
+                # Temporal workflow ID uses "workflow-run-" prefix
+                temporal_workflow_id = f"workflow-run-{workflow_run_id}"
                 workflow_handle = self._temporal_client.get_workflow_handle(
                     workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
                 )
