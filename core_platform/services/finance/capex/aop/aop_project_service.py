@@ -378,7 +378,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         workspace_id: Optional[UUID] = None,
         playbook_id: Optional[UUID] = None,  # NEW: Optional playbook filter
         search: Optional[str] = None,
-        department: Optional[str] = None,
+        department_id: Optional[UUID] = None,
         status: Optional[str] = None,
         fiscal_year: Optional[int] = None,
         limit: int = 100,
@@ -391,7 +391,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             account_id: Account UUID
             workspace_id: Optional workspace filter
             search: Optional search term
-            department: Optional department filter
+            department_id: Optional department UUID filter
             status: Optional status filter
             fiscal_year: Optional fiscal year filter
             limit: Max results
@@ -412,8 +412,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             if playbook_id:
                 filters["playbook_id"] = playbook_id
 
-            if department:
-                filters["department_id"] = department
+            if department_id:
+                filters["department_id"] = department_id
             if status:
                 filters["status"] = status
             # Note: fiscal_year filter would need special handling with join
@@ -423,7 +423,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 account_id=account_id,
                 workspace_id=workspace_id,
                 playbook_id=playbook_id,  # NEW: Pass playbook filter
-                dept_id=department,  # department is actually dept_id
+                dept_id=department_id,
                 status=status,
                 fiscal_year=fiscal_year,  # Now properly handled in repository
                 search=search,
@@ -436,7 +436,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             total = await self._project_repo.count_by_account(
                 account_id=account_id,
                 workspace_id=workspace_id,
-                dept_id=department,
+                dept_id=department_id,
                 status=status
             )
             total_pages = (total + page_size - 1) // page_size if total > 0 else 1
@@ -455,7 +455,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     "total_pages": total_pages,
                     "filters": {
                         "workspace_id": str(workspace_id) if workspace_id else None,
-                        "department": department,
+                        "department_id": str(department_id) if department_id else None,
                         "status": status,
                         "fiscal_year": fiscal_year,
                         "search": search

@@ -348,7 +348,8 @@ class AOPProjectResponse(BaseResponse):
     name: str = Field(..., description="Project name")
     description: Optional[str] = Field(None, description="Project description")
 
-    # Department (name only, no IDs)
+    # Department information
+    department_id: Optional[str] = Field(None, description="Department UUID")
     department_name: str = Field(..., description="Department name")
 
     # Classification
