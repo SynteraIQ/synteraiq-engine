@@ -19,6 +19,7 @@ from core_platform.utils.transaction import transactional
 from core_platform.exceptions.business import ValidationException, BusinessException
 from core_platform.utils.logging import get_logger, log_timing
 from core_platform.services.workflow.execution.step_query_service import StepRunQueryService
+from api_gateway.mappers.workflow import WorkflowRunMapper, StepRunMapper
 
 
 # Configuration constants
@@ -639,43 +640,12 @@ class WorkflowQueryService(BaseService):
                         'email': user.email
                     }
 
-            # Convert entities to dicts for serialization
-            workflow_run_dict = {
-                'id': str(workflow_run.id),
-                'workflow_definition_id': str(workflow_run.workflow_definition_id) if workflow_run.workflow_definition_id else None,
-                'workspace_id': str(workflow_run.workspace_id) if workflow_run.workspace_id else None,
-                'account_id': str(workflow_run.account_id) if workflow_run.account_id else None,
-                'run_number': workflow_run.run_number,
-                'entity_type': workflow_run.entity_type,
-                'entity_id': str(workflow_run.entity_id) if workflow_run.entity_id else None,
-                'status': workflow_run.status,
-                'current_step': workflow_run.current_step,
-                'started_at': workflow_run.started_at.isoformat() if workflow_run.started_at else None,
-                'started_by': str(workflow_run.started_by) if workflow_run.started_by else None,
-                'completed_at': workflow_run.completed_at.isoformat() if workflow_run.completed_at else None,
-                'completed_by': str(workflow_run.completed_by) if workflow_run.completed_by else None,
-                'context': workflow_run.context if hasattr(workflow_run, 'context') else {},
-                'created_at': workflow_run.created_at.isoformat() if workflow_run.created_at else None,
-                'updated_at': workflow_run.updated_at.isoformat() if workflow_run.updated_at else None,
-            }
-
+            # Convert entities to dicts for serialization using mappers
+            workflow_run_dict = WorkflowRunMapper.to_dict(workflow_run)
+            
             steps_dicts = []
             for step in steps:
-                step_dict = {
-                    'id': str(step.id),
-                    'workflow_run_id': str(step.workflow_run_id),
-                    'step_id': step.step_id,
-                    'step_name': step.step_name,
-                    'step_type': step.step_type,
-                    'status': step.status,
-                    'actor_id': str(step.actor_id) if hasattr(step, 'actor_id') and step.actor_id else None,
-                    'started_at': step.started_at.isoformat() if hasattr(step, 'started_at') and step.started_at else None,
-                    'completed_at': step.completed_at.isoformat() if hasattr(step, 'completed_at') and step.completed_at else None,
-                    'context': step.context if hasattr(step, 'context') and step.context else {},
-                    'result': step.result if hasattr(step, 'result') and step.result else None,
-                    'created_at': step.created_at.isoformat() if step.created_at else None,
-                    'updated_at': step.updated_at.isoformat() if step.updated_at else None,
-                }
+                step_dict = StepRunMapper.to_dict(step)
                 steps_dicts.append(step_dict)
 
             return ServiceResult.success_result(
