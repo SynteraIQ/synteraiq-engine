@@ -343,30 +343,41 @@ class WorkflowSubmissionService(BaseService):
                 proposal.notes_for_approval = notes
                 logger.info(f"✓ Set proposal.submitted_by = {current_user_id}")
 
-            # 1. Get or create workflow definition
-            logger.info(f"🔍 [STEP 1/4] Getting or creating workflow definition...")
+            # 1. Get or create workflow definition (idempotent - no DB writes yet)
+            logger.info(f"🔍 [STEP 1/5] Getting or creating workflow definition...")
             workflow_def = await self._get_or_create_workflow_definition(
                 proposal, workspace_id, account_id, current_user_id
             )
             logger.info(f"✅ Workflow definition ready: {workflow_def.id} - {workflow_def.name}")
 
-            # 2. Create workflow run
-            logger.info(f"🎯 [STEP 2/4] Creating workflow run record...")
+            # 2. Validate Temporal availability BEFORE any DB writes
+            # This ensures we fail fast if Temporal is unavailable, preventing orphaned records
+            logger.info(f"🔍 [STEP 2/5] Validating Temporal availability...")
+            temporal_available = await self._validate_temporal_availability()
+            if not temporal_available:
+                raise BusinessException(
+                    message="Workflow orchestration service is currently unavailable. Please try again later.",
+                    error_code="TEMPORAL_UNAVAILABLE"
+                )
+            logger.info(f"✅ Temporal service is available")
+
+            # 3. Create workflow run (deterministic ID - idempotent)
+            logger.info(f"🎯 [STEP 3/5] Creating workflow run record...")
             workflow_run = await self._create_workflow_run(
                 workflow_def, proposal, current_user_id, account_id, workspace_id, notes
             )
             logger.info(f"✅ Workflow run created: {workflow_run.id} (Run #{workflow_run.run_number})")
 
-            # 3. Create step runs
-            logger.info(f"📋 [STEP 3/4] Creating workflow step runs...")
+            # 4. Create step runs (deterministic IDs - idempotent)
+            logger.info(f"📋 [STEP 4/5] Creating workflow step runs...")
             step_count = await self._create_step_runs(
                 workflow_def, workflow_run, proposal, current_user_id, account_id, workspace_id
             )
             logger.info(f"✅ Created {step_count} step runs for workflow execution")
 
-            # 4. Start Temporal workflow (CRITICAL - must succeed)
-            # If Temporal fails, exception will be raised and transaction rolled back
-            logger.info(f"🚀 [STEP 4/5] Starting Temporal workflow execution...")
+            # 5. Start Temporal workflow (should succeed since we validated availability)
+            # If this fails, transaction will rollback (no orphaned records)
+            logger.info(f"🚀 [STEP 5/5] Starting Temporal workflow execution...")
             temporal_workflow_id = await self._start_temporal_workflow(
                 workflow_def=workflow_def,
                 workflow_run=workflow_run,
@@ -378,8 +389,8 @@ class WorkflowSubmissionService(BaseService):
             workflow_run.temporal_workflow_id = temporal_workflow_id
             logger.info(f"📝 Stored Temporal workflow ID in workflow_run for signal routing")
 
-            # 5. Update proposal status ONLY AFTER workflow infrastructure is ready
-            logger.info(f"🔄 [STEP 5/5] Updating proposal with workflow information...")
+            # 6. Update proposal status ONLY AFTER workflow infrastructure is ready
+            logger.info(f"🔄 [STEP 6/6] Updating proposal with workflow information...")
             await self._update_proposal_for_workflow(
                 proposal, workflow_def, workflow_run, current_user_id, notes
             )
@@ -1071,6 +1082,39 @@ class WorkflowSubmissionService(BaseService):
             logger.error(f"Error resolving step assignees: {e}", exc_info=True)
             # Fallback to proposal creator
             return [str(proposal.created_by)] if proposal.created_by else []
+
+    async def _validate_temporal_availability(self) -> bool:
+        """
+        Validate that Temporal service is available before starting workflow.
+
+        This is called BEFORE any DB writes to ensure we fail fast if Temporal
+        is unavailable, preventing orphaned workflow_run and step_run records.
+
+        Returns:
+            True if Temporal is available, False otherwise
+        """
+        try:
+            from flow.temporal.client import get_temporal_client
+
+            # Try to get Temporal client (will raise if unavailable)
+            client = await get_temporal_client()
+
+            # Simple connectivity check (can be extended with health check)
+            if client is None:
+                return False
+
+            logger.info("✅ Temporal client connection successful")
+            return True
+
+        except ImportError:
+            logger.error("❌ Temporal client not installed (ImportError)")
+            return False
+        except RuntimeError as e:
+            logger.error(f"❌ Temporal server not available: {e}")
+            return False
+        except Exception as e:
+            logger.error(f"❌ Temporal availability check failed: {e}")
+            return False
 
     async def _start_temporal_workflow(
         self,

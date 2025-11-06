@@ -209,6 +209,8 @@ async def record_workflow_started(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     Record workflow start time and update status.
 
+    IDEMPOTENT: If workflow already started, returns success without updating.
+
     Args:
         params: {
             workflow_run_id: UUID,
@@ -231,7 +233,43 @@ async def record_workflow_started(params: Dict[str, Any]) -> Dict[str, Any]:
 
     async for session in get_async_session():
         try:
-            # Update workflow run status
+            # ✅ IDEMPOTENCY CHECK: Get existing workflow run first
+            stmt_get = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
+            result_get = await session.execute(stmt_get)
+            workflow_run = result_get.scalar_one_or_none()
+
+            if not workflow_run:
+                # Wait a bit and retry once (for transaction commit propagation)
+                logger.warning(f"Workflow run {workflow_run_id} not found, waiting for transaction commit...")
+                import asyncio
+                await asyncio.sleep(0.5)  # Wait 500ms for transaction to commit
+
+                # Refresh session and retry
+                await session.rollback()  # Clear any cached state
+                result_get = await session.execute(stmt_get)
+                workflow_run = result_get.scalar_one_or_none()
+
+                if not workflow_run:
+                    logger.error(f"Workflow run {workflow_run_id} not found after retry")
+                    return {
+                        "success": False,
+                        "error": f"Workflow run {workflow_run_id} not found"
+                    }
+
+            # ✅ IDEMPOTENCY: If already started, return success without updating
+            if workflow_run.started_at is not None:
+                logger.info(
+                    f"Workflow {workflow_run_id} already started at {workflow_run.started_at} "
+                    f"(idempotent - skipping update)"
+                )
+                return {
+                    "success": True,
+                    "workflow_run_id": str(workflow_run_id),
+                    "started_at": workflow_run.started_at.isoformat(),
+                    "idempotent": True
+                }
+
+            # Update workflow run status (only if not already started)
             stmt = (
                 update(WorkflowRun)
                 .where(WorkflowRun.id == workflow_run_id)
@@ -247,22 +285,11 @@ async def record_workflow_started(params: Dict[str, Any]) -> Dict[str, Any]:
             updated_id = result.scalar_one_or_none()
 
             if not updated_id:
-                # Wait a bit and retry once (for transaction commit propagation)
-                logger.warning(f"Workflow run {workflow_run_id} not found, waiting for transaction commit...")
-                import asyncio
-                await asyncio.sleep(0.5)  # Wait 500ms for transaction to commit
-
-                # Refresh session and retry
-                await session.rollback()  # Clear any cached state
-                result = await session.execute(stmt)
-                updated_id = result.scalar_one_or_none()
-
-                if not updated_id:
-                    logger.error(f"Workflow run {workflow_run_id} not found after retry")
-                    return {
-                        "success": False,
-                        "error": f"Workflow run {workflow_run_id} not found"
-                    }
+                logger.error(f"Failed to update workflow run {workflow_run_id}")
+                return {
+                    "success": False,
+                    "error": f"Failed to update workflow run {workflow_run_id}"
+                }
 
             await session.commit()
 
@@ -618,7 +645,30 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             if meeting_notes:
                 result_data["meeting_notes"] = meeting_notes
 
-            # Update step run
+            # ✅ IDEMPOTENCY CHECK: Get existing step run first
+            stmt_get = select(StepRun).where(
+                (StepRun.workflow_run_id == workflow_run_id) &
+                (StepRun.step_definition_id == step_id)
+            )
+            result_get = await session.execute(stmt_get)
+            existing_step = result_get.scalar_one_or_none()
+
+            # ✅ IDEMPOTENCY: If already completed, return success without updating
+            if existing_step and existing_step.completed_at is not None:
+                logger.info(
+                    f"Step {step_id} in workflow {workflow_run_id} already completed at "
+                    f"{existing_step.completed_at} (idempotent - skipping update)"
+                )
+                return {
+                    "success": True,
+                    "workflow_run_id": str(workflow_run_id),
+                    "step_id": step_id,
+                    "status": existing_step.status,
+                    "completed_at": existing_step.completed_at.isoformat(),
+                    "idempotent": True
+                }
+
+            # Update step run (only if not already completed)
             # Note: approvals_received and meta_data columns don't exist, using result instead
             stmt = (
                 update(StepRun)
@@ -805,15 +855,29 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
 
     async for session in get_async_session():
         try:
-            # Get workflow run for SLA check
-            stmt = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
-            result = await session.execute(stmt)
-            workflow_run = result.scalar_one_or_none()
+            # ✅ IDEMPOTENCY CHECK: Get existing workflow run first
+            stmt_get = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
+            result_get = await session.execute(stmt_get)
+            workflow_run = result_get.scalar_one_or_none()
 
             if not workflow_run:
                 return {
                     "success": False,
                     "error": f"Workflow run {workflow_run_id} not found"
+                }
+
+            # ✅ IDEMPOTENCY: If already completed, return success without updating
+            if workflow_run.completed_at is not None:
+                logger.info(
+                    f"Workflow {workflow_run_id} already completed at {workflow_run.completed_at} "
+                    f"(idempotent - skipping update)"
+                )
+                return {
+                    "success": True,
+                    "workflow_run_id": str(workflow_run_id),
+                    "status": workflow_run.status,
+                    "completed_at": workflow_run.completed_at.isoformat(),
+                    "idempotent": True
                 }
 
             # Check overall SLA violation
