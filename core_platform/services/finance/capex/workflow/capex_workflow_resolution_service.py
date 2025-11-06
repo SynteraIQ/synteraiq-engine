@@ -20,7 +20,12 @@ from core_platform.services.workflow.core.approver_resolution_service import App
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
 from core_platform.entities.workflow import WorkflowDefinition
-from core_platform.entities.workflow.steps import TriggerStepConfig, ApprovalStepConfig, AssignmentType
+from core_platform.entities.workflow.steps import (
+    TriggerStepConfig,
+    ApprovalStepConfig,
+    BusinessRoleAssignment,
+    UserAssignment
+)
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
 from core_platform.utils.logging import get_logger
 
@@ -335,26 +340,29 @@ class CapExWorkflowResolutionService:
                 # 2. Dynamic resolution (if users change after submission)
                 # 3. Graceful error handling (step waits instead of workflow failing)
 
-                # Create approval step with BUSINESS_ROLE assignment
+                # Create approval step with polymorphic BusinessRoleAssignment
                 approval_step = ApprovalStepConfig(
-                    id=f"approval_level_{level_num}",  # ✅ 'id' not 'step_id'
+                    id=f"approval_level_{level_num}",
                     name=f"Level {level_num}: {business_role.name}",
-                    description=level_data.get('description', f"{business_role.name} approval required"),
-                    assigned_to_type="business_role",  # ✅ lowercase enum value, not "BUSINESS_ROLE"
-                    assigned_to_business_role=role_code,  # ✅ Role code for BUSINESS_ROLE type
+                    
+                    # ✅ Polymorphic assignment (clean!)
+                    assignment=BusinessRoleAssignment(
+                        role_code=role_code,
+                        role_id=business_role.id,
+                        role_name=business_role.name
+                    ),
+                    
+                    # Approval-specific fields
                     level=level_num,
-                    level_order=level_data.get('level_order', 1),  # ✅ Required field!
+                    level_order=level_data.get('level_order', 1),
                     decision_type=level_data.get('decision_type', 'any'),
-                    sla_hours=level_data.get('sla_hours', 72),  # Default 72 hours
+                    sla_hours=level_data.get('sla_hours', 72),
                     allows_delegation=level_data.get('can_delegate', True),
-                    # Metadata: Store extra info for runtime resolution
+                    
+                    # Optional metadata
                     metadata={
-                        'business_role_id': str(business_role.id),
-                        'business_role_code': role_code,
-                        'business_role_name': business_role.name,
                         'is_parallel': level_data.get('is_parallel', False)
                     }
-                    # Don't set assigned_to_users - will be resolved at runtime!
                 )
 
                 # Convert to dict for workflow definition
@@ -448,16 +456,25 @@ class CapExWorkflowResolutionService:
         trigger_step = TriggerStepConfig(
             id="trigger_submit",
             name="Proposal Submitted",
+            
+            # ✅ Polymorphic assignment (auto-set by validator from initiator_id)
+            assignment=UserAssignment(users=[initiator_id]),
+            
+            # Entity context
             entity_type="CapExProposal",
             entity_id=proposal.id,
             entity_number=proposal.proposal_no,
             entity_name=proposal.name,
+            
+            # Initiator details
             initiator_id=initiator_id,
             initiator_name=submitter_name,
             initiator_email=submitter_email,
+            
+            # Trigger details
             triggered_at=proposal.submitted_at or datetime.now(timezone.utc),
-            assigned_to_users=[initiator_id],
-            # status defaults to 'completed' - trigger is a record of past action
+            
+            # Metadata (entity-specific)
             metadata={
                 "proposal_no": proposal.proposal_no,
                 "amount": float(proposal.amount),
