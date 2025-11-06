@@ -217,7 +217,7 @@ public class ApprovalStepConfig {
     private String stepName;
     private Assignment assignment;
     private StatusEnum status;
-    
+
     // Getters, setters, validation...
 }
 
@@ -512,14 +512,14 @@ class ApprovalStepConfig(BaseModel):
        let stepName: String
        let assignment: Assignment
    }
-   
+
    // Type-safe API calls
    let client = WorkflowAPI()
    let request = CreateWorkflowRequest(
        name: "CapEx Flow",
        definition: WorkflowDefinitionData(...)
    )
-   
+
    client.createWorkflow(request) { response, error in
        // Handle response
    }
