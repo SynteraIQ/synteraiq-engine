@@ -1,20 +1,17 @@
 """
 CapEx Approval Query Service
 
-READ-ONLY service for approval listing and detail views.
-Orchestrates queries across proposal, workflow, and user domains
-to provide complete data for approval UX in a single API call.
+READ-ONLY service for listing approvals.
+Returns enriched proposal data for workflows assigned to a user.
 
 ARCHITECTURE:
-- This is a QUERY service (read-only)
-- For ACTIONS (approve/reject/hold), use WorkflowApprovalService
-- Handles RBAC at service layer (router makes single service call)
-- Orchestrates calls to WorkflowQueryService + ProposalService
+- Fetches workflow runs (with optional user assignment filter)
+- Returns enriched proposal data
+- Frontend calls WorkflowQueryService separately for workflow steps/detail
 
 DOMAIN:
 - Lives in CapEx domain (knows about proposals)
-- Depends on Workflow domain (queries workflows)
-- When we add PurchaseOrders, we'll have POApprovalQueryService
+- Delegates to WorkflowQueryService for workflow data
 """
 
 from typing import Dict, Any, Optional, List
@@ -32,20 +29,14 @@ logger = get_logger(__name__)
 
 class ApprovalQueryService:
     """
-    Read-only query service for approval UX.
+    Query service for listing approvals.
 
-    Orchestrates data from multiple domains (workflow, proposal, user)
-    to provide everything approver needs in single API call.
+    Returns enriched proposals for workflows (with optional user assignment filter).
 
-    Methods:
-    - list_approvals_for_user() - List with proposal summary
-    - get_approval_detail() - Complete detail for decision-making
-
-    NOT included (use WorkflowApprovalService):
-    - approve_step()
-    - reject_step()
-    - hold_workflow()
-    - release_workflow()
+    Frontend calls:
+    - This service → Get approval list (enriched proposals)
+    - WorkflowQueryService → Get workflow steps/detail
+    - WorkflowStepOrchestrationService → Approve/reject/hold actions
     """
 
     def __init__(self, session: AsyncSession):
@@ -90,27 +81,27 @@ class ApprovalQueryService:
         offset: int = 0
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        List approvals for a user with proposal summary and workflow progress.
+        List proposals that have active workflows.
 
-        Orchestrates:
-        1. Fetch workflow runs (assigned to this user or all if user_id is None)
-        2. Batch fetch proposals
-        3. Batch fetch step runs for progress
-        4. Combine into enriched response
+        Flow:
+        1. Fetch workflow runs
+        2. Filter by user assignment (if my_approvals=True)
+        3. Batch fetch and enrich proposals
+        4. Return enriched proposals
 
         Args:
-            user_id: User to get approvals for (None = all approvals)
+            user_id: User ID for filtering (None = all)
             account_id: Account ID (RBAC)
             workspace_id: Workspace ID (RBAC)
-            my_approvals: If True, filter to only approvals assigned to user_id
+            my_approvals: If True, filter to workflows assigned to user
             status: Filter by workflow status
             category: Filter by proposal category
-            search_term: Search in proposal/workflow
+            search_term: Search term
             limit: Page size
             offset: Page offset
 
         Returns:
-            ServiceResult with enriched approval list
+            ServiceResult with list of enriched proposals
         """
         try:
             logger.info(
@@ -118,8 +109,7 @@ class ApprovalQueryService:
                 f"my_approvals={my_approvals}, status={status}, category={category}"
             )
 
-            # TODO: RBAC check - user can access this workspace
-            # await self.rbac_service.check_workspace_access(user_id, workspace_id)
+
 
             # 1. Get workflow runs via WorkflowQueryService
             result = await self.workflow_query_service.list_workflow_runs(
@@ -190,109 +180,5 @@ class ApprovalQueryService:
             logger.error(f"Error listing approvals: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to list approvals",
-                errors=[str(e)]
-            )
-
-    async def get_approval_detail(
-        self,
-        workflow_run_id: UUID,
-        user_id: UUID,
-        account_id: UUID,
-        workspace_id: UUID
-    ) -> ServiceResult[Dict[str, Any]]:
-        """
-        Get COMPLETE approval detail for decision-making.
-
-        Returns EVERYTHING approver needs in ONE call:
-        - Complete proposal details (all fields)
-        - Attachments
-        - Budget information
-        - Workflow progress
-        - Previous approvals (timeline)
-        - Next approvals (what happens after me)
-        - SLA information
-        - Available actions (can I approve/reject/hold/delegate?)
-
-        This is the "Note for Approval" view - all context in one response.
-
-        Args:
-            workflow_run_id: Workflow run ID
-            user_id: Current user (for RBAC and "my role" info)
-            account_id: Account ID (RBAC)
-            workspace_id: Workspace ID (RBAC)
-
-        Returns:
-            ServiceResult with complete approval context
-        """
-        try:
-            logger.info(
-                f"Getting approval detail | workflow_run={workflow_run_id}, "
-                f"user={user_id}"
-            )
-
-            # TODO: RBAC check - user can access this workflow/proposal
-            # await self.rbac_service.check_workflow_access(user_id, workflow_run_id)
-
-            # 1. Get workflow run via WorkflowQueryService
-            workflow_result = await self.workflow_query_service.get_workflow_run(
-                workflow_run_id=workflow_run_id,
-                account_id=account_id
-            )
-
-            if not workflow_result.success or not workflow_result.data:
-                return ServiceResult.error_result(
-                    message=f"Workflow {workflow_run_id} not found",
-                    errors=["WORKFLOW_NOT_FOUND"]
-                )
-
-            workflow_run = workflow_result.data
-
-            # 2. Get complete proposal
-            from ..proposal import CapExProposalService
-            proposal_service = CapExProposalService(self.session)
-
-            proposal_result = await proposal_service.get_proposal_with_result(
-                proposal_id=workflow_run.entity_id,
-                workspace_id=workspace_id
-            )
-
-            if not proposal_result.success:
-                return ServiceResult.error_result(
-                    message="Proposal not found",
-                    errors=["PROPOSAL_NOT_FOUND"]
-                )
-
-            proposal_data = proposal_result.data
-
-            # 3. Get workflow detail (steps, timeline)
-            from core_platform.services.workflow.execution import WorkflowQueryService
-            workflow_query_service = WorkflowQueryService(self.session)
-
-            workflow_result = await workflow_query_service.get_workflow_detail(
-                run_id=workflow_run_id,  # ✅ Correct parameter name
-                account_id=account_id
-            )
-
-            if not workflow_result.success:
-                return ServiceResult.error_result(
-                    message="Workflow detail not found",
-                    errors=["WORKFLOW_DETAIL_NOT_FOUND"]
-                )
-
-            workflow_data = workflow_result.data
-
-            # 4. Build response
-            return ServiceResult.success_result(
-                message="Approval detail retrieved",
-                data={
-                    "proposal": proposal_data,
-                    "workflow": workflow_data
-                }
-            )
-
-        except Exception as e:
-            logger.error(f"Error getting approval detail: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to get approval detail",
                 errors=[str(e)]
             )
