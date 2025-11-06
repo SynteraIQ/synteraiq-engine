@@ -27,7 +27,7 @@ Disabled Endpoints (2) - Nice-to-have features:
 """
 
 import logging
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from uuid import UUID
 from datetime import datetime
 from fastapi import APIRouter, Query, Body, status, Depends
@@ -66,6 +66,31 @@ router = APIRouter(
 # Request Models (for step actions)
 # ============================================================================
 
+class WorkflowStepActionRequest(BaseModel):
+    """Unified request for all workflow step actions"""
+    action: Literal["approve", "reject", "hold", "release"] = Field(
+        ...,
+        description="Action to perform on the workflow step"
+    )
+    comment: Optional[str] = Field(
+        None,
+        description="Optional comment/reason for the action"
+    )
+    reason: Optional[str] = Field(
+        None,
+        description="Optional reason for the action (alias for comment)"
+    )
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "action": "approve",
+                "comment": "Approved - looks good"
+            }
+        }
+
+
+# Legacy request models (kept for backward compatibility if needed)
 class ApproveStepRequest(BaseModel):
     """Request for approving a workflow step"""
     comment: Optional[str] = Field(None, description="Optional approval comment")
@@ -797,6 +822,100 @@ async def get_step_run(
 #    ✅ Consistent with business terminology
 # ============================================================================
 
+
+# ============================================================================
+# Unified Workflow Step Action (Consolidated Endpoint - Temporal First)
+# ============================================================================
+@router.post("/{run_id}/steps/{step_id}/action")
+async def execute_step_action(
+    run_id: UUID,
+    step_id: str,
+    request: WorkflowStepActionRequest = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.execute")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Execute an action on a specific workflow step (UNIFIED - handles all actions).
+
+    This is the SINGLE endpoint for ALL workflow step actions:
+    - approve: Approve a workflow step
+    - reject: Reject a workflow step
+    - hold: Put a workflow step on hold
+    - release: Release a workflow step from hold
+
+    Actions work for all entity types:
+    - CapEx proposal approvals
+    - Purchase order approvals
+    - Invoice approvals
+    - Any future entity approvals
+
+    Flow:
+    1. Validates user can execute action (RBAC)
+    2. Routes to appropriate service method based on action type
+    3. Sends signal to Temporal
+    4. Temporal calls activity
+    5. Activity updates domain entity (CapEx, PO, etc.)
+
+    Database updates happen via Temporal activities (Temporal-first!).
+    """
+    handler = ServiceHandler(session, current_user)
+
+    # Determine the service method based on action
+    method_name = f"{request.action}_step"
+
+    # Use comment or reason (they're aliases)
+    action_comment = request.comment or request.reason or ""
+
+    # Build kwargs for service call based on action type
+    kwargs = {
+        "workflow_run_id": run_id,
+        "step_id": step_id,
+        "user_id": current_user.id,
+        "account_id": current_user.account_id,
+        "workspace_id": current_user.workspace_id
+    }
+
+    # Add action-specific parameters
+    if request.action == "approve":
+        kwargs["comment"] = action_comment
+    elif request.action in ["reject", "hold"]:
+        kwargs["reason"] = action_comment
+    elif request.action == "release":
+        kwargs["comment"] = action_comment
+
+    # Execute service method
+    service_result = await handler.execute_service(
+        service_class=WorkflowStepOrchestrationService,
+        method_name=method_name,
+        **kwargs
+    )
+
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else f"{request.action.upper()}_ERROR"
+        )
+
+    # Return success with action-specific message
+    action_messages = {
+        "approve": "Approval signal sent successfully",
+        "reject": "Rejection signal sent successfully",
+        "hold": "Hold signal sent successfully",
+        "release": "Release signal sent successfully"
+    }
+
+    return handler.success_response(
+        data=service_result.data,
+        message=action_messages.get(request.action, "Action completed successfully")
+    )
+
+
+# ============================================================================
+# Legacy Endpoints (Deprecated - use /action endpoint instead)
+# ============================================================================
+# Note: These are kept for backward compatibility but should be migrated to use
+# the unified /action endpoint above
 
 # ============================================================================
 # Approve Workflow Step (Semantic Action - Temporal First)
