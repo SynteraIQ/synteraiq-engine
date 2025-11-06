@@ -23,23 +23,29 @@ class StepRunMapper(BaseDisplayMapper):
 
     @classmethod
     def to_dict(
-        cls,
-        step_run: StepRun,
+        cls, 
+        step_run: StepRun, 
         users_map: Optional[Dict[str, Dict[str, Any]]] = None,
-        current_user_id: Optional[str] = None
+        current_user_id: Optional[str] = None,
+        current_user_platform_roles: Optional[set] = None,
+        current_user_business_roles: Optional[set] = None
     ) -> Dict[str, Any]:
         """
         Convert StepRun entity to dict with display fields.
-
+        
         Args:
             step_run: StepRun entity
             users_map: Optional map of user IDs to user info (name, email) for resolving names
             current_user_id: Optional current user ID for computing permissions (can_approve, can_reject, etc.)
-
+            current_user_platform_roles: Optional set of platform role IDs/slugs/names the current user has
+            current_user_business_roles: Optional set of business role IDs/codes/names the current user has
+            
         Returns:
             Dict with all fields including _display variants, flattened assignment info, and permissions
         """
         users_map = users_map or {}
+        current_user_platform_roles = current_user_platform_roles or set()
+        current_user_business_roles = current_user_business_roles or set()
 
         # Extract assignment information using helper methods
         assignment_info = step_run.get_assignment_info() if hasattr(step_run, 'get_assignment_info') else {}
@@ -83,11 +89,58 @@ class StepRunMapper(BaseDisplayMapper):
         can_comment = True  # Everyone can comment
 
         if current_user_id and step_run.status == 'pending':
-            # Check if current user is in the resolved assignees
             current_user_id_str = str(current_user_id)
-            resolved_user_ids_str = [str(uid) for uid in resolved_user_ids]
+            user_has_permission = False
 
-            if current_user_id_str in resolved_user_ids_str:
+            # Check permission based on assignment type
+            if assignment_type == 'user':
+                # For user assignments, check if current user is in resolved_user_ids
+                resolved_user_ids_str = [str(uid) for uid in resolved_user_ids]
+                user_has_permission = current_user_id_str in resolved_user_ids_str
+
+            elif assignment_type == 'business_role':
+                # For business role assignments, check if user has the required role
+                # Check role_id, role_code, and role_name
+                role_id = assignment_info.get('role_id')
+                role_code = assignment_info.get('role_code')
+                role_name = assignment_info.get('role_name')
+
+                user_has_permission = (
+                    (role_id and str(role_id) in current_user_business_roles) or
+                    (role_code and role_code in current_user_business_roles) or
+                    (role_name and role_name in current_user_business_roles)
+                )
+
+            elif assignment_type == 'role':
+                # For platform roles, check if user has the required role OR is in resolved_user_ids
+                # Check role_id, role_slug, and role_name
+                role_id = assignment_info.get('role_id')
+                role_slug = assignment_info.get('role_slug')
+                role_name = assignment_info.get('role_name')
+                
+                has_role = (
+                    (role_id and str(role_id) in current_user_platform_roles) or
+                    (role_slug and role_slug in current_user_platform_roles) or
+                    (role_name and role_name in current_user_platform_roles)
+                )
+                
+                # Also check resolved_user_ids (if runtime resolution was done)
+                resolved_user_ids_str = [str(uid) for uid in resolved_user_ids]
+                is_resolved = current_user_id_str in resolved_user_ids_str
+                
+                user_has_permission = has_role or is_resolved
+
+            elif assignment_type == 'dynamic':
+                # For dynamic assignments, check if user is in resolved_user_ids (runtime resolved)
+                resolved_user_ids_str = [str(uid) for uid in resolved_user_ids]
+                user_has_permission = current_user_id_str in resolved_user_ids_str
+
+            elif assignment_type == 'none':
+                # No assignment - typically system/automated steps
+                user_has_permission = False
+
+            # If user has permission, set approve/reject flags
+            if user_has_permission:
                 can_approve = True
                 can_reject = True
 

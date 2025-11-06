@@ -1937,6 +1937,143 @@ class UserService(BaseService):
                 "message": "Password reset failed. Please try again."
             }
 
+    async def get_user_platform_role_identifiers(
+        self,
+        user_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get all platform role identifiers (IDs, slugs, names) for a user.
+        
+        Used for permission checking in workflow approvals.
+        
+        Args:
+            user_id: User ID
+            account_id: Account ID for tenant isolation
+            
+        Returns:
+            ServiceResult with set of role identifiers
+        """
+        try:
+            from core_platform.services.core.user_role_service import UserRoleService
+            
+            # Get user's platform roles via UserRoleService
+            user_role_service = UserRoleService(self.session)
+            roles_result = await user_role_service.get_user_roles(
+                user_id=user_id,
+                account_id=account_id,
+                include_inherited=True
+            )
+            
+            identifiers = set()
+            role_details = []
+            
+            if roles_result.success and roles_result.data:
+                roles_list = roles_result.data.get('roles', [])
+                
+                for role_data in roles_list:
+                    # Add all identifiers (for flexible matching)
+                    identifiers.add(role_data['role_id'])
+                    identifiers.add(role_data['role_slug'])
+                    identifiers.add(role_data['role_name'])
+                    
+                    role_details.append({
+                        'id': role_data['role_id'],
+                        'slug': role_data['role_slug'],
+                        'name': role_data['role_name'],
+                        'description': role_data.get('description')
+                    })
+            
+            return ServiceResult.success_result(
+                message=f"Retrieved {len(role_details)} platform roles for user",
+                data={
+                    'identifiers': identifiers,  # Set of IDs/slugs/names for permission checks
+                    'roles': role_details  # Detailed role info for display
+                },
+                metadata={
+                    'user_id': str(user_id),
+                    'account_id': str(account_id),
+                    'role_count': len(role_details)
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Failed to get platform roles for user {user_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve user platform roles",
+                errors=[str(e)],
+                metadata={'user_id': str(user_id)}
+            )
+
+    async def get_user_business_role_identifiers(
+        self,
+        user_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get all business role identifiers (IDs, codes, names) for a user.
+        
+        Used for permission checking in workflow approvals.
+        
+        Args:
+            user_id: User ID
+            account_id: Account ID for tenant isolation
+            
+        Returns:
+            ServiceResult with set of role identifiers
+        """
+        try:
+            from core_platform.repositories.playbook.business_role import BusinessRoleRepository
+            from core_platform.repositories.playbook.business_role_user import BusinessRoleUserRepository
+            
+            # Get user's business role assignments
+            br_user_repo = BusinessRoleUserRepository(self.session)
+            user_business_role_assignments = await br_user_repo.find_by_user_id(user_id)
+            
+            # Get business role IDs
+            business_role_ids = [assignment.business_role_id for assignment in user_business_role_assignments]
+            
+            identifiers = set()
+            role_details = []
+            
+            if business_role_ids:
+                br_repo = BusinessRoleRepository(self.session)
+                business_roles = await br_repo.get_by_ids(business_role_ids)
+                
+                for br in business_roles:
+                    # Add all identifiers (for flexible matching)
+                    identifiers.add(str(br.id))
+                    identifiers.add(br.code)
+                    identifiers.add(br.name)
+                    
+                    role_details.append({
+                        'id': str(br.id),
+                        'code': br.code,
+                        'name': br.name,
+                        'description': br.description
+                    })
+            
+            return ServiceResult.success_result(
+                message=f"Retrieved {len(role_details)} business roles for user",
+                data={
+                    'identifiers': identifiers,  # Set of IDs/codes/names for permission checks
+                    'roles': role_details  # Detailed role info for display
+                },
+                metadata={
+                    'user_id': str(user_id),
+                    'account_id': str(account_id),
+                    'role_count': len(role_details)
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Failed to get business roles for user {user_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve user business roles",
+                errors=[str(e)],
+                metadata={'user_id': str(user_id)}
+            )
+
     async def _send_welcome_email(
         self,
         user: User,
