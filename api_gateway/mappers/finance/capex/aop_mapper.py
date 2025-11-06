@@ -198,11 +198,11 @@ class AOPMapper(BaseDisplayMapper):
             logger.warning(f"Failed to access department entity: {e}")
             project_dict['department_name'] = None
 
-        # Add year allocations if present (with currency for formatting)
+        # Add year allocations if present (uses default INR currency for formatting)
         try:
             if hasattr(project, 'years') and project.years:
                 project_dict['years'] = [
-                    AOPMapper.to_year_response(year, currency)
+                    AOPMapper.to_year_response(year)
                     for year in project.years
                 ]
             else:
