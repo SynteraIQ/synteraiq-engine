@@ -162,114 +162,65 @@ class ApprovalQueryService:
 
             logger.info(f"Returning {len(workflow_runs)} workflow runs")
 
-            # 2. Get proposal IDs from workflow runs
+            # 2. Batch fetch step runs for all workflows (if we need them)
+            workflow_run_ids = [wr.id for wr in workflow_runs]
+            from core_platform.repositories.workflow.step_run import StepRunRepository
+            step_run_repo = StepRunRepository(self.session)
+            all_step_runs = await step_run_repo.find_by_workflow_run_ids(workflow_run_ids)
+
+            # Group step_runs by workflow_run_id
+            steps_by_workflow = {}
+            for step_run in all_step_runs:
+                if step_run.workflow_run_id not in steps_by_workflow:
+                    steps_by_workflow[step_run.workflow_run_id] = []
+                steps_by_workflow[step_run.workflow_run_id].append(step_run)
+
+            logger.info(f"Fetched step runs for {len(steps_by_workflow)} workflows")
+
+            # 3. Batch fetch and enrich proposals
             proposal_ids = [wr.entity_id for wr in workflow_runs]
-            logger.info(f"Need to fetch {len(proposal_ids)} proposals: {[str(pid) for pid in proposal_ids]}")
+            logger.info(f"Fetching {len(proposal_ids)} proposals")
 
-            # 3. Fetch each proposal individually by ID (ensures we get the correct proposals)
-            from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
-            proposals_map = {}
+            proposals = await self.proposal_repo.find_by_ids(proposal_ids, account_id)
+            enriched_proposals = await self.proposal_service._enrich_proposals_batch(proposals)
 
-            for proposal_id in proposal_ids:
-                try:
-                    logger.debug(f"Fetching proposal {proposal_id}...")
-                    proposal_result = await self.proposal_service.get_proposal_with_result(
-                        proposal_id=proposal_id,
-                        workspace_id=workspace_id
-                    )
+            proposals_map = {str(p['proposal'].id): p for p in enriched_proposals}
+            logger.info(f"Enriched {len(proposals_map)} proposals")
 
-                    if proposal_result.success:
-                        proposal_data = proposal_result.data
-                        logger.debug(f"Proposal {proposal_id} type: {type(proposal_data).__name__}")
-
-                        # Helper to convert entity to dict without validation
-                        def entity_to_dict(obj):
-                            """Convert SQLAlchemy entity to dict, handling None values."""
-                            if isinstance(obj, dict):
-                                return obj
-
-                            result = {}
-                            # Get all table columns
-                            for col in obj.__table__.columns:
-                                value = getattr(obj, col.name, None)
-                                if value is not None:
-                                    if hasattr(value, 'isoformat'):
-                                        value = value.isoformat()
-                                    elif isinstance(value, UUID):
-                                        value = str(value)
-                                result[col.name] = value
-
-                            # Also include computed properties that might be loaded
-                            for attr_name in ['creator_display_name', 'department_name',
-                                            'workspace_name', 'current_approver_name',
-                                            'workflow_status', 'approval_level']:
-                                if hasattr(obj, attr_name):
-                                    value = getattr(obj, attr_name, None)
-                                    if value is not None:
-                                        result[attr_name] = value
-
-                            return result
-
-                        # Convert to dict and flatten if needed
-                        if isinstance(proposal_data, dict):
-                            # Check if dict has nested 'proposal' key (enriched format)
-                            if 'proposal' in proposal_data:
-                                logger.debug(f"Dict has 'proposal' key, flattening structure")
-                                nested_proposal = proposal_data['proposal']
-
-                                # If nested proposal is an entity, convert it
-                                if not isinstance(nested_proposal, dict):
-                                    proposal_dict = entity_to_dict(nested_proposal)
-                                else:
-                                    proposal_dict = nested_proposal
-
-                                # Merge any top-level enriched fields (like creator_name, department_name)
-                                for key, value in proposal_data.items():
-                                    if key != 'proposal' and key not in proposal_dict:
-                                        proposal_dict[key] = value
-                            else:
-                                # Direct dict, use as-is
-                                proposal_dict = proposal_data
-                            logger.debug(f"Using dict format")
-                        else:
-                            # It's an entity object
-                            logger.debug(f"Converting entity to dict")
-                            proposal_dict = entity_to_dict(proposal_data)
-
-                        proposals_map[str(proposal_id)] = proposal_dict
-                        proposal_name = proposal_dict.get('name', 'Unknown')
-                        logger.info(f"✅ Successfully fetched proposal {proposal_id} ({proposal_name})")
-                    else:
-                        logger.warning(f"❌ Failed to fetch proposal {proposal_id}: {proposal_result.message}")
-                except Exception as e:
-                    logger.error(f"❌ Error fetching proposal {proposal_id}: {e}", exc_info=True)
-                    continue
-
-            logger.info(f"Successfully fetched {len(proposals_map)} out of {len(proposal_ids)} proposals")
-
-            # 4. Batch fetch workflow details (delegate to WorkflowQueryService!)
-            # ✅ No direct StepRun access - use WorkflowQueryService
-            workflow_details_map = {}
-            for workflow_run in workflow_runs:
-                detail_result = await self.workflow_query_service.get_workflow_detail(
-                    run_id=workflow_run.id,  # ✅ Correct parameter name
-                    account_id=account_id
-                )
-
-                if detail_result.success:
-                    workflow_details_map[workflow_run.id] = detail_result.data
-
-            logger.info(f"Fetched workflow details for {len(workflow_details_map)} workflows")
-
-            # 5. Build STRUCTURED approval items (clear separation!)
+            # 4. Build workflow details from WorkflowRun entities + step_runs
             enriched_approvals = []
             for workflow_run in workflow_runs:
                 proposal_data = proposals_map.get(str(workflow_run.entity_id))
-                workflow_detail = workflow_details_map.get(workflow_run.id, {})
-
                 if not proposal_data:
                     logger.warning(f"Proposal {workflow_run.entity_id} not found in proposals_map")
                     continue
+
+                # Build workflow_detail from entities we already have
+                workflow_step_runs = steps_by_workflow.get(workflow_run.id, [])
+
+                # Convert step_runs to dict format
+                steps_dicts = []
+                for step_run in workflow_step_runs:
+                    steps_dicts.append({
+                        'id': str(step_run.id),
+                        'workflow_run_id': str(step_run.workflow_run_id),
+                        'step_id': step_run.step_id,
+                        'step_name': step_run.step_name,
+                        'step_type': step_run.step_type,
+                        'status': step_run.status,
+                        'started_at': step_run.started_at.isoformat() if step_run.started_at else None,
+                        'completed_at': step_run.completed_at.isoformat() if step_run.completed_at else None,
+                    })
+
+                workflow_detail = {
+                    'workflow_run': {
+                        'id': str(workflow_run.id),
+                        'run_number': workflow_run.run_number,
+                        'status': workflow_run.status,
+                        'started_at': workflow_run.started_at.isoformat() if workflow_run.started_at else None,
+                    },
+                    'steps': steps_dicts
+                }
 
                 # Build structured approval item
                 approval_item = await self._build_structured_approval_item(
