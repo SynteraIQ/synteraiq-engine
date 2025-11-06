@@ -636,52 +636,6 @@ async def execute_step_action(
 
 
 # ============================================================================
-# Get Workflow Run History
-# ============================================================================
-@router.get("/{run_id}/history")
-async def get_workflow_run_history(
-    run_id: UUID,
-    _: bool = Depends(PermissionChecker("workflow.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get workflow run execution history.
-
-    - Timeline of all events
-    - Step transitions
-    - State changes
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    service_result = await handler.execute_service(
-        service_class=WorkflowQueryService,
-        method_name="get_workflow_history",
-        run_id=run_id,
-        account_id=current_user.account_id
-    )
-
-    if not service_result.success:
-        if "not found" in service_result.message.lower():
-            handler.error_response(
-                message=f"Workflow run {run_id} not found",
-                code="NOT_FOUND",
-                status_code=404
-            )
-        else:
-            handler.error_response(
-                message=service_result.message,
-                code=service_result.errors[0] if service_result.errors else "HISTORY_ERROR"
-            )
-
-    return handler.success_response(
-        data=service_result.data,
-        message="History retrieved successfully"
-    )
-
-
-# ============================================================================
 # Get Pending Actions
 # ============================================================================
 @router.get("/pending-actions")
