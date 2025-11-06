@@ -537,7 +537,7 @@ class WorkflowQueryService(BaseService):
                             {'id': approver, 'name': f"Approver {approver}"}
                             for approver in assigned_to
                         ]
-                    
+
                     # Get assignment info for display
                     try:
                         assignment_info = step_run.get_assignment_info()

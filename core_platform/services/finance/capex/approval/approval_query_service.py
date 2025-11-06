@@ -23,9 +23,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories.finance.capex import CapExProposalRepository
-from core_platform.repositories.workflow import WorkflowRunRepository, StepRunRepository
 from core_platform.services.interfaces.service_protocols import ServiceResult
-from core_platform.services.workflow.assignment_resolver import AssignmentResolver
 from core_platform.exceptions import BusinessException
 from core_platform.utils.logging import get_logger
 
@@ -53,13 +51,10 @@ class ApprovalQueryService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.proposal_repo = CapExProposalRepository(session)
-        self.workflow_run_repo = WorkflowRunRepository(session)
-        self.step_run_repo = StepRunRepository(session)
-        self.assignment_resolver = AssignmentResolver(session)
 
-        # Lazy-load proposal service for enrichment
+        # Lazy-load services (dependency injection)
         self._proposal_service = None
-        self._workflow_definition_repo = None
+        self._workflow_query_service = None
 
     @property
     def proposal_service(self):
@@ -70,12 +65,17 @@ class ApprovalQueryService:
         return self._proposal_service
 
     @property
-    def workflow_definition_repo(self):
-        """Lazy-load WorkflowDefinitionRepository for step config lookup."""
-        if self._workflow_definition_repo is None:
-            from core_platform.repositories.workflow import WorkflowDefinitionRepository
-            self._workflow_definition_repo = WorkflowDefinitionRepository(self.session)
-        return self._workflow_definition_repo
+    def workflow_query_service(self):
+        """
+        Lazy-load WorkflowQueryService for workflow/step queries.
+
+        ARCHITECTURE: CapEx approval service should NOT access StepRun directly!
+        It should delegate to generic WorkflowQueryService.
+        """
+        if self._workflow_query_service is None:
+            from core_platform.services.workflow.execution import WorkflowQueryService
+            self._workflow_query_service = WorkflowQueryService(self.session)
+        return self._workflow_query_service
 
     async def list_approvals_for_user(
         self,
@@ -144,9 +144,19 @@ class ApprovalQueryService:
                 workflow_defs_cache = {}
 
                 for workflow_run in workflow_runs:
-                    # Get pending steps for this workflow
-                    steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run.id)
-                    pending_steps = [s for s in steps if s.status == 'pending']
+                    # ✅ Delegate to WorkflowQueryService instead of direct StepRun access
+                    workflow_detail_result = await self.workflow_query_service.get_workflow_detail(
+                        workflow_run_id=workflow_run.id,
+                        account_id=account_id
+                    )
+
+                    if not workflow_detail_result.success:
+                        logger.warning(f"Could not get workflow detail for {workflow_run.id}")
+                        continue
+
+                    workflow_data = workflow_detail_result.data
+                    steps = workflow_data.get('steps', [])
+                    pending_steps = [s for s in steps if s.get('status') == 'pending']
                     logger.debug(f"Workflow {workflow_run.id}: found {len(pending_steps)} pending steps")
 
                     # Get workflow definition (with caching)
@@ -299,28 +309,25 @@ class ApprovalQueryService:
 
             logger.info(f"Successfully fetched {len(proposals_map)} out of {len(proposal_ids)} proposals")
 
-            # 4. Batch fetch step runs for workflow progress
-            workflow_run_ids = [wr.id for wr in workflow_runs]
-            all_step_runs = await self.step_run_repo.find_by_workflow_run_ids(workflow_run_ids)
-            step_runs_map = {}
-            for step in all_step_runs:
-                if step.workflow_run_id not in step_runs_map:
-                    step_runs_map[step.workflow_run_id] = []
-                step_runs_map[step.workflow_run_id].append(step)
+            # 4. Batch fetch workflow details (delegate to WorkflowQueryService!)
+            # ✅ No direct StepRun access - use WorkflowQueryService
+            workflow_details_map = {}
+            for workflow_run in workflow_runs:
+                detail_result = await self.workflow_query_service.get_workflow_detail(
+                    workflow_run_id=workflow_run.id,
+                    account_id=account_id
+                )
 
-            # Log step ordering for debugging
-            if step_runs_map:
-                sample_wf_id = list(step_runs_map.keys())[0]
-                sample_steps = step_runs_map[sample_wf_id]
-                logger.info(f"Step ordering for workflow {sample_wf_id}:")
-                for step in sample_steps:
-                    logger.info(f"  Seq {step.sequence}: {step.step_name} ({step.status})")
+                if detail_result.success:
+                    workflow_details_map[workflow_run.id] = detail_result.data
+
+            logger.info(f"Fetched workflow details for {len(workflow_details_map)} workflows")
 
             # 5. Build STRUCTURED approval items (clear separation!)
             enriched_approvals = []
             for workflow_run in workflow_runs:
                 proposal_data = proposals_map.get(str(workflow_run.entity_id))
-                step_runs = step_runs_map.get(workflow_run.id, [])
+                workflow_detail = workflow_details_map.get(workflow_run.id, {})
 
                 if not proposal_data:
                     logger.warning(f"Proposal {workflow_run.entity_id} not found in proposals_map")
@@ -329,8 +336,7 @@ class ApprovalQueryService:
                 # Build structured approval item with user permissions
                 approval_item = await self._build_structured_approval_item(
                     proposal=proposal_data,  # Already enriched!
-                    workflow_run=workflow_run,
-                    step_runs=step_runs,
+                    workflow_detail=workflow_detail,  # From WorkflowQueryService
                     user_id=user_id,
                     account_id=account_id
                 )
@@ -499,8 +505,7 @@ class ApprovalQueryService:
     async def _build_structured_approval_item(
         self,
         proposal: Dict[str, Any],
-        workflow_run: 'WorkflowRun',
-        step_runs: List['StepRun'],
+        workflow_detail: Dict[str, Any],  # ✅ From WorkflowQueryService, not raw StepRun entities!
         user_id: Optional[UUID] = None,
         account_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
@@ -515,72 +520,80 @@ class ApprovalQueryService:
 
         This makes it very clear what data belongs to which domain!
         """
-        # Calculate workflow progress
-        total_steps = len(step_runs)
-        completed_steps = sum(1 for s in step_runs if s.status in ['completed', 'approved'])
-        progress_percentage = workflow_run.progress_percentage or 0
+        # ✅ Extract workflow data from WorkflowQueryService response
+        # workflow_detail already has all the progress info we need!
+        workflow_info = workflow_detail.get('workflow', {})
+        steps = workflow_detail.get('steps', [])
 
-        # Find current step name
+        # Calculate progress
+        total_steps = len(steps)
+        completed_steps = sum(1 for s in steps if s.get('status') in ['completed', 'approved'])
+
+        # Find current step
         current_step_name = None
-        for step in step_runs:
-            if step.step_id == workflow_run.current_step:
-                current_step_name = step.step_name
+        for step in steps:
+            if step.get('status') == 'pending':
+                current_step_name = step.get('step_name')
                 break
-
-        # If no current step, use first pending
-        if not current_step_name:
-            for step in step_runs:
-                if step.status == 'pending':
-                    current_step_name = step.step_name
-                    break
 
         return {
             # ✅ Proposal domain - ALL enriched proposal data (50+ fields!)
             "proposal": proposal,
 
-            # ✅ Workflow domain - Progress and identification (no steps - use workflow API for that)
+            # ✅ Workflow domain - Progress and identification
+            # Data from WorkflowQueryService (no direct entity access!)
             "workflow": {
-                "workflow_run_id": str(workflow_run.id),
-                "run_number": workflow_run.run_number,
-                "status": workflow_run.status,
-                "started_at": workflow_run.started_at.isoformat() if workflow_run.started_at else None,
-                "progress_percentage": progress_percentage,
+                "workflow_run_id": workflow_info.get('id'),
+                "run_number": workflow_info.get('run_number'),
+                "status": workflow_info.get('status'),
+                "started_at": workflow_info.get('started_at'),
+                "progress_percentage": workflow_info.get('progress_percentage', 0),
                 "total_steps": total_steps,
                 "completed_steps": completed_steps,
-                "current_step_id": workflow_run.current_step,
-                "current_step_name": current_step_name
+                "current_step_name": current_step_name,
+
+                # Include steps summary for UI
+                "steps": steps  # Already processed by WorkflowQueryService with helper methods!
             }
         }
 
     async def _get_my_role_in_workflow(
         self,
-        workflow_run: 'WorkflowRun',
+        workflow_detail: Dict[str, Any],
         user_id: UUID
     ) -> Dict[str, Any]:
-        """Determine user's role in this workflow."""
+        """
+        Determine user's role in this workflow.
 
-        # Get step runs for this workflow
-        step_runs = await self.step_run_repo.find_by_workflow_run_id(workflow_run.id)
+        Args:
+            workflow_detail: Workflow detail from WorkflowQueryService
+            user_id: User ID to check
 
-        # Find my step (where I'm the actor or assignee)
+        Returns:
+            Dict with user's role info
+        """
+        # ✅ Use workflow_detail from WorkflowQueryService (no direct StepRun access!)
+        steps = workflow_detail.get('steps', [])
+        workflow_info = workflow_detail.get('workflow', {})
+        current_step_id = workflow_info.get('current_step')
+
+        # Find my step (where I'm assigned)
         my_step = None
-        for step in step_runs:
-            # Check if assigned to me
-            if step.context and isinstance(step.context, dict):
-                assignees = step.context.get('assigned_to', [])
-                assignees_strs = [str(uid) for uid in assignees]
-                if str(user_id) in assignees_strs:
-                    my_step = step
-                    break
+        for step in steps:
+            # Check if assigned to me (data already processed by WorkflowQueryService)
+            assigned_to = step.get('assigned_to', [])
+            if str(user_id) in [str(uid) for uid in assigned_to]:
+                my_step = step
+                break
 
         if my_step:
             return {
-                "step_id": my_step.step_id,
-                "step_name": my_step.step_name,
-                "step_type": my_step.step_type,
-                "is_current_approver": (workflow_run.current_step == my_step.step_id),
-                "my_sequence": my_step.sequence,
-                "business_role": my_step.context.get('business_role') if my_step.context else None
+                "step_id": my_step.get('step_id'),
+                "step_name": my_step.get('step_name'),
+                "step_type": my_step.get('step_type'),
+                "is_current_approver": (current_step_id == my_step.get('step_id')),
+                "my_sequence": my_step.get('sequence'),
+                "assignment": my_step.get('assignment', {})  # From helper methods!
             }
 
         return {
