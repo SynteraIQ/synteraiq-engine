@@ -340,34 +340,28 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                     "error": f"Workflow run {workflow_run_id} not found"
                 }
 
-            # Extract step info from workflow definition (not entity_snapshot!)
-            step_name = params.get("step_name", step_id)  # Default to step_id if not provided
-            step_type = params.get("step_type", "action")  # Default to action if not provided
+            # ✅ Get step configuration from step_run.context (MUCH cleaner!)
+            # Step_run.context['step_config'] contains the complete ApprovalStepConfig
+            # This includes: assigned_to_type, assigned_to_business_role, assigned_to_role, etc.
+
+            # First, try to get existing step_run to access its context
+            from core_platform.repositories.workflow import StepRunRepository
+            step_run_repo = StepRunRepository(session)
+            existing_step_run = await step_run_repo.find_by_workflow_run_and_step_id(
+                workflow_run_id=workflow_run_id,
+                step_id=step_id
+            )
+
+            step_name = params.get("step_name", step_id)
+            step_type = params.get("step_type", "action")
             step_config = None
 
-            # Get step configuration from workflow definition
-            if workflow_run.workflow_definition and workflow_run.workflow_definition.definition:
-                definition = workflow_run.workflow_definition.definition
-
-                # Handle both flat 'steps' and nested 'step_groups' structures
-                workflow_steps = []
-                if isinstance(definition, dict):
-                    workflow_steps = definition.get('steps', [])
-
-                    # If no flat steps, check for step_groups
-                    if not workflow_steps and 'step_groups' in definition:
-                        for group in definition['step_groups']:
-                            if 'steps' in group:
-                                workflow_steps.extend(group['steps'])
-
-                # Find the step by step_id
-                for step in workflow_steps:
-                    if step.get('step_id') == step_id or step.get('id') == step_id:
-                        step_config = step
-                        break
+            if existing_step_run and existing_step_run.context:
+                # ✅ Get step config from step_run context (stored during step creation)
+                step_config = existing_step_run.context.get('step_config')
 
                 if step_config:
-                    # Get step metadata from definition
+                    logger.info(f"  📋 Step config loaded from step_run.context")
                     step_name = step_config.get("name", step_name)
                     step_type = step_config.get("type", step_type)
 
@@ -380,13 +374,17 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
 
                         if timeout_hours:
                             due_at = started_at + timedelta(hours=timeout_hours)
+                else:
+                    logger.warning(f"  ⚠️ step_config not found in step_run.context - will skip runtime resolution")
 
-            # ✅ Runtime Resolution: Resolve users based on assignment_type
+            # ✅ Runtime Resolution: Resolve users based on assigned_to_type
             if step_config and not assigned_to:
-                assignment_type = step_config.get("assignment_type")
+                assigned_to_type = step_config.get("assigned_to_type")  # ✅ Pydantic field name
 
-                # Note: assignment_type values are lowercase enum strings: 'user', 'role', 'business_role', 'dynamic', 'none'
-                if assignment_type in ["role", "business_role", "dynamic"]:
+                logger.info(f"  🔍 Step assigned_to_type: {assigned_to_type}")
+
+                # Note: assigned_to_type values are lowercase enum strings: 'user', 'role', 'business_role', 'dynamic', 'none'
+                if assigned_to_type in ["role", "business_role", "dynamic"]:
                     # Get assignment metadata
                     role_info = (
                         step_config.get('assigned_to_role') or
@@ -397,13 +395,13 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                     )
 
                     logger.info(
-                        f"  🔄 Runtime resolution: Resolving users for {assignment_type.upper()} "
+                        f"  🔄 Runtime resolution: Resolving users for {assigned_to_type.upper()} "
                         f"assignment ({role_info})"
                     )
 
                     try:
                         # BUSINESS_ROLE: Use ApproverResolutionService (we have business_role_id in metadata)
-                        if assignment_type == "business_role":
+                        if assigned_to_type == "business_role":
                             from core_platform.services.workflow.core import ApproverResolutionService
                             from core_platform.repositories.core import BusinessRoleRepository
 
@@ -442,7 +440,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                             entity_type = workflow_run.entity_type
 
                             # Load entity if needed for DYNAMIC resolution
-                            if assignment_type == "dynamic" and entity_id:
+                            if assigned_to_type == "dynamic" and entity_id:
                                 if entity_type == "capex_proposal":
                                     from core_platform.entities.finance.capex import CapExProposal
                                     from sqlalchemy import select
@@ -461,7 +459,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                             )
 
                             # Convert string to AssignmentType enum
-                            assignment_type_enum = AssignmentType(assignment_type)
+                            assignment_type_enum = AssignmentType(assigned_to_type)
 
                             # Resolve assignment
                             assigned_to = await resolve_assignment(
@@ -472,13 +470,13 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
 
                         if assigned_to:
                             logger.info(
-                                f"  ✅ Resolved {len(assigned_to)} user(s) for {assignment_type} "
+                                f"  ✅ Resolved {len(assigned_to)} user(s) for {assigned_to_type.upper()} "
                                 f"assignment ({role_info})"
                             )
                         else:
                             # ⚠️ No users found - log warning but don't fail
                             logger.warning(
-                                f"  ⚠️ No users found for {assignment_type} assignment ({role_info}) "
+                                f"  ⚠️ No users found for {assigned_to_type.upper()} assignment ({role_info}) "
                                 f"in account {workflow_run.account_id}. "
                                 f"Step will remain pending until users are assigned."
                             )
@@ -486,7 +484,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
 
                     except Exception as e:
                         logger.error(
-                            f"  ❌ Failed to resolve users for {assignment_type} assignment ({role_info}): {e}",
+                            f"  ❌ Failed to resolve users for {assigned_to_type.upper()} assignment ({role_info}): {e}",
                             exc_info=True
                         )
                         # Don't fail the workflow - just log and continue

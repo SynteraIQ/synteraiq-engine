@@ -114,6 +114,23 @@ class StepRunRepository(BaseRepository[StepRun]):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def find_by_workflow_run_and_step_id(
+        self,
+        workflow_run_id: UUID,
+        step_id: str
+    ) -> Optional[StepRun]:
+        """
+        Alias for get_by_workflow_and_step_id (for naming consistency).
+
+        Args:
+            workflow_run_id: Workflow run UUID
+            step_id: Step ID string
+
+        Returns:
+            StepRun entity or None if not found
+        """
+        return await self.get_by_workflow_and_step_id(workflow_run_id, step_id)
+
     async def find_approval_steps(
         self,
         account_id: UUID,
