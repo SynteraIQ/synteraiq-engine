@@ -1,29 +1,25 @@
 """
-Workflow Execution Router - CQRS Services (100% Migrated)
+Workflow Execution Router - Clean, Minimal API
 
-Workflow execution management with ServiceHandler pattern.
+Workflow execution management with clean architecture.
 
-Service Migration Complete:
-- WorkflowOrchestrationService (Commands): start, cancel ✓
-- WorkflowApprovalService (Commands): approve, reject, complete ✓
-- WorkflowQueryService (Queries): list, get, search, history, pending ✓
+Active Endpoints (6):
+- GET    /workflows/runs - List workflow runs with filters
+- GET    /workflows/runs/search - Advanced search workflow runs
+- GET    /workflows/runs/{run_id}/detail - Get workflow details with steps and permissions
+- GET    /workflows/runs/{run_id}/steps/{step_id} - Get individual step details
+- POST   /workflows/runs/{run_id}/steps/{step_id}/action - Execute step action (approve/reject/hold/release)
 
-Active Endpoints (15/17):
-- POST   /workflows/runs - start_workflow_run ✓
-- GET    /workflows/runs - list_workflow_runs ✓
-- GET    /workflows/runs/search - search_workflow_runs_get ✓
-- GET    /workflows/runs/{run_id} - get_workflow_run ✓
-- GET    /workflows/runs/{run_id}/detail - get_workflow_detail ✓
-- POST   /workflows/runs/{run_id}/cancel - cancel_workflow_run ✓
-- GET    /workflows/runs/{run_id}/steps/{step_id} - get_step_run ✓
-- POST   /workflows/runs/{run_id}/steps/{step_id}/complete - complete_step_run ✓
-- GET    /workflows/runs/{run_id}/history - get_workflow_run_history ✓
-- GET    /workflows/runs/pending-actions - get_pending_actions ✓
-- POST   /workflows/runs/bulk-complete - bulk_complete_actions ✓
+Removed (not used by frontend):
+- POST   /workflows/runs (start) - Use entity-specific submission endpoints instead
+- POST   /workflows/runs/{run_id}/cancel - Can be re-added if needed
+- GET    /workflows/runs/{run_id}/history - Can be re-added if needed
+- GET    /workflows/runs/pending-actions - Use ApprovalQueryService.list_approvals_for_user instead
+- Specific action endpoints (/approve, /reject, /hold, /release) - Use unified /action endpoint
 
-Disabled Endpoints (2) - Nice-to-have features:
-- POST   /workflows/runs/{run_id}/retry - needs WorkflowOrchestrationService.retry_workflow_run
-- GET    /workflows/runs/analytics - needs WorkflowQueryService.get_analytics
+Services:
+- WorkflowQueryService: list, search, get_workflow_detail, get_step_run
+- WorkflowStepOrchestrationService: approve_step, reject_step, hold_step, release_step
 """
 
 import logging
@@ -130,94 +126,6 @@ def transform_steps_to_response(steps: List[Any]) -> List[Dict[str, Any]]:
     Ensures consistency for step listing endpoints.
     """
     return [transform_step_to_response(step) for step in steps if step]
-
-
-# ============================================================================
-# Start Workflow Run
-# ============================================================================
-@router.post(
-    "",
-    status_code=status.HTTP_201_CREATED,
-    summary="Start workflow run",
-    description="Start a new workflow run from a published definition"
-)
-async def start_workflow_run(
-    request_data: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("workflow.execute")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Start a new workflow run.
-
-    - Resolves published definition by slug + version
-    - Creates immutable snapshot of definition
-    - Builds complete runtime context
-    - Seeds initial step runs
-    - Starts Temporal workflow
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    # Validate input
-    validated_data = WorkflowExecutionValidator.validate_start_workflow_run(request_data)
-
-    # Build final runtime context
-    runtime_context = {
-        "user_id": str(current_user.id),
-        "account_id": str(current_user.account_id),
-        "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
-        "initiated_by": current_user.email,
-        "initiated_at": datetime.now().isoformat(),
-        **validated_data.get("context_extra", {})
-    }
-
-    # Add proposal details if this is a CapEx proposal
-    if validated_data["target_entity_type"] == "CapExProposal":
-        proposal_service_result = await handler.execute_service(
-            service_class=CapExProposalService,
-            method_name="get_proposal",
-            proposal_id=validated_data["target_entity_id"],
-            workspace_id=current_user.workspace_id
-        )
-
-        if proposal_service_result.success and proposal_service_result.data:
-            proposal = proposal_service_result.data.get("proposal")
-            if proposal:
-                runtime_context["proposal_no"] = proposal.get("proposal_no")
-                runtime_context["proposal_title"] = proposal.get("title")
-                runtime_context["amount"] = str(proposal.get("total_amount", 0))
-                runtime_context["department"] = proposal.get("department", "Unknown")
-
-    # Execute service (session already manages transaction via dependency)
-    service_result = await handler.execute_service(
-        service_class=WorkflowOrchestrationService,
-        method_name="start_workflow_run",
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
-        definition_slug=validated_data["definition_slug"],
-        version=validated_data.get("version"),
-        target_entity_type=validated_data["target_entity_type"],
-        target_entity_id=validated_data["target_entity_id"],
-        context=runtime_context,
-        created_by=current_user.id
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "START_ERROR",
-            status_code=422
-        )
-
-    # Transform using consistent helper
-    transformed_data = transform_workflow_run_to_response(service_result.data)
-
-    return handler.success_response(
-        data=transformed_data,
-        message="Workflow run started successfully",
-        status_code=201
-    )
 
 
 # ============================================================================
@@ -442,62 +350,6 @@ async def get_workflow_detail(
 
 
 # ============================================================================
-# Cancel Workflow Run
-# ============================================================================
-@router.post("/{run_id}/cancel")
-async def cancel_workflow_run(
-    run_id: UUID,
-    reason: str = Body(..., description="Cancellation reason"),
-    _: bool = Depends(PermissionChecker("workflow.cancel")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Cancel a running workflow.
-
-    - Marks workflow as cancelled
-    - Cancels all pending steps
-    - Records cancellation reason
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    # Execute service (session already manages transaction via dependency)
-    service_result = await handler.execute_service(
-        service_class=WorkflowOrchestrationService,
-        method_name="cancel_workflow_with_reason",
-        run_id=run_id,
-        reason=reason,
-        cancelled_by=current_user.id,
-        account_id=current_user.account_id
-    )
-
-    if not service_result.success:
-        if "not found" in service_result.message.lower():
-            handler.error_response(
-                message=f"Workflow run {run_id} not found",
-                code="NOT_FOUND",
-                status_code=404
-            )
-        elif "cannot cancel" in service_result.message.lower():
-            handler.error_response(
-                message=service_result.message,
-                code="CANCEL_FORBIDDEN",
-                status_code=403
-            )
-        else:
-            handler.error_response(
-                message=service_result.message,
-                code=service_result.errors[0] if service_result.errors else "CANCEL_ERROR"
-            )
-
-    return handler.success_response(
-        message="Workflow run cancelled successfully"
-    )
-
-
-
-# ============================================================================
 # Get Step Run Details
 # ============================================================================
 @router.get("/{run_id}/steps/{step_id}")
@@ -635,63 +487,3 @@ async def execute_step_action(
     )
 
 
-# ============================================================================
-# Get Pending Actions
-# ============================================================================
-@router.get("/pending-actions")
-async def get_pending_actions(
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    _: bool = Depends(PermissionChecker("workflow.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get pending workflow actions for current user.
-
-    - Manual approval steps waiting for action
-    - Review tasks assigned to user
-    - Sorted by priority and due date
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    # Calculate offset
-    offset = (page - 1) * page_size
-
-    service_result = await handler.execute_service(
-        service_class=WorkflowQueryService,
-        method_name="get_pending_actions",
-        user_id=current_user.id,
-        account_id=current_user.account_id,
-        limit=page_size,
-        offset=offset
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "PENDING_ERROR"
-        )
-
-    # Transform items
-    # Transform items using consistent helper
-    items = transform_steps_to_response(service_result.data.get("items", []))
-
-    total = service_result.data.get("total", 0)
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-
-    return handler.success_response(
-        data=items,
-        message=f"Found {len(items)} pending actions",
-        meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": page < total_pages,
-                "has_prev": page > 1
-            }
-        }
-    )
