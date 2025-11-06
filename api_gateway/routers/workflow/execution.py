@@ -435,19 +435,6 @@ async def search_workflow_runs_get(
 
 
 # ============================================================================
-# REMOVED: POST "/search" endpoint (~70 lines)
-# ❌ DUPLICATE of GET "/search" above
-# ✅ Use: GET "/search" instead
-# ============================================================================
-
-# ============================================================================
-# REMOVED: GET "/search/metadata" endpoint (~30 lines)
-# ❌ Was using WorkflowSearchService (now deleted)
-# ✅ Can be re-added to WorkflowExecutionService later if needed
-# ============================================================================
-
-
-# ============================================================================
 # Get Workflow Run Details
 # ============================================================================
 @router.get("/{run_id}")
@@ -639,64 +626,6 @@ async def cancel_workflow_run(
     )
 
 
-# ============================================================================
-# Retry Workflow Run - DISABLED (method doesn't exist yet)
-# ============================================================================
-# TODO: Implement retry_workflow_run in WorkflowOrchestrationService
-# @router.post("/{run_id}/retry")
-# async def retry_workflow_run(
-#     run_id: UUID,
-#     _: bool = Depends(PermissionChecker("workflow.retry")),
-#     session: AsyncSession = Depends(get_async_session),
-#     current_user: CurrentUser = Depends(get_current_user)
-# ) -> Dict[str, Any]:
-#     """
-#     Retry a failed workflow run.
-#
-#     - Only failed runs can be retried
-#     - Creates new run with same context
-#     - Links to original run
-#     """
-#
-#     handler = ServiceHandler(session, current_user)
-#
-#     # Execute service (session already manages transaction via dependency)
-#     service_result = await handler.execute_service(
-#         service_class=WorkflowOrchestrationService,
-#         method_name="retry_workflow_run",
-#         run_id=run_id,
-#         retried_by=current_user.id,
-#         account_id=current_user.account_id
-#     )
-#
-#     if not service_result.success:
-#         if "not found" in service_result.message.lower():
-#             handler.error_response(
-#                 message=f"Workflow run {run_id} not found",
-#                 code="NOT_FOUND",
-#                 status_code=404
-#             )
-#         elif "cannot retry" in service_result.message.lower():
-#             handler.error_response(
-#                 message=service_result.message,
-#                 code="RETRY_FORBIDDEN",
-#                 status_code=403
-#             )
-#         else:
-#             handler.error_response(
-#                 message=service_result.message,
-#                 code=service_result.errors[0] if service_result.errors else "RETRY_ERROR"
-#             )
-#
-#     # Transform using consistent helper
-#     transformed_data = transform_workflow_run_to_response(service_result.data)
-#
-#     return handler.success_response(
-#         data=transformed_data,
-#         message="Workflow run retried successfully",
-#         status_code=201
-#     )
-
 
 # ============================================================================
 # Get Step Run Details
@@ -746,26 +675,6 @@ async def get_step_run(
         data=transformed_data,
         message="Step run retrieved"
     )
-
-
-# ============================================================================
-# REMOVED: Update Step Run (Manual Action) - REPLACED by semantic endpoints
-# ============================================================================
-# ❌ REMOVED: POST /{run_id}/steps/{step_id}/complete (60 lines)
-#
-# This was a generic "complete" endpoint that accepted decision in body.
-# Replaced by semantic endpoints for better clarity:
-#
-# ✅ Use instead:
-#    POST /{run_id}/steps/{step_id}/approve
-#    POST /{run_id}/steps/{step_id}/reject
-#
-# Benefits:
-#    ✅ Clearer intent (approve vs reject in URL)
-#    ✅ Better API documentation
-#    ✅ Easier to understand
-#    ✅ Consistent with business terminology
-# ============================================================================
 
 
 # ============================================================================
@@ -1164,62 +1073,3 @@ async def get_pending_actions(
             }
         }
     )
-
-
-# ============================================================================
-# REMOVED: Bulk Complete Actions - REPLACED by individual approve/reject calls
-# ============================================================================
-# ❌ REMOVED: POST /bulk-complete (75 lines)
-#
-# This endpoint used old WorkflowApprovalService (database-first).
-# For bulk approvals, frontend should:
-#   1. Call individual approve/reject endpoints
-#   2. Handle responses individually
-#   3. Show progress (X of Y completed)
-#
-# Future enhancement (if needed):
-#   POST /bulk-approve with array of {run_id, step_id, comment}
-#   Using WorkflowStepOrchestrationService (Temporal-first)
-# ============================================================================
-
-
-# ============================================================================
-# Get Workflow Analytics - DISABLED (method doesn't exist yet)
-# ============================================================================
-# TODO: Implement get_analytics in WorkflowQueryService
-# @router.get("/analytics")
-# async def get_workflow_analytics(
-#     days: int = Query(30, ge=1, le=365, description="Number of days to analyze"),
-#     _: bool = Depends(PermissionChecker("workflow.analytics")),
-#     session: AsyncSession = Depends(get_async_session),
-#     current_user: CurrentUser = Depends(get_current_user)
-# ) -> Dict[str, Any]:
-#     """
-#     Get workflow execution analytics.
-#
-#     - Execution trends
-#     - Success/failure rates
-#     - Average completion times
-#     - Bottleneck analysis
-#     """
-#
-#     handler = ServiceHandler(session, current_user)
-#
-#     service_result = await handler.execute_service(
-#         service_class=WorkflowQueryService,
-#         method_name="get_analytics",
-#         account_id=current_user.account_id,
-#         workspace_id=current_user.workspace_id,
-#         days=days
-#     )
-#
-#     if not service_result.success:
-#         handler.error_response(
-#             message=service_result.message,
-#             code=service_result.errors[0] if service_result.errors else "ANALYTICS_ERROR"
-#         )
-#
-#     return handler.success_response(
-#         data=service_result.data,
-#         message="Analytics retrieved successfully"
-#     )
