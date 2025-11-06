@@ -181,11 +181,21 @@ class ApprovalQueryService:
                             )
                             continue
 
+                        assignment_type = step_config.get('assigned_to_type')
                         logger.debug(
                             f"Step {step.step_name} (id={step.id}): "
-                            f"type={step_config.get('assigned_to_type')}, "
+                            f"type={assignment_type}, "
                             f"checking user={user_id}"
                         )
+
+                        # Log business role details if applicable
+                        if assignment_type == 'business_role':
+                            business_role = step_config.get('assigned_to_business_role')
+                            logger.info(
+                                f"🔍 Checking business role membership: "
+                                f"user={user_id}, role={business_role}, "
+                                f"step='{step.step_name}'"
+                            )
 
                         # Use the AssignmentResolver to properly check business role membership
                         is_assigned = await self.assignment_resolver.is_user_assigned(
@@ -199,7 +209,7 @@ class ApprovalQueryService:
                             logger.info(
                                 f"✅ User {user_id} IS assigned to step '{step.step_name}' "
                                 f"in workflow {workflow_run.id} "
-                                f"(type: {step_config.get('assigned_to_type')})"
+                                f"(type: {assignment_type})"
                             )
                             filtered_runs.append(workflow_run)
                             break  # User is assigned, include this workflow

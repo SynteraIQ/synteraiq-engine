@@ -90,9 +90,15 @@ class AssignmentResolver:
         Query current users with this business role via RoleMapRepository.
         Example: "CFO", "HOD", "SPG"
         """
+        import logging
+        logger = logging.getLogger(__name__)
+
         business_role_name = step_config.get('assigned_to_business_role')
         if not business_role_name or not account_id:
+            logger.debug(f"No business role or account_id provided: role={business_role_name}, account={account_id}")
             return []
+
+        logger.info(f"🔍 Resolving business role assignment: role={business_role_name}, account={account_id}")
 
         # Use repository to get users with this business role
         # TODO: Add workspace/department filtering based on context
@@ -100,6 +106,8 @@ class AssignmentResolver:
             business_role_name=business_role_name,
             account_id=account_id
         )
+
+        logger.info(f"✅ Found {len(user_ids)} user(s) with business role '{business_role_name}': {[str(uid) for uid in user_ids]}")
 
         return user_ids
 
