@@ -666,10 +666,9 @@ class WorkflowStepOrchestrationService:
         """
         Validate if user can act on this step (GENERIC RBAC).
 
-        Checks:
-        1. User is assigned to this step
-        2. User has required business role (if specified)
-        3. Previous steps are completed
+        ✅ NOW USES CENTRALIZED WorkflowPermissionResolver
+
+        This ensures consistent permission checking across Query and Command services.
 
         Args:
             user_id: User attempting to act
@@ -679,80 +678,18 @@ class WorkflowStepOrchestrationService:
         Returns:
             Tuple of (can_act: bool, error_message: Optional[str])
         """
-        # ✅ Use centralized helper methods for clean, type-safe access
-        from core_platform.entities.workflow.steps import (
-            ApprovalStepConfig,
-            BusinessRoleAssignment,
-            UserAssignment
+        # ✅ Use centralized permission resolver
+        from core_platform.services.workflow.utils import WorkflowPermissionResolver
+
+        resolver = WorkflowPermissionResolver(self.session)
+        can_act, reason = await resolver.can_user_act_on_step(
+            user_id=user_id,
+            step_run=step_run,
+            action="approve"  # Generic action
         )
 
-        logger.info(
-            f"🔒 RBAC Validation:\n"
-            f"  User: {user_id}\n"
-            f"  Step: {step_run.step_name}\n"
-            f"  Step Type: {step_run.step_type}"
-        )
-
-        # Check 1: User assignment (using helper method!)
-        if not step_run.is_assigned_to_user(user_id):
-            # Check if this is a runtime resolution step that hasn't resolved users yet
-            if step_run.requires_runtime_resolution():
-                resolved_users = step_run.get_resolved_users()
-                if not resolved_users:
-                    logger.warning(f"  ⚠️ Step requires runtime resolution but no users resolved yet")
-                    # ✅ FIX: Check business role membership before rejecting
-                    try:
-                        config = step_run.get_config()
-                        if isinstance(config, ApprovalStepConfig):
-                            if isinstance(config.assignment, BusinessRoleAssignment):
-                                # User must have this business role
-                                has_role = await self._check_user_has_business_role(
-                                    user_id=user_id,
-                                    business_role_code=config.assignment.role_code
-                                )
-
-                                if not has_role:
-                                    logger.warning(f"  ❌ Missing business role: {config.assignment.role_code}")
-                                    return False, f"You do not have the required business role: {config.assignment.role_name or config.assignment.role_code}"
-
-                                logger.info(f"  ✅ User has required business role: {config.assignment.role_code} (unresolved assignment)")
-                                # Continue to other checks
-                            else:
-                                # Not a business role assignment but needs resolution
-                                return False, "This step is not yet assigned to any users. Please contact an administrator."
-                    except Exception as e:
-                        logger.warning(f"  ⚠️ Could not verify business role: {e}")
-                        return False, "This step is not yet assigned to any users. Please contact an administrator."
-                else:
-                    # Has resolved users but current user not in list
-                    logger.warning(f"  ❌ User not assigned to this step")
-                    return False, "You are not assigned to this step"
-            else:
-                logger.warning(f"  ❌ User not assigned to this step")
-                return False, "You are not assigned to this step"
-        else:
-            logger.info(f"  ✅ User assignment check passed")
-
-        # Check 2: Business role (if required) - using centralized config!
-        # This check is now redundant if we already checked above, but kept for explicit assigned cases
-        try:
-            config = step_run.get_config()
-
-            if isinstance(config, ApprovalStepConfig):
-                if isinstance(config.assignment, BusinessRoleAssignment):
-                    # User must have this business role
-                    has_role = await self._check_user_has_business_role(
-                        user_id=user_id,
-                        business_role_code=config.assignment.role_code
-                    )
-
-                    if not has_role:
-                        logger.warning(f"  ❌ Missing business role: {config.assignment.role_code}")
-                        return False, f"You do not have the required business role: {config.assignment.role_name or config.assignment.role_code}"
-
-                    logger.info(f"  ✅ Business role verified: {config.assignment.role_code}")
-        except Exception as e:
-            logger.warning(f"  ⚠️ Could not verify business role: {e}")
+        if not can_act:
+            return False, reason
 
         # Check 3: Previous steps completed
         if step_run.sequence > 1:
