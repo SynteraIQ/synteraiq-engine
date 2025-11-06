@@ -148,7 +148,7 @@ class ApprovalQueryService:
                 for workflow_run in workflow_runs:
                     # Get workflow details (includes steps with resolved users)
                     detail_result = await self.workflow_query_service.get_workflow_detail(
-                        workflow_run_id=workflow_run.id,
+                        run_id=workflow_run.id,  # ✅ Correct parameter name
                         account_id=account_id
                     )
 
@@ -273,7 +273,7 @@ class ApprovalQueryService:
             workflow_details_map = {}
             for workflow_run in workflow_runs:
                 detail_result = await self.workflow_query_service.get_workflow_detail(
-                    workflow_run_id=workflow_run.id,
+                    run_id=workflow_run.id,  # ✅ Correct parameter name
                     account_id=account_id
                 )
 
@@ -402,7 +402,8 @@ class ApprovalQueryService:
             workflow_query_service = WorkflowQueryService(self.session)
 
             workflow_result = await workflow_query_service.get_workflow_detail(
-                workflow_run_id=workflow_run_id
+                run_id=workflow_run_id,  # ✅ Correct parameter name
+                account_id=account_id
             )
 
             if not workflow_result.success:
@@ -594,5 +595,5 @@ class ApprovalQueryService:
             "hours_remaining": None,
             "is_overdue": False,
             "urgency_level": "normal"
-        } 
+        }
 
