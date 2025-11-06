@@ -337,20 +337,24 @@ class CapExWorkflowResolutionService:
 
                 # Create approval step with BUSINESS_ROLE assignment
                 approval_step = ApprovalStepConfig(
-                    step_id=f"approval_level_{level_num}",
+                    id=f"approval_level_{level_num}",  # ✅ 'id' not 'step_id'
                     name=f"Level {level_num}: {business_role.name}",
                     description=level_data.get('description', f"{business_role.name} approval required"),
-                    assignment_type="BUSINESS_ROLE",  # ✅ Runtime resolution!
-                    business_role_id=str(business_role.id),
-                    business_role_code=role_code,
-                    business_role_name=business_role.name,
+                    assigned_to_type="BUSINESS_ROLE",  # ✅ 'assigned_to_type' not 'assignment_type'
+                    assigned_to_business_role=role_code,  # ✅ Role code for BUSINESS_ROLE type
                     level=level_num,
+                    level_order=level_data.get('level_order', 1),  # ✅ Required field!
                     decision_type=level_data.get('decision_type', 'any'),
-                    sla_hours=level_data.get('sla_hours', 24),
-                    can_delegate=level_data.get('can_delegate', False),
-                    is_parallel=level_data.get('is_parallel', False),
-                    # Don't set assigned_to, user_ids, user_names, user_emails
-                    # These will be resolved at runtime when step activates
+                    sla_hours=level_data.get('sla_hours', 72),  # Default 72 hours
+                    allows_delegation=level_data.get('can_delegate', True),
+                    # Metadata: Store extra info for runtime resolution
+                    metadata={
+                        'business_role_id': str(business_role.id),
+                        'business_role_code': role_code,
+                        'business_role_name': business_role.name,
+                        'is_parallel': level_data.get('is_parallel', False)
+                    }
+                    # Don't set assigned_to_users - will be resolved at runtime!
                 )
 
                 # Convert to dict for workflow definition
