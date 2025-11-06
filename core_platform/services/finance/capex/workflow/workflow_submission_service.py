@@ -374,6 +374,10 @@ class WorkflowSubmissionService(BaseService):
             )
             logger.info(f"✅ Temporal workflow started: {temporal_workflow_id}")
 
+            # Store Temporal workflow ID for signal routing
+            workflow_run.temporal_workflow_id = temporal_workflow_id
+            logger.info(f"📝 Stored Temporal workflow ID in workflow_run for signal routing")
+
             # 5. Update proposal status ONLY AFTER workflow infrastructure is ready
             logger.info(f"🔄 [STEP 5/5] Updating proposal with workflow information...")
             await self._update_proposal_for_workflow(

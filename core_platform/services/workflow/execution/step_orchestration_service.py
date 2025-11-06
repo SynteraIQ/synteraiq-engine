@@ -164,6 +164,17 @@ class WorkflowStepOrchestrationService:
 
             # 6. Send signal to Temporal
             await self._ensure_temporal_client()
+            
+            # Get Temporal workflow ID (not the database workflow_run_id!)
+            temporal_workflow_id = workflow_run.temporal_workflow_id
+            if not temporal_workflow_id:
+                logger.error(f"❌ No temporal_workflow_id found for workflow_run {workflow_run_id}")
+                return ServiceResult.error_result(
+                    message="Workflow not properly initialized (missing Temporal workflow ID)",
+                    errors=["TEMPORAL_ID_MISSING"]
+                )
+            
+            logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
                 "step_id": step_id,
@@ -175,10 +186,10 @@ class WorkflowStepOrchestrationService:
 
             try:
                 workflow_handle = self._temporal_client.get_workflow_handle(
-                    workflow_id=str(workflow_run_id)
+                    workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
                 )
                 await workflow_handle.signal("approval_decision", signal_data)
-                logger.info(f"✅ Signal sent to Temporal")
+                logger.info(f"✅ Signal sent to Temporal workflow: {temporal_workflow_id}")
             except Exception as e:
                 logger.error(f"❌ Failed to send signal to Temporal: {e}")
                 return ServiceResult.error_result(
@@ -309,6 +320,16 @@ class WorkflowStepOrchestrationService:
 
             # 6. Send signal to Temporal
             await self._ensure_temporal_client()
+            
+            # Get Temporal workflow ID
+            temporal_workflow_id = workflow_run.temporal_workflow_id
+            if not temporal_workflow_id:
+                return ServiceResult.error_result(
+                    message="Workflow not properly initialized (missing Temporal workflow ID)",
+                    errors=["TEMPORAL_ID_MISSING"]
+                )
+            
+            logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
                 "step_id": step_id,
@@ -320,10 +341,10 @@ class WorkflowStepOrchestrationService:
 
             try:
                 workflow_handle = self._temporal_client.get_workflow_handle(
-                    workflow_id=str(workflow_run_id)
+                    workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
                 )
                 await workflow_handle.signal("approval_decision", signal_data)
-                logger.info(f"✅ Signal sent to Temporal")
+                logger.info(f"✅ Signal sent to Temporal workflow: {temporal_workflow_id}")
             except Exception as e:
                 logger.error(f"❌ Failed to send signal to Temporal: {e}")
                 return ServiceResult.error_result(
@@ -441,6 +462,16 @@ class WorkflowStepOrchestrationService:
 
             # Send signal to Temporal
             await self._ensure_temporal_client()
+            
+            # Get Temporal workflow ID
+            temporal_workflow_id = workflow_run.temporal_workflow_id
+            if not temporal_workflow_id:
+                return ServiceResult.error_result(
+                    message="Workflow not properly initialized (missing Temporal workflow ID)",
+                    errors=["TEMPORAL_ID_MISSING"]
+                )
+            
+            logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
                 "step_id": step_id,
@@ -452,10 +483,10 @@ class WorkflowStepOrchestrationService:
 
             try:
                 workflow_handle = self._temporal_client.get_workflow_handle(
-                    workflow_id=str(workflow_run_id)
+                    workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
                 )
                 await workflow_handle.signal("approval_decision", signal_data)
-                logger.info(f"✅ Hold signal sent to Temporal")
+                logger.info(f"✅ Hold signal sent to Temporal workflow: {temporal_workflow_id}")
             except Exception as e:
                 logger.error(f"❌ Failed to send hold signal to Temporal: {e}")
                 return ServiceResult.error_result(
@@ -559,6 +590,16 @@ class WorkflowStepOrchestrationService:
 
             # Send signal to Temporal
             await self._ensure_temporal_client()
+            
+            # Get Temporal workflow ID
+            temporal_workflow_id = workflow_run.temporal_workflow_id
+            if not temporal_workflow_id:
+                return ServiceResult.error_result(
+                    message="Workflow not properly initialized (missing Temporal workflow ID)",
+                    errors=["TEMPORAL_ID_MISSING"]
+                )
+            
+            logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
                 "step_id": step_id,
@@ -570,10 +611,10 @@ class WorkflowStepOrchestrationService:
 
             try:
                 workflow_handle = self._temporal_client.get_workflow_handle(
-                    workflow_id=str(workflow_run_id)
+                    workflow_id=temporal_workflow_id  # ✅ Use correct Temporal ID!
                 )
                 await workflow_handle.signal("approval_decision", signal_data)
-                logger.info(f"✅ Release signal sent to Temporal")
+                logger.info(f"✅ Release signal sent to Temporal workflow: {temporal_workflow_id}")
             except Exception as e:
                 logger.error(f"❌ Failed to send release signal to Temporal: {e}")
                 return ServiceResult.error_result(
