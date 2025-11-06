@@ -700,14 +700,41 @@ class WorkflowStepOrchestrationService:
                 resolved_users = step_run.get_resolved_users()
                 if not resolved_users:
                     logger.warning(f"  ⚠️ Step requires runtime resolution but no users resolved yet")
-                    return False, "This step is not yet assigned to any users. Please contact an administrator."
+                    # ✅ FIX: Check business role membership before rejecting
+                    try:
+                        config = step_run.get_config()
+                        if isinstance(config, ApprovalStepConfig):
+                            if isinstance(config.assignment, BusinessRoleAssignment):
+                                # User must have this business role
+                                has_role = await self._check_user_has_business_role(
+                                    user_id=user_id,
+                                    business_role_code=config.assignment.role_code
+                                )
 
-            logger.warning(f"  ❌ User not assigned to this step")
-            return False, "You are not assigned to this step"
+                                if not has_role:
+                                    logger.warning(f"  ❌ Missing business role: {config.assignment.role_code}")
+                                    return False, f"You do not have the required business role: {config.assignment.role_name or config.assignment.role_code}"
 
-        logger.info(f"  ✅ User assignment check passed")
+                                logger.info(f"  ✅ User has required business role: {config.assignment.role_code} (unresolved assignment)")
+                                # Continue to other checks
+                            else:
+                                # Not a business role assignment but needs resolution
+                                return False, "This step is not yet assigned to any users. Please contact an administrator."
+                    except Exception as e:
+                        logger.warning(f"  ⚠️ Could not verify business role: {e}")
+                        return False, "This step is not yet assigned to any users. Please contact an administrator."
+                else:
+                    # Has resolved users but current user not in list
+                    logger.warning(f"  ❌ User not assigned to this step")
+                    return False, "You are not assigned to this step"
+            else:
+                logger.warning(f"  ❌ User not assigned to this step")
+                return False, "You are not assigned to this step"
+        else:
+            logger.info(f"  ✅ User assignment check passed")
 
         # Check 2: Business role (if required) - using centralized config!
+        # This check is now redundant if we already checked above, but kept for explicit assigned cases
         try:
             config = step_run.get_config()
 
