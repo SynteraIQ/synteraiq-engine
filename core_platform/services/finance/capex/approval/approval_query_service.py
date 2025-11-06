@@ -59,6 +59,7 @@ class ApprovalQueryService:
 
         # Lazy-load proposal service for enrichment
         self._proposal_service = None
+        self._workflow_definition_repo = None
 
     @property
     def proposal_service(self):
@@ -67,6 +68,14 @@ class ApprovalQueryService:
             from core_platform.services.finance.capex.proposal import CapExProposalService
             self._proposal_service = CapExProposalService(self.session)
         return self._proposal_service
+
+    @property
+    def workflow_definition_repo(self):
+        """Lazy-load WorkflowDefinitionRepository for step config lookup."""
+        if self._workflow_definition_repo is None:
+            from core_platform.repositories.workflow import WorkflowDefinitionRepository
+            self._workflow_definition_repo = WorkflowDefinitionRepository(self.session)
+        return self._workflow_definition_repo
 
     async def list_approvals_for_user(
         self,
@@ -130,36 +139,73 @@ class ApprovalQueryService:
             if user_id:
                 logger.info(f"Filtering workflows for user_id={user_id}")
                 filtered_runs = []
+
+                # Build a cache of workflow definitions to avoid repeated DB queries
+                workflow_defs_cache = {}
+
                 for workflow_run in workflow_runs:
                     # Get pending steps for this workflow
                     steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run.id)
                     pending_steps = [s for s in steps if s.status == 'pending']
                     logger.debug(f"Workflow {workflow_run.id}: found {len(pending_steps)} pending steps")
 
+                    # Get workflow definition (with caching)
+                    if workflow_run.workflow_id not in workflow_defs_cache:
+                        workflow_def = await self.workflow_definition_repo.get_by_id(workflow_run.workflow_id)
+                        workflow_defs_cache[workflow_run.workflow_id] = workflow_def
+                    else:
+                        workflow_def = workflow_defs_cache[workflow_run.workflow_id]
+
+                    if not workflow_def:
+                        logger.warning(f"Workflow definition {workflow_run.workflow_id} not found")
+                        continue
+
                     # Check if user is assigned to any pending step
                     for step in pending_steps:
-                        # Check the assigned_to field in step context (already resolved by workflow engine)
-                        assigned_to = step.context.get('assigned_to', [])
+                        # Use AssignmentResolver to check user assignment
+                        # This properly handles all assignment types: USER, ROLE, BUSINESS_ROLE, DYNAMIC
 
-                        # Convert to strings for comparison (handle both UUID and string formats)
-                        assigned_to_strs = [str(uid) for uid in assigned_to]
-                        user_id_str = str(user_id)
+                        # Get step configuration from workflow definition
+                        step_config = None
+                        if workflow_def.definition and isinstance(workflow_def.definition, dict):
+                            steps_config = workflow_def.definition.get('steps', [])
+                            for step_def in steps_config:
+                                if step_def.get('step_id') == step.step_id:
+                                    step_config = step_def
+                                    break
+
+                        if not step_config:
+                            logger.warning(
+                                f"Step config not found for step_id={step.step_id} "
+                                f"in workflow definition {workflow_def.id}"
+                            )
+                            continue
 
                         logger.debug(
                             f"Step {step.step_name} (id={step.id}): "
-                            f"assigned_to={assigned_to_strs}, checking user={user_id_str}"
+                            f"type={step_config.get('assigned_to_type')}, "
+                            f"checking user={user_id}"
                         )
 
-                        if user_id_str in assigned_to_strs:
+                        # Use the AssignmentResolver to properly check business role membership
+                        is_assigned = await self.assignment_resolver.is_user_assigned(
+                            user_id=user_id,
+                            step_config=step_config,
+                            context=step.context,
+                            account_id=account_id
+                        )
+
+                        if is_assigned:
                             logger.info(
-                                f"✅ User {user_id_str} IS assigned to step '{step.step_name}' "
-                                f"in workflow {workflow_run.id}"
+                                f"✅ User {user_id} IS assigned to step '{step.step_name}' "
+                                f"in workflow {workflow_run.id} "
+                                f"(type: {step_config.get('assigned_to_type')})"
                             )
                             filtered_runs.append(workflow_run)
                             break  # User is assigned, include this workflow
                         else:
                             logger.debug(
-                                f"❌ User {user_id_str} NOT assigned to step '{step.step_name}'"
+                                f"❌ User {user_id} NOT assigned to step '{step.step_name}'"
                             )
 
                 workflow_runs = filtered_runs[:limit]  # Apply limit after filtering
