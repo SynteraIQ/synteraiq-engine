@@ -184,7 +184,13 @@ class ApprovalQueryService:
             proposals = await self.proposal_repo.find_by_ids(proposal_ids, account_id)
             enriched_proposals = await self.proposal_service._enrich_proposals_batch(proposals)
 
-            proposals_map = {str(p['proposal'].id): p for p in enriched_proposals}
+            # Flatten enriched data (merge entity + enrichment fields)
+            from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
+            proposals_map = {}
+            for enriched in enriched_proposals:
+                flattened = CapExProposalMapper.transform_entity_to_response_dict(enriched)
+                proposals_map[str(flattened['id'])] = flattened
+
             logger.info(f"Enriched {len(proposals_map)} proposals")
 
             # 4. Build workflow details from WorkflowRun entities + step_runs
