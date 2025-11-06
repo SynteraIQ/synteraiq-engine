@@ -767,10 +767,14 @@ class WorkflowQueryService(BaseService):
 
             user_roles = await user_role_repo.get_user_roles(user_id, account_id)
             user_role_names = {ur.name for ur in user_roles}
-
-            # Get business roles
+            
+            # Get business roles (both name and code for matching)
             role_maps = await role_map_repo.find_by_user(user_id, account_id)
-            user_business_role_names = {rm.business_role.name for rm in role_maps if rm.business_role}
+            user_business_role_names = set()
+            for rm in role_maps:
+                if rm.business_role:
+                    user_business_role_names.add(rm.business_role.name)
+                    user_business_role_names.add(rm.business_role.code)
 
             logger.info(f"User has roles: {user_role_names}, business_roles: {user_business_role_names}")
 
@@ -820,15 +824,15 @@ class WorkflowQueryService(BaseService):
                         )
 
                 elif assignment.type == 'business_role':
-                    if assignment.business_role_name in user_business_role_names:
+                    if assignment.role_name in user_business_role_names or assignment.role_code in user_business_role_names:
                         is_assigned = True
                         logger.info(
                             f"✓ BUSINESS_ROLE match: step '{step_run.step_name}' "
-                            f"requires '{assignment.business_role_name}', user has it"
+                            f"requires '{assignment.role_name}' (code: {assignment.role_code}), user has it"
                         )
                     else:
                         logger.debug(
-                            f"✗ BUSINESS_ROLE no match: step requires '{assignment.business_role_name}', "
+                            f"✗ BUSINESS_ROLE no match: step requires '{assignment.role_name}' (code: {assignment.role_code}), "
                             f"user has {user_business_role_names}"
                         )
 
