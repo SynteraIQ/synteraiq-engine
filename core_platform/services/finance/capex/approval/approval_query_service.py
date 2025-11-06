@@ -150,14 +150,14 @@ class ApprovalQueryService:
                     logger.debug(f"Workflow {workflow_run.id}: found {len(pending_steps)} pending steps")
 
                     # Get workflow definition (with caching)
-                    if workflow_run.workflow_id not in workflow_defs_cache:
-                        workflow_def = await self.workflow_definition_repo.get_by_id(workflow_run.workflow_id)
-                        workflow_defs_cache[workflow_run.workflow_id] = workflow_def
+                    if workflow_run.workflow_definition_id not in workflow_defs_cache:
+                        workflow_def = await self.workflow_definition_repo.get_by_id(workflow_run.workflow_definition_id)
+                        workflow_defs_cache[workflow_run.workflow_definition_id] = workflow_def
                     else:
-                        workflow_def = workflow_defs_cache[workflow_run.workflow_id]
+                        workflow_def = workflow_defs_cache[workflow_run.workflow_definition_id]
 
                     if not workflow_def:
-                        logger.warning(f"Workflow definition {workflow_run.workflow_id} not found")
+                        logger.warning(f"Workflow definition {workflow_run.workflow_definition_id} not found")
                         continue
 
                     # Check if user is assigned to any pending step
