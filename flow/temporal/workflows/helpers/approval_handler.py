@@ -133,8 +133,8 @@ async def wait_for_approval_decision(
             await workflow.execute_activity(
                 "handle_approval_decision_activity",
                 args=[{
-                    "entity_type": step.inputs.get("entity_type"),
-                    "entity_id": step.inputs.get("entity_id"),
+                    "entity_type": workflow_state.context.get("entity_type"),
+                    "entity_id": workflow_state.context.get("entity_id"),
                     "decided_by": str(decision.actor_id),
                     "decision": "approved",
                     "comment": decision.comment,
@@ -155,8 +155,8 @@ async def wait_for_approval_decision(
             await workflow.execute_activity(
                 "handle_rejection_decision_activity",
                 args=[{
-                    "entity_type": step.inputs.get("entity_type"),
-                    "entity_id": step.inputs.get("entity_id"),
+                    "entity_type": workflow_state.context.get("entity_type"),
+                    "entity_id": workflow_state.context.get("entity_id"),
                     "decided_by": str(decision.actor_id),
                     "decision": "rejected",
                     "reason": decision.comment or "No reason provided",
