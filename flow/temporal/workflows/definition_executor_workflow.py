@@ -157,6 +157,7 @@ class DefinitionExecutorWorkflow:
         }
 
         start_time = workflow.now()
+        self.state.start_time = start_time  # Store for duration calculation
 
         workflow.logger.info(
             f"\n{'='*80}\n"
@@ -570,8 +571,9 @@ class DefinitionExecutorWorkflow:
                     # Mark as rejected (not failed or completed)
                     self.state.failed_steps.append(step.id)
 
-                    # Calculate rejection time
+                    # Calculate rejection time and duration
                     step_end_time = workflow.now()
+                    duration_seconds = (step_end_time - self.state.start_time).total_seconds()
 
                     # Track rejection event was already done in approval_handler
 
@@ -597,7 +599,8 @@ class DefinitionExecutorWorkflow:
                         completed_steps=self.state.completed_steps,
                         failed_steps=self.state.failed_steps,
                         outputs=self.state.outputs,
-                        error="Workflow rejected during approval"
+                        error="Workflow rejected during approval",
+                        duration_seconds=duration_seconds
                     )
 
             # Store outputs in context
