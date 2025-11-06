@@ -173,23 +173,23 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     )
 
     # ========== Deserialization Methods (Centralized!) ==========
-    
+
     def get_config(self):
         """
         Deserialize step configuration to typed Pydantic model.
-        
+
         CENTRALIZED DESERIALIZATION - use this instead of direct JSON access!
-        
+
         Returns:
             Typed step config (ApprovalStepConfig, TriggerStepConfig, AutomationStepConfig, etc.)
-            
+
         Raises:
             ValueError: If config is missing or invalid
-            
+
         Example:
             step_run = await repo.get_by_id(step_id)
             config = step_run.get_config()  # ✅ Returns typed Pydantic model!
-            
+
             # Type-safe access
             if isinstance(config, ApprovalStepConfig):
                 print(config.assignment.role_code)  # IDE autocomplete!
@@ -197,41 +197,41 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
                 print(config.decision_type)
         """
         from core_platform.entities.workflow.steps import parse_step_config
-        
+
         if not self.context or 'config' not in self.context:
             raise ValueError(
                 f"Step run {self.id} ('{self.step_name}') has no config in context. "
                 f"Context keys: {list(self.context.keys()) if self.context else 'None'}"
             )
-        
+
         config_data = self.context['config']
-        
+
         # Parse and return typed model
         return parse_step_config(config_data)
-    
+
     def get_assignment_type(self) -> str:
         """
         Get assignment type without full deserialization.
-        
+
         Returns:
             Assignment type: 'user', 'role', 'business_role', 'dynamic', 'none'
-            
+
         Example:
             if step_run.get_assignment_type() == 'business_role':
                 # Handle business role resolution
         """
         config = self.get_config()
         return config.assignment.type
-    
+
     def get_assignment_info(self) -> Dict[str, Any]:
         """
         Get assignment details in a generic dict format.
-        
+
         Useful for logging and display without isinstance checks.
-        
+
         Returns:
             Dict with assignment type and relevant fields
-            
+
         Example:
             info = step_run.get_assignment_info()
             # {
@@ -248,12 +248,12 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
             DynamicAssignment,
             NoAssignment
         )
-        
+
         config = self.get_config()
         assignment = config.assignment
-        
+
         result = {'type': assignment.type}
-        
+
         if isinstance(assignment, UserAssignment):
             result['users'] = [str(uid) for uid in assignment.users]
             result['user_count'] = len(assignment.users)
@@ -265,18 +265,18 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
             result['role_name'] = assignment.role_name
         elif isinstance(assignment, DynamicAssignment):
             result['path'] = assignment.path
-        
+
         return result
-    
+
     def get_resolved_users(self) -> List[str]:
         """
         Get list of resolved user IDs.
-        
+
         Returns users from context['resolved_assignees'] or empty list.
-        
+
         Returns:
             List of user ID strings
-            
+
         Example:
             users = step_run.get_resolved_users()
             if current_user_id in users:
@@ -285,31 +285,31 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         if not self.context:
             return []
         return self.context.get('resolved_assignees', [])
-    
+
     def is_assigned_to_user(self, user_id: UUIDType) -> bool:
         """
         Check if a user is assigned to this step.
-        
+
         Args:
             user_id: User UUID to check
-            
+
         Returns:
             True if user is assigned
-            
+
         Example:
             if step_run.is_assigned_to_user(current_user_id):
                 # User can approve this step
         """
         resolved_users = self.get_resolved_users()
         return str(user_id) in resolved_users
-    
+
     def requires_runtime_resolution(self) -> bool:
         """
         Check if this step needs runtime user resolution.
-        
+
         Returns:
             True if assignment type is BUSINESS_ROLE, ROLE, or DYNAMIC
-            
+
         Example:
             if step_run.requires_runtime_resolution():
                 # Need to resolve users before step can be assigned

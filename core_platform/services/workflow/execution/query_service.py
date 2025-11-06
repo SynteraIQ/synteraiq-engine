@@ -177,9 +177,8 @@ class WorkflowQueryService(BaseService):
             # Filter by assigned user if provided
             if user_id and approval_steps:
                 for step_run in approval_steps:
-                    assigned_to = step_run.context.get('assigned_to', []) if step_run.context else []
-                    # If no assignment specified or user is in assigned list, return this step
-                    if not assigned_to or str(user_id) in assigned_to:
+                    # ✅ Use helper method instead of direct context access
+                    if step_run.is_assigned_to_user(user_id):
                         return step_run
                 return None  # No step assigned to this user
 
@@ -531,13 +530,20 @@ class WorkflowQueryService(BaseService):
                     step_display['approval_level'] = f"Level {idx}"
                     step_display['required_approvers'] = DEFAULT_REQUIRED_APPROVERS
 
-                    # Extract approvers from assigned_to or config
-                    assigned_to = step_run.context.get('assigned_to', []) if step_run.context else []
+                    # ✅ Use helper methods
+                    assigned_to = step_run.get_resolved_users()
                     if assigned_to:
                         step_display['approvers'] = [
                             {'id': approver, 'name': f"Approver {approver}"}
                             for approver in assigned_to
                         ]
+                    
+                    # Get assignment info for display
+                    try:
+                        assignment_info = step_run.get_assignment_info()
+                        step_display['assignment'] = assignment_info
+                    except Exception:
+                        pass
 
                     # Add decisions if any
                     decisions = step_run.context.get('decisions', []) if step_run.context else []
@@ -593,12 +599,12 @@ class WorkflowQueryService(BaseService):
                 if step.status in ['pending', 'running']
             ]
 
-            # Filter by assigned user if provided (done in Python since we're using JSON field)
+            # Filter by assigned user if provided
             if user_id:
                 filtered_steps = []
                 for step_run in step_runs:
-                    assigned_to = step_run.context.get('assigned_to', []) if step_run.context else []
-                    if not assigned_to or str(user_id) in assigned_to:
+                    # ✅ Use helper method
+                    if step_run.is_assigned_to_user(user_id):
                         filtered_steps.append(step_run)
                 step_runs = filtered_steps
 
@@ -1073,14 +1079,8 @@ class WorkflowQueryService(BaseService):
             for step_run, workflow_run in rows:
                 # Check if user is assigned (if user_id filter is specified)
                 if user_id:
-                    assigned_to = []
-                    if step_run.context and 'assigned_to' in step_run.context:
-                        assigned_to = step_run.context.get('assigned_to', [])
-                        # Convert to string UUIDs for comparison
-                        assigned_to = [str(uid) for uid in assigned_to]
-
-                    # Skip if user is not assigned
-                    if assigned_to and str(user_id) not in assigned_to:
+                    # ✅ Use helper method
+                    if not step_run.is_assigned_to_user(user_id):
                         continue
 
                 action = {
@@ -1099,8 +1099,8 @@ class WorkflowQueryService(BaseService):
                 }
 
                 # Add assigned users if available
-                if step_run.context and 'assigned_to' in step_run.context:
-                    action['assigned_to'] = step_run.context.get('assigned_to', [])
+                # ✅ Use helper method
+                action['assigned_to'] = step_run.get_resolved_users()
 
                 # Add workflow context for additional info
                 if workflow_run.context:

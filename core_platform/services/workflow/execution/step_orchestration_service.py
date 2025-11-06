@@ -164,7 +164,7 @@ class WorkflowStepOrchestrationService:
 
             # 6. Send signal to Temporal (use step definition ID, not step run UUID)
             await self._ensure_temporal_client()
-            
+
             # Get Temporal workflow ID (not the database workflow_run_id!)
             temporal_workflow_id = workflow_run.temporal_workflow_id
             if not temporal_workflow_id:
@@ -173,7 +173,7 @@ class WorkflowStepOrchestrationService:
                     message="Workflow not properly initialized (missing Temporal workflow ID)",
                     errors=["TEMPORAL_ID_MISSING"]
                 )
-            
+
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
@@ -322,7 +322,7 @@ class WorkflowStepOrchestrationService:
 
             # 6. Send signal to Temporal (use step definition ID, not step run UUID)
             await self._ensure_temporal_client()
-            
+
             # Get Temporal workflow ID
             temporal_workflow_id = workflow_run.temporal_workflow_id
             if not temporal_workflow_id:
@@ -330,7 +330,7 @@ class WorkflowStepOrchestrationService:
                     message="Workflow not properly initialized (missing Temporal workflow ID)",
                     errors=["TEMPORAL_ID_MISSING"]
                 )
-            
+
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
@@ -467,7 +467,7 @@ class WorkflowStepOrchestrationService:
 
             # Send signal to Temporal (use step definition ID, not step run UUID)
             await self._ensure_temporal_client()
-            
+
             # Get Temporal workflow ID
             temporal_workflow_id = workflow_run.temporal_workflow_id
             if not temporal_workflow_id:
@@ -475,7 +475,7 @@ class WorkflowStepOrchestrationService:
                     message="Workflow not properly initialized (missing Temporal workflow ID)",
                     errors=["TEMPORAL_ID_MISSING"]
                 )
-            
+
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
@@ -598,7 +598,7 @@ class WorkflowStepOrchestrationService:
 
             # Send signal to Temporal (use step definition ID, not step run UUID)
             await self._ensure_temporal_client()
-            
+
             # Get Temporal workflow ID
             temporal_workflow_id = workflow_run.temporal_workflow_id
             if not temporal_workflow_id:
@@ -606,7 +606,7 @@ class WorkflowStepOrchestrationService:
                     message="Workflow not properly initialized (missing Temporal workflow ID)",
                     errors=["TEMPORAL_ID_MISSING"]
                 )
-            
+
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
 
             signal_data = {
@@ -679,6 +679,13 @@ class WorkflowStepOrchestrationService:
         Returns:
             Tuple of (can_act: bool, error_message: Optional[str])
         """
+        # ✅ Use centralized helper methods for clean, type-safe access
+        from core_platform.entities.workflow.steps import (
+            ApprovalStepConfig,
+            BusinessRoleAssignment,
+            UserAssignment
+        )
+
         logger.info(
             f"🔒 RBAC Validation:\n"
             f"  User: {user_id}\n"
@@ -686,30 +693,39 @@ class WorkflowStepOrchestrationService:
             f"  Step Type: {step_run.step_type}"
         )
 
-        # Get step metadata
-        metadata = step_run.context.get('metadata', {}) if step_run.context else {}
-        business_role_code = metadata.get('business_role_code')
-        assigned_users = metadata.get('approver_user_ids', [])
+        # Check 1: User assignment (using helper method!)
+        if not step_run.is_assigned_to_user(user_id):
+            # Check if this is a runtime resolution step that hasn't resolved users yet
+            if step_run.requires_runtime_resolution():
+                resolved_users = step_run.get_resolved_users()
+                if not resolved_users:
+                    logger.warning(f"  ⚠️ Step requires runtime resolution but no users resolved yet")
+                    return False, "This step is not yet assigned to any users. Please contact an administrator."
 
-        # Check 1: User assignment
-        if assigned_users and str(user_id) not in assigned_users:
-            logger.warning(f"  ❌ User not assigned")
+            logger.warning(f"  ❌ User not assigned to this step")
             return False, "You are not assigned to this step"
 
-        logger.info(f"  ✅ User assignment")
+        logger.info(f"  ✅ User assignment check passed")
 
-        # Check 2: Business role (if required)
-        if business_role_code:
-            has_role = await self._check_user_has_business_role(
-                user_id=user_id,
-                business_role_code=business_role_code
-            )
+        # Check 2: Business role (if required) - using centralized config!
+        try:
+            config = step_run.get_config()
 
-            if not has_role:
-                logger.warning(f"  ❌ Missing business role: {business_role_code}")
-                return False, f"You do not have the required business role: {business_role_code}"
+            if isinstance(config, ApprovalStepConfig):
+                if isinstance(config.assignment, BusinessRoleAssignment):
+                    # User must have this business role
+                    has_role = await self._check_user_has_business_role(
+                        user_id=user_id,
+                        business_role_code=config.assignment.role_code
+                    )
 
-            logger.info(f"  ✅ Business role: {business_role_code}")
+                    if not has_role:
+                        logger.warning(f"  ❌ Missing business role: {config.assignment.role_code}")
+                        return False, f"You do not have the required business role: {config.assignment.role_name or config.assignment.role_code}"
+
+                    logger.info(f"  ✅ Business role verified: {config.assignment.role_code}")
+        except Exception as e:
+            logger.warning(f"  ⚠️ Could not verify business role: {e}")
 
         # Check 3: Previous steps completed
         if step_run.sequence > 1:
