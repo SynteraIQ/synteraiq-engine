@@ -917,7 +917,7 @@ def _map_to_core_workflow_status(extended_status: str) -> str:
 
         # Approval statuses
         "approved": "completed",
-        "rejected": "failed",
+        "rejected": "rejected",  # Keep as rejected (not failed)
         "resubmitted": "pending",
 
         # Special statuses
