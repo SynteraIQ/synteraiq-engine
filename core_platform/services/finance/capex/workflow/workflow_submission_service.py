@@ -29,7 +29,9 @@ from core_platform.repositories.core.user import UserRepository
 logger = logging.getLogger(__name__)
 
 # Temporal imports (lazy loaded to avoid import errors if not installed)
-TEMPORAL_TASK_QUEUE = "workflow-queue"
+# MUST match the queue that Temporal worker is listening on!
+# See: flow/temporal/worker.py:262 (run_fast_worker)
+TEMPORAL_TASK_QUEUE = "workflow-execution-queue"
 
 # Workflow constants
 WORKFLOW_TYPE_CAPEX = "capex_approval"
