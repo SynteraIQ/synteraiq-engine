@@ -340,151 +340,150 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                     "error": f"Workflow run {workflow_run_id} not found"
                 }
 
-            # ✅ Get step configuration from step_run.context (MUCH cleaner!)
-            # Step_run.context['step_config'] contains the complete ApprovalStepConfig
-            # This includes: assigned_to_type, assigned_to_business_role, assigned_to_role, etc.
-
-            # First, try to get existing step_run to access its context
+            # ✅ CENTRALIZED DESERIALIZATION - Use step_run.get_config()!
             from core_platform.repositories.workflow import StepRunRepository
+            from core_platform.entities.workflow.steps import (
+                ApprovalStepConfig,
+                BusinessRoleAssignment,
+                RoleAssignment,
+                DynamicAssignment,
+                UserAssignment
+            )
+            
             step_run_repo = StepRunRepository(session)
             existing_step_run = await step_run_repo.find_by_workflow_run_and_step_id(
                 workflow_run_id=workflow_run_id,
                 step_id=step_id
             )
-
+            
             step_name = params.get("step_name", step_id)
             step_type = params.get("step_type", "action")
             step_config = None
-
-            if existing_step_run and existing_step_run.context:
-                # ✅ Get step config from step_run context (stored during step creation)
-                step_config = existing_step_run.context.get('step_config')
-
-                if step_config:
-                    logger.info(f"  📋 Step config loaded from step_run.context")
-                    step_name = step_config.get("name", step_name)
-                    step_type = step_config.get("type", step_type)
-
-                    # Extract timeout if not provided
-                    if not timeout_hours:
-                        if "timeout_seconds" in step_config:
-                            timeout_hours = step_config["timeout_seconds"] / 3600
-                        elif "sla_hours" in step_config:
-                            timeout_hours = step_config["sla_hours"]
-
-                        if timeout_hours:
-                            due_at = started_at + timedelta(hours=timeout_hours)
-                else:
-                    logger.warning(f"  ⚠️ step_config not found in step_run.context - will skip runtime resolution")
-
-            # ✅ Runtime Resolution: Resolve users based on assigned_to_type
-            if step_config and not assigned_to:
-                assigned_to_type = step_config.get("assigned_to_type")  # ✅ Pydantic field name
-
-                logger.info(f"  🔍 Step assigned_to_type: {assigned_to_type}")
-
-                # Note: assigned_to_type values are lowercase enum strings: 'user', 'role', 'business_role', 'dynamic', 'none'
-                if assigned_to_type in ["role", "business_role", "dynamic"]:
-                    # Get assignment metadata
-                    role_info = (
-                        step_config.get('assigned_to_role') or
-                        step_config.get('assigned_to_business_role') or
-                        step_config.get('business_role_code') or
-                        step_config.get('assigned_to_dynamic') or
-                        'N/A'
-                    )
-
+            
+            if existing_step_run:
+                try:
+                    # ✅ Centralized deserialization to typed Pydantic model!
+                    step_config = existing_step_run.get_config()
+                    
                     logger.info(
-                        f"  🔄 Runtime resolution: Resolving users for {assigned_to_type.upper()} "
+                        f"  📋 Step config deserialized: {type(step_config).__name__} "
+                        f"(assignment type={step_config.assignment.type})"
+                    )
+                    
+                    step_name = step_config.name
+                    step_type = step_config.type
+                    
+                    # Extract timeout if not provided
+                    if not timeout_hours and hasattr(step_config, 'sla_hours') and step_config.sla_hours:
+                        timeout_hours = step_config.sla_hours
+                        due_at = started_at + timedelta(hours=timeout_hours)
+                        
+                except Exception as e:
+                    logger.warning(f"  ⚠️ Could not deserialize step config: {e} - will skip runtime resolution")
+
+            # ✅ Runtime Resolution: Type-safe polymorphic assignment handling!
+            if step_config and not assigned_to:
+                assignment_type = step_config.assignment.type
+                
+                logger.info(f"  🔍 Step assignment type: {assignment_type}")
+                
+                # Check if runtime resolution is needed
+                if step_config.is_runtime_resolution:
+                    # Get role/path info for logging
+                    if isinstance(step_config.assignment, BusinessRoleAssignment):
+                        role_info = f"{step_config.assignment.role_code} ({step_config.assignment.role_name})"
+                    elif isinstance(step_config.assignment, RoleAssignment):
+                        role_info = step_config.assignment.role_slug
+                    elif isinstance(step_config.assignment, DynamicAssignment):
+                        role_info = step_config.assignment.path
+                    else:
+                        role_info = 'N/A'
+                    
+                    logger.info(
+                        f"  🔄 Runtime resolution: Resolving users for {assignment_type.upper()} "
                         f"assignment ({role_info})"
                     )
-
+                    
                     try:
-                        # BUSINESS_ROLE: Use ApproverResolutionService (we have business_role_id in metadata)
-                        if assigned_to_type == "business_role":
+                        # ✅ Type-safe polymorphic handling!
+                        if isinstance(step_config.assignment, BusinessRoleAssignment):
+                            # Use ApproverResolutionService for business role
                             from core_platform.services.workflow.core import ApproverResolutionService
-                            from core_platform.repositories.core import BusinessRoleRepository
-
-                            business_role_id = step_config.get('metadata', {}).get('business_role_id')
-                            if not business_role_id:
-                                # Fallback: try direct field
-                                business_role_id = step_config.get('business_role_id')
-
+                            
+                            # ✅ Type-safe access to assignment fields!
+                            business_role_id = step_config.assignment.role_id
+                            role_code = step_config.assignment.role_code
+                            
                             if business_role_id:
-                                business_role_repo = BusinessRoleRepository(session)
                                 approver_service = ApproverResolutionService(session)
-
+                                
                                 approvers = await approver_service.resolve_approvers_for_role(
-                                    business_role_id=UUID(business_role_id),
+                                    business_role_id=business_role_id,
                                     account_id=workflow_run.account_id,
                                     department_id=workflow_run.entity_snapshot.get('department_id') if workflow_run.entity_snapshot else None,
                                     workspace_id=workflow_run.workspace_id
                                 )
-
+                                
                                 assigned_to = [str(user.id) for user in approvers] if approvers else []
+                                
+                                logger.info(
+                                    f"  ✅ Resolved {len(assigned_to)} user(s) for "
+                                    f"{step_config.assignment.role_name or role_code}"
+                                )
                             else:
-                                logger.warning(f"  ⚠️ No business_role_id found in step config for {role_info}")
+                                logger.warning(f"  ⚠️ No business_role_id in assignment for {role_code}")
                                 assigned_to = []
 
-                        else:
-                            # ROLE, DYNAMIC: Use generic resolve_assignment
-                            from core_platform.entities.workflow.steps.assignment_types import (
-                                AssignmentType,
-                                AssignmentResolutionContext,
-                                resolve_assignment
+                        elif isinstance(step_config.assignment, RoleAssignment):
+                            # ROLE: Resolve users with system role
+                            from core_platform.repositories.core import UserRepository
+                            
+                            user_repo = UserRepository(session)
+                            users = await user_repo.get_users_by_role_slug_and_workspace(
+                                role_slug=step_config.assignment.role_slug,
+                                account_id=workflow_run.account_id,
+                                workspace_id=workflow_run.workspace_id
                             )
-
-                            # Get entity for dynamic resolution
-                            entity = None
+                            
+                            assigned_to = [str(user.id) for user in users] if users else []
+                            logger.info(f"  ✅ Resolved {len(assigned_to)} user(s) for role {step_config.assignment.role_slug}")
+                        
+                        elif isinstance(step_config.assignment, DynamicAssignment):
+                            # DYNAMIC: Resolve from entity properties
                             entity_id = workflow_run.entity_id
                             entity_type = workflow_run.entity_type
-
-                            # Load entity if needed for DYNAMIC resolution
-                            if assigned_to_type == "dynamic" and entity_id:
-                                if entity_type == "capex_proposal":
-                                    from core_platform.entities.finance.capex import CapExProposal
-                                    from sqlalchemy import select
-
-                                    stmt = select(CapExProposal).where(CapExProposal.id == entity_id)
-                                    result = await session.execute(stmt)
-                                    entity = result.scalar_one_or_none()
-
-                            # Create resolution context
-                            context = AssignmentResolutionContext(
-                                entity=entity,
-                                entity_type=entity_type,
-                                workspace_id=workflow_run.workspace_id,
-                                account_id=workflow_run.account_id,
-                                session=session
-                            )
-
-                            # Convert string to AssignmentType enum
-                            assignment_type_enum = AssignmentType(assigned_to_type)
-
-                            # Resolve assignment
-                            assigned_to = await resolve_assignment(
-                                assignment_type=assignment_type_enum,
-                                assignment_config=step_config,
-                                context=context
-                            )
-
-                        if assigned_to:
-                            logger.info(
-                                f"  ✅ Resolved {len(assigned_to)} user(s) for {assigned_to_type.upper()} "
-                                f"assignment ({role_info})"
-                            )
-                        else:
+                            
+                            # Load entity for dynamic resolution
+                            entity = None
+                            if entity_type == "capex_proposal":
+                                from core_platform.entities.finance.capex import CapExProposal
+                                from sqlalchemy import select
+                                
+                                stmt = select(CapExProposal).where(CapExProposal.id == entity_id)
+                                result = await session.execute(stmt)
+                                entity = result.scalar_one_or_none()
+                            
+                            if entity:
+                                # Navigate dynamic path
+                                from core_platform.entities.workflow.steps.assignment_types import _resolve_dynamic_path
+                                
+                                assigned_to = _resolve_dynamic_path(entity, step_config.assignment.path)
+                                logger.info(f"  ✅ Resolved {len(assigned_to)} user(s) from {step_config.assignment.path}")
+                            else:
+                                logger.warning(f"  ⚠️ Could not load entity for dynamic resolution")
+                                assigned_to = []
+                        
+                        if not assigned_to:
                             # ⚠️ No users found - log warning but don't fail
                             logger.warning(
-                                f"  ⚠️ No users found for {assigned_to_type.upper()} assignment ({role_info}) "
+                                f"  ⚠️ No users found for {assignment_type.upper()} assignment ({role_info}) "
                                 f"in account {workflow_run.account_id}. "
                                 f"Step will remain pending until users are assigned."
                             )
-                            assigned_to = []
-
+                        
                     except Exception as e:
                         logger.error(
-                            f"  ❌ Failed to resolve users for {assigned_to_type.upper()} assignment ({role_info}): {e}",
+                            f"  ❌ Failed to resolve users for {assignment_type.upper()} assignment: {e}",
                             exc_info=True
                         )
                         # Don't fail the workflow - just log and continue

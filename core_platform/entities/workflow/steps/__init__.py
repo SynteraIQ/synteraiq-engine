@@ -112,41 +112,51 @@ def register_step_type(type_name: str, step_class: Type[BaseStepConfig]) -> None
     STEP_TYPE_REGISTRY[type_name] = step_class
 
 
-def parse_step_config(step_dict: dict) -> BaseStepConfig:
+def parse_step_config(config: dict) -> BaseStepConfig:
     """
-    Parse and VALIDATE a step dict (returns typed config).
-
-    ⚠️ USE FOR VALIDATION ONLY - Not for runtime processing!
-
-    Runtime Usage (RECOMMENDED):
-        # DON'T parse back to Pydantic when reading:
-        for step in workflow_steps:  # Already dicts
-            if step['type'] == 'trigger':
-                name = step['initiator_name']  # ✅ Fast dict access
-
-    Validation Usage (OPTIONAL):
-        # Validate during development/testing:
-        typed_step = parse_step_config(step_dict)  # ✅ Catches errors
-
-    Creation Usage (RECOMMENDED):
-        # Use Pydantic when creating:
-        trigger = TriggerStepConfig(...)
-        step_dict = trigger.dict()  # ✅ Validated dict
+    Deserialize step config from JSON to typed Pydantic model.
+    
+    CENTRALIZED DESERIALIZATION - used by step_run.get_config()!
+    
+    Supports TWO formats:
+    1. Wrapped: {'type': 'approval', 'data': {...}}  (storage format)
+    2. Direct: {'type': 'approval', ...}              (legacy format)
+    
+    Usage:
+        # From step_run entity:
+        config = step_run.get_config()  # Calls this internally
+        
+        # Or directly:
+        from core_platform.entities.workflow.steps import parse_step_config
+        config = parse_step_config(step_dict)
+        
+        # Type-safe access:
+        if isinstance(config, ApprovalStepConfig):
+            print(config.assignment.role_code)  # ✅ Type-safe!
 
     Args:
-        step_dict: Step configuration dict
+        config: Step configuration dict (either wrapped or direct)
 
     Returns:
-        Typed step config (for validation only)
+        Typed Pydantic model (ApprovalStepConfig, TriggerStepConfig, etc.)
 
     Raises:
-        ValueError: If step type is unknown
-        ValidationError: If step config is invalid
+        ValueError: If step type is unknown or config is invalid
     """
-    step_type = step_dict.get("type")
+    # Handle wrapped format: {'type': 'approval', 'data': {...}}
+    if 'type' in config and 'data' in config and isinstance(config['data'], dict):
+        step_type = config['type']
+        step_data = config['data']
+    else:
+        # Direct format: {'type': 'approval', ...}
+        step_type = config.get('type')
+        step_data = config
 
     if not step_type:
-        raise ValueError("Step config missing 'type' field")
+        raise ValueError(
+            f"Step config missing 'type' field. "
+            f"Config keys: {list(config.keys())}"
+        )
 
     if step_type not in STEP_TYPE_REGISTRY:
         raise ValueError(
@@ -157,9 +167,9 @@ def parse_step_config(step_dict: dict) -> BaseStepConfig:
     step_class = STEP_TYPE_REGISTRY[step_type]
 
     try:
-        return step_class(**step_dict)
+        return step_class.parse_obj(step_data)
     except ValidationError as e:
-        raise ValidationError(
+        raise ValueError(
             f"Invalid configuration for step type '{step_type}': {e}"
         )
 

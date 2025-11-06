@@ -171,6 +171,43 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         foreign_keys=[actor_id]
     )
     
+    # ========== Deserialization Methods ==========
+    
+    def get_config(self):
+        """
+        Deserialize step configuration to typed Pydantic model.
+        
+        CENTRALIZED DESERIALIZATION - use this instead of direct JSON access!
+        
+        Returns:
+            Typed step config (ApprovalStepConfig, TriggerStepConfig, AutomationStepConfig, etc.)
+            
+        Raises:
+            ValueError: If config is missing or invalid
+            
+        Example:
+            step_run = await repo.get_by_id(step_id)
+            config = step_run.get_config()  # ✅ Returns typed Pydantic model!
+            
+            # Type-safe access
+            if isinstance(config, ApprovalStepConfig):
+                print(config.assignment.role_code)  # IDE autocomplete!
+                print(config.level)
+                print(config.decision_type)
+        """
+        from core_platform.entities.workflow.steps import parse_step_config
+        
+        if not self.context or 'config' not in self.context:
+            raise ValueError(
+                f"Step run {self.id} ('{self.step_name}') has no config in context. "
+                f"Context keys: {list(self.context.keys()) if self.context else 'None'}"
+            )
+        
+        config_data = self.context['config']
+        
+        # Parse and return typed model
+        return parse_step_config(config_data)
+    
     # ========== Properties ==========
     @property
     def duration_seconds(self) -> Optional[float]:

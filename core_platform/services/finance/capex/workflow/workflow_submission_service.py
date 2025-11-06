@@ -774,36 +774,36 @@ class WorkflowSubmissionService(BaseService):
 
             # ✅ Resolve assignees - support BOTH polymorphic and legacy formats
             assigned_to = []
-            
+
             # Check for NEW polymorphic assignment format first
             assignment = step.get('assignment')
-            
+
             if assignment and isinstance(assignment, dict):
                 # ✅ NEW polymorphic format!
                 assignment_type = assignment.get('type')
                 logger.debug(f"  Step '{step_name}' uses polymorphic assignment: {assignment_type}")
-                
+
                 if assignment_type == 'user':
                     # Direct user assignment - resolve now (static)
                     user_ids = assignment.get('users', [])
                     assigned_to = [str(uid) for uid in user_ids]
                     logger.info(f"  USER assignment: {len(assigned_to)} users (static)")
-                
+
                 elif assignment_type in ['role', 'business_role', 'dynamic']:
                     # Runtime resolution: Don't resolve users now!
                     role_info = (
-                        assignment.get('role_slug') or 
-                        assignment.get('role_code') or 
-                        assignment.get('path') or 
+                        assignment.get('role_slug') or
+                        assignment.get('role_code') or
+                        assignment.get('path') or
                         'N/A'
                     )
                     logger.info(f"  {assignment_type.upper()} assignment: {role_info} (runtime resolution)")
                     assigned_to = []  # Empty - will be resolved when step activates
-                
+
                 elif assignment_type == 'none':
                     logger.info(f"  NONE assignment - auto-executed")
                     assigned_to = []
-            
+
             # Legacy format fallback (OLD assigned_to_type field)
             elif step.get('assigned_to_type'):
                 assigned_to_type = step.get('assigned_to_type')
@@ -910,7 +910,7 @@ class WorkflowSubmissionService(BaseService):
                     'data': step        # Complete step config (ApprovalStepConfig, TriggerStepConfig, etc.)
                 }
             }
-            
+
             # Store resolved_assignees separately (runtime state, not config)
             # For USER type: static (resolved now)
             # For BUSINESS_ROLE/ROLE/DYNAMIC: empty (resolved at runtime)
