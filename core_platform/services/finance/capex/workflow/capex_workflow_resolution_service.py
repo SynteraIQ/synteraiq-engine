@@ -358,7 +358,7 @@ class CapExWorkflowResolutionService:
                 )
 
                 # Convert to dict for workflow definition
-                approval_step_dict = self._ensure_json_serializable(approval_step.dict())
+                approval_step_dict = _ensure_json_serializable(approval_step.dict())
                 approval_steps.append(approval_step_dict)
 
             except BusinessException as e:
