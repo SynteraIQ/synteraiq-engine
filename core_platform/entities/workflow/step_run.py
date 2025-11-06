@@ -198,15 +198,22 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         """
         from core_platform.entities.workflow.steps import parse_step_config
 
-        if not self.context or 'config' not in self.context:
+        if not self.context:
             raise ValueError(
-                f"Step run {self.id} ('{self.step_name}') has no config in context. "
-                f"Context keys: {list(self.context.keys()) if self.context else 'None'}"
+                f"Step run {self.id} ('{self.step_name}') has no context"
             )
 
-        config_data = self.context['config']
+        # Handle both new format ('config') and legacy format ('step_config')
+        if 'config' in self.context:
+            config_data = self.context['config']
+        elif 'step_config' in self.context:
+            config_data = self.context['step_config']
+        else:
+            raise ValueError(
+                f"Step run {self.id} ('{self.step_name}') has no config in context. "
+                f"Context keys: {list(self.context.keys())}"
+            )
 
-        # Parse and return typed model
         return parse_step_config(config_data)
 
     def get_assignment_type(self) -> str:
