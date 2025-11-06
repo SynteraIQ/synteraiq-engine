@@ -59,11 +59,11 @@ class WorkflowRunMapper(BaseDisplayMapper):
             'updated_at': workflow_run.updated_at.isoformat() if workflow_run.updated_at else None,
 
             # Timestamps - Display formatted
-            'started_at_display': WorkflowRunMapper.format_datetime(workflow_run.started_at) if workflow_run.started_at else None,
-            'started_at_relative': WorkflowRunMapper.format_relative_time(workflow_run.started_at) if workflow_run.started_at else None,
-            'completed_at_display': WorkflowRunMapper.format_datetime(workflow_run.completed_at) if workflow_run.completed_at else None,
-            'completed_at_relative': WorkflowRunMapper.format_relative_time(workflow_run.completed_at) if workflow_run.completed_at else None,
-            'created_at_display': WorkflowRunMapper.format_datetime(workflow_run.created_at) if workflow_run.created_at else None,
-            'updated_at_display': WorkflowRunMapper.format_datetime(workflow_run.updated_at) if workflow_run.updated_at else None,
+            'started_at_display': BaseDisplayMapper.format_datetime(workflow_run.started_at) if workflow_run.started_at else None,
+            'started_at_relative': BaseDisplayMapper.format_relative_time(workflow_run.started_at) if workflow_run.started_at else None,
+            'completed_at_display': BaseDisplayMapper.format_datetime(workflow_run.completed_at) if workflow_run.completed_at else None,
+            'completed_at_relative': BaseDisplayMapper.format_relative_time(workflow_run.completed_at) if workflow_run.completed_at else None,
+            'created_at_display': BaseDisplayMapper.format_datetime(workflow_run.created_at) if workflow_run.created_at else None,
+            'updated_at_display': BaseDisplayMapper.format_datetime(workflow_run.updated_at) if workflow_run.updated_at else None,
         }
 

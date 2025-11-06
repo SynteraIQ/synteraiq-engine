@@ -101,12 +101,12 @@ class StepRunMapper(BaseDisplayMapper):
             'updated_at': step_run.updated_at.isoformat() if step_run.updated_at else None,
 
             # Timestamps - Display formatted
-            'started_at_display': StepRunMapper.format_datetime(step_run.started_at) if hasattr(step_run, 'started_at') and step_run.started_at else None,
-            'started_at_relative': StepRunMapper.format_relative_time(step_run.started_at) if hasattr(step_run, 'started_at') and step_run.started_at else None,
-            'completed_at_display': StepRunMapper.format_datetime(step_run.completed_at) if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
-            'completed_at_relative': StepRunMapper.format_relative_time(step_run.completed_at) if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
-            'created_at_display': StepRunMapper.format_datetime(step_run.created_at) if step_run.created_at else None,
-            'updated_at_display': StepRunMapper.format_datetime(step_run.updated_at) if step_run.updated_at else None,
+            'started_at_display': BaseDisplayMapper.format_datetime(step_run.started_at) if hasattr(step_run, 'started_at') and step_run.started_at else None,
+            'started_at_relative': BaseDisplayMapper.format_relative_time(step_run.started_at) if hasattr(step_run, 'started_at') and step_run.started_at else None,
+            'completed_at_display': BaseDisplayMapper.format_datetime(step_run.completed_at) if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
+            'completed_at_relative': BaseDisplayMapper.format_relative_time(step_run.completed_at) if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
+            'created_at_display': BaseDisplayMapper.format_datetime(step_run.created_at) if step_run.created_at else None,
+            'updated_at_display': BaseDisplayMapper.format_datetime(step_run.updated_at) if step_run.updated_at else None,
 
             # Permissions (from entity helper methods if available)
             'can_approve': step_run.can_approve if hasattr(step_run, 'can_approve') else False,
