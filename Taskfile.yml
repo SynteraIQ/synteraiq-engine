@@ -74,17 +74,9 @@ tasks:
         echo "✅ Temporal Worker started (Docker container)"
         echo "   View logs: docker compose logs -f temporal-worker"
         echo ""
-
-        # Cleanup function
-        cleanup() {
-          echo ""
-          echo "🛑 Shutting down services..."
-          docker compose stop temporal-worker
-          echo "✅ Services stopped"
-        }
-
-        # Set up signal handlers (use numeric values for compatibility)
-        trap cleanup INT TERM EXIT
+        echo "📝 Note: Press Ctrl+C to stop API Gateway"
+        echo "   To stop worker: docker compose stop temporal-worker"
+        echo ""
 
         # Start API Gateway (foreground)
         echo "🚀 Starting API Gateway..."
