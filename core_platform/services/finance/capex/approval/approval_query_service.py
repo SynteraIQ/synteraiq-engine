@@ -354,44 +354,12 @@ class ApprovalQueryService:
 
             workflow_data = workflow_result.data
 
-            # 4. Calculate user's role in this approval
-            my_role = await self._get_my_role_in_workflow(
-                workflow_run=workflow_run,
-                user_id=user_id
-            )
-
-            # 5. Determine available actions
-            available_actions = await self._get_available_actions(
-                workflow_run=workflow_run,
-                user_id=user_id,
-                my_role=my_role
-            )
-
-            # 6. Calculate SLA
-            sla_info = self._calculate_sla(workflow_run, my_role)
-
-            # 7. Build complete response
+            # 4. Build response
             return ServiceResult.success_result(
                 message="Approval detail retrieved",
                 data={
-                    # Complete proposal (all fields, attachments, budget)
                     "proposal": proposal_data,
-
-                    # Workflow progress and timeline
-                    "workflow": workflow_data,
-
-                    # My role in this approval
-                    "my_role": my_role,
-
-                    # What I can do
-                    "available_actions": available_actions,
-
-                    # Urgency
-                    "sla": sla_info,
-
-                    # For UI convenience
-                    "workflow_run_id": str(workflow_run_id),
-                    "is_my_turn": my_role.get('is_current_approver', False)
+                    "workflow": workflow_data
                 }
             )
 
@@ -446,81 +414,4 @@ class ApprovalQueryService:
             }
         }
 
-    async def _get_my_role_in_workflow(
-        self,
-        workflow_detail: Dict[str, Any],
-        user_id: UUID
-    ) -> Dict[str, Any]:
-        """
-        Determine user's role in this workflow.
-
-        Args:
-            workflow_detail: Workflow detail from WorkflowQueryService
-            user_id: User ID to check
-
-        Returns:
-            Dict with user's role info
-        """
-        steps = workflow_detail.get('steps', [])
-        current_step_id = workflow_detail.get('current_step')
-
-        # Find my step (where I'm assigned)
-        my_step = None
-        for step in steps:
-            # Check if assigned to me (data already processed by WorkflowQueryService)
-            assigned_to = step.get('assigned_to', [])
-            if str(user_id) in [str(uid) for uid in assigned_to]:
-                my_step = step
-                break
-
-        if my_step:
-            return {
-                "step_id": my_step.get('step_id'),
-                "step_name": my_step.get('step_name'),
-                "step_type": my_step.get('step_type'),
-                "is_current_approver": (current_step_id == my_step.get('step_id')),
-                "my_sequence": my_step.get('sequence'),
-                "assignment": my_step.get('assignment', {})  # From helper methods!
-            }
-
-        return {
-            "is_current_approver": False
-        }
-
-    async def _get_available_actions(
-        self,
-        workflow_run: 'WorkflowRun',
-        user_id: UUID,
-        my_role: Dict[str, Any]
-    ) -> List[str]:
-        """Determine what actions user can take."""
-
-        actions = []
-
-        # Can only act if it's my turn
-        if my_role.get('is_current_approver'):
-            actions.extend(['approve', 'reject', 'request_info', 'hold'])
-
-            # Delegation might be allowed (check approval matrix config)
-            # TODO: Check if delegation is enabled for this step
-            # actions.append('delegate')
-
-        return actions
-
-    def _calculate_sla(
-        self,
-        workflow_run: 'WorkflowRun',
-        my_role: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Calculate SLA information."""
-
-        # TODO: Implement SLA calculation
-        # For now, return placeholder
-        return {
-            "has_sla": False,
-            "due_at": None,
-            "hours_remaining": None,
-            "is_overdue": False,
-            "urgency_level": "normal"
-        }
 
