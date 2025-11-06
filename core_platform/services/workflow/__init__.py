@@ -15,7 +15,7 @@ Services:
 - WorkflowOrchestrationService: Workflow commands (start, pause, resume, cancel)
 - WorkflowStepOrchestrationService: Step commands (approve, reject, hold, release) - Temporal-first
 - WorkflowQueryService: Queries (get, list, search, history)
-- WorkflowStepTransitionService: Step queries
+- StepRunQueryService: Step queries
 
 Cleanup History:
 - Deleted: WorkflowApprovalService (907 lines, database-first logic)
@@ -32,7 +32,7 @@ from .execution import (
     WorkflowOrchestrationService,     # Commands: Start, pause, resume, cancel workflows
     WorkflowStepOrchestrationService, # Commands: Approve, reject, hold, release steps (NEW!)
     WorkflowQueryService,             # Queries: Get, list, search
-    WorkflowStepTransitionService,    # Queries: Get steps, transitions
+    StepRunQueryService,              # Queries: Get steps
 )
 
 # Core Services
@@ -50,7 +50,7 @@ __all__ = [
     "WorkflowOrchestrationService",
     "WorkflowStepOrchestrationService",
     "WorkflowQueryService",
-    "WorkflowStepTransitionService",
+    "StepRunQueryService",
 
     # Core
     "ApproverResolutionService",

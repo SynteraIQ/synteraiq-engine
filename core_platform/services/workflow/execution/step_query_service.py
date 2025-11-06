@@ -1,8 +1,7 @@
 """
-Workflow Step Transition Service
+Step Run Query Service
 
-Handles step run queries and transitions.
-Simple service for retrieving step run information.
+Read-only service for querying step run data.
 """
 
 from typing import Any, List, Optional
@@ -14,7 +13,7 @@ from core_platform.repositories.workflow.step_run import StepRunRepository
 from core_platform.utils.logging import get_logger
 
 
-class WorkflowStepTransitionService:
+class StepRunQueryService:
     """Service for step run queries."""
 
     def __init__(self, session: AsyncSession):
@@ -24,7 +23,7 @@ class WorkflowStepTransitionService:
 
     def get_service_name(self) -> str:
         """Required by BaseService"""
-        return "WorkflowStepTransitionService"
+        return "StepRunQueryService"
 
     async def get_steps_for_run(self, run_id: UUID) -> List[Any]:
         """
@@ -49,3 +48,4 @@ class WorkflowStepTransitionService:
             Step run entity or None
         """
         return await self._step_repo.get_by_id(step_run_id)
+

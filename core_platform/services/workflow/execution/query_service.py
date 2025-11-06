@@ -18,6 +18,8 @@ from core_platform.services.base_service import BaseService
 from core_platform.utils.transaction import transactional
 from core_platform.exceptions.business import ValidationException, BusinessException
 from core_platform.utils.logging import get_logger, log_timing
+from core_platform.services.workflow.execution.step_query_service import StepRunQueryService
+
 
 # Configuration constants
 VALID_DECISIONS = ['approved', 'rejected']
@@ -893,8 +895,8 @@ class WorkflowQueryService(BaseService):
             # Get steps conditionally
             steps = []
             if include_steps:
-                from core_platform.services.workflow.execution.step_transition_service import WorkflowStepTransitionService
-                step_service = WorkflowStepTransitionService(self.session)
+                from core_platform.services.workflow.execution.step_query_service import StepRunQueryService
+                step_service = StepRunQueryService(self.session)
                 steps = await step_service.get_steps_for_run(run_id)
 
             return ServiceResult.success_result(
@@ -953,8 +955,7 @@ class WorkflowQueryService(BaseService):
             workflow_run = run_result.data
 
             # Get all steps for the workflow
-            from core_platform.services.workflow.execution.step_transition_service import WorkflowStepTransitionService
-            step_service = WorkflowStepTransitionService(self.session)
+            step_service = StepRunQueryService(self.session)
             steps = await step_service.get_steps_for_run(run_id)
 
             # Collect all user IDs we need to resolve

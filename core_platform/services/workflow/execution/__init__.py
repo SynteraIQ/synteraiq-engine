@@ -9,7 +9,7 @@ CQRS Pattern & Clean Architecture:
   - WorkflowStepOrchestrationService: Approve, reject, hold, release steps (Temporal-first)
 - Queries (Read Operations):
   - WorkflowQueryService: Get, list, search workflow runs
-  - WorkflowStepTransitionService: Get step runs and transitions
+  - StepRunQueryService: Get step runs
 
 TEMPORAL-FIRST ARCHITECTURE:
 - All step actions send signals to Temporal BEFORE database updates
@@ -19,12 +19,12 @@ TEMPORAL-FIRST ARCHITECTURE:
 
 from .orchestration_service import WorkflowOrchestrationService
 from .step_orchestration_service import WorkflowStepOrchestrationService
-from .step_transition_service import WorkflowStepTransitionService
+from .step_query_service import StepRunQueryService
 from .query_service import WorkflowQueryService
 
 __all__ = [
     "WorkflowOrchestrationService",
     "WorkflowStepOrchestrationService",
-    "WorkflowStepTransitionService",
+    "StepRunQueryService",
     "WorkflowQueryService",
 ]
