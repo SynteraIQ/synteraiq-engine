@@ -19,8 +19,8 @@ class WorkflowRunMapper(BaseDisplayMapper):
     Provides display-formatted fields for all datetime values.
     """
 
-    @staticmethod
-    def to_dict(workflow_run: WorkflowRun) -> Dict[str, Any]:
+    @classmethod
+    def to_dict(cls, workflow_run: WorkflowRun) -> Dict[str, Any]:
         """
         Convert WorkflowRun entity to dict with display fields.
 
@@ -58,12 +58,12 @@ class WorkflowRunMapper(BaseDisplayMapper):
             'created_at': workflow_run.created_at.isoformat() if workflow_run.created_at else None,
             'updated_at': workflow_run.updated_at.isoformat() if workflow_run.updated_at else None,
 
-            # Timestamps - Display formatted
-            'started_at_display': BaseDisplayMapper.format_datetime(workflow_run.started_at) if workflow_run.started_at else None,
-            'started_at_relative': BaseDisplayMapper.format_relative_time(workflow_run.started_at) if workflow_run.started_at else None,
-            'completed_at_display': BaseDisplayMapper.format_datetime(workflow_run.completed_at) if workflow_run.completed_at else None,
-            'completed_at_relative': BaseDisplayMapper.format_relative_time(workflow_run.completed_at) if workflow_run.completed_at else None,
-            'created_at_display': BaseDisplayMapper.format_datetime(workflow_run.created_at) if workflow_run.created_at else None,
-            'updated_at_display': BaseDisplayMapper.format_datetime(workflow_run.updated_at) if workflow_run.updated_at else None,
+            # Timestamps - Display formatted (using cls to access inherited methods)
+            'started_at_display': cls.format_display_date(workflow_run.started_at, format_style="us") if workflow_run.started_at else None,
+            'started_at_relative': cls.format_relative_time(workflow_run.started_at) if workflow_run.started_at else None,
+            'completed_at_display': cls.format_display_date(workflow_run.completed_at, format_style="us") if workflow_run.completed_at else None,
+            'completed_at_relative': cls.format_relative_time(workflow_run.completed_at) if workflow_run.completed_at else None,
+            'created_at_display': cls.format_display_date(workflow_run.created_at, format_style="us") if workflow_run.created_at else None,
+            'updated_at_display': cls.format_display_date(workflow_run.updated_at, format_style="us") if workflow_run.updated_at else None,
         }
 

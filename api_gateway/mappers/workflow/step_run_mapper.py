@@ -21,8 +21,8 @@ class StepRunMapper(BaseDisplayMapper):
     Flattens nested assignment information for easier frontend consumption.
     """
 
-    @staticmethod
-    def to_dict(step_run: StepRun, users_map: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
+    @classmethod
+    def to_dict(cls, step_run: StepRun, users_map: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
         """
         Convert StepRun entity to dict with display fields.
 
@@ -100,13 +100,13 @@ class StepRunMapper(BaseDisplayMapper):
             'created_at': step_run.created_at.isoformat() if step_run.created_at else None,
             'updated_at': step_run.updated_at.isoformat() if step_run.updated_at else None,
 
-            # Timestamps - Display formatted
-            'started_at_display': BaseDisplayMapper.format_datetime(step_run.started_at) if hasattr(step_run, 'started_at') and step_run.started_at else None,
-            'started_at_relative': BaseDisplayMapper.format_relative_time(step_run.started_at) if hasattr(step_run, 'started_at') and step_run.started_at else None,
-            'completed_at_display': BaseDisplayMapper.format_datetime(step_run.completed_at) if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
-            'completed_at_relative': BaseDisplayMapper.format_relative_time(step_run.completed_at) if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
-            'created_at_display': BaseDisplayMapper.format_datetime(step_run.created_at) if step_run.created_at else None,
-            'updated_at_display': BaseDisplayMapper.format_datetime(step_run.updated_at) if step_run.updated_at else None,
+            # Timestamps - Display formatted (using cls to access inherited methods)
+            'started_at_display': cls.format_display_date(step_run.started_at, format_style="us") if hasattr(step_run, 'started_at') and step_run.started_at else None,
+            'started_at_relative': cls.format_relative_time(step_run.started_at) if hasattr(step_run, 'started_at') and step_run.started_at else None,
+            'completed_at_display': cls.format_display_date(step_run.completed_at, format_style="us") if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
+            'completed_at_relative': cls.format_relative_time(step_run.completed_at) if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
+            'created_at_display': cls.format_display_date(step_run.created_at, format_style="us") if step_run.created_at else None,
+            'updated_at_display': cls.format_display_date(step_run.updated_at, format_style="us") if step_run.updated_at else None,
 
             # Permissions (from entity helper methods if available)
             'can_approve': step_run.can_approve if hasattr(step_run, 'can_approve') else False,
