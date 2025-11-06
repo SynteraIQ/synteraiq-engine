@@ -15,6 +15,15 @@ from flow.core.models import Step
 from flow.temporal.models import ApprovalDecision
 
 
+class ApprovalRejectedException(Exception):
+    """Custom exception for approval rejections (not a failure, but a business decision)"""
+    def __init__(self, step_id: str, comment: str, decided_by: str):
+        self.step_id = step_id
+        self.comment = comment
+        self.decided_by = decided_by
+        super().__init__(f"Approval rejected for step {step_id}: {comment}")
+
+
 # Task queue for activities
 ACTIVITY_TASK_QUEUE = "workflow-execution-queue"
 
@@ -80,7 +89,49 @@ async def wait_for_approval_decision(
 
         workflow.logger.info(f"Approval decision received: {decision.decision}")
 
-        # Execute business logic based on decision
+        # Handle hold first - it may change the decision
+        if decision.decision == "hold":
+            workflow.logger.info(f"⏸️  Putting step {step.id} on hold")
+            # Store hold info in outputs
+            workflow_state.outputs[step.id].update({
+                "held_by": str(decision.actor_id),
+                "held_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at),
+                "hold_reason": decision.comment
+            })
+
+            # Wait for release or final decision (approve/reject)
+            workflow.logger.info(f"⏸️  Step on hold - waiting for release or final decision")
+            await workflow.wait_condition(
+                lambda: step.id in approval_decisions and approval_decisions[step.id].decision in ["approved", "rejected", "release"]
+            )
+
+            # Get the next decision
+            new_decision = approval_decisions[step.id]
+            workflow.logger.info(f"Received decision after hold: {new_decision.decision}")
+
+            if new_decision.decision == "release":
+                workflow.logger.info(f"▶️  Step released from hold")
+                # Update outputs with release info
+                workflow_state.outputs[step.id].update({
+                    "released_by": str(new_decision.actor_id),
+                    "released_at": new_decision.decided_at.isoformat() if hasattr(new_decision.decided_at, 'isoformat') else str(new_decision.decided_at),
+                    "release_comment": new_decision.comment
+                })
+                # After release, workflow continues waiting for approval (return without completing step)
+                return
+
+            # If approved/rejected directly (without release), use that decision
+            workflow.logger.info(f"Processing {new_decision.decision} decision after hold")
+            decision = new_decision
+            # Update stored decision in outputs
+            workflow_state.outputs[step.id].update({
+                "decision": decision.decision,
+                "decided_by": str(decision.actor_id),
+                "comment": decision.comment,
+                "decided_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at)
+            })
+
+        # Execute business logic based on decision (either original or post-hold)
         if decision.decision == "approved":
             workflow.logger.info(f"Executing post-approval business logic for step {step.id}")
 
@@ -138,9 +189,13 @@ async def wait_for_approval_decision(
             start_to_close_timeout=timedelta(seconds=30)
         )
 
-        # If rejected, fail the step
+        # If rejected, raise custom exception so workflow can handle it properly
         if decision.decision == "rejected":
-            raise Exception(f"Approval rejected: {decision.comment}")
+            raise ApprovalRejectedException(
+                step_id=step.id,
+                comment=decision.comment or "No reason provided",
+                decided_by=str(decision.actor_id)
+            )
 
     except asyncio.TimeoutError:
         workflow.logger.warning(f"Approval timed out for step {step.id}")
