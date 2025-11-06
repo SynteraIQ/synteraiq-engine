@@ -292,12 +292,10 @@ class ApprovalQueryService:
                     logger.warning(f"Proposal {workflow_run.entity_id} not found in proposals_map")
                     continue
 
-                # Build structured approval item with user permissions
+                # Build structured approval item
                 approval_item = await self._build_structured_approval_item(
-                    proposal=proposal_data,  # Already enriched!
-                    workflow_detail=workflow_detail,  # From WorkflowQueryService
-                    user_id=user_id,
-                    account_id=account_id
+                    proposal=proposal_data,
+                    workflow_detail=workflow_detail
                 )
 
                 enriched_approvals.append(approval_item)
@@ -465,25 +463,20 @@ class ApprovalQueryService:
     async def _build_structured_approval_item(
         self,
         proposal: Dict[str, Any],
-        workflow_detail: Dict[str, Any],  # ✅ From WorkflowQueryService, not raw StepRun entities!
-        user_id: Optional[UUID] = None,
-        account_id: Optional[UUID] = None
+        workflow_detail: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
-        Build STRUCTURED approval item with clear domain separation.
+        Build approval item with clear domain separation.
 
-        Structure:
-        {
-            "proposal": { ...all enriched proposal data... },
-            "workflow": { ...workflow progress and timeline... }
-        }
-
-        This makes it very clear what data belongs to which domain!
+        Returns:
+            {
+                "proposal": { ...enriched proposal data... },
+                "workflow": { ...workflow progress and steps... }
+            }
         """
-        # ✅ Extract workflow data from WorkflowQueryService response
-        # workflow_detail already has all the progress info we need!
-        workflow_info = workflow_detail.get('workflow', {})
+        workflow_info = workflow_detail.get('workflow_run', {})
         steps = workflow_detail.get('steps', [])
+        workflow_run_id = workflow_info.get('id')
 
         # Calculate progress
         total_steps = len(steps)
@@ -497,13 +490,9 @@ class ApprovalQueryService:
                 break
 
         return {
-            # ✅ Proposal domain - ALL enriched proposal data (50+ fields!)
             "proposal": proposal,
-
-            # ✅ Workflow domain - Progress and identification
-            # Data from WorkflowQueryService (no direct entity access!)
             "workflow": {
-                "workflow_run_id": workflow_info.get('id'),
+                "workflow_run_id": workflow_run_id,
                 "run_number": workflow_info.get('run_number'),
                 "status": workflow_info.get('status'),
                 "started_at": workflow_info.get('started_at'),
@@ -511,9 +500,7 @@ class ApprovalQueryService:
                 "total_steps": total_steps,
                 "completed_steps": completed_steps,
                 "current_step_name": current_step_name,
-
-                # Include steps summary for UI
-                "steps": steps  # Already processed by WorkflowQueryService with helper methods!
+                "steps": steps
             }
         }
 
