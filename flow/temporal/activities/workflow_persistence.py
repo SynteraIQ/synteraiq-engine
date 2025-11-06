@@ -868,6 +868,15 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             await session.execute(stmt)
             await session.commit()
 
+            # Notify entity about workflow completion
+            await _handle_entity_workflow_lifecycle_event(
+                session=session,
+                workflow_run=workflow_run,
+                event_type='completed',
+                final_status=status  # Pass the actual status (approved/rejected/failed)
+            )
+            await session.commit()
+
             logger.info(
                 f"Workflow {workflow_run_id} completed with status {status} "
                 f"(duration: {duration_hours:.2f} hours)"
