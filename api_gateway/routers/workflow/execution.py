@@ -38,6 +38,7 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.workflow.workflow import WorkflowMapper
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.pagination_helper import build_paginated_response
+from api_gateway.contracts.v1.workflow.execution import WorkflowStepActionRequest
 
 from core_platform.services.workflow import (
     WorkflowOrchestrationService,
@@ -55,34 +56,6 @@ router = APIRouter(
         404: {"description": "Not found"}
     }
 )
-
-
-# ============================================================================
-# Request Models (for step actions)
-# ============================================================================
-
-class WorkflowStepActionRequest(BaseModel):
-    """Unified request for all workflow step actions"""
-    action: Literal["approve", "reject", "hold", "release"] = Field(
-        ...,
-        description="Action to perform on the workflow step"
-    )
-    comment: Optional[str] = Field(
-        None,
-        description="Optional comment/reason for the action"
-    )
-    reason: Optional[str] = Field(
-        None,
-        description="Optional reason for the action (alias for comment)"
-    )
-
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "action": "approve",
-                "comment": "Approved - looks good"
-            }
-        }
 
 
 # ============================================================================
