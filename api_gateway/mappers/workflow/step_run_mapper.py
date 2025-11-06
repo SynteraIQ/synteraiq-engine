@@ -92,14 +92,30 @@ class StepRunMapper(BaseDisplayMapper):
         can_delegate = precomputed_permissions.get('can_delegate', False)
         can_comment = precomputed_permissions.get('can_comment', True)
 
+        # Format status for display
+        status_display_map = {
+            'pending': 'Pending',
+            'running': 'Running',
+            'completed': 'Completed',
+            'failed': 'Failed',
+            'skipped': 'Skipped',
+            'on_hold': 'On Hold',
+            'OnHold': 'On Hold',  # Handle both formats
+            'waiting': 'Waiting',
+            'cancelled': 'Cancelled',
+        }
+        status_display = status_display_map.get(step_run.status, step_run.status.replace('_', ' ').title() if step_run.status else 'Unknown')
+
         return {
             # Core fields
-            'id': str(step_run.id),
+            'id': str(step_run.id),  # StepRun UUID (database primary key) - use this for API calls
+            'step_run_id': str(step_run.id),  # Alias for clarity - same as 'id'
             'workflow_run_id': str(step_run.workflow_run_id),
-            'step_id': step_run.step_id,
+            'step_definition_id': step_run.step_definition_id,  # Logical step ID from workflow definition (e.g., "approval_level_1")
             'step_name': step_run.step_name,
             'step_type': step_run.step_type,
             'status': step_run.status,
+            'status_display': status_display,
 
             # Actor
             'actor_id': str(step_run.actor_id) if hasattr(step_run, 'actor_id') and step_run.actor_id else None,

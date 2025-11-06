@@ -107,7 +107,7 @@ class StepRunRepository(BaseRepository[StepRun]):
         stmt = select(StepRun).where(
             and_(
                 StepRun.workflow_run_id == workflow_run_id,
-                StepRun.step_id == step_id
+                StepRun.step_definition_id == step_id
             )
         )
 

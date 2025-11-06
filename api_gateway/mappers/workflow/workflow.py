@@ -147,7 +147,7 @@ class WorkflowMapper:
             return {
                 "id": str(step.id) if hasattr(step, 'id') else None,
                 "workflow_run_id": str(step.workflow_run_id) if hasattr(step, 'workflow_run_id') and step.workflow_run_id else None,
-                "step_id": step.step_id if hasattr(step, 'step_id') else None,
+                "step_definition_id": step.step_definition_id if hasattr(step, 'step_definition_id') else None,
                 "step_name": step.step_name if hasattr(step, 'step_name') else None,
                 "step_type": step.step_type if hasattr(step, 'step_type') else None,
                 "status": step.status if hasattr(step, 'status') else None,

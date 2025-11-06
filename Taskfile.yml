@@ -34,7 +34,7 @@ tasks:
           echo ""
           exit 1
         fi
-        
+
         # Check if requirements are installed
         if ! ./venv/bin/python -c "import fastapi" 2>/dev/null; then
           echo "❌ Dependencies not installed or venv is broken!"
@@ -62,46 +62,25 @@ tasks:
         echo "⏱️  Temporal UI: http://localhost:8233"
         echo "🐍 Python: $(./venv/bin/python --version)"
         echo ""
-        echo "Starting services in parallel..."
-        echo "  - API Gateway on port 8000"
-        echo "  - Temporal Worker (task queue: workflow-execution-queue)"
+
+        # Start Temporal Worker via Docker Compose
+        echo "🔧 Starting Temporal Worker (Docker)..."
+        docker compose up -d temporal-worker
+
+        # Wait for worker to be healthy
+        echo "⏳ Waiting for Temporal Worker to be ready..."
+        sleep 3
+
+        echo "✅ Temporal Worker started (Docker container)"
+        echo "   View logs: docker compose logs -f temporal-worker"
         echo ""
-        
-        # Create a wrapper script for cleaner signal handling
-        cat > /tmp/synteraiq-dev-wrapper.sh << 'EOFWRAPPER'
-        #!/bin/bash
-        set -e
-        
-        # Start Temporal worker in background
-        TEMPORAL_TASK_QUEUE=workflow-execution-queue ./venv/bin/python -m flow.temporal.worker > logs/temporal-worker.log 2>&1 &
-        WORKER_PID=$!
-        echo "✅ Temporal Worker started (PID: $WORKER_PID)"
-        echo "   Logs: tail -f logs/temporal-worker.log"
+        echo "📝 Note: Press Ctrl+C to stop API Gateway"
+        echo "   To stop worker: docker compose stop temporal-worker"
         echo ""
-        
-        # Cleanup function
-        cleanup() {
-          echo ""
-          echo "🛑 Shutting down services..."
-          if [ -n "$WORKER_PID" ] && kill -0 "$WORKER_PID" 2>/dev/null; then
-            kill "$WORKER_PID" 2>/dev/null || true
-            wait "$WORKER_PID" 2>/dev/null || true
-          fi
-          echo "✅ Services stopped"
-          exit 0
-        }
-        
-        # Set up signal handlers
-        trap cleanup SIGINT SIGTERM EXIT
-        
+
         # Start API Gateway (foreground)
         echo "🚀 Starting API Gateway..."
         ./venv/bin/python run_api_gateway.py
-        EOFWRAPPER
-        
-        # Make it executable and run it
-        chmod +x /tmp/synteraiq-dev-wrapper.sh
-        /tmp/synteraiq-dev-wrapper.sh
   
   compile:
     desc: "Smart compile-time checks on modified files only (types, imports, architecture)"
@@ -486,7 +465,7 @@ tasks:
         fi
 
   temporal:start:
-    desc: "Start Temporal worker (standalone)"
+    desc: "Start Temporal worker (standalone via Docker)"
     deps: [services:up, temporal:ensure]
     cmds:
       - |
@@ -498,28 +477,18 @@ tasks:
         find flow/agents -type f -name "*.pyc" -delete 2>/dev/null || true
         echo "✅ Cache cleaned"
         echo ""
-        
-        mkdir -p logs
-        echo "🚀 Starting Temporal Worker..."
+
+        echo "🚀 Starting Temporal Worker (Docker)..."
         echo ""
         echo "Task Queue: workflow-execution-queue"
-        echo "Temporal Server: localhost:7233"
-        echo "Log File: logs/temporal-worker.log"
+        echo "Temporal Server: temporal:7233"
         echo ""
-        echo "Press Ctrl+C to stop"
-        echo ""
-        TEMPORAL_TASK_QUEUE=workflow-execution-queue ./venv/bin/python -m flow.temporal.worker
+        docker compose up temporal-worker
 
   temporal:logs:
-    desc: "View Temporal worker logs"
+    desc: "View Temporal worker logs (Docker)"
     cmds:
-      - |
-        if [ -f logs/temporal-worker.log ]; then
-          tail -f logs/temporal-worker.log
-        else
-          echo "❌ No worker logs found at logs/temporal-worker.log"
-          echo "   Start the worker with: task dev  or  task temporal:start"
-        fi
+      - docker compose logs -f temporal-worker
 
   temporal:ui:
     desc: "Open Temporal UI in browser"

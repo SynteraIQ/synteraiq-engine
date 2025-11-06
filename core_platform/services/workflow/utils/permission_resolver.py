@@ -79,7 +79,7 @@ class WorkflowPermissionResolver:
         logger.info(
             f"🔒 Permission Check:\n"
             f"  User: {user_id}\n"
-            f"  Step: {step_run.step_name} ({step_run.step_id})\n"
+            f"  Step: {step_run.step_name} ({step_run.step_definition_id})\n"
             f"  Action: {action}\n"
             f"  Assignment Type: {assignment_type}"
         )
@@ -280,7 +280,7 @@ class WorkflowPermissionResolver:
                     'resolved_at': datetime.utcnow().isoformat()
                 })
                 logger.info(
-                    f"  ✓ Cached {len(user_ids)} resolved assignees for step {step_run.step_id}"
+                    f"  ✓ Cached {len(user_ids)} resolved assignees for step {step_run.step_definition_id}"
                 )
 
             return user_ids
