@@ -162,99 +162,26 @@ class ApprovalQueryService:
 
             logger.info(f"Returning {len(workflow_runs)} workflow runs")
 
-            # 2. Batch fetch step runs for all workflows (if we need them)
-            workflow_run_ids = [wr.id for wr in workflow_runs]
-            from core_platform.repositories.workflow.step_run import StepRunRepository
-            step_run_repo = StepRunRepository(self.session)
-            all_step_runs = await step_run_repo.find_by_workflow_run_ids(workflow_run_ids)
-
-            # Group step_runs by workflow_run_id
-            steps_by_workflow = {}
-            for step_run in all_step_runs:
-                if step_run.workflow_run_id not in steps_by_workflow:
-                    steps_by_workflow[step_run.workflow_run_id] = []
-                steps_by_workflow[step_run.workflow_run_id].append(step_run)
-
-            logger.info(f"Fetched step runs for {len(steps_by_workflow)} workflows")
-
-            # 3. Batch fetch and enrich proposals
+            # 2. Batch fetch and enrich proposals
             proposal_ids = [wr.entity_id for wr in workflow_runs]
             logger.info(f"Fetching {len(proposal_ids)} proposals")
 
             proposals = await self.proposal_repo.find_by_ids(proposal_ids, account_id)
             enriched_proposals = await self.proposal_service._enrich_proposals_batch(proposals)
 
-            # Flatten enriched data (merge entity + enrichment fields)
+            # Flatten enriched proposals
             from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
-            proposals_map = {}
+            flattened_proposals = []
             for enriched in enriched_proposals:
                 flattened = CapExProposalMapper.transform_entity_to_response_dict(enriched)
-                proposals_map[str(flattened['id'])] = flattened
+                flattened_proposals.append(flattened)
 
-            logger.info(f"Enriched {len(proposals_map)} proposals")
-
-            # 4. Build workflow details from WorkflowRun entities + step_runs
-            enriched_approvals = []
-            for workflow_run in workflow_runs:
-                proposal_data = proposals_map.get(str(workflow_run.entity_id))
-                if not proposal_data:
-                    logger.warning(f"Proposal {workflow_run.entity_id} not found in proposals_map")
-                    continue
-
-                # Build workflow_detail from entities we already have
-                workflow_step_runs = steps_by_workflow.get(workflow_run.id, [])
-
-                # Convert step_runs to dict format
-                steps_dicts = []
-                for step_run in workflow_step_runs:
-                    steps_dicts.append({
-                        'id': str(step_run.id),
-                        'workflow_run_id': str(step_run.workflow_run_id),
-                        'step_id': step_run.step_id,
-                        'step_name': step_run.step_name,
-                        'step_type': step_run.step_type,
-                        'status': step_run.status,
-                        'started_at': step_run.started_at.isoformat() if step_run.started_at else None,
-                        'completed_at': step_run.completed_at.isoformat() if step_run.completed_at else None,
-                    })
-
-                workflow_detail = {
-                    'workflow_run': {
-                        'id': str(workflow_run.id),
-                        'run_number': workflow_run.run_number,
-                        'status': workflow_run.status,
-                        'started_at': workflow_run.started_at.isoformat() if workflow_run.started_at else None,
-                    },
-                    'steps': steps_dicts
-                }
-
-                # Build structured approval item
-                approval_item = await self._build_structured_approval_item(
-                    proposal=proposal_data,
-                    workflow_detail=workflow_detail
-                )
-
-                enriched_approvals.append(approval_item)
-
-            logger.info(f"Enriched {len(enriched_approvals)} approvals")
-
-            # Log a sample approval item to debug frontend issues
-            if enriched_approvals:
-                sample = enriched_approvals[0]
-                logger.info(f"Sample approval item keys: {list(sample.keys())}")
-                if 'proposal' in sample:
-                    logger.info(f"Sample proposal keys: {list(sample['proposal'].keys())[:10]}")
-                    logger.info(f"Sample proposal.status: {sample['proposal'].get('status')}")
-                    logger.info(f"Sample proposal.category: {sample['proposal'].get('category')}")
-                    logger.info(f"Sample proposal.priority: {sample['proposal'].get('priority')}")
-                if 'workflow' in sample:
-                    logger.info(f"Sample workflow keys: {list(sample['workflow'].keys())}")
-                    logger.info(f"Sample workflow.status: {sample['workflow'].get('status')}")
+            logger.info(f"Returning {len(flattened_proposals)} enriched proposals")
 
             return ServiceResult.success_result(
-                message=f"Found {len(enriched_approvals)} approvals",
+                message=f"Found {len(flattened_proposals)} approvals",
                 data={
-                    'items': enriched_approvals,
+                    'items': flattened_proposals,
                     'total': total
                 }
             )
@@ -369,49 +296,3 @@ class ApprovalQueryService:
                 message="Failed to get approval detail",
                 errors=[str(e)]
             )
-
-    async def _build_structured_approval_item(
-        self,
-        proposal: Dict[str, Any],
-        workflow_detail: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """
-        Build approval item with clear domain separation.
-
-        Returns:
-            {
-                "proposal": { ...enriched proposal data... },
-                "workflow": { ...workflow progress and steps... }
-            }
-        """
-        # workflow_detail is now flattened (no 'workflow_run' nesting)
-        steps = workflow_detail.get('steps', [])
-        workflow_run_id = workflow_detail.get('id')
-
-        # Calculate progress
-        total_steps = len(steps)
-        completed_steps = sum(1 for s in steps if s.get('status') in ['completed', 'approved'])
-
-        # Find current step
-        current_step_name = None
-        for step in steps:
-            if step.get('status') == 'pending':
-                current_step_name = step.get('step_name')
-                break
-
-        return {
-            "proposal": proposal,
-            "workflow": {
-                "workflow_run_id": workflow_run_id,
-                "run_number": workflow_detail.get('run_number'),
-                "status": workflow_detail.get('status'),
-                "started_at": workflow_detail.get('started_at'),
-                "progress_percentage": workflow_detail.get('progress_percentage', 0),
-                "total_steps": total_steps,
-                "completed_steps": completed_steps,
-                "current_step_name": current_step_name,
-                "steps": steps
-            }
-        }
-
-
