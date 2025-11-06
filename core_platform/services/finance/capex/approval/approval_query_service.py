@@ -416,9 +416,9 @@ class ApprovalQueryService:
                 "workflow": { ...workflow progress and steps... }
             }
         """
-        workflow_info = workflow_detail.get('workflow_run', {})
+        # workflow_detail is now flattened (no 'workflow_run' nesting)
         steps = workflow_detail.get('steps', [])
-        workflow_run_id = workflow_info.get('id')
+        workflow_run_id = workflow_detail.get('id')
 
         # Calculate progress
         total_steps = len(steps)
@@ -435,10 +435,10 @@ class ApprovalQueryService:
             "proposal": proposal,
             "workflow": {
                 "workflow_run_id": workflow_run_id,
-                "run_number": workflow_info.get('run_number'),
-                "status": workflow_info.get('status'),
-                "started_at": workflow_info.get('started_at'),
-                "progress_percentage": workflow_info.get('progress_percentage', 0),
+                "run_number": workflow_detail.get('run_number'),
+                "status": workflow_detail.get('status'),
+                "started_at": workflow_detail.get('started_at'),
+                "progress_percentage": workflow_detail.get('progress_percentage', 0),
                 "total_steps": total_steps,
                 "completed_steps": completed_steps,
                 "current_step_name": current_step_name,
@@ -461,10 +461,8 @@ class ApprovalQueryService:
         Returns:
             Dict with user's role info
         """
-        # ✅ Use workflow_detail from WorkflowQueryService (no direct StepRun access!)
         steps = workflow_detail.get('steps', [])
-        workflow_info = workflow_detail.get('workflow', {})
-        current_step_id = workflow_info.get('current_step')
+        current_step_id = workflow_detail.get('current_step')
 
         # Find my step (where I'm assigned)
         my_step = None

@@ -767,7 +767,7 @@ class WorkflowQueryService(BaseService):
 
             user_roles = await user_role_repo.get_user_roles(user_id, account_id)
             user_role_names = {ur.name for ur in user_roles}
-            
+
             # Get business roles (both name and code for matching)
             role_maps = await role_map_repo.find_by_user(user_id, account_id)
             user_business_role_names = set()
@@ -935,16 +935,13 @@ class WorkflowQueryService(BaseService):
             current_user_id: Current user ID for permissions (optional)
 
         Returns:
-            ServiceResult containing workflow detail with:
-            - workflow_run: The run entity
+            ServiceResult containing flattened workflow detail with:
+            - All workflow_run fields at top level
             - steps: List of step runs
             - users_map: Map of user IDs to user info
-            - workspace_info: Workspace and department information
         """
         try:
             from core_platform.repositories.core.user import UserRepository
-            from core_platform.repositories.core.workspace import WorkspaceRepository
-            from core_platform.repositories.core.department_membership import DepartmentMembershipRepository
 
             logger.info(f"Getting workflow detail for run {run_id}")
 
@@ -996,37 +993,7 @@ class WorkflowQueryService(BaseService):
                         'email': user.email
                     }
 
-            # Get workspace info via repository (proper architecture!)
-            workspace_info = {}
-            if workflow_run.workspace_id:
-                workspace_repo = WorkspaceRepository(self.session)
-                workspace = await workspace_repo.get(workflow_run.workspace_id)
-
-                if workspace:
-                    workspace_info['workspace_id'] = str(workspace.id)
-                    workspace_info['workspace_name'] = workspace.name
-
-            # Get departments for the user via repository (proper architecture!)
-            department_info = []
-            if workflow_run.started_by:
-                try:
-                    dept_membership_repo = DepartmentMembershipRepository(self.session)
-                    dept_memberships = await dept_membership_repo.get_departments_with_details(
-                        user_id=workflow_run.started_by,
-                        active_only=True
-                    )
-
-                    for membership, dept in dept_memberships:
-                        department_info.append({
-                            'id': str(dept.id),
-                            'name': dept.name
-                        })
-                except Exception as dept_err:
-                    logger.warning(f"Could not fetch departments: {dept_err}")
-
-            workspace_info['departments'] = department_info
-
-            # ✅ Convert entities to dicts for serialization
+            # Convert entities to dicts for serialization
             workflow_run_dict = {
                 'id': str(workflow_run.id),
                 'workflow_definition_id': str(workflow_run.workflow_definition_id) if workflow_run.workflow_definition_id else None,
@@ -1068,10 +1035,9 @@ class WorkflowQueryService(BaseService):
             return ServiceResult.success_result(
                 message="Workflow detail retrieved successfully",
                 data={
-                    'workflow_run': workflow_run_dict,
+                    **workflow_run_dict,
                     'steps': steps_dicts,
                     'users_map': users_map,
-                    'workspace_info': workspace_info,
                     'current_user_id': str(current_user_id) if current_user_id else None
                 },
                 metadata={
