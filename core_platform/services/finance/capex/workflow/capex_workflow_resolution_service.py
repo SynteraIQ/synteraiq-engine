@@ -653,32 +653,11 @@ class CapExWorkflowResolutionService:
                     }
                 })
 
-        # Add standard approval steps using typed ApprovalStepConfig
-        for idx, step in enumerate(approval_steps, start=1):
-            # Create typed approval step (Pydantic validates)
-            approval_step = ApprovalStepConfig(
-                id=f"approval_level_{step['level_order']}",
-                name=f"Level {step['level_order']}: {step['business_role_name']}",
-                assigned_to_type=AssignmentType.BUSINESS_ROLE,
-                assigned_to_business_role=step.get('business_role_code'),
-                level=step.get('level_order', idx),
-                level_order=step.get('level_order', idx),
-                sla_hours=step.get('sla_hours', 72),
-                status="pending",
-                decision_type="any",  # Single approval needed
-                metadata={
-                    "business_role_name": step.get('business_role_name'),
-                    "approver_user_ids": step.get('approver_user_ids', []),
-                    "approver_emails": step.get('approver_emails', []),
-                    "department_id": str(proposal.department_id) if proposal.department_id else None,
-                    "entity_type": "CapExProposal",
-                    "entity_id": str(proposal.id)
-                }
-            )
-
-            # Convert to dict and ensure JSON serializable (UUIDs → strings)
-            approval_step_dict = approval_step.dict()
-            steps.append(_ensure_json_serializable(approval_step_dict))
+        # Add standard approval steps (already typed from _resolve_approval_steps)
+        # Steps are already ApprovalStepConfig dicts with all fields properly set
+        # including metadata with business_role_id, business_role_code, business_role_name
+        for step in approval_steps:
+            steps.append(step)
 
         # Generate complete workflow definition (simplified - no chain references)
         workflow_def = {
