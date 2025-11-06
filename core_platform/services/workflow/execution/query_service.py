@@ -53,54 +53,6 @@ class WorkflowQueryService(BaseService):
         """Required by BaseService"""
         return "WorkflowQueryService"
 
-    # Read-only operations don't need transactions
-    async def get_workflow_run_by_target(
-        self,
-        target_type: str,
-        target_id: UUID,
-        account_id: UUID
-    ) -> ServiceResult[Optional[WorkflowRun]]:
-        """
-        Get the latest workflow run for a target entity.
-
-        Args:
-            target_type: Entity type (e.g., 'CapexProposal')
-            target_id: Entity ID
-            account_id: Account ID for security
-
-        Returns:
-            ServiceResult containing Latest WorkflowRun if found
-        """
-        try:
-            # Use repository (proper architecture!)
-            runs, total = await self._run_repo.list_runs_by_target(
-                target_entity_type=target_type,
-                target_entity_id=target_id,
-                account_id=account_id,
-                include_step_runs=True,
-                limit=1
-            )
-
-            workflow_run = runs[0] if runs else None
-
-            return ServiceResult.success_result(
-                message=f"Found workflow run for {target_type}" if workflow_run else f"No workflow run for {target_type}",
-                data=workflow_run,
-                metadata={
-                    "target_type": target_type,
-                    "target_id": str(target_id),
-                    "found": workflow_run is not None
-                }
-            )
-        except Exception as e:
-            logger.error(f"Failed to get workflow run by target: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to retrieve workflow run",
-                errors=[f"System error: {str(e)}"],
-                metadata={"target_type": target_type, "target_id": str(target_id)}
-            )
-
-    # Read-only operations don't need transactions
     async def get_workflow_run(
         self,
         workflow_run_id: UUID,
