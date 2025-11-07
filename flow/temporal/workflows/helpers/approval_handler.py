@@ -63,69 +63,77 @@ async def wait_for_approval_decision(
     )
 
     try:
-        # Wait for signal without built-in timeout (use workflow timer instead)
-        await workflow.wait_condition(
-            lambda: step.id in approval_decisions
-        )
-
-        # Get decision
-        decision = approval_decisions[step.id]
-
-        workflow.logger.info(f"🔍 [APPROVAL-HANDLER] Decision received for step {step.id}: decision='{decision.decision}', actor={decision.actor_id}")
-
-        # Store decision in outputs
-        if step.id not in workflow_state.outputs:
-            workflow_state.outputs[step.id] = {}
-        workflow_state.outputs[step.id].update({
-            "decision": decision.decision,
-            "decided_by": str(decision.actor_id),
-            "comment": decision.comment,
-            "decided_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at)
-        })
-
-        workflow.logger.info(f"Approval decision received: {decision.decision}")
-
-        # Handle hold first - it may change the decision
-        if decision.decision == "hold":
-            workflow.logger.info(f"⏸️  Putting step {step.id} on hold")
-            # Store hold info in outputs
-            workflow_state.outputs[step.id].update({
-                "held_by": str(decision.actor_id),
-                "held_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at),
-                "hold_reason": decision.comment
-            })
-
-            # Wait for release or final decision (approve/reject)
-            workflow.logger.info(f"⏸️  Step on hold - waiting for release or final decision")
+        # Loop until we get a final decision (approved/rejected)
+        # This handles the hold -> release -> wait again flow
+        while True:
+            # Wait for signal without built-in timeout (use workflow timer instead)
             await workflow.wait_condition(
-                lambda: step.id in approval_decisions and approval_decisions[step.id].decision in ["approved", "rejected", "release"]
+                lambda: step.id in approval_decisions
             )
 
-            # Get the next decision
-            new_decision = approval_decisions[step.id]
-            workflow.logger.info(f"Received decision after hold: {new_decision.decision}")
+            # Get decision
+            decision = approval_decisions[step.id]
 
-            if new_decision.decision == "release":
-                workflow.logger.info(f"▶️  Step released from hold")
-                # Update outputs with release info
-                workflow_state.outputs[step.id].update({
-                    "released_by": str(new_decision.actor_id),
-                    "released_at": new_decision.decided_at.isoformat() if hasattr(new_decision.decided_at, 'isoformat') else str(new_decision.decided_at),
-                    "release_comment": new_decision.comment
-                })
-                # After release, workflow continues waiting for approval (return None to indicate waiting)
-                return "waiting"
+            workflow.logger.info(f"🔍 [APPROVAL-HANDLER] Decision received for step {step.id}: decision='{decision.decision}', actor={decision.actor_id}")
 
-            # If approved/rejected directly (without release), use that decision
-            workflow.logger.info(f"Processing {new_decision.decision} decision after hold")
-            decision = new_decision
-            # Update stored decision in outputs
+            # Store decision in outputs
+            if step.id not in workflow_state.outputs:
+                workflow_state.outputs[step.id] = {}
             workflow_state.outputs[step.id].update({
                 "decision": decision.decision,
                 "decided_by": str(decision.actor_id),
                 "comment": decision.comment,
                 "decided_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at)
             })
+
+            workflow.logger.info(f"Approval decision received: {decision.decision}")
+
+            # Handle hold first - it may change the decision
+            if decision.decision == "hold":
+                workflow.logger.info(f"⏸️  Putting step {step.id} on hold")
+                # Store hold info in outputs
+                workflow_state.outputs[step.id].update({
+                    "held_by": str(decision.actor_id),
+                    "held_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at),
+                    "hold_reason": decision.comment
+                })
+
+                # Wait for release or final decision (approve/reject)
+                workflow.logger.info(f"⏸️  Step on hold - waiting for release or final decision")
+                await workflow.wait_condition(
+                    lambda: step.id in approval_decisions and approval_decisions[step.id].decision in ["approved", "rejected", "release"]
+                )
+
+                # Get the next decision
+                new_decision = approval_decisions[step.id]
+                workflow.logger.info(f"Received decision after hold: {new_decision.decision}")
+
+                if new_decision.decision == "release":
+                    workflow.logger.info(f"▶️  Step released from hold")
+                    # Update outputs with release info
+                    workflow_state.outputs[step.id].update({
+                        "released_by": str(new_decision.actor_id),
+                        "released_at": new_decision.decided_at.isoformat() if hasattr(new_decision.decided_at, 'isoformat') else str(new_decision.decided_at),
+                        "release_comment": new_decision.comment
+                    })
+                    # After release, continue loop to wait for final approval/rejection
+                    workflow.logger.info(f"▶️  Step released - continuing to wait for final decision")
+                    continue  # Loop back to wait for approval/rejection
+
+                # If approved/rejected directly (without release), use that decision
+                workflow.logger.info(f"Processing {new_decision.decision} decision after hold")
+                decision = new_decision
+                # Update stored decision in outputs
+                workflow_state.outputs[step.id].update({
+                    "decision": decision.decision,
+                    "decided_by": str(decision.actor_id),
+                    "comment": decision.comment,
+                    "decided_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at)
+                })
+
+            # Exit loop when we have a final decision (approved/rejected)
+            if decision.decision in ["approved", "rejected"]:
+                break
 
         # Execute business logic based on decision (either original or post-hold)
         workflow.logger.info(f"🔍 [APPROVAL-HANDLER] Processing decision: '{decision.decision}' for step {step.id}")
