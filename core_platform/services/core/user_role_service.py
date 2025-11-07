@@ -126,6 +126,7 @@ class UserRoleService(BaseService):
             )
 
             self.session.add(user_role)
+            await self.session.flush()
             await self.session.refresh(user_role)
 
             logger.info(

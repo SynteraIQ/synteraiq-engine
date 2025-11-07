@@ -28,6 +28,7 @@ from core_platform.entities.workflow.steps import (
 )
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
 from core_platform.utils.logging import get_logger
+from core_platform.utils.currency_utils import format_currency
 
 logger = get_logger(__name__)
 
@@ -135,16 +136,17 @@ class CapExWorkflowResolutionService:
 
         if not matrix:
             # For ANY proposal (external cross-util or not), approval matrix is required
+            formatted_amount = format_currency(Decimal(str(proposal.amount)), proposal.currency or 'Lacs')
             logger.error(
                 f"No approval matrix configured for proposal | "
-                f"amount={proposal.amount} | "
+                f"amount={formatted_amount} | "
                 f"category={proposal.category} | "
                 f"is_budgeted={proposal.category == 'budgeted'} | "
                 f"workspace={proposal.workspace_id}"
             )
             raise BusinessException(
                 message=(
-                    f"No approval matrix configured for proposals with amount ₹{proposal.amount:,.2f} "
+                    f"No approval matrix configured for proposals with amount {formatted_amount} "
                     f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
                 ),
                 code="NO_APPROVAL_MATRIX"
