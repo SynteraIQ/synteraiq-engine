@@ -8,7 +8,8 @@ Using string literals instead of enums for:
 - No enum constraints in database
 """
 
-from typing import Any, List, Literal, get_args
+from typing import Any, Dict, List, Literal, get_args, FrozenSet, Optional
+from enum import Enum
 
 # ============================================================================
 # ACCOUNT CONSTANTS
@@ -249,21 +250,210 @@ RunStatus = Literal[
 
 # Step Status
 STEP_STATUS_PENDING = "pending"
-STEP_NOT_STARTED = "not_started"
+STEP_STATUS_NOT_STARTED = "not_started"
+STEP_NOT_STARTED = STEP_STATUS_NOT_STARTED  # Legacy alias
 STEP_STATUS_RUNNING = "running"
 STEP_STATUS_COMPLETED = "completed"
 STEP_STATUS_FAILED = "failed"
 STEP_STATUS_SKIPPED = "skipped"
 STEP_STATUS_WAITING = "waiting"
+STEP_STATUS_ON_HOLD = "on_hold"
+STEP_STATUS_CANCELLED = "cancelled"
+STEP_STATUS_PAUSED = "paused"
+STEP_STATUS_SUCCESS = "success"
+STEP_STATUS_ERROR = "error"
+STEP_STATUS_EXPIRED = "expired"
+STEP_STATUS_APPROVED = "approved"
+STEP_STATUS_REJECTED = "rejected"
 
 StepStatus = Literal[
     "pending",
+    "not_started",
     "running",
     "completed",
     "failed",
     "skipped",
-    "waiting"
+    "waiting",
+    "on_hold",
+    "cancelled",
+    "paused",
+    "success",
+    "error",
+    "expired",
+    "approved",
+    "rejected"
 ]
+
+
+class StepStatusEnum(str, Enum):
+    """Enum wrapper for step statuses with helper predicates."""
+
+    PENDING = STEP_STATUS_PENDING
+    NOT_STARTED = STEP_STATUS_NOT_STARTED
+    RUNNING = STEP_STATUS_RUNNING
+    COMPLETED = STEP_STATUS_COMPLETED
+    FAILED = STEP_STATUS_FAILED
+    SKIPPED = STEP_STATUS_SKIPPED
+    WAITING = STEP_STATUS_WAITING
+    ON_HOLD = STEP_STATUS_ON_HOLD
+    CANCELLED = STEP_STATUS_CANCELLED
+    PAUSED = STEP_STATUS_PAUSED
+    SUCCESS = STEP_STATUS_SUCCESS
+    ERROR = STEP_STATUS_ERROR
+    EXPIRED = STEP_STATUS_EXPIRED
+    APPROVED = STEP_STATUS_APPROVED
+    REJECTED = STEP_STATUS_REJECTED
+
+    @classmethod
+    def final_states(cls) -> FrozenSet["StepStatusEnum"]:
+        """Statuses that represent a terminal outcome for a step."""
+        return frozenset({
+            cls.COMPLETED,
+            cls.APPROVED,
+            cls.REJECTED,
+            cls.SKIPPED,
+            cls.CANCELLED,
+            cls.FAILED,
+            cls.SUCCESS,
+            cls.ERROR,
+            cls.EXPIRED,
+        })
+
+    @classmethod
+    def is_final(cls, status: str) -> bool:
+        """Check whether a raw status string represents a terminal state."""
+        try:
+            return cls(status) in cls.final_states()
+        except ValueError:
+            return False
+
+    @classmethod
+    def normalize_for_display(cls, status: Optional[str]) -> str:
+        """Map raw statuses to canonical UI-friendly values."""
+
+        if not status:
+            return cls.PENDING.value
+
+        status_lower = str(status).lower()
+
+        normalization_map = {
+            cls.APPROVED.value: cls.COMPLETED.value,
+            cls.SUCCESS.value: cls.COMPLETED.value,
+            cls.REJECTED.value: cls.FAILED.value,
+            cls.ERROR.value: cls.FAILED.value,
+            cls.CANCELLED.value: cls.FAILED.value,
+            cls.EXPIRED.value: cls.FAILED.value,
+            cls.NOT_STARTED.value: cls.PENDING.value,
+        }
+
+        return normalization_map.get(status_lower, status_lower)
+
+
+# Style mappings for statuses (used by backend + UI integration)
+def _build_status_style(
+    *,
+    color: str,
+    bg: str,
+    text: str = "text-white",
+    dot: Optional[str] = None,
+    border: Optional[str] = None,
+    ring: Optional[str] = None,
+) -> Dict[str, str]:
+    return {
+        "color": color,
+        "bg": bg,
+        "text": text,
+        "dot": dot or bg,
+        "border": border or "",
+        "ring": ring or "",
+    }
+
+
+STEP_STATUS_STYLE_MAP: Dict[str, Dict[str, str]] = {
+    StepStatusEnum.COMPLETED.value: _build_status_style(
+        color="emerald-500",
+        bg="bg-emerald-500",
+    ),
+    StepStatusEnum.APPROVED.value: _build_status_style(
+        color="emerald-500",
+        bg="bg-emerald-500",
+    ),
+    StepStatusEnum.SUCCESS.value: _build_status_style(
+        color="emerald-500",
+        bg="bg-emerald-500",
+    ),
+    StepStatusEnum.RUNNING.value: _build_status_style(
+        color="sky-500",
+        bg="bg-sky-500",
+    ),
+    StepStatusEnum.PENDING.value: _build_status_style(
+        color="sky-500",
+        bg="bg-sky-500",
+    ),
+    StepStatusEnum.NOT_STARTED.value: _build_status_style(
+        color="sky-400",
+        bg="bg-sky-400",
+    ),
+    StepStatusEnum.WAITING.value: _build_status_style(
+        color="blue-500",
+        bg="bg-blue-500",
+    ),
+    StepStatusEnum.ON_HOLD.value: _build_status_style(
+        color="amber-500",
+        bg="bg-amber-500",
+    ),
+    StepStatusEnum.PAUSED.value: _build_status_style(
+        color="amber-500",
+        bg="bg-amber-500",
+    ),
+    StepStatusEnum.SKIPPED.value: _build_status_style(
+        color="slate-400",
+        bg="bg-slate-400",
+    ),
+    StepStatusEnum.FAILED.value: _build_status_style(
+        color="rose-500",
+        bg="bg-rose-500",
+    ),
+    StepStatusEnum.REJECTED.value: _build_status_style(
+        color="rose-500",
+        bg="bg-rose-500",
+    ),
+    StepStatusEnum.ERROR.value: _build_status_style(
+        color="rose-500",
+        bg="bg-rose-500",
+    ),
+    StepStatusEnum.CANCELLED.value: _build_status_style(
+        color="rose-500",
+        bg="bg-rose-500",
+    ),
+    StepStatusEnum.EXPIRED.value: _build_status_style(
+        color="violet-500",
+        bg="bg-violet-500",
+    ),
+    "default": _build_status_style(
+        color="slate-400",
+        bg="bg-slate-400",
+    ),
+}
+
+
+STEP_STATUS_SEMANTIC_MAP: Dict[str, str] = {
+    StepStatusEnum.COMPLETED.value: "success",
+    StepStatusEnum.APPROVED.value: "success",
+    StepStatusEnum.SUCCESS.value: "success",
+    StepStatusEnum.RUNNING.value: "info",
+    StepStatusEnum.PENDING.value: "info",
+    StepStatusEnum.NOT_STARTED.value: "info",
+    StepStatusEnum.WAITING.value: "info",
+    StepStatusEnum.ON_HOLD.value: "warning",
+    StepStatusEnum.PAUSED.value: "warning",
+    StepStatusEnum.SKIPPED.value: "neutral",
+    StepStatusEnum.FAILED.value: "error",
+    StepStatusEnum.REJECTED.value: "error",
+    StepStatusEnum.ERROR.value: "error",
+    StepStatusEnum.CANCELLED.value: "error",
+    StepStatusEnum.EXPIRED.value: "error",
+}
 
 # Step Type
 STEP_TYPE_TRIGGER = "trigger"          # New: Workflow initiation step

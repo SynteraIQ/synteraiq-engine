@@ -392,15 +392,16 @@ class UserRoleService(BaseService):
                 offset=offset
             )
 
-            # Format response
+            # Format response - return proper User objects with id field
             users_data = []
             for user_role, user in assignments:
                 users_data.append({
-                    "assignment_id": str(user_role.id),
-                    "user_id": str(user.id),
+                    "id": str(user.id),  # Frontend expects 'id', not 'user_id'
+                    "user_id": str(user.id),  # Keep for backward compatibility
                     "email": user.email,
                     "full_name": user.full_name,
                     "account_id": str(user_role.account_id),
+                    "assignment_id": str(user_role.id),
                     "assigned_at": user_role.assigned_at.isoformat() if user_role.assigned_at else None,
                     "assigned_by": str(user_role.assigned_by) if user_role.assigned_by else None
                 })

@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.service import RPCError
 
 from core_platform.services.interfaces.service_protocols import ServiceResult
+from core_platform.constants import StepStatusEnum
 from core_platform.repositories.workflow import WorkflowRunRepository, StepRunRepository
 from core_platform.exceptions import BusinessException
 from core_platform.utils.logging import get_logger
@@ -772,7 +773,11 @@ class WorkflowStepOrchestrationService:
         if step_run.sequence > 1:
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run.id)
             previous_steps = [s for s in all_steps if s.sequence < step_run.sequence]
-            incomplete = [s for s in previous_steps if s.status != 'completed']
+
+            incomplete = [
+                s for s in previous_steps
+                if not StepStatusEnum.is_final(s.status)
+            ]
 
             if incomplete:
                 logger.warning(f"  ❌ Previous steps incomplete: {[s.step_name for s in incomplete]}")

@@ -137,10 +137,10 @@ async def wait_for_approval_decision(
                         "release_comment": new_decision.comment
                     })
 
-                    # Update step status to "running" - step is now actively being processed again
+                    # Update step status back to "waiting" so UI reflects resume state
                     await update_step_status_func(
                         step_id=step.id,
-                        status="running"
+                        status="waiting"
                     )
 
                     # Update entity status back to "pending_approval"

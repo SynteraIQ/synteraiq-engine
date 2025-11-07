@@ -11,6 +11,7 @@ from datetime import datetime
 
 from core_platform.entities.workflow import StepRun
 from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
+from core_platform.constants import StepStatusEnum, STEP_STATUS_SEMANTIC_MAP
 
 
 class StepRunMapper(BaseDisplayMapper):
@@ -104,7 +105,34 @@ class StepRunMapper(BaseDisplayMapper):
             'waiting': 'Waiting',
             'cancelled': 'Cancelled',
         }
+        normalized_status = StepStatusEnum.normalize_for_display(step_run.status)
+
         status_display = status_display_map.get(step_run.status, step_run.status.replace('_', ' ').title() if step_run.status else 'Unknown')
+        status_semantic = cls.get_status_semantic(step_run.status, STEP_STATUS_SEMANTIC_MAP)
+        status_style = cls.get_status_style(step_run.status)
+
+        is_trigger_step = step_run.step_type == "trigger"
+
+        submitted_by_id = None
+        submitted_by_name = None
+        submitted_at = None
+
+        if step_run.actor_id:
+            submitted_by_id = str(step_run.actor_id)
+            user_info = users_map.get(submitted_by_id)
+            if user_info and user_info.get("name"):
+                submitted_by_name = user_info["name"]
+
+        if step_run.completed_at:
+            submitted_at = step_run.completed_at
+        elif step_run.started_at:
+            submitted_at = step_run.started_at
+
+        if is_trigger_step:
+            status_display = "Recorded"
+            status_semantic = "info"
+            status_style = cls.get_status_style("waiting")
+            normalized_status = "completed"  # retain completed for downstream logic
 
         return {
             # Core fields
@@ -114,8 +142,18 @@ class StepRunMapper(BaseDisplayMapper):
             'step_definition_id': step_run.step_definition_id,  # Logical step ID from workflow definition (e.g., "approval_level_1")
             'step_name': step_run.step_name,
             'step_type': step_run.step_type,
-            'status': step_run.status,
+            'status': normalized_status,
+            'status_raw': step_run.status,
             'status_display': status_display,
+            'status_semantic': status_semantic,
+            'status_style': status_style,
+            'status_color': status_style.get('color'),
+            'is_trigger_step': is_trigger_step,
+            'submitted_by_id': submitted_by_id,
+            'submitted_by_name': submitted_by_name,
+            'submitted_at': submitted_at.isoformat() if submitted_at else None,
+            'submitted_at_display': cls.format_display_date(submitted_at, format_style="us") if submitted_at else None,
+            'submitted_at_relative': cls.format_relative_time(submitted_at) if submitted_at else None,
 
             # Actor
             'actor_id': str(step_run.actor_id) if hasattr(step_run, 'actor_id') and step_run.actor_id else None,
@@ -137,10 +175,10 @@ class StepRunMapper(BaseDisplayMapper):
             'completed_at': step_run.completed_at.isoformat() if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
             'created_at': step_run.created_at.isoformat() if step_run.created_at else None,
             'updated_at': step_run.updated_at.isoformat() if step_run.updated_at else None,
-            
+
             # Assigned On - when step became available (for pending: created_at, for started: started_at)
             'assigned_on': (step_run.started_at if hasattr(step_run, 'started_at') and step_run.started_at else step_run.created_at).isoformat() if step_run.created_at else None,
-            
+
             # Timestamps - Display formatted (using cls to access inherited methods)
             'started_at_display': cls.format_display_date(step_run.started_at, format_style="us") if hasattr(step_run, 'started_at') and step_run.started_at else None,
             'started_at_relative': cls.format_relative_time(step_run.started_at) if hasattr(step_run, 'started_at') and step_run.started_at else None,

@@ -11,6 +11,12 @@ from decimal import Decimal
 from uuid import UUID
 import re
 
+from core_platform.constants import (
+    STEP_STATUS_SEMANTIC_MAP,
+    STEP_STATUS_STYLE_MAP,
+    StepStatusEnum,
+)
+
 
 class BaseDisplayMapper:
     """
@@ -315,9 +321,12 @@ class BaseDisplayMapper:
         # Convert to lowercase for consistent comparison
         status_lower = str(status).lower()
 
-        # Use custom mapping if provided
-        if status_mapping:
-            return status_mapping.get(status_lower, "info")
+        # Use custom mapping if provided (fall back to default map)
+        mapping = status_mapping or STEP_STATUS_SEMANTIC_MAP
+        if mapping:
+            semantic = mapping.get(status_lower)
+            if semantic:
+                return semantic
 
         # Default semantic mapping
         if status_lower in ["success", "completed", "approved", "active", "published"]:
@@ -328,6 +337,26 @@ class BaseDisplayMapper:
             return "error"
         else:
             return "info"
+
+    @staticmethod
+    def get_status_style(status: Optional[str]) -> Dict[str, str]:
+        """Return a dictionary of classes/colors for a given status."""
+
+        if not status:
+            return STEP_STATUS_STYLE_MAP["default"].copy()
+
+        status_lower = str(status).lower()
+
+        style = STEP_STATUS_STYLE_MAP.get(status_lower)
+        if style:
+            return style.copy()
+
+        normalized = StepStatusEnum.normalize_for_display(status_lower)
+        style = STEP_STATUS_STYLE_MAP.get(normalized)
+        if style:
+            return style.copy()
+
+        return STEP_STATUS_STYLE_MAP["default"].copy()
 
     @staticmethod
     def get_status_label(status: Optional[str]) -> str:

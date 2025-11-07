@@ -23,6 +23,7 @@ from core_platform.entities.workflow import (
     WorkflowRunStatus,
     StepRunStatus
 )
+from core_platform.constants import StepStatusEnum
 
 logger = logging.getLogger(__name__)
 
@@ -383,30 +384,38 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                 step_id=step_id
             )
 
+            if not existing_step_run:
+                logger.error(
+                    f"❌ StepRun not found for workflow_run={workflow_run_id} step_id={step_id} during record_step_started"
+                )
+                return {
+                    "success": False,
+                    "error": f"StepRun for {step_id} not found"
+                }
+
             step_name = params.get("step_name", step_id)
             step_type = params.get("step_type", "action")
             step_config = None
 
-            if existing_step_run:
-                try:
-                    # ✅ Centralized deserialization to typed Pydantic model!
-                    step_config = existing_step_run.get_config()
+            try:
+                # ✅ Centralized deserialization to typed Pydantic model!
+                step_config = existing_step_run.get_config()
 
-                    logger.info(
-                        f"  📋 Step config deserialized: {type(step_config).__name__} "
-                        f"(assignment type={step_config.assignment.type})"
-                    )
+                logger.info(
+                    f"  📋 Step config deserialized: {type(step_config).__name__} "
+                    f"(assignment type={step_config.assignment.type})"
+                )
 
-                    step_name = step_config.name
-                    step_type = step_config.type
+                step_name = step_config.name
+                step_type = step_config.type
 
-                    # Extract timeout if not provided
-                    if not timeout_hours and hasattr(step_config, 'sla_hours') and step_config.sla_hours:
-                        timeout_hours = step_config.sla_hours
-                        due_at = started_at + timedelta(hours=timeout_hours)
+                # Extract timeout if not provided
+                if not timeout_hours and hasattr(step_config, 'sla_hours') and step_config.sla_hours:
+                    timeout_hours = step_config.sla_hours
+                    due_at = started_at + timedelta(hours=timeout_hours)
 
-                except Exception as e:
-                    logger.warning(f"  ⚠️ Could not deserialize step config: {e} - will skip runtime resolution")
+            except Exception as e:
+                logger.warning(f"  ⚠️ Could not deserialize step config: {e} - will skip runtime resolution")
 
             # ✅ Runtime Resolution: Type-safe polymorphic assignment handling!
             if step_config and not assigned_to:
@@ -516,37 +525,47 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                         # Don't fail the workflow - just log and continue
                         assigned_to = []
 
-            # Upsert step run (idempotent)
-            # Note: assigned_to and due_at are stored in context metadata
-            context_metadata = {
+            # Merge context metadata without losing existing config/resolution info
+            existing_context = existing_step_run.context or {}
+            if not isinstance(existing_context, dict):
+                existing_context = {}
+
+            metadata = existing_context.get("metadata", {}) or {}
+            metadata.update({
                 "assigned_to": assigned_to,
                 "due_at": due_at.isoformat() if due_at else None,
                 "timeout_hours": timeout_hours
+            })
+            existing_context["metadata"] = metadata
+
+            if assigned_to:
+                existing_context["resolved_assignees"] = assigned_to
+            elif "resolved_assignees" not in existing_context:
+                existing_context["resolved_assignees"] = []
+
+            existing_step_run.context = existing_context
+
+            previous_status = existing_step_run.status or StepStatusEnum.PENDING.value
+            transitionable_statuses = {
+                StepStatusEnum.PENDING.value,
+                StepStatusEnum.NOT_STARTED.value
             }
 
-            stmt = insert(StepRun).values(
-                workflow_run_id=workflow_run_id,
-                step_id=step_id,
-                step_name=step_name,
-                step_type=step_type,
-                status="running",
-                started_at=started_at,
-                context=context_metadata,
-                account_id=workflow_run.account_id,
-                workspace_id=workflow_run.workspace_id,
-                created_at=datetime.now(timezone.utc).replace(tzinfo=None),
-                updated_at=datetime.now(timezone.utc).replace(tzinfo=None)
-            ).on_conflict_do_update(
-                index_elements=['workflow_run_id', 'step_id'],
-                set_=dict(
-                    status="running",
-                    started_at=started_at,
-                    context=context_metadata,
-                    updated_at=datetime.now(timezone.utc).replace(tzinfo=None)
-                )
+            new_status = (
+                StepStatusEnum.RUNNING.value
+                if previous_status in transitionable_statuses
+                else previous_status
             )
 
-            await session.execute(stmt)
+            status_changed = new_status != previous_status
+            existing_step_run.status = new_status
+
+            if not existing_step_run.started_at:
+                existing_step_run.started_at = started_at
+
+            existing_step_run.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            session.add(existing_step_run)
 
             # ✅ Update workflow_run current_step
             workflow_run.current_step = step_id
@@ -554,22 +573,25 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
 
             await session.commit()
 
-            # 🔒 Notify entity about workflow start (first step only)
-            # Delegates to entity-specific handler for business logic
-            await _handle_entity_workflow_lifecycle_event(
-                session=session,
-                workflow_run=workflow_run,
-                event_type='started',
-                step_id=step_id,
-                step_name=step_name
-            )
+            if status_changed and new_status == StepStatusEnum.RUNNING.value:
+                # 🔒 Notify entity about workflow start (first actionable step)
+                await _handle_entity_workflow_lifecycle_event(
+                    session=session,
+                    workflow_run=workflow_run,
+                    event_type='started',
+                    step_id=step_id,
+                    step_name=step_name
+                )
 
-            logger.info(f"Step {step_id} started for workflow {workflow_run_id} (current_step updated)")
+            logger.info(
+                f"Step {step_id} recorded for workflow {workflow_run_id} (status={new_status})"
+            )
 
             return {
                 "success": True,
                 "workflow_run_id": str(workflow_run_id),
                 "step_id": step_id,
+                "status": new_status,
                 "started_at": started_at.isoformat(),
                 "due_at": due_at.isoformat() if due_at else None
             }
