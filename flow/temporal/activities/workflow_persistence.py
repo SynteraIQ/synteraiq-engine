@@ -850,8 +850,13 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
         completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
     final_comments = params.get("final_comments")
 
+    logger.info(f"🔍 [RECORD-COMPLETION] Workflow {workflow_run_id} - Received status='{status}', final_comments='{final_comments}'")
+
     # Map extended status to core status
     core_status = _map_to_core_workflow_status(status)
+
+    logger.info(f"🔍 [RECORD-COMPLETION] Workflow {workflow_run_id} - Mapped to core_status='{core_status}'")
+
 
     async for session in get_async_session():
         try:
@@ -932,6 +937,15 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             await session.execute(stmt)
             await session.commit()
 
+            # Notify entity about workflow completion
+            await _handle_entity_workflow_lifecycle_event(
+                session=session,
+                workflow_run=workflow_run,
+                event_type='completed',
+                final_status=status  # Pass the actual status (approved/rejected/failed)
+            )
+            await session.commit()
+
             logger.info(
                 f"Workflow {workflow_run_id} completed with status {status} "
                 f"(duration: {duration_hours:.2f} hours)"
@@ -949,12 +963,11 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
         except Exception as e:
             await session.rollback()
             logger.error(f"Error recording workflow completion: {e}")
-            return {
-                "success": False,
-                "error": str(e)
-            }
+            # Raise the exception with context so Temporal knows the activity failed
+            raise Exception(f"Failed to record workflow completion for {workflow_run_id}: {str(e)}") from e
 
-    return {"success": False, "error": "Unexpected code path"}
+    # This should never be reached
+    raise Exception("Unexpected code path in record_workflow_completed")
 
 
 # Helper functions
@@ -972,7 +985,7 @@ def _map_to_core_workflow_status(extended_status: str) -> str:
 
         # Approval statuses
         "approved": "completed",
-        "rejected": "failed",
+        "rejected": "rejected",  # Keep as rejected (not failed)
         "resubmitted": "pending",
 
         # Special statuses
@@ -1164,3 +1177,57 @@ async def _handle_entity_workflow_lifecycle_event(
             exc_info=True
         )
         # Don't raise - workflow should continue even if entity update fails
+
+
+@activity.defn(name="get_workflow_step_statuses")
+async def get_workflow_step_statuses(params: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Get all step statuses for a workflow run.
+
+    Args:
+        params: {
+            workflow_run_id: UUID
+        }
+
+    Returns:
+        Dict with step statuses: {
+            "workflow_run_id": str,
+            "steps": [{"step_id": str, "status": str, "started_at": str, "completed_at": str}, ...]
+        }
+    """
+    workflow_run_id = UUID(params["workflow_run_id"])
+
+    async for session in get_async_session():
+        try:
+            # Query all step runs for this workflow
+            stmt = (
+                select(StepRun)
+                .where(StepRun.workflow_run_id == workflow_run_id)
+                .order_by(StepRun.started_at)
+            )
+
+            result = await session.execute(stmt)
+            step_runs = result.scalars().all()
+
+            steps = []
+            for step_run in step_runs:
+                steps.append({
+                    "step_id": step_run.step_definition_id,
+                    "step_name": step_run.step_name,
+                    "status": step_run.status,
+                    "started_at": step_run.started_at.isoformat() if step_run.started_at else None,
+                    "completed_at": step_run.completed_at.isoformat() if step_run.completed_at else None
+                })
+
+            logger.info(f"Retrieved {len(steps)} step statuses for workflow {workflow_run_id}")
+
+            return {
+                "workflow_run_id": str(workflow_run_id),
+                "steps": steps
+            }
+
+        except Exception as e:
+            logger.error(f"Error retrieving step statuses for workflow {workflow_run_id}: {e}")
+            raise Exception(f"Failed to get step statuses for {workflow_run_id}: {str(e)}") from e
+
+    raise Exception("Unexpected code path in get_workflow_step_statuses")

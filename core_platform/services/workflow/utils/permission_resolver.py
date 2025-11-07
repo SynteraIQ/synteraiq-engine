@@ -85,7 +85,9 @@ class WorkflowPermissionResolver:
         )
 
         # Step 1: Check if step is in actionable state
-        if step_run.status not in ['pending', 'running', 'waiting']:
+        # Allow actions on: waiting (approve/reject/hold), on_hold (release), pending, running
+        actionable_statuses = ['pending', 'running', 'waiting', 'on_hold']
+        if step_run.status not in actionable_statuses:
             logger.info(f"  ❌ Step not actionable (status: {step_run.status})")
             return False, f"Step is {step_run.status} and cannot be modified"
 

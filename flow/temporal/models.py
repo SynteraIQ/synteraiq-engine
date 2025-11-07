@@ -81,6 +81,7 @@ class WorkflowState(BaseModel):
     context: Dict[str, Any] = Field(default_factory=dict)
     outputs: Dict[str, Any] = Field(default_factory=dict)
     error: Optional[str] = None
+    start_time: Optional[Any] = None  # Workflow start time for duration calculation
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization"""

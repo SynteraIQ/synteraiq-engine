@@ -48,7 +48,6 @@ from flow.temporal.workflows.helpers import (
     track_workflow_event,
     update_step_status,
     wait_for_approval_decision,
-    ApprovalRejectedException,
     execute_step_with_agent,
     execute_regular_step
 )
@@ -158,6 +157,7 @@ class DefinitionExecutorWorkflow:
         }
 
         start_time = workflow.now()
+        self.state.start_time = start_time  # Store for duration calculation
 
         workflow.logger.info(
             f"\n{'='*80}\n"
@@ -265,25 +265,31 @@ class DefinitionExecutorWorkflow:
 
             # Mark as completed (if not cancelled)
             if not self._is_cancelled:
-                self.state.status = WorkflowStatus.COMPLETED
+                # Determine final workflow status based on step outcomes
+                workflow_status, entity_status = await self._compute_final_status()
+
+                workflow.logger.info(f"🔍 [WORKFLOW-COMPLETION] Computed statuses: workflow={workflow_status}, entity={entity_status}")
+
+                self.state.status = WorkflowStatus.COMPLETED if workflow_status == "completed" else WorkflowStatus.FAILED
 
                 await self._track_event(
-                    event_type="workflow_completed",
+                    event_type="workflow_completed" if workflow_status == "completed" else "workflow_failed",
                     metadata={
                         "completed_steps": len(self.state.completed_steps),
                         "failed_steps": len(self.state.failed_steps),
-                        "duration_seconds": (workflow.now() - start_time).total_seconds()
+                        "duration_seconds": (workflow.now() - start_time).total_seconds(),
+                        "final_status": workflow_status
                     }
                 )
 
-                # Update workflow_run status to completed in database
+                # Update workflow_run status in database
                 await workflow.execute_activity(
                     "record_workflow_completed",
                     args=[{
                         "workflow_run_id": str(self.workflow_run_id),
-                        "status": "completed",
+                        "status": workflow_status,
                         "outputs": self.state.outputs,
-                        "final_comments": "Workflow completed successfully - all steps finished"
+                        "final_comments": f"Workflow finished with status: {workflow_status}"
                     }],
                     task_queue=ACTIVITY_TASK_QUEUE,
                     start_to_close_timeout=timedelta(seconds=30),
@@ -294,22 +300,20 @@ class DefinitionExecutorWorkflow:
                 )
 
                 # Update the associated entity (e.g., proposal) status
-                # Get entity info from top-level input fields
+                # Only update if we have a definitive status (approved/rejected)
                 entity_type = input.entity_type
                 entity_id = input.entity_id
-                final_status = "approved"
-                decided_by = None
-                comment = None
 
-                if entity_type and entity_id:
+                if entity_type and entity_id and entity_status in ["approved", "rejected"]:
+                    workflow.logger.info(f"🔍 [WORKFLOW-COMPLETION] Updating entity {entity_id} to status={entity_status}")
                     await workflow.execute_activity(
                         "update_entity_status_activity",
                         args=[{
                             "entity_type": entity_type,
                             "entity_id": str(entity_id),
-                            "final_status": final_status,
-                            "decided_by": str(decided_by) if decided_by else None,
-                            "comment": comment
+                            "final_status": entity_status,
+                            "decided_by": None,
+                            "comment": None
                         }],
                         task_queue=ACTIVITY_TASK_QUEUE,
                         start_to_close_timeout=timedelta(seconds=30),
@@ -318,6 +322,8 @@ class DefinitionExecutorWorkflow:
                             initial_interval=timedelta(seconds=1)
                         )
                     )
+                else:
+                    workflow.logger.warning(f"⚠️ [WORKFLOW-COMPLETION] Not updating entity - status={entity_status}, entity_type={entity_type}")
             else:
                 await self._track_event(
                     event_type="workflow_cancelled",
@@ -559,9 +565,58 @@ class DefinitionExecutorWorkflow:
 
             # Check if step requires waiting for approval based on step type
             # Don't import agents in workflow - keep workflow deterministic
+            approval_decision = None
             if step.type.value == "approval":
+                workflow.logger.info(f"🔍 [APPROVAL-FLOW] Step {step.id} is approval type - waiting for decision")
+
                 # Approval steps need to wait for signals
-                await self._wait_for_approval(step, None)
+                approval_decision = await self._wait_for_approval(step, None)
+
+                workflow.logger.info(f"🔍 [APPROVAL-FLOW] Received decision='{approval_decision}' for step {step.id}")
+
+                # Handle rejection - stop workflow with rejected status
+                if approval_decision == "rejected":
+                    workflow.logger.info(f"❌ [REJECTION-FLOW] Step {step.id} was REJECTED - stopping workflow immediately")
+
+                    # Mark as rejected (not failed or completed)
+                    self.state.failed_steps.append(step.id)
+
+                    # Calculate rejection time and duration
+                    step_end_time = workflow.now()
+                    duration_seconds = (step_end_time - self.state.start_time).total_seconds()
+
+                    workflow.logger.info(f"❌ [REJECTION-FLOW] Calling record_workflow_completed with status='rejected'")
+
+                    # Update workflow run status to rejected
+                    await workflow.execute_activity(
+                        "record_workflow_completed",
+                        args=[{
+                            "workflow_run_id": str(self.workflow_run_id),
+                            "status": "rejected",
+                            "outputs": self.state.outputs,
+                            "final_comments": "Workflow rejected during approval"
+                        }],
+                        task_queue=ACTIVITY_TASK_QUEUE,
+                        start_to_close_timeout=timedelta(seconds=30)
+                    )
+
+                    workflow.logger.info(f"❌ [REJECTION-FLOW] Returning WorkflowOutput with status=FAILED, error='Workflow rejected during approval'")
+
+                    # Return rejected workflow output
+                    return WorkflowOutput(
+                        workflow_run_id=self.workflow_run_id,
+                        status=WorkflowStatus.FAILED,  # Use FAILED as enum doesn't have REJECTED
+                        completed_steps=self.state.completed_steps,
+                        failed_steps=self.state.failed_steps,
+                        outputs=self.state.outputs,
+                        error="Workflow rejected during approval",
+                        duration_seconds=duration_seconds
+                    )
+
+                elif approval_decision == "approved":
+                    workflow.logger.info(f"✅ [APPROVAL-FLOW] Step {step.id} was APPROVED - continuing to mark step as completed")
+                else:
+                    workflow.logger.warning(f"⚠️ [APPROVAL-FLOW] Unexpected decision value: '{approval_decision}' for step {step.id}")
 
             # Store outputs in context
             self.state.outputs[step.id] = result.outputs
@@ -589,7 +644,7 @@ class DefinitionExecutorWorkflow:
 
             # Update step status based on step type
             # Approval steps should be marked as "approved", others as "completed"
-            step_status = "approved" if step.type.value == "approval" else "completed"
+            step_status = "approved" if step.type.value == "approval" and approval_decision == "approved" else "completed"
             await self._update_step_status(
                 step_id=step.id,
                 status=step_status,
@@ -607,49 +662,6 @@ class DefinitionExecutorWorkflow:
                     "duration_ms": result.duration_ms
                 }
             )
-
-        except ApprovalRejectedException as e:
-            # Handle rejection separately from failures (rejection is a business decision, not an error)
-            workflow.logger.info(
-                f"Step approval rejected",
-                extra={
-                    "step_id": step.id,
-                    "step_name": step.name,
-                    "rejected_by": e.decided_by,
-                    "reason": e.comment
-                }
-            )
-
-            # Mark as rejected (not failed)
-            self.state.failed_steps.append(step.id)  # Still add to failed_steps to stop workflow
-
-            # Calculate rejection time
-            step_end_time = workflow.now()
-
-            # Track rejection
-            await self._track_event(
-                event_type="step_rejected",
-                step_id=step.id,
-                step_name=step.name,
-                metadata={
-                    "rejected_by": e.decided_by,
-                    "reason": e.comment
-                }
-            )
-
-            # Update step status to rejected
-            await self._update_step_status(
-                step_id=step.id,
-                status="rejected",
-                completed_at=step_end_time.replace(tzinfo=None),
-                error_message=e.comment
-            )
-
-            # Update state
-            await self._update_state()
-
-            # Re-raise to stop workflow execution
-            raise
 
         except Exception as e:
             workflow.logger.error(
@@ -709,7 +721,7 @@ class DefinitionExecutorWorkflow:
 
     async def _wait_for_approval(self, step: Step, agent: Any):
         """Wait for approval decision signal (wrapper)"""
-        await wait_for_approval_decision(
+        return await wait_for_approval_decision(
             step,
             self.workflow_run_id,
             self._approval_decisions,
@@ -725,6 +737,51 @@ class DefinitionExecutorWorkflow:
     async def _evaluate_step_conditions(self, step: Step) -> bool:
         """Evaluate whether a step should execute based on conditions (wrapper)"""
         return await evaluate_step_conditions(step, self.state)
+
+    async def _compute_final_status(self) -> tuple[str, str]:
+        """
+        Compute final workflow and entity status based on step statuses.
+
+        Returns:
+            tuple: (workflow_status, entity_status)
+
+        Logic:
+            - Check actual step statuses in database, not just in-memory state
+            - If any step is "rejected" -> workflow="rejected", entity="rejected"
+            - If any step is "waiting" -> workflow="incomplete", entity="pending"
+            - If any step is "failed" -> workflow="failed", entity="failed"
+            - If all steps "completed"/"approved" -> workflow="completed", entity="approved"
+        """
+        workflow.logger.info(f"🔍 [COMPUTE-STATUS] Checking step statuses for workflow {self.workflow_run_id}")
+
+        # Query actual step statuses from database
+        step_statuses = await workflow.execute_activity(
+            "get_workflow_step_statuses",
+            args=[{"workflow_run_id": str(self.workflow_run_id)}],
+            task_queue=ACTIVITY_TASK_QUEUE,
+            start_to_close_timeout=timedelta(seconds=10)
+        )
+
+        workflow.logger.info(f"🔍 [COMPUTE-STATUS] Step statuses: {step_statuses}")
+
+        # Check for rejected steps
+        if any(s["status"] == "rejected" for s in step_statuses.get("steps", [])):
+            workflow.logger.info(f"🔍 [COMPUTE-STATUS] Found rejected step -> workflow=rejected, entity=rejected")
+            return ("rejected", "rejected")
+
+        # Check for waiting steps
+        if any(s["status"] == "waiting" for s in step_statuses.get("steps", [])):
+            workflow.logger.warning(f"⚠️ [COMPUTE-STATUS] Found waiting step -> workflow=incomplete, entity=pending")
+            return ("incomplete", "pending")
+
+        # Check for failed steps
+        if any(s["status"] == "failed" for s in step_statuses.get("steps", [])):
+            workflow.logger.info(f"🔍 [COMPUTE-STATUS] Found failed step -> workflow=failed, entity=failed")
+            return ("failed", "failed")
+
+        # All steps completed/approved
+        workflow.logger.info(f"🔍 [COMPUTE-STATUS] All steps completed -> workflow=completed, entity=approved")
+        return ("completed", "approved")
 
     # ═══════════════════════════════════════════════════════════════════════════
     # EVENT TRACKING & STATE MANAGEMENT

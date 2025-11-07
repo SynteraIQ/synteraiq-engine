@@ -16,7 +16,7 @@ and uses these helpers for implementation details.
 
 from .condition_evaluator import evaluate_step_conditions, evaluate_condition, get_context_value
 from .event_tracker import track_workflow_event, update_step_status
-from .approval_handler import wait_for_approval_decision, ApprovalRejectedException
+from .approval_handler import wait_for_approval_decision
 from .step_executor import execute_step_with_agent, execute_regular_step
 
 __all__ = [
@@ -31,7 +31,6 @@ __all__ = [
 
     # Approval handling
     "wait_for_approval_decision",
-    "ApprovalRejectedException",
 
     # Step execution
     "execute_step_with_agent",

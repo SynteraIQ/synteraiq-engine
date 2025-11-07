@@ -31,6 +31,7 @@ from flow.temporal.activities.workflow_persistence import (
     record_step_completed,
     record_workflow_completed,
     update_workflow_current_step_activity,
+    get_workflow_step_statuses,
 )
 from flow.temporal.activities.notifications import (
     send_notification_activity,
@@ -146,6 +147,7 @@ class WorkflowWorker:
                 record_step_completed,
                 record_workflow_completed,
                 update_workflow_current_step_activity,
+                get_workflow_step_statuses,
                 # Workflow tracking
                 track_workflow_event_activity,
                 initialize_step_runs_activity,

@@ -126,7 +126,7 @@ async def _update_proposal_status(
             
             # Prepare update data based on final status
             update_data = {}
-            
+
             if final_status.lower() == "approved":
                 update_data = {
                     'status': 'approved',
@@ -136,7 +136,7 @@ async def _update_proposal_status(
                     'is_locked': True  # Required by ck_capex_final_locked constraint
                 }
                 logger.info(f"Updating proposal {proposal_id} to 'approved'")
-                
+
             elif final_status.lower() == "rejected":
                 update_data = {
                     'status': 'rejected',
@@ -144,7 +144,21 @@ async def _update_proposal_status(
                     'is_locked': True  # Lock rejected proposals
                 }
                 logger.info(f"Updating proposal {proposal_id} to 'rejected'")
-            
+
+            elif final_status.lower() == "on_hold":
+                update_data = {
+                    'status': 'on_hold',
+                    # Don't lock - still being processed
+                }
+                logger.info(f"Updating proposal {proposal_id} to 'on_hold'")
+
+            elif final_status.lower() == "pending_approval":
+                update_data = {
+                    'status': 'pending_approval',
+                    # Don't lock - still being processed
+                }
+                logger.info(f"Updating proposal {proposal_id} to 'pending_approval'")
+
             else:
                 logger.warning(f"Unknown final_status: {final_status}")
                 return {
