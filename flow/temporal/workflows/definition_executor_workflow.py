@@ -48,6 +48,7 @@ from flow.temporal.workflows.helpers import (
     track_workflow_event,
     update_step_status,
     wait_for_approval_decision,
+    ApprovalRejectedException,
     execute_step_with_agent,
     execute_regular_step
 )
@@ -606,6 +607,49 @@ class DefinitionExecutorWorkflow:
                     "duration_ms": result.duration_ms
                 }
             )
+
+        except ApprovalRejectedException as e:
+            # Handle rejection separately from failures (rejection is a business decision, not an error)
+            workflow.logger.info(
+                f"Step approval rejected",
+                extra={
+                    "step_id": step.id,
+                    "step_name": step.name,
+                    "rejected_by": e.decided_by,
+                    "reason": e.comment
+                }
+            )
+
+            # Mark as rejected (not failed)
+            self.state.failed_steps.append(step.id)  # Still add to failed_steps to stop workflow
+
+            # Calculate rejection time
+            step_end_time = workflow.now()
+
+            # Track rejection
+            await self._track_event(
+                event_type="step_rejected",
+                step_id=step.id,
+                step_name=step.name,
+                metadata={
+                    "rejected_by": e.decided_by,
+                    "reason": e.comment
+                }
+            )
+
+            # Update step status to rejected
+            await self._update_step_status(
+                step_id=step.id,
+                status="rejected",
+                completed_at=step_end_time.replace(tzinfo=None),
+                error_message=e.comment
+            )
+
+            # Update state
+            await self._update_state()
+
+            # Re-raise to stop workflow execution
+            raise
 
         except Exception as e:
             workflow.logger.error(

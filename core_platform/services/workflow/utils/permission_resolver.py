@@ -198,8 +198,8 @@ class WorkflowPermissionResolver:
             logger.info(f"    Account ID: {account_id}")
 
             # ✅ Use repository for clean architecture
-            user_ids = await self.role_map_repo.get_user_ids_by_business_role_name(
-                business_role_name=role_code,  # BusinessRole.code is the "name" (e.g., "CFO")
+            user_ids = await self.role_map_repo.get_user_ids_by_business_role_code(
+                role_code=role_code,
                 account_id=account_id
             )
 

@@ -279,16 +279,16 @@ class RoleMapRepository(BaseRepository[RoleMap]):
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_user_ids_by_business_role_name(
+    async def get_user_ids_by_business_role_code(
         self,
-        business_role_name: str,
+        role_code: str,
         account_id: UUID
     ) -> List[UUID]:
         """
-        Get user IDs assigned to a business role by role name.
+        Get user IDs assigned to a business role by role code.
 
         Args:
-            business_role_name: BusinessRole name (e.g., "CFO", "HOD")
+            role_code: BusinessRole code (e.g., "CEO", "CFO", "HOD")
             account_id: Account ID
 
         Returns:
@@ -299,13 +299,13 @@ class RoleMapRepository(BaseRepository[RoleMap]):
             .join(BusinessRole, BusinessRole.id == RoleMap.business_role_id)
             .where(
                 and_(
-                    BusinessRole.name == business_role_name,
+                    BusinessRole.code == role_code,
                     RoleMap.account_id == account_id,
-                    BusinessRole.is_active == True
+                    BusinessRole.deleted_at.is_(None)  # BusinessRole soft delete check
                 )
             )
         )
-        stmt = self._apply_soft_delete_filter(stmt)
+        stmt = self._apply_soft_delete_filter(stmt)  # RoleMap soft delete check
 
         result = await self.session.execute(stmt)
         return [row[0] for row in result.all()]
