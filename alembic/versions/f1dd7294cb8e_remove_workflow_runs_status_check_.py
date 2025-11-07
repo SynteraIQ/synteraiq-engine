@@ -19,18 +19,23 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # Remove the check constraint that restricts workflow_runs.status values
-    # This allows 'rejected' status which wasn't in the original constraint
-    op.drop_constraint(
-        'ck_workflow_runs_ck_workflow_run_status_valid',
-        'workflow_runs',
-        type_='check'
+    """Drop the workflow_runs status constraint (handle legacy names)."""
+    op.execute(
+        """
+        ALTER TABLE workflow_runs
+        DROP CONSTRAINT IF EXISTS ck_workflow_runs_ck_workflow_run_status_valid;
+
+        ALTER TABLE workflow_runs
+        DROP CONSTRAINT IF EXISTS ck_workflow_runs_status_valid;
+
+        ALTER TABLE workflow_runs
+        DROP CONSTRAINT IF EXISTS ck_workflow_runs_ck_workflow_runs_ck_workflow_run_status_valid;
+        """
     )
 
 
 def downgrade() -> None:
-    # Re-add the original constraint (without 'rejected')
-    # Note: This will fail if any rows have status='rejected'
+    """Re-create the original constraint (without 'rejected')."""
     op.create_check_constraint(
         'ck_workflow_runs_ck_workflow_run_status_valid',
         'workflow_runs',
