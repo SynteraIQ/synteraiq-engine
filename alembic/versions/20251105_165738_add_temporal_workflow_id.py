@@ -1,7 +1,7 @@
 """add temporal_workflow_id to workflow_runs
 
 Revision ID: add_temporal_workflow_id
-Revises: 
+Revises:
 Create Date: 2025-11-05 16:50:00
 
 """
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision = 'add_temporal_workflow_id'
-down_revision = None  # Update this to point to the latest migration
+down_revision = '20251104_typed_steps'
 branch_labels = None
 depends_on = None
 
@@ -27,7 +27,7 @@ def upgrade():
             comment='Temporal workflow ID (for signal routing) - format: {entity_type}-{entity_number}-{workflow_run_id}'
         )
     )
-    
+
     # Create index for faster lookups
     op.create_index(
         'ix_workflow_runs_temporal_id',
@@ -40,6 +40,6 @@ def upgrade():
 def downgrade():
     # Drop index
     op.drop_index('ix_workflow_runs_temporal_id', table_name='workflow_runs')
-    
+
     # Drop column
     op.drop_column('workflow_runs', 'temporal_workflow_id')

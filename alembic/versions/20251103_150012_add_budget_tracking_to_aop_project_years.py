@@ -20,7 +20,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision = '20251103_150012'
-down_revision = None  # TODO: Update this to the latest migration
+down_revision = '20251024105617'
 branch_labels = None
 depends_on = None
 

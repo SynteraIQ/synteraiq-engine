@@ -19,7 +19,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision = '20251104_add_workflow_fks'
-down_revision = 'fix_capex_attachments_timezone'
+down_revision = '20251103_150012'
 branch_labels = None
 depends_on = None
 

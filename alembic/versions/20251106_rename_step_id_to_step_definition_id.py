@@ -20,7 +20,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision = '20251106_rename_step_id'
-down_revision = '20251103_150012'
+down_revision = 'add_temporal_workflow_id'
 branch_labels = None
 depends_on = None
 
