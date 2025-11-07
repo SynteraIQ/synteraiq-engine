@@ -899,12 +899,11 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
         except Exception as e:
             await session.rollback()
             logger.error(f"Error recording workflow completion: {e}")
-            return {
-                "success": False,
-                "error": str(e)
-            }
+            # Raise the exception so Temporal knows the activity failed
+            raise
 
-    return {"success": False, "error": "Unexpected code path"}
+    # This should never be reached
+    raise Exception("Unexpected code path in record_workflow_completed")
 
 
 # Helper functions
