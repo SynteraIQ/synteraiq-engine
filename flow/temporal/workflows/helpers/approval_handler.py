@@ -98,6 +98,20 @@ async def wait_for_approval_decision(
                     "hold_reason": decision.comment
                 })
 
+                # Update entity status to "on_hold"
+                await workflow.execute_activity(
+                    "update_entity_status_activity",
+                    args=[{
+                        "entity_type": workflow_state.context.get("entity_type"),
+                        "entity_id": str(workflow_state.context.get("entity_id")),
+                        "final_status": "on_hold",
+                        "decided_by": str(decision.actor_id),
+                        "comment": decision.comment
+                    }],
+                    task_queue=ACTIVITY_TASK_QUEUE,
+                    start_to_close_timeout=timedelta(seconds=30)
+                )
+
                 # Wait for release or final decision (approve/reject)
                 workflow.logger.info(f"⏸️  Step on hold - waiting for release or final decision")
                 await workflow.wait_condition(
@@ -116,6 +130,21 @@ async def wait_for_approval_decision(
                         "released_at": new_decision.decided_at.isoformat() if hasattr(new_decision.decided_at, 'isoformat') else str(new_decision.decided_at),
                         "release_comment": new_decision.comment
                     })
+
+                    # Update entity status back to "pending_approval"
+                    await workflow.execute_activity(
+                        "update_entity_status_activity",
+                        args=[{
+                            "entity_type": workflow_state.context.get("entity_type"),
+                            "entity_id": str(workflow_state.context.get("entity_id")),
+                            "final_status": "pending_approval",
+                            "decided_by": str(new_decision.actor_id),
+                            "comment": new_decision.comment
+                        }],
+                        task_queue=ACTIVITY_TASK_QUEUE,
+                        start_to_close_timeout=timedelta(seconds=30)
+                    )
+
                     # After release, continue loop to wait for final approval/rejection
                     workflow.logger.info(f"▶️  Step released - continuing to wait for final decision")
                     continue  # Loop back to wait for approval/rejection
