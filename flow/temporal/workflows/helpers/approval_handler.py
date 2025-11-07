@@ -98,6 +98,12 @@ async def wait_for_approval_decision(
                     "hold_reason": decision.comment
                 })
 
+                # Update step status to "on_hold" so UI can show Release button
+                await update_step_status_func(
+                    step_id=step.id,
+                    status="on_hold"
+                )
+
                 # Update entity status to "on_hold"
                 await workflow.execute_activity(
                     "update_entity_status_activity",
@@ -130,6 +136,12 @@ async def wait_for_approval_decision(
                         "released_at": new_decision.decided_at.isoformat() if hasattr(new_decision.decided_at, 'isoformat') else str(new_decision.decided_at),
                         "release_comment": new_decision.comment
                     })
+
+                    # Update step status back to "waiting" so UI can show Approve/Reject buttons
+                    await update_step_status_func(
+                        step_id=step.id,
+                        status="waiting"
+                    )
 
                     # Update entity status back to "pending_approval"
                     await workflow.execute_activity(
