@@ -71,6 +71,8 @@ async def wait_for_approval_decision(
         # Get decision
         decision = approval_decisions[step.id]
 
+        workflow.logger.info(f"🔍 [APPROVAL-HANDLER] Decision received for step {step.id}: decision='{decision.decision}', actor={decision.actor_id}")
+
         # Store decision in outputs
         if step.id not in workflow_state.outputs:
             workflow_state.outputs[step.id] = {}
@@ -126,8 +128,10 @@ async def wait_for_approval_decision(
             })
 
         # Execute business logic based on decision (either original or post-hold)
+        workflow.logger.info(f"🔍 [APPROVAL-HANDLER] Processing decision: '{decision.decision}' for step {step.id}")
+
         if decision.decision == "approved":
-            workflow.logger.info(f"Executing post-approval business logic for step {step.id}")
+            workflow.logger.info(f"✅ [APPROVAL-HANDLER] Executing post-approval business logic for step {step.id}")
 
             # Call activity to handle entity-specific approval logic
             await workflow.execute_activity(
@@ -149,7 +153,7 @@ async def wait_for_approval_decision(
             workflow.logger.info(f"✅ Post-approval business logic completed for step {step.id}")
 
         elif decision.decision == "rejected":
-            workflow.logger.info(f"Executing rejection business logic for step {step.id}")
+            workflow.logger.info(f"❌ [APPROVAL-HANDLER] Executing rejection business logic for step {step.id}")
 
             # Call activity to handle entity-specific rejection logic
             await workflow.execute_activity(
@@ -167,7 +171,7 @@ async def wait_for_approval_decision(
                 start_to_close_timeout=timedelta(seconds=60)
             )
 
-            workflow.logger.info(f"✅ Rejection business logic completed for step {step.id}")
+            workflow.logger.info(f"❌ [APPROVAL-HANDLER] Rejection business logic completed for step {step.id}")
 
         # Send notification to submitter
         await workflow.execute_activity(
@@ -185,6 +189,7 @@ async def wait_for_approval_decision(
 
         # Return the decision (caller will check and handle rejection)
         # No exception - rejection is a business decision, not an error
+        workflow.logger.info(f"🔍 [APPROVAL-HANDLER] Returning decision: '{decision.decision}' for step {step.id}")
         return decision.decision
 
     except asyncio.TimeoutError:

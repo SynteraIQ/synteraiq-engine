@@ -800,8 +800,13 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
         completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
     final_comments = params.get("final_comments")
 
+    logger.info(f"🔍 [RECORD-COMPLETION] Workflow {workflow_run_id} - Received status='{status}', final_comments='{final_comments}'")
+
     # Map extended status to core status
     core_status = _map_to_core_workflow_status(status)
+
+    logger.info(f"🔍 [RECORD-COMPLETION] Workflow {workflow_run_id} - Mapped to core_status='{core_status}'")
+
 
     async for session in get_async_session():
         try:

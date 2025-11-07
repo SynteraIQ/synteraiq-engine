@@ -561,12 +561,16 @@ class DefinitionExecutorWorkflow:
             # Don't import agents in workflow - keep workflow deterministic
             approval_decision = None
             if step.type.value == "approval":
+                workflow.logger.info(f"🔍 [APPROVAL-FLOW] Step {step.id} is approval type - waiting for decision")
+
                 # Approval steps need to wait for signals
                 approval_decision = await self._wait_for_approval(step, None)
 
+                workflow.logger.info(f"🔍 [APPROVAL-FLOW] Received decision='{approval_decision}' for step {step.id}")
+
                 # Handle rejection - stop workflow with rejected status
                 if approval_decision == "rejected":
-                    workflow.logger.info(f"Step approval rejected - stopping workflow")
+                    workflow.logger.info(f"❌ [REJECTION-FLOW] Step {step.id} was REJECTED - stopping workflow immediately")
 
                     # Mark as rejected (not failed or completed)
                     self.state.failed_steps.append(step.id)
@@ -575,9 +579,7 @@ class DefinitionExecutorWorkflow:
                     step_end_time = workflow.now()
                     duration_seconds = (step_end_time - self.state.start_time).total_seconds()
 
-                    # Track rejection event was already done in approval_handler
-
-                    # Update step status to rejected (was already done in approval_handler)
+                    workflow.logger.info(f"❌ [REJECTION-FLOW] Calling record_workflow_completed with status='rejected'")
 
                     # Update workflow run status to rejected
                     await workflow.execute_activity(
@@ -592,6 +594,8 @@ class DefinitionExecutorWorkflow:
                         start_to_close_timeout=timedelta(seconds=30)
                     )
 
+                    workflow.logger.info(f"❌ [REJECTION-FLOW] Returning WorkflowOutput with status=FAILED, error='Workflow rejected during approval'")
+
                     # Return rejected workflow output
                     return WorkflowOutput(
                         workflow_run_id=self.workflow_run_id,
@@ -602,6 +606,11 @@ class DefinitionExecutorWorkflow:
                         error="Workflow rejected during approval",
                         duration_seconds=duration_seconds
                     )
+
+                elif approval_decision == "approved":
+                    workflow.logger.info(f"✅ [APPROVAL-FLOW] Step {step.id} was APPROVED - continuing to mark step as completed")
+                else:
+                    workflow.logger.warning(f"⚠️ [APPROVAL-FLOW] Unexpected decision value: '{approval_decision}' for step {step.id}")
 
             # Store outputs in context
             self.state.outputs[step.id] = result.outputs
