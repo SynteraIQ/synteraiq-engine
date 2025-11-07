@@ -211,7 +211,11 @@ async def create_role(
             # Continue without failing the operation
 
         # Transform to response format
-        return RoleMapper.to_response_dict(role)
+        handler = ServiceHandler(session, current_user)
+        return handler.success_response(
+            data=RoleMapper.to_response_dict(role),
+            message=f"Role '{role.name}' created successfully"
+        )
 
     except DuplicateResourceException as e:
         raise HTTPException(status_code=409, detail=str(e))
@@ -290,7 +294,11 @@ async def update_role(
             # Continue without failing the operation
 
         # The service returns a dict with the role data already transformed
-        return result.data["role"]
+        handler = ServiceHandler(session, current_user)
+        return handler.success_response(
+            data=result.data["role"],
+            message=result.message
+        )
 
     except HTTPException:
         raise
