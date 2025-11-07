@@ -173,6 +173,13 @@ async def wait_for_approval_decision(
 
             workflow.logger.info(f"❌ [APPROVAL-HANDLER] Rejection business logic completed for step {step.id}")
 
+            # Update step status to rejected
+            await update_step_status_func(
+                step_id=step.id,
+                status="rejected",
+                completed_at=decision.decided_at
+            )
+
         # Send notification to submitter
         await workflow.execute_activity(
             "send_approval_decision_notification_activity",
