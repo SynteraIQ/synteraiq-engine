@@ -26,6 +26,32 @@
 
 ## 🚨 Issues Discovered
 
+### 🔴 NEW Critical Issues (Identified 2025-11-05)
+
+1. **Repository Attribute Typos (Immediate Crash)**
+   - `get_request_id_by_triggering_entity()` calls `self._request_repo…` but the service defines `self.request_repo`.
+   - `get_pending_allocations()` uses `self._allocation_repo` instead of `self.allocation_repo`.
+   - First invocation raises `AttributeError`, blocking request lookups and HOD approval queues.
+   - **Fix:** Replace both occurrences with the correct attributes.
+
+2. **Mandatory Donor Fields Not Persisted**
+   - `CrossUtilizationAllocation` requires `donor_department_id` (and usually `donor_project_id`).
+   - `allocate_budgets()` / `allocate_from_projects()` never populate these fields before calling `create()`.
+   - Inserts fail with `IntegrityError` once we hit live data.
+   - **Fix:** Pull the donor department/project from the budget allocation/AOP project and set the fields during allocation creation.
+
+3. **Transfer Workflow Reads Non-existent Field**
+   - `execute_budget_transfers()` references `allocation.source_project_id`, which is not defined on the entity (actual column is `donor_project_id`).
+   - Results in `AttributeError` and prevents transfers from running.
+   - **Fix:** Switch all read/write paths to `donor_project_id` after ensuring it is set in step 2.
+
+4. **Allocation Creation Missing Metadata Cascade**
+   - Because donor metadata is missing, downstream logic that groups allocations by department/project receives `None`, producing incorrect injection logs and totals.
+   - **Fix:** Same as #2; once metadata is stored, grouping logic will succeed.
+
+> These four issues are **P0 blockers**. Fix order recommendation:
+> 1. Attribute typos → 2. Populate donor metadata → 3. Replace `source_project_id` usage → 4. Retest grouping/injection logging.
+
 ### Issue #1: Direct DB Access in BudgetTrackingService 🔴 HIGH
 
 **File:** `budget_tracking_service.py`
