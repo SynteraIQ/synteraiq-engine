@@ -137,10 +137,10 @@ async def wait_for_approval_decision(
                         "release_comment": new_decision.comment
                     })
 
-                    # Update step status back to "waiting" so UI can show Approve/Reject buttons
+                    # Update step status to "running" - step is now actively being processed again
                     await update_step_status_func(
                         step_id=step.id,
-                        status="waiting"
+                        status="running"
                     )
 
                     # Update entity status back to "pending_approval"
@@ -156,6 +156,9 @@ async def wait_for_approval_decision(
                         task_queue=ACTIVITY_TASK_QUEUE,
                         start_to_close_timeout=timedelta(seconds=30)
                     )
+
+                    # Clear the release decision so wait_condition doesn't retrigger
+                    del approval_decisions[step.id]
 
                     # After release, continue loop to wait for final approval/rejection
                     workflow.logger.info(f"▶️  Step released - continuing to wait for final decision")
