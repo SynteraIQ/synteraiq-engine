@@ -49,7 +49,8 @@ from flow.temporal.activities.workflow_tracking import (
 from flow.temporal.activities.workflow_persistence import (
     record_step_started,
     record_step_completed,
-    record_workflow_started
+    record_workflow_started,
+    get_workflow_step_statuses
 )
 
 # Decision handler activities (post-approval business logic)
@@ -98,6 +99,7 @@ __all__ = [
     # Workflow Persistence
     "record_step_started",
     "record_step_completed",
+    "get_workflow_step_statuses",
     "record_workflow_started",
 
     # Decision Handlers
