@@ -88,7 +88,8 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             func.sum(BudgetAllocation.total_budget).label("total_budget"),
             func.sum(BudgetAllocation.allocated_amount).label("allocated"),
             func.sum(BudgetAllocation.committed_amount).label("committed"),
-            func.sum(BudgetAllocation.spent_amount).label("spent")
+            func.sum(BudgetAllocation.spent_amount).label("spent"),
+            func.sum(BudgetAllocation.reserved).label("reserved")
         ).join(
             Department, BudgetAllocation.department_id == Department.id
         ).where(
@@ -109,7 +110,8 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
                     "allocated_amount": float(row.allocated or 0),
                     "committed_amount": float(row.committed or 0),
                     "spent_amount": float(row.spent or 0),
-                    "available": float((row.total_budget or 0) - (row.allocated or 0)),
+                    "reserved_amount": float(row.reserved or 0),
+                    "available": float((row.total_budget or 0) - (row.allocated or 0) - (row.reserved or 0)),
                     "utilization": float(
                         ((row.spent or 0) / row.total_budget * 100)
                         if row.total_budget and row.total_budget > 0 else 0
@@ -138,7 +140,8 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             func.sum(BudgetAllocation.total_budget).label("total_budget"),
             func.sum(BudgetAllocation.allocated_amount).label("allocated"),
             func.sum(BudgetAllocation.committed_amount).label("committed"),
-            func.sum(BudgetAllocation.spent_amount).label("spent")
+            func.sum(BudgetAllocation.spent_amount).label("spent"),
+            func.sum(BudgetAllocation.reserved).label("reserved")
         ).where(
             BudgetAllocation.account_id == account_id,
             BudgetAllocation.workspace_id == workspace_id,
@@ -157,7 +160,8 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
                 "allocated_amount": float(row.allocated or 0),
                 "committed_amount": float(row.committed or 0),
                 "spent_amount": float(row.spent or 0),
-                "available": float((row.total_budget or 0) - (row.allocated or 0))
+                "reserved_amount": float(row.reserved or 0),
+                "available": float((row.total_budget or 0) - (row.allocated or 0) - (row.reserved or 0))
             })
 
         return categories
@@ -175,7 +179,8 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             func.sum(BudgetAllocation.total_budget).label("total"),
             func.sum(BudgetAllocation.allocated_amount).label("allocated"),
             func.sum(BudgetAllocation.committed_amount).label("committed"),
-            func.sum(BudgetAllocation.spent_amount).label("spent")
+            func.sum(BudgetAllocation.spent_amount).label("spent"),
+            func.sum(BudgetAllocation.reserved).label("reserved")
         ).where(
             BudgetAllocation.account_id == account_id,
             BudgetAllocation.workspace_id == workspace_id,
@@ -194,7 +199,8 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             "allocated_amount": float(row.allocated or 0),
             "committed_amount": float(row.committed or 0),
             "spent_amount": float(row.spent or 0),
-            "available_budget": float((row.total or 0) - (row.allocated or 0))
+            "reserved_amount": float(row.reserved or 0),
+            "available_budget": float((row.total or 0) - (row.allocated or 0) - (row.reserved or 0))
         }
 
     async def update_spent_amount(
