@@ -28,7 +28,7 @@ from core_platform.entities.playbook import Playbook
 from core_platform.repositories.finance import (
     CrossUtilizationRequestRepository,
     CrossUtilizationAllocationRepository,
-    BudgetAllocationRepository
+    BudgetAllocationRepository,
 )
 from core_platform.repositories import PlaybookRepository
 from core_platform.exceptions import (
@@ -56,9 +56,75 @@ class CrossUtilizationService:
         self.budget_repo = BudgetAllocationRepository(session)
         self.playbook_repo = PlaybookRepository(session)
 
-        # Import here to avoid circular dependency
-        from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
-        self.budget_tracking = BudgetTrackingService(session)
+        self._budget_mutation_service = None
+        self._budget_project_port = None
+
+    @property
+    def budget_mutation_service(self):
+        """Lazy-load BudgetMutationService for cross-util operations."""
+        if self._budget_mutation_service is None:
+            from .mutation_service import BudgetMutationService
+            from .project_port_adapter import AOPProjectPortAdapter
+
+            if self._budget_project_port is None:
+                self._budget_project_port = AOPProjectPortAdapter(self.session)
+
+            self._budget_mutation_service = BudgetMutationService(
+                session=self.session,
+                project_service=self._budget_project_port,
+            )
+
+        return self._budget_mutation_service
+
+    async def _ensure_target_department_allocation(
+        self,
+        request: CrossUtilizationRequest,
+        target_department_id: UUID,
+        fiscal_year: int,
+        created_by: UUID,
+    ) -> BudgetAllocation:
+        """Get or create the receiving department allocation for transfers."""
+        filters = {
+            "account_id": request.account_id,
+            "workspace_id": request.workspace_id,
+            "department_id": target_department_id,
+            "fiscal_year": fiscal_year,
+            "is_active": True,
+        }
+
+        allocation = await self.budget_repo.find_one(**filters)
+        if allocation:
+            return allocation
+
+        allocation = await self.budget_repo.create(
+            account_id=request.account_id,
+            workspace_id=request.workspace_id,
+            department_id=target_department_id,
+            fiscal_year=fiscal_year,
+            budget_type="capex",
+            total_budget=Decimal("0"),
+            allocated_amount=Decimal("0"),
+            reserved=Decimal("0"),
+            committed_amount=Decimal("0"),
+            spent_amount=Decimal("0"),
+            currency="INR",
+            entity_type="Department",
+            entity_id=target_department_id,
+            created_by=created_by,
+            updated_by=created_by,
+        )
+
+        logger.info(
+            "Created target budget allocation for cross-util transfer",
+            extra={
+                "request_id": str(request.id),
+                "department_id": str(target_department_id),
+                "fiscal_year": fiscal_year,
+                "allocation_id": str(allocation.id),
+            },
+        )
+
+        return allocation
 
     async def get_request_id_by_triggering_entity(
         self,
@@ -250,7 +316,7 @@ class CrossUtilizationService:
 
         Orchestrates the budget transfer process:
         1. Get approved allocations
-        2. For each allocation, call BudgetService to transfer
+        2. For each allocation, call BudgetMutationService to transfer
         3. Update allocation and request status
         4. Return transfer summary
 
@@ -265,71 +331,125 @@ class CrossUtilizationService:
             ResourceNotFoundException: If request not found
             BusinessException: If insufficient budget
         """
-        from .capex_budget_service import CapExBudgetService
         from core_platform.exceptions import BusinessException
 
         logger.info(f"Executing budget transfers for request {request_id}")
 
-        # 1. Get request
         request = await self.request_repo.get_by_id(request_id)
         if not request:
             raise ResourceNotFoundException(f"Request not found: {request_id}")
 
-        if not request.requesting_department_id:
-            raise BusinessException("Request must have requesting_department_id")
+        target_department_id = getattr(request, "requesting_department_id", None)
+        if not target_department_id and str(getattr(request, "requesting_entity_type", "")).lower() == "department":
+            target_department_id = request.requesting_entity_id
 
-        # 2. Get all approved allocations
+        if not target_department_id:
+            raise BusinessException("Request must have requesting_department_id or target department context")
+
+        fiscal_year_value = getattr(request, "fiscal_year", None)
+        fiscal_year: Optional[int]
+        if isinstance(fiscal_year_value, int):
+            fiscal_year = fiscal_year_value
+        elif isinstance(fiscal_year_value, str) and fiscal_year_value:
+            try:
+                fiscal_year = int(fiscal_year_value.split("-")[0])
+            except ValueError:
+                fiscal_year = None
+        else:
+            fiscal_year = None
+
+        if fiscal_year is None:
+            fiscal_year = datetime.now().year
+
+        target_allocation = await self._ensure_target_department_allocation(
+            request=request,
+            target_department_id=target_department_id,
+            fiscal_year=fiscal_year,
+            created_by=performed_by,
+        )
+
         allocations = await self.allocation_repo.find_by_request(request_id)
         approved_allocations = [a for a in allocations if a.status == "approved"]
 
         if not approved_allocations:
             raise BusinessException(f"No approved allocations found for request {request_id}")
 
-        # 3. Execute transfers using BudgetService
-        budget_service = CapExBudgetService(self.session)
         total_transferred = Decimal(0)
-        source_projects = []
+        source_projects: List[UUID] = []
+        proposal_id = (
+            request.triggering_entity_id
+            if getattr(request, "triggering_entity_type", None) == "CapExProposal"
+            else None
+        )
 
         for allocation in approved_allocations:
-            if not allocation.donor_project_id:
-                logger.warning(f"Allocation {allocation.id} has no donor_project_id, skipping")
+            donor_allocation_id = allocation.donor_budget_id
+            if not donor_allocation_id:
+                logger.warning(
+                    "Allocation missing donor budget id; skipping",
+                    extra={"allocation_id": str(allocation.id)},
+                )
                 continue
 
+            source_project_id = getattr(allocation, "source_project_id", None) or getattr(allocation, "donor_project_id", None)
+
             try:
-                # ✅ Delegate budget transfer to BudgetService
-                transfer_result = await budget_service.transfer_budget(
-                    from_project_id=allocation.donor_project_id,
-                    to_department_id=request.requesting_department_id,
+                await self.budget_mutation_service.record_transfer(
+                    from_allocation_id=donor_allocation_id,
+                    to_allocation_id=target_allocation.id,
                     amount=allocation.allocated_amount,
-                    allocation_id=allocation.id,
-                    fiscal_year=request.fiscal_year,
-                    performed_by=performed_by
+                    performed_by=performed_by,
+                    proposal_id=proposal_id,
+                    cross_util_request_id=request.id,
+                    reason=f"Cross-utilization transfer for request {request_id}",
                 )
 
-                # Update allocation status
                 allocation.status = "completed"
-                allocation.transferred_at = datetime.now(timezone.utc)
+                allocation.transferred_at = datetime.utcnow()
+                allocation.updated_by = performed_by
                 await self.allocation_repo.update_entity(allocation)
 
-                # Track totals
                 total_transferred += allocation.allocated_amount
-                source_projects.append(allocation.donor_project_id)
+                if source_project_id:
+                    source_projects.append(source_project_id)
 
-                logger.info(f"✅ Transferred ₹{allocation.allocated_amount} from project {allocation.donor_project_id}")
+                logger.info(
+                    "✅ Budget transferred",
+                    extra={
+                        "allocation_id": str(allocation.id),
+                        "from_allocation": str(donor_allocation_id),
+                        "to_allocation": str(target_allocation.id),
+                        "amount": str(allocation.allocated_amount),
+                    },
+                )
 
-            except Exception as e:
-                logger.error(f"❌ Failed to transfer from {allocation.donor_project_id}: {str(e)}")
-                raise BusinessException(f"Budget transfer failed: {str(e)}")
+                await self.budget_mutation_service.release_cross_util_allocation(
+                    allocation_id=allocation.id,
+                    donor_allocation_id=donor_allocation_id,
+                    released_by=performed_by,
+                    reason=f"Cross-utilization transfer completed for request {request_id}",
+                )
+                logger.info("🔓 Released donor reservation after transfer")
 
-        # 4. Update request status
+            except ValidationException as exc:
+                logger.error(
+                    "❌ Validation error during budget transfer",
+                    extra={"allocation_id": str(allocation.id), "error": str(exc)},
+                )
+                raise BusinessException(str(exc)) from exc
+            except Exception as exc:
+                logger.error(
+                    "❌ Failed to transfer budget",
+                    extra={"allocation_id": str(allocation.id), "error": str(exc)},
+                )
+                raise BusinessException(f"Budget transfer failed: {exc}") from exc
+
         request.status = "completed"
-        request.completed_at = datetime.now(timezone.utc)
+        request.completed_at = datetime.utcnow()
         await self.request_repo.update_entity(request)
 
         logger.info(
-            f"🎉 Budget transfer complete | "
-            f"total=₹{total_transferred} | "
-            f"sources={len(source_projects)}"
+            f"🎉 Budget transfer complete | total=₹{total_transferred} | sources={len(source_projects)}"
         )
 
         return {
@@ -337,7 +457,8 @@ class CrossUtilizationService:
             "total_transferred": float(total_transferred),
             "allocations_count": len(approved_allocations),
             "source_projects": [str(p) for p in source_projects],
-            "target_department": str(request.requesting_department_id)
+            "target_department": str(target_department_id),
+            "target_allocation_id": str(target_allocation.id),
         }
 
     async def get_request_with_allocations(
@@ -525,8 +646,8 @@ class CrossUtilizationService:
                 account_id=account_id,
                 request_id=request_id,
                 donor_budget_id=budget_alloc.id,  # Use the budget allocation ID
-                donor_project_id=aop_project.id,  # Donor project ID
-                donor_department_id=aop_project.department_id,  # Donor department ID (required)
+                donor_department_id=aop_project.department_id,
+                donor_project_id=aop_project.id,
                 allocated_amount=allocated_amount,
                 status='pending',
                 allocated_by=allocated_by,
@@ -549,53 +670,20 @@ class CrossUtilizationService:
             # Reserve budget in donor's budget allocation
             logger.info(f"    - Reserving budget from donor budget allocation...")
             try:
-                result = await self.budget_tracking.reserve_budget(
-                    budget_allocation_id=budget_alloc.id,
+                await self.budget_mutation_service.reserve_cross_util_allocation(
+                    allocation_id=allocation.id,
+                    donor_allocation_id=budget_alloc.id,
                     amount=allocated_amount,
-                    entity_type='CrossUtilizationAllocation',
-                    entity_id=allocation.id,
                     reserved_by=allocated_by,
                     notes=f"Cross-util allocation for request {request_id}",
-                    expires_in_days=None  # No expiration for cross-util
+                    cross_util_request_id=request_id,
                 )
-                if result.success:
-                    reservation = result.data
-                    logger.info(
-                        f"    ✓ Budget reserved:\n"
-                        f"      Reservation ID: {reservation.id}\n"
-                        f"      Budget now reserved: ₹{budget_alloc.reserved:,.2f}"
-                    )
-                else:
-                    raise BusinessException(result.message)
+                logger.info("    ✓ Budget reserved via BudgetMutationService")
             except Exception as e:
                 logger.error(f"    ❌ Failed to reserve budget: {e}")
                 raise BusinessException(
                     f"Failed to reserve budget from {aop_project.name}: {str(e)}"
                 )
-
-            # Also reserve in aop_project_years (P2 enhancement)
-            logger.info(f"    - Also reserving in AOP project year table...")
-            from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
-
-            aop_year_repo = AOPProjectYearRepository(self.session)
-            aop_year = await aop_year_repo.find_by_project_and_year(
-                project_id=aop_project_id,
-                fiscal_year=fiscal_year
-            )
-
-            if aop_year:
-                logger.info(
-                    f"      Before: reserved=₹{aop_year.reserved_amount:,.2f}, "
-                    f"available=₹{aop_year.available_amount:,.2f}"
-                )
-                aop_year.reserved_amount += allocated_amount
-                self.session.add(aop_year)
-                logger.info(
-                    f"      After: reserved=₹{aop_year.reserved_amount:,.2f}, "
-                    f"available=₹{aop_year.available_amount:,.2f}"
-                )
-            else:
-                logger.warning(f"      ⚠️  No aop_project_year found for project {aop_project.name}, FY {fiscal_year}")
 
         # Update request total
         request.total_allocated = total_allocated
@@ -1011,11 +1099,11 @@ class CrossUtilizationService:
         # Release budget reservation
         logger.info(f"  - Releasing budget reservation...")
         try:
-            await self.budget_tracking.release_reservation(
-                entity_type='CrossUtilizationAllocation',
-                entity_id=allocation_id,
+            await self.budget_mutation_service.release_cross_util_allocation(
+                allocation_id=allocation_id,
+                donor_allocation_id=allocation.donor_budget_id,
                 released_by=rejected_by,
-                reason=f"Donor HOD rejected: {reason}"
+                reason=f"Donor HOD rejected: {reason}",
             )
             logger.info(f"    ✓ Budget reservation released")
         except Exception as e:
