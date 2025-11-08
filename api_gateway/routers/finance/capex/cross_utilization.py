@@ -804,3 +804,51 @@ async def transfer_budget_endpoint(
         message=f"Transferred ₹{amount:,.2f} successfully"
     )
 
+
+# ============================================================================
+# Workflow Preview Endpoint
+# ============================================================================
+
+@router.get("/{request_id}/workflow-preview", summary="Get workflow preview")
+async def get_workflow_preview(
+    request_id: UUID,
+    _: bool = Depends(PermissionChecker("finance.cross_utilization.read")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get workflow preview for a cross-utilization request.
+
+    Shows:
+    - All workflow steps (completed, in-progress, pending)
+    - Current and upcoming approvers
+    - Estimated timeline
+    - Real-time progress
+
+    Preview updates as workflow progresses through different stages.
+
+    Requires permission: finance.cross_utilization.read
+    """
+    handler = ServiceHandler(session, current_user)
+
+    try:
+        from core_platform.services.finance.capex.workflow.cross_util_preview_service import CrossUtilPreviewService
+
+        preview_service = CrossUtilPreviewService(session)
+        preview = await preview_service.generate_preview(
+            request_id=request_id,
+            account_id=current_user.account_id
+        )
+
+        return handler.success_response(
+            data=preview,
+            message="Workflow preview generated successfully"
+        )
+
+    except Exception as e:
+        logger.error(f"Failed to generate workflow preview: {e}")
+        handler.error_response(
+            message=f"Failed to generate workflow preview: {str(e)}",
+            code="PREVIEW_ERROR"
+        )
+

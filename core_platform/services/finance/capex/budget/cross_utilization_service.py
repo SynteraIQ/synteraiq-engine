@@ -291,14 +291,14 @@ class CrossUtilizationService:
         source_projects = []
 
         for allocation in approved_allocations:
-            if not allocation.source_project_id:
-                logger.warning(f"Allocation {allocation.id} has no source_project_id, skipping")
+            if not allocation.donor_project_id:
+                logger.warning(f"Allocation {allocation.id} has no donor_project_id, skipping")
                 continue
 
             try:
                 # ✅ Delegate budget transfer to BudgetService
                 transfer_result = await budget_service.transfer_budget(
-                    from_project_id=allocation.source_project_id,
+                    from_project_id=allocation.donor_project_id,
                     to_department_id=request.requesting_department_id,
                     amount=allocation.allocated_amount,
                     allocation_id=allocation.id,
@@ -313,12 +313,12 @@ class CrossUtilizationService:
 
                 # Track totals
                 total_transferred += allocation.allocated_amount
-                source_projects.append(allocation.source_project_id)
+                source_projects.append(allocation.donor_project_id)
 
-                logger.info(f"✅ Transferred ₹{allocation.allocated_amount} from project {allocation.source_project_id}")
+                logger.info(f"✅ Transferred ₹{allocation.allocated_amount} from project {allocation.donor_project_id}")
 
             except Exception as e:
-                logger.error(f"❌ Failed to transfer from {allocation.source_project_id}: {str(e)}")
+                logger.error(f"❌ Failed to transfer from {allocation.donor_project_id}: {str(e)}")
                 raise BusinessException(f"Budget transfer failed: {str(e)}")
 
         # 4. Update request status
@@ -525,6 +525,8 @@ class CrossUtilizationService:
                 account_id=account_id,
                 request_id=request_id,
                 donor_budget_id=budget_alloc.id,  # Use the budget allocation ID
+                donor_project_id=aop_project.id,  # Donor project ID
+                donor_department_id=aop_project.department_id,  # Donor department ID (required)
                 allocated_amount=allocated_amount,
                 status='pending',
                 allocated_by=allocated_by,
@@ -649,18 +651,50 @@ class CrossUtilizationService:
             f"    - Subsequent Steps Will Be: Renumbered"
         )
 
+        # ========== PHASE 2: Generate Donor HOD Approval Steps ==========
         logger.info(
-            f"\n  ⚠️  NOTE: Phase 1 - Dynamic injection logged but not executed\n"
-            f"    Full injection will be implemented in Phase 2"
+            f"\n┌─────────────────────────────────────────────────────────┐\n"
+            f"│ 🔧 GENERATING DONOR HOD APPROVAL STEPS                  │\n"
+            f"└─────────────────────────────────────────────────────────┘"
         )
 
-        # TODO: Phase 2 - Implement actual injection
-        # 1. Get workflow
-        # 2. Remove placeholder
-        # 3. Create donor HOD steps
-        # 4. Create senior approval steps
-        # 5. Renumber subsequent steps
-        # 6. Activate first donor HOD
+        try:
+            from core_platform.services.finance.capex.workflow.cross_util_workflow_generator import CrossUtilWorkflowGenerator
+
+            workflow_generator = CrossUtilWorkflowGenerator(self.session)
+
+            # Generate donor HOD approval steps based on allocations
+            donor_hod_steps = await workflow_generator.generate_donor_hod_steps(
+                request_id=request_id,
+                account_id=account_id
+            )
+
+            logger.info(
+                f"  ✅ Generated {len(donor_hod_steps)} donor HOD approval steps:\n"
+                + "\n".join([
+                    f"    - {step.get('approver_name', 'TBD')} ({step.get('department_id', 'N/A')}): ₹{step.get('amount', 0):,.2f}"
+                    for step in donor_hod_steps
+                ])
+            )
+
+            # Store donor HOD steps in request context for workflow execution
+            # The Temporal workflow will read these steps and create approval tasks
+            if not request.initiator_hod_context:
+                request.initiator_hod_context = {}
+
+            request.initiator_hod_context['donor_hod_steps'] = donor_hod_steps
+            request.initiator_hod_context['donor_departments_count'] = len(donor_depts)
+            request.initiator_hod_context['total_allocated'] = float(total_allocated)
+
+            logger.info(
+                f"  ✅ Donor HOD steps stored in request context for workflow execution"
+            )
+
+        except Exception as e:
+            logger.error(f"  ❌ Failed to generate donor HOD steps: {e}")
+            # Don't fail the entire allocation if workflow generation fails
+            # The workflow can still continue with default behavior
+            logger.warning(f"  ⚠️  Continuing with allocation despite workflow generation error")
 
         # Calculate allocation completion
         shortfall = max(Decimal("0"), request.requested_amount - total_allocated)
