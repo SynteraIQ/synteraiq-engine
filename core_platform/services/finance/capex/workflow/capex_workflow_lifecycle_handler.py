@@ -376,6 +376,8 @@ class CapExProposalWorkflowLifecycleHandler:
             from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
             from uuid import uuid4
 
+            aop_project_year_id = project_year.id if project_year else None
+
             movement = CapExBudgetMovement(
                 id=uuid4(),
                 account_id=proposal.account_id,
@@ -391,6 +393,7 @@ class CapExProposalWorkflowLifecycleHandler:
                 performed_by=proposal.updated_by or proposal.created_by,
                 performed_at=datetime.now(),
                 reason=f"Proposal approved - budget finalized from reserved to allocated",
+                aop_project_year_id=aop_project_year_id,
                 context={
                     "proposal_no": proposal.proposal_no,
                     "proposal_name": proposal.name,
@@ -528,11 +531,16 @@ class CapExProposalWorkflowLifecycleHandler:
             from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
             from uuid import uuid4
 
+            project_year = await self.aop_year_repo.find_by_project_and_year(
+                project_id=proposal.aop_project_id,
+                fiscal_year=fiscal_year_int
+            ) if proposal.aop_project_id else None
+
             movement = CapExBudgetMovement(
                 id=uuid4(),
                 account_id=proposal.account_id,
                 proposal_id=proposal.id,
-                movement_type='reject',
+                movement_type='release',
                 from_entity_type='CapExProposal',
                 from_entity_id=proposal.id,
                 to_entity_type=None,
@@ -543,6 +551,7 @@ class CapExProposalWorkflowLifecycleHandler:
                 performed_by=proposal.updated_by or proposal.created_by,
                 performed_at=datetime.now(),
                 reason=reason,
+                aop_project_year_id=project_year.id if project_year else None,
                 context={
                     "proposal_no": proposal.proposal_no,
                     "proposal_name": proposal.name,

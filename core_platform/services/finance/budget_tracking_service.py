@@ -19,6 +19,7 @@ from core_platform.repositories.finance import (
     BudgetAllocationRepository,
     BudgetReservationRepository
 )
+from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
 from core_platform.exceptions import (
     ResourceNotFoundException,
     ValidationException
@@ -50,6 +51,18 @@ class BudgetTrackingService:
         self.session = session
         self.budget_repo = BudgetAllocationRepository(session)
         self.reservation_repo = BudgetReservationRepository(session)
+        self.aop_year_repo = AOPProjectYearRepository(session)
+
+    async def _get_aop_year_id_for_budget(self, budget: BudgetAllocation) -> Optional[UUID]:
+        if not budget or not budget.aop_project_id:
+            return None
+
+        project_year = await self.aop_year_repo.find_by_project_and_year(
+            project_id=budget.aop_project_id,
+            fiscal_year=budget.fiscal_year
+        )
+
+        return project_year.id if project_year else None
 
     async def reserve_budget(
         self,
@@ -111,6 +124,8 @@ class BudgetTrackingService:
         # Record state before
         before_reserved = budget.reserved
         before_available = budget.available_budget
+
+        project_year_id = await self._get_aop_year_id_for_budget(budget)
 
         logger.info(
             f"  Current Budget State:\n"
@@ -177,6 +192,7 @@ class BudgetTrackingService:
                 after_available=after_available,
                 fiscal_year=budget.fiscal_year,
                 performed_by=reserved_by,
+                aop_project_year_id=project_year_id,
                 reason=notes or "Budget reserved for pending proposal",
                 context={
                     "reservation_id": str(reservation.id),
@@ -259,6 +275,8 @@ class BudgetTrackingService:
         before_reserved = budget.reserved
         before_available = budget.available_budget
 
+        project_year_id = await self._get_aop_year_id_for_budget(budget)
+
         # Update reservation
         reservation.status = "released"
         reservation.released_at = datetime.now()
@@ -291,6 +309,7 @@ class BudgetTrackingService:
                 after_available=after_available,
                 fiscal_year=budget.fiscal_year,
                 performed_by=released_by,
+                aop_project_year_id=project_year_id,
                 reason=reason,
                 context={
                     "reservation_id": str(reservation_id),
@@ -406,6 +425,8 @@ class BudgetTrackingService:
         before_reserved = budget.reserved
         before_available = budget.available_budget
 
+        project_year_id = await self._get_aop_year_id_for_budget(budget)
+
         # Update reservation
         reservation.status = "converted"
         reservation.released_at = datetime.now()
@@ -439,7 +460,8 @@ class BudgetTrackingService:
                 after_available=after_available,
                 fiscal_year=budget.fiscal_year,
                 performed_by=approved_by,
-                reason="Proposal approved - reservation converted to allocation",
+                aop_project_year_id=project_year_id,
+                reason=reason or "Proposal approved - reservation converted to allocation",
                 context={
                     "reservation_id": str(reservation_id),
                     "original_reserved_by": str(reservation.reserved_by),
@@ -558,6 +580,9 @@ class BudgetTrackingService:
         to_after_allocated = to_budget.allocated_amount
         to_after_available = to_budget.available_budget
 
+        from_project_year_id = await self._get_aop_year_id_for_budget(from_budget)
+        to_project_year_id = await self._get_aop_year_id_for_budget(to_budget)
+
         # Create donor movement audit
         donor_movement = CapExBudgetMovement(
             id=uuid4(),
@@ -582,6 +607,7 @@ class BudgetTrackingService:
             cross_util_request_id=cross_util_request_id,
             fiscal_year=from_budget.fiscal_year,
             performed_by=performed_by,
+            aop_project_year_id=from_project_year_id,
             reason=reason or "Budget transferred to another department",
             context={
                 "transfer_direction": "outbound",
@@ -613,6 +639,7 @@ class BudgetTrackingService:
             cross_util_request_id=cross_util_request_id,
             fiscal_year=to_budget.fiscal_year,
             performed_by=performed_by,
+            aop_project_year_id=to_project_year_id,
             reason=reason or "Budget received from another department",
             context={
                 "transfer_direction": "inbound",

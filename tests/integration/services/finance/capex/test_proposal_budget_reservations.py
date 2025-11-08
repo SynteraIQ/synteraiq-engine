@@ -3,10 +3,13 @@ from uuid import uuid4
 from decimal import Decimal
 from datetime import datetime
 
+from sqlalchemy import select
+
 from core_platform.services.finance.capex.proposal.proposal_service import CapExProposalService
 from core_platform.entities.playbook.playbook import Playbook
 from core_platform.entities.finance.capex.aop_project import AOPProject, AOPProjectYear
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
+from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
 
 
 async def _create_aop_fixtures(async_session, account_id, workspace_id, department_id):
@@ -136,6 +139,14 @@ async def test_draft_creation_reserves_budget(
     assert project_year.reserved_amount == expected_absolute
     assert allocation.reserved == expected_absolute
 
+    movements = (
+        await async_session.execute(
+            select(CapExBudgetMovement).where(CapExBudgetMovement.proposal_id == proposal.id)
+        )
+    ).scalars().all()
+
+    assert any(m.aop_project_year_id == project_year.id and m.movement_type == 'create' for m in movements)
+
 
 @pytest.mark.asyncio
 async def test_deleting_draft_releases_reserved_budget(
@@ -185,3 +196,11 @@ async def test_deleting_draft_releases_reserved_budget(
 
     assert project_year.reserved_amount == Decimal("0")
     assert allocation.reserved == Decimal("0")
+
+    movements = (
+        await async_session.execute(
+            select(CapExBudgetMovement).where(CapExBudgetMovement.proposal_id == proposal.id)
+        )
+    ).scalars().all()
+
+    assert any(m.movement_type == 'release' and m.aop_project_year_id == project_year.id for m in movements)

@@ -725,6 +725,7 @@ class CapExBudgetService(BaseService):
             cross_util_allocation_id=allocation_id,
             fiscal_year=fiscal_year,
             performed_by=performed_by,
+            aop_project_year_id=source_project_year.id if source_project_year else None,
             performed_at=datetime.now(timezone.utc),
             reason="Cross-utilization budget transfer from AOP project to department"
         )

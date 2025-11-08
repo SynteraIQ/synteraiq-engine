@@ -121,6 +121,16 @@ class CapExBudgetMovement(BaseEntity):
         comment="Budget allocation affected by this movement"
     )
 
+    # AOP Project Year Context
+    aop_project_year_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("aop_project_years.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="AOP project year affected by this movement"
+    )
+
+    aop_project_year = relationship("AOPProjectYear", lazy="joined")
+
     # Before/After State (for audit)
     before_allocated: Mapped[Optional[Decimal]] = mapped_column(
         Numeric(20, 2),
@@ -243,10 +253,10 @@ class CapExBudgetMovement(BaseEntity):
         Index("ix_capex_budget_mov_fiscal", "fiscal_year", "performed_at"),
         Index("ix_capex_budget_mov_cross_util", "cross_util_request_id", "performed_at"),
         Index("ix_capex_budget_mov_performer", "performed_by", "performed_at"),
-        
+
         # Composite index for AOP reporting
         Index("ix_capex_budget_mov_aop_report", "fiscal_year", "movement_type", "amount"),
-        
+
         # Check constraints
         CheckConstraint(
             "movement_type IN ('create', 'submit', 'reserve', 'release', 'allocate', 'transfer_out', 'transfer_in', 'adjust', 'spend')",
@@ -261,10 +271,8 @@ class CapExBudgetMovement(BaseEntity):
     def __repr__(self) -> str:
         return (
             f"<CapExBudgetMovement("
-            f"type={self.movement_type}, "
-            f"amount={self.amount}, "
-            f"fiscal_year={self.fiscal_year}"
-            f")>"
+            f"movement_type={self.movement_type}, amount={self.amount}, fiscal_year={self.fiscal_year}, "
+            f"aop_project_year_id={self.aop_project_year_id})>"
         )
 
     @property

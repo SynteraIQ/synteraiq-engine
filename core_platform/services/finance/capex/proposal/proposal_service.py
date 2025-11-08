@@ -220,6 +220,23 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             )
             return amount
 
+    async def _resolve_aop_project_year_id(
+        self,
+        project_id: Optional[UUID],
+        fiscal_year: Optional[int]
+    ) -> Optional[UUID]:
+        """Find AOP project year ID for given project/year combination."""
+
+        if not project_id or not fiscal_year:
+            return None
+
+        project_year = await self._aop_year_repo.find_by_project_and_year(
+            project_id=project_id,
+            fiscal_year=fiscal_year
+        )
+
+        return project_year.id if project_year else None
+
     async def _reserve_budget_on_proposal_creation(
         self,
         session: AsyncSession,
@@ -1918,6 +1935,12 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             except Exception as e:
                 logger.warning(f"Could not capture budget state for audit: {e}")
 
+        fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+        aop_project_year_id = await self._resolve_aop_project_year_id(
+            proposal.aop_project_id,
+            fiscal_year_int
+        )
+
         movement = CapExBudgetMovement(
             id=uuid4(),
             account_id=proposal.account_id,
@@ -1940,6 +1963,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             performed_by=created_by,
             performed_at=datetime.now(),
             reason=f"Proposal created as draft - budget reserved by {creator_name}",
+            aop_project_year_id=aop_project_year_id,
             context={
                 "created_by_name": creator_name,
                 "proposal_no": proposal.proposal_no,
@@ -2011,6 +2035,12 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             except Exception as e:
                 logger.warning(f"Could not capture budget state for audit: {e}")
 
+        fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+        aop_project_year_id = await self._resolve_aop_project_year_id(
+            proposal.aop_project_id,
+            fiscal_year_int
+        )
+
         movement = CapExBudgetMovement(
             id=uuid4(),
             account_id=proposal.account_id,
@@ -2031,6 +2061,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             performed_by=updated_by,
             performed_at=datetime.now(),
             reason=f"Proposal amount adjusted: ₹{old_amount} → ₹{new_amount} by {updater_name}",
+            aop_project_year_id=aop_project_year_id,
             context={
                 "updated_by_name": updater_name,
                 "proposal_no": proposal.proposal_no,
@@ -2097,6 +2128,12 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             except Exception as e:
                 logger.warning(f"Could not capture budget state for audit: {e}")
 
+        fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+        aop_project_year_id = await self._resolve_aop_project_year_id(
+            proposal.aop_project_id,
+            fiscal_year_int
+        )
+
         movement = CapExBudgetMovement(
             id=uuid4(),
             account_id=proposal.account_id,
@@ -2117,6 +2154,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             performed_by=deleted_by,
             performed_at=datetime.now(),
             reason=f"Proposal deleted/cancelled by {deleter_name} - budget released",
+            aop_project_year_id=aop_project_year_id,
             context={
                 "deleted_by_name": deleter_name,
                 "proposal_no": proposal.proposal_no,
@@ -2168,6 +2206,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             performed_by=submitted_by,
             performed_at=datetime.now(),
             reason=f"Proposal submitted for approval by {submitter_name}",
+            aop_project_year_id=aop_project_year_id,
             context={
                 "submitted_by_name": submitter_name,
                 "proposal_no": proposal.proposal_no,
