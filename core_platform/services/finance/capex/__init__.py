@@ -31,7 +31,8 @@ from .approval import (
 
 # Budget Services
 from .budget import (
-    CapExBudgetService,
+    BudgetMutationService,
+    BudgetQueryService,
     BudgetStatus,
     CrossUtilizationService,
 )
@@ -58,7 +59,8 @@ __all__ = [
     "ApprovalMatrixService",
 
     # Budget
-    "CapExBudgetService",
+    "BudgetMutationService",
+    "BudgetQueryService",
     "BudgetStatus",
     "CrossUtilizationService",
 

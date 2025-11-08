@@ -5,7 +5,8 @@ Budget reallocation API with full audit trail, logging, and permissions.
 """
 
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status, Body
@@ -17,7 +18,9 @@ from api_gateway.dependencies.context_resolver import resolve_context, ResolvedC
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.finance.capex.cross_utilization import CrossUtilizationMapper
-from core_platform.services.finance.capex import CrossUtilizationService
+from core_platform.services.finance.capex import CrossUtilizationService, BudgetMutationService
+from core_platform.services.finance.capex.budget.project_port_adapter import AOPProjectPortAdapter
+from core_platform.exceptions.business import ValidationException
 from api_gateway.contracts.v1.finance.capex.cross_utilization import (
     CrossUtilizationRequestCreate,
     CrossUtilizationAllocateRequest,
@@ -29,6 +32,10 @@ from api_gateway.contracts.v1.finance.capex.cross_utilization import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/playbooks/{playbook_slug}/cross-utilization", tags=["Cross-Utilization"])
+
+
+def _build_budget_mutation_service(session: AsyncSession) -> BudgetMutationService:
+    return BudgetMutationService(session=session, project_service=AOPProjectPortAdapter(session))
 
 
 # ============================================================================
@@ -645,6 +652,7 @@ async def reserve_budget_endpoint(
     entity_id: UUID = Body(...),
     reason: str = Body(None),
     expires_at: str = Body(None, description="ISO format datetime"),
+    cross_util_request_id: Optional[UUID] = Body(None, description="Optional cross-utilization request ID"),
     _: bool = Depends(PermissionChecker("finance.budget.reserve")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -661,41 +669,71 @@ async def reserve_budget_endpoint(
     """
     handler = ServiceHandler(session, current_user)
 
-    from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
-    from decimal import Decimal
-    from datetime import datetime
+    amount_decimal = Decimal(str(amount))
+    mutation_service = _build_budget_mutation_service(session)
 
-    # ServiceHandler will manage transaction commit/rollback
-    service_result = await handler.execute_service(
-        service_class=BudgetTrackingService,
-        method_name="reserve_budget",
-        budget_allocation_id=budget_allocation_id,
-        amount=Decimal(str(amount)),
-        reservation_type='proposal',
-        entity_type=entity_type,
-        entity_id=entity_id,
-        reserved_by=current_user.id,
-        reason=reason,
-        expires_at=datetime.fromisoformat(expires_at) if expires_at else None
-    )
-
-    if not service_result.success:
+    try:
+        if entity_type == "CapExProposal":
+            await mutation_service.reserve_proposal_budget(
+                proposal_id=entity_id,
+                allocation_id=budget_allocation_id,
+                amount=amount_decimal,
+                reserved_by=current_user.id,
+                notes=reason,
+            )
+            reservation_entity = await mutation_service.reservation_repo.find_active_by_entity(
+                entity_type="CapExProposal",
+                entity_id=entity_id,
+            )
+        elif entity_type == "CrossUtilizationAllocation":
+            await mutation_service.reserve_cross_util_allocation(
+                allocation_id=entity_id,
+                donor_allocation_id=budget_allocation_id,
+                amount=amount_decimal,
+                reserved_by=current_user.id,
+                notes=reason,
+                cross_util_request_id=cross_util_request_id,
+            )
+            reservation_entity = await mutation_service.reservation_repo.find_active_by_entity(
+                entity_type="CrossUtilizationAllocation",
+                entity_id=entity_id,
+            )
+        else:
+            handler.error_response(
+                message=f"Unsupported entity_type '{entity_type}' for reservation",
+                code="UNSUPPORTED_ENTITY",
+                status_code=422,
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Failed to reserve budget", exc_info=True)
         handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "RESERVE_ERROR"
+            message=f"Failed to reserve budget: {exc}",
+            code="RESERVE_ERROR",
         )
 
-    reservation = service_result.data
+    if not reservation_entity:
+        handler.error_response(
+            message="Reservation could not be retrieved after creation",
+            code="RESERVATION_MISSING",
+        )
+
+    if expires_at:
+        logger.warning(
+            "expires_at parameter is currently ignored by BudgetMutationService",
+            extra={"entity_type": entity_type, "entity_id": str(entity_id)},
+        )
 
     return handler.success_response(
         data={
-            "id": str(reservation.id),
-            "budget_allocation_id": str(reservation.budget_allocation_id),
-            "amount": float(reservation.amount),
-            "status": reservation.status,
-            "expires_at": reservation.expires_at.isoformat() if reservation.expires_at else None
+            "id": str(reservation_entity.id),
+            "budget_allocation_id": str(reservation_entity.budget_allocation_id),
+            "amount": float(reservation_entity.amount),
+            "status": reservation_entity.status,
+            "reserved_at": reservation_entity.reserved_at.isoformat() if reservation_entity.reserved_at else None,
         },
-        message=f"Reserved ₹{amount:,.2f} successfully"
+        message=f"Reserved ₹{amount:,.2f} successfully",
     )
 
 
@@ -718,30 +756,54 @@ async def release_budget_endpoint(
     Note: Service layer handles transaction management.
     """
     handler = ServiceHandler(session, current_user)
+    mutation_service = _build_budget_mutation_service(session)
 
-    from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
-
-    # ServiceHandler will manage transaction commit/rollback
-    service_result = await handler.execute_service(
-        service_class=BudgetTrackingService,
-        method_name="release_reservation",
+    reservation = await mutation_service.reservation_repo.find_active_by_entity(
         entity_type=entity_type,
         entity_id=entity_id,
-        released_by=current_user.id,
-        reason=reason
     )
 
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "RELEASE_ERROR"
+    if not reservation:
+        return handler.success_response(
+            data={"released_amount": 0.0},
+            message="Reservation already released",
         )
 
-    released_amount = service_result.data
+    try:
+        if entity_type == "CapExProposal":
+            await mutation_service.release_proposal_budget(
+                proposal_id=entity_id,
+                allocation_id=reservation.budget_allocation_id,
+                released_by=current_user.id,
+                reason=reason or "Released via API",
+            )
+        elif entity_type == "CrossUtilizationAllocation":
+            await mutation_service.release_cross_util_allocation(
+                allocation_id=entity_id,
+                donor_allocation_id=reservation.budget_allocation_id,
+                released_by=current_user.id,
+                reason=reason or "Released via API",
+            )
+        else:
+            handler.error_response(
+                message=f"Unsupported entity_type '{entity_type}' for release",
+                code="UNSUPPORTED_ENTITY",
+                status_code=422,
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Failed to release reservation", exc_info=True)
+        handler.error_response(
+            message=f"Failed to release reservation: {exc}",
+            code="RELEASE_ERROR",
+        )
+
+    released_amount = float(reservation.amount)
 
     return handler.success_response(
-        data={"released_amount": float(released_amount)},
-        message=f"Released ₹{released_amount:,.2f} successfully"
+        data={"released_amount": released_amount},
+        message=f"Released ₹{released_amount:,.2f} successfully",
     )
 
 
@@ -769,38 +831,42 @@ async def transfer_budget_endpoint(
     """
     handler = ServiceHandler(session, current_user)
 
-    from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
-    from decimal import Decimal
+    mutation_service = _build_budget_mutation_service(session)
+    amount_decimal = Decimal(str(amount))
 
-    # ServiceHandler will manage transaction commit/rollback
-    service_result = await handler.execute_service(
-        service_class=BudgetTrackingService,
-        method_name="transfer_budget",
-        from_budget_id=from_budget_id,
-        to_budget_id=to_budget_id,
-        amount=Decimal(str(amount)),
-        transfer_type=transfer_type,
-        entity_type=entity_type,
-        entity_id=entity_id,
-        transferred_by=current_user.id,
-        reason=reason
-    )
+    proposal_id = entity_id if entity_type == "CapExProposal" else None
 
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "TRANSFER_ERROR"
+    try:
+        await mutation_service.record_transfer(
+            from_allocation_id=from_budget_id,
+            to_allocation_id=to_budget_id,
+            amount=amount_decimal,
+            performed_by=current_user.id,
+            proposal_id=proposal_id,
+            cross_util_request_id=entity_id if entity_type == "CrossUtilizationRequest" else None,
+            reason=reason or f"Budget transfer ({transfer_type})",
         )
-
-    movement = service_result.data
+    except ValidationException as exc:
+        handler.error_response(
+            message=str(exc),
+            code="TRANSFER_VALIDATION_ERROR",
+            status_code=422,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Failed to transfer budget", exc_info=True)
+        handler.error_response(
+            message=f"Failed to transfer budget: {exc}",
+            code="TRANSFER_ERROR",
+        )
 
     return handler.success_response(
         data={
-            "id": str(movement.id) if hasattr(movement, 'id') else None,
             "from_budget_id": str(from_budget_id),
             "to_budget_id": str(to_budget_id),
-            "amount": float(amount)
+            "amount": float(amount),
         },
-        message=f"Transferred ₹{amount:,.2f} successfully"
+        message=f"Transferred ₹{amount:,.2f} successfully",
     )
 

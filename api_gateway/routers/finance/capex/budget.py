@@ -6,7 +6,7 @@ Handles all CapEx budget-related endpoints following clean architecture:
 2. Budget Movements - Complete audit trail (read-only)
 3. Budget Check - Check availability for proposals
 
-All operations delegate to CapExBudgetService.
+All operations delegate to BudgetQueryService.
 """
 
 from typing import Optional, Dict, Any
@@ -21,7 +21,7 @@ from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.service_handler import ServiceHandler
-from core_platform.services.finance.capex import CapExBudgetService
+from core_platform.services.finance.capex import BudgetQueryService
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ async def check_budget_availability(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=CapExBudgetService,
+        service_class=BudgetQueryService,
         method_name="check_budget_availability",
         department_id=department_id,
         fiscal_year=fiscal_year,
@@ -97,7 +97,7 @@ async def search_budget_allocations(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=CapExBudgetService,
+        service_class=BudgetQueryService,
         method_name="list_budget_allocations",
         account_id=current_user.account_id,
         fiscal_year=fiscal_year,
@@ -168,7 +168,7 @@ async def get_budget_allocation(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=CapExBudgetService,
+        service_class=BudgetQueryService,
         method_name="get_budget_allocation",
         allocation_id=allocation_id,
         account_id=current_user.account_id
@@ -216,7 +216,7 @@ async def list_budget_movements(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=CapExBudgetService,
+        service_class=BudgetQueryService,
         method_name="list_budget_movements",
         account_id=current_user.account_id,
         proposal_id=proposal_id,
@@ -256,7 +256,7 @@ async def get_budget_movement(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=CapExBudgetService,
+        service_class=BudgetQueryService,
         method_name="get_budget_movement",
         movement_id=movement_id,
         account_id=current_user.account_id
