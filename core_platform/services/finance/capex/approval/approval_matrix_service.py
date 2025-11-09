@@ -73,9 +73,11 @@ class ApprovalMatrixService:
 
             if not matrix:
                 logger.warning(f"⚠️ No matching approval matrix found")
-                return ServiceResult.error_result(
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.NOT_FOUND,
                     message=f"No approval matrix found for amount ₹{amount:,.2f} and category '{category}'",
-                    status=ServiceResultStatus.NOT_FOUND
+                    data=None
                 )
 
             logger.info(f"✅ Matched matrix: {matrix.name} ({len(matrix.approval_levels)} levels)")
