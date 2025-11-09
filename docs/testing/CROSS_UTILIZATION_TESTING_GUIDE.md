@@ -17,9 +17,9 @@ This guide provides step-by-step instructions for testing the cross-utilization 
 - S & V Department - Body Scanners (C100758) - ₹317 Cr available
 
 **Test Scenarios:**
-1. **Regular Budgeted Proposal**: Request ₹20L (budgeted) → GM → VP → CEO approval chain (standard workflow)
-2. **Cross-Util - Partial Allocation**: Request ₹60L → CEO HOD allocates ₹40L → SPG approves → IT HOD donates ₹20L → Approved (L1→L2→L3)
-3. **Rejection**: Request rejected at L1, L2, or L3
+1. **Regular Budgeted Proposal**: Request ₹20L (budgeted) → GM → VP → CEO approval chain
+2. **Cross-Util + Regular Approval**: Request ₹60L → **Phase 1: Budget Assembly** (CEO HOD ₹40L → SPG → IT HOD ₹20L) → **Phase 2: Regular Approval** (GM → VP → CEO)
+3. **Rejection**: Request rejected at any level
 
 ## Prerequisites
 
@@ -90,11 +90,18 @@ Ensure the following users exist with proper role mappings:
 - **VP User** - Has VP business role (organization level)
 - **CEO User** - Has CEO business role (organization level)
 
-**For Cross-Utilization Workflow (Scenario 2):**
+**For Cross-Utilization + Regular Workflow (Scenario 2 - Both Phases):**
+
+*Phase 1 - Budget Assembly:*
 - **Requester User** - Employee in CEO Office department
 - **CEO Office HOD** - Has HOD business role for CEO Office department
 - **SPG User** - Has SPG business role (organization level)
 - **IT Department HOD** - Has HOD business role for IT department (donor department)
+
+*Phase 2 - Proposal Approval:*
+- **GM User** - Has GM business role (organization level)
+- **VP User** - Has VP business role (organization level)
+- **CEO User** - Has CEO business role (organization level)
 
 ### 3. Budget Setup - CEO Office Department
 The following AOP projects are available in **CEO Office** department for testing:
@@ -199,17 +206,21 @@ When a department has sufficient budget in their own AOP projects, this is a **r
 
 ---
 
-## Test Scenario 2: Cross-Utilization - Partial Allocation (Shortfall Exists)
+## Test Scenario 2: Cross-Utilization + Regular Approval (Two-Phase Workflow)
 
 ### Objective
-Test the **cross-utilization workflow** when CEO Office HOD cannot fully allocate from their department, triggering SPG and donor department approvals.
+Test the **complete two-phase workflow** for cross-utilization proposals:
+- **Phase 1**: Cross-utilization budget assembly (HOD → SPG → Donor HODs)
+- **Phase 2**: Regular proposal approval (GM → VP → CEO)
 
 ### Context
-CEO Office HOD can only allocate a portion of the requested amount from their department's projects. The shortfall triggers multi-level approval workflow.
+CEO Office HOD can only allocate ₹40L from their department's projects. The ₹20L shortfall triggers cross-utilization workflow to get budget from IT department. Once the ₹60L budget is fully assembled, the proposal goes through standard approval workflow.
 
 ### Steps
 
-#### Step 1: Create Cross-Utilization Request
+### **PHASE 1: Cross-Utilization Budget Assembly**
+
+#### Phase 1 - Step 1: Create Cross-Utilization Request
 1. Navigate to **Cross-Utilization Requests** page
 2. Click **"Create Request"** button
 3. Fill in the form:
@@ -219,7 +230,7 @@ CEO Office HOD can only allocate a portion of the requested amount from their de
    - **Justification**: "Major system upgrade and infrastructure modernization required"
    - **Priority**: High
 
-#### Step 2: CEO Office HOD Partial Allocation
+#### Phase 1 - Step 2: CEO Office HOD Partial Allocation
 1. Login as **HOD user** for CEO Office
 2. Navigate to **Pending Approvals**
 3. Find the cross-utilization request
@@ -231,14 +242,14 @@ CEO Office HOD can only allocate a portion of the requested amount from their de
    - **Shortfall Created**: ₹20,00,000 (60L requested - 40L allocated)
 6. Click **"Approve with Partial Allocation"**
 
-#### Expected Results After Step 2
+#### Expected Results After Phase 1 - Step 2
 - ⏳ Request status: **Pending** (moves to Level 2)
 - 📊 Allocated by CEO HOD: ₹40,00,000
 - ⚠️ Shortfall: ₹20,00,000
 - ➡️ Workflow advances to **Level 2: SPG**
 - 🔔 SPG users receive notification
 
-#### Step 3: SPG Reviews and Approves
+#### Phase 1 - Step 3: SPG Reviews and Approves
 1. Login as **SPG user**
 2. Navigate to **Pending Approvals**
 3. Find the cross-utilization request
@@ -253,12 +264,12 @@ CEO Office HOD can only allocate a portion of the requested amount from their de
 5. Review justification and approve the budget reallocation
 6. Click **"Approve Budget Reallocation"**
 
-#### Expected Results After Step 3
+#### Expected Results After Phase 1 - Step 3
 - ⏳ Request status: **Pending** (moves to Level 3)
 - ➡️ Workflow advances to **Level 3: Donor HODs**
 - 📧 Notifications sent to HODs of potential donor departments (IT, FMS, S & V)
 
-#### Step 4: Donor HOD(s) Approve and Release Budget
+#### Phase 1 - Step 4: Donor HOD(s) Approve and Release Budget
 1. Login as **Donor HOD user** (e.g., IT Department HOD)
 2. Navigate to **Pending Approvals**
 3. Find the cross-utilization request from CEO Office
@@ -273,10 +284,9 @@ CEO Office HOD can only allocate a portion of the requested amount from their de
 6. Add donor approval notes: "Approved - Supporting cross-departmental infrastructure initiative"
 7. Click **"Approve & Release Budget"**
 
-#### Expected Results After Step 4
-- ✅ Request status: **Approved**
-- ✅ Workflow completes successfully
-- ✅ Total allocated: ₹60,00,000 (100% fulfilled)
+#### Expected Results After Phase 1 - Step 4 (Budget Assembly Complete)
+- ✅ **Phase 1 Complete**: Budget assembly finished
+- ✅ Total budget assembled: ₹60,00,000 (100% fulfilled)
   - **CEO Office (Source)**: ₹40,00,000
     - CEO Surplus Budget: ₹25,00,000
     - Discretionary Spend: ₹15,00,000
@@ -284,7 +294,91 @@ CEO Office HOD can only allocate a portion of the requested amount from their de
     - Enterprise IT Capex: ₹20,00,000
 - ✅ Shortfall: ₹0 (fully resolved)
 - ✅ Budget movements recorded in database
+- ⏳ **Phase 2 begins**: Proposal now enters regular approval workflow
+- ➡️ Workflow advances to **GM (General Manager)** for proposal approval
+- 🔔 GM receives notification
+
+---
+
+### **PHASE 2: Regular Proposal Approval**
+
+Now that the ₹60L budget has been assembled from multiple sources (cross-utilization phase complete), the **proposal itself** must go through the standard budgeted approval chain for amounts >₹10L.
+
+**Approval Matrix:** CatchAll (>₹10L Budgeted)
+- Level 1: GM (24 hours)
+- Level 2: VP (24 hours)
+- Level 3: CEO (24 hours)
+
+#### Phase 2 - Step 5: GM Approves Proposal
+1. Login as **GM user**
+2. Navigate to **Pending Approvals**
+3. Find the cross-utilization proposal "Major system upgrade and infrastructure modernization"
+4. Review:
+   - Amount: ₹60,00,000
+   - Budget source: ₹40L from CEO Office + ₹20L from IT Department
+   - Cross-util allocation: Approved (Phase 1 complete)
+   - Justification and project details
+5. Add approval notes: "Approved - Budget assembled via cross-utilization, proposal justified"
+6. Click **"Approve"**
+
+#### Expected Results After Phase 2 - Step 5
+- ⏳ Proposal status: **Pending** (moves to VP)
+- ➡️ Workflow advances to **Level 2: VP**
+- 🔔 VP receives notification
+
+#### Phase 2 - Step 6: VP Approves Proposal
+1. Login as **VP user**
+2. Navigate to **Pending Approvals**
+3. Find the proposal
+4. Review:
+   - GM's approval
+   - Cross-departmental budget allocation (CEO Office + IT)
+   - Strategic alignment
+5. Add approval notes: "Approved - Strategic initiative with cross-departmental support"
+6. Click **"Approve"**
+
+#### Expected Results After Phase 2 - Step 6
+- ⏳ Proposal status: **Pending** (moves to CEO)
+- ➡️ Workflow advances to **Level 3: CEO**
+- 🔔 CEO receives notification
+
+#### Phase 2 - Step 7: CEO Final Approval
+1. Login as **CEO user**
+2. Navigate to **Pending Approvals**
+3. Find the proposal
+4. Review complete approval chain:
+   - **Phase 1**: Cross-util budget assembly (CEO HOD → SPG → IT HOD)
+   - **Phase 2**: Proposal approvals (GM → VP → CEO)
+   - Total budget: ₹60L from two departments
+5. Add final approval notes: "Approved - Cross-departmental initiative authorized for execution"
+6. Click **"Approve"**
+
+#### Expected Results After Phase 2 - Step 7 (FINAL)
+- ✅ **Proposal status: APPROVED** (both phases complete)
+- ✅ **Phase 1 Complete**: Budget assembled via cross-utilization
+- ✅ **Phase 2 Complete**: Proposal approved via standard workflow
+- ✅ Complete approval chain:
+  - **Budget Assembly**: CEO HOD → SPG → IT HOD (donor)
+  - **Proposal Approval**: GM → VP → CEO
+- ✅ Total budget approved: ₹60,00,000
+  - CEO Office: ₹40,00,000
+  - IT Department: ₹20,00,000 (donor)
 - ✅ All participants notified of final approval
+- ✅ Proposal ready for execution
+
+### Key Learnings - Two-Phase Workflow
+- ✅ **Phase 1 (Cross-Utilization)**: Assembles budget from multiple departments
+  - HOD allocates from source department
+  - SPG approves budget reallocation strategy
+  - Donor HODs approve releasing their budget
+  - Output: Fully assembled budget from multiple sources
+- ✅ **Phase 2 (Regular Approval)**: Approves the proposal itself
+  - GM reviews the proposal with assembled budget
+  - VP confirms strategic alignment
+  - CEO gives final authorization
+  - Output: Approved proposal ready for execution
+- ✅ Cross-utilization proposals require **BOTH** workflows to complete
+- ✅ Regular budgeted proposals (Scenario 1) only need Phase 2
 
 ---
 
