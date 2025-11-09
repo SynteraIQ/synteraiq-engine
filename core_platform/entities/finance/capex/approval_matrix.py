@@ -49,21 +49,45 @@ class ApprovalLevel(TypedDict, total=False):
     - business_role_code: Role code (HOD, VP, EVP, CEO, etc.)
 
     Optional fields:
+    - name: Human-readable step name (e.g., "Source HOD Review")
     - sla_hours: SLA for this approval
     - can_delegate: Can this approver delegate?
     - applies_to: Which approvals this level applies to
     - cross_util_min_amount: Different threshold for cross-util
     - cross_util_max_amount: Different threshold for cross-util
+
+    Data-Driven Workflow Fields (NEW):
+    - resolver: Approver resolution strategy ("requesting_department", "donor_departments", "account")
+    - when: Execution condition ("always", "shortfall_exists", "request.type == 'external'")
+    - approval_requirement: How many approvers needed ("any" or "all")
+    - strategy: Parallel execution config ({"mode": "parallel", "for_each": "...", "require": "all"})
+    - description: Step description (shown to users)
+    - note: Additional note (for conditional/dynamic steps)
     """
     # Required
     level: int
     business_role_code: str
 
-    # Optional
+    # Display & Metadata
+    name: str  # Step name (e.g., "Source HOD Review", "SPG Allocation")
+    description: str  # Step description shown to users
+    note: str  # Additional note (e.g., "This step only executes if shortfall exists")
+
+    # SLA & Delegation
     sla_hours: int
     can_delegate: bool
 
-    # Cross-Utilization Support
+    # Approver Resolution
+    resolver: str  # "requesting_department", "donor_departments", "account"
+    approval_requirement: Literal["any", "all"]  # For multiple users with same role
+
+    # Conditional Execution
+    when: str  # "always", "shortfall_exists", "request.type == 'external'"
+
+    # Parallel Execution Strategy
+    strategy: Dict[str, Any]  # {"mode": "parallel", "for_each": "donor_departments", "require": "all"}
+
+    # Cross-Utilization Support (Legacy)
     applies_to: Literal["both", "proposal_only", "cross_util_only"]
     cross_util_min_amount: Optional[float]
     cross_util_max_amount: Optional[float]
