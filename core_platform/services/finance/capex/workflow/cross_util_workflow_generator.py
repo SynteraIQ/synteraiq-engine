@@ -257,17 +257,14 @@ class CrossUtilWorkflowGenerator:
         return {
             "step_number": level_config.get("level", 1),
             "step_type": "initiator_hod",
-            "step_name": "Initiator HOD Approval",
+            "step_name": level_config.get("name", "Approval Step"),  # From matrix config
             "business_role_code": business_role_code,
             "approver_name": approver or "TBD",
             "approver_email": approver_email,
             "status": "pending",
             "sla_hours": level_config.get("sla_hours", 48),
             "can_edit_allocations": level_config.get("can_edit_allocations", True),
-            "description": level_config.get(
-                "description",
-                "Initiator's HOD reviews and can modify allocations"
-            )
+            "description": level_config.get("description", "")  # From matrix config
         }
 
     def _generate_spg_step(
@@ -284,17 +281,14 @@ class CrossUtilWorkflowGenerator:
         return {
             "step_number": level_config.get("level", 2),
             "step_type": "spg_allocation",
-            "step_name": "SPG Budget Allocation",
+            "step_name": level_config.get("name", "Approval Step"),  # From matrix config
             "business_role_code": level_config.get("business_role_code", "SPG"),
             "status": "pending",
             "conditional": True,
             "condition": level_config.get("condition", "total_allocated < requested_amount"),
             "sla_hours": level_config.get("sla_hours", 336),  # 14 days
-            "description": level_config.get(
-                "description",
-                "SPG allocates remaining budget if HOD allocation is insufficient"
-            ),
-            "note": "This step only executes if shortfall exists after HOD approval"
+            "description": level_config.get("description", ""),  # From matrix config
+            "note": level_config.get("note", "")  # From matrix config
         }
 
     def _generate_donor_hod_placeholder(
@@ -310,17 +304,14 @@ class CrossUtilWorkflowGenerator:
         return {
             "step_number": level_config.get("level", 3),
             "step_type": "donor_hod",
-            "step_name": "Donor HOD Approvals",
+            "step_name": level_config.get("name", "Approval Step"),  # From matrix config
             "business_role_code": level_config.get("business_role_code", "HOD"),
             "status": "pending",
             "parallel": True,
             "dynamic": True,
             "sla_hours": level_config.get("sla_hours", 72),
-            "description": level_config.get(
-                "description",
-                "Donor department HODs approve releasing their budgets"
-            ),
-            "note": "Exact approvers will be determined after HOD/SPG allocates"
+            "description": level_config.get("description", ""),  # From matrix config
+            "note": level_config.get("note", "")  # From matrix config
         }
 
     async def _generate_senior_approval_step(
@@ -365,16 +356,13 @@ class CrossUtilWorkflowGenerator:
         return {
             "step_number": level_config.get("level", 4),
             "step_type": "senior_approval",
-            "step_name": f"Senior Leadership Approval ({business_role_code})",
+            "step_name": level_config.get("name", "Approval Step"),  # From matrix config
             "business_role_code": business_role_code,
             "approver_name": approver or "TBD",
             "approver_email": approver_email,
             "status": "pending",
             "sla_hours": level_config.get("sla_hours", 48),
-            "description": level_config.get(
-                "description",
-                f"{business_role_code} approves cross-utilization"
-            ),
+            "description": level_config.get("description", ""),  # From matrix config
             "approval_reason": f"Cross-util amount: ₹{request.requested_amount:,.2f} requires {business_role_code} approval"
         }
 

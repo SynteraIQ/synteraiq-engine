@@ -501,9 +501,16 @@ class CapExWorkflowResolutionService:
                 f"└─────────────────────────────────────────────────────────┘"
             )
 
-            # TODO: Make cross-util roles configurable via ApprovalMatrix.cross_util_approval_levels
-            # For now, hardcoded as HOD → SPG (default flow)
-            # Future: Read from matrix.cross_util_approval_levels like standard approval_levels
+            # REFACTOR NOTE: This hardcoded workflow should be replaced with CrossUtilWorkflowGenerator
+            # See: core_platform/services/finance/capex/workflow/cross_util_workflow_generator.py
+            # The generator already supports data-driven workflow from ApprovalMatrix
+            # Example usage:
+            #   workflow_generator = CrossUtilWorkflowGenerator(self.session)
+            #   cross_util_workflow = await workflow_generator.generate_workflow(
+            #       request_id=cross_util_request_id,
+            #       account_id=proposal.account_id
+            #   )
+            #   steps.extend(cross_util_workflow["steps"])
 
             if proposal.cross_util_type == 'internal':
                 logger.info(f"  Creating INTERNAL cross-util workflow steps:")
