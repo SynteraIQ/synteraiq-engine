@@ -31,13 +31,27 @@ class ApprovalConditions(TypedDict, total=False):
     Type definition for approval matrix conditions.
 
     Only fields present are checked - flexible matching.
+
+    Common fields:
+    - amount_min, amount_max: Amount range matching
+    - is_budgeted: Budgeted vs unbudgeted proposals
+    - category: Proposal category filter
+    - department_id: Department filter
+    - priority: Priority filter
+    - workflow_type: Type of workflow ("cross_utilization" or "proposal")
     """
+    # Amount Matching
     amount_min: float  # Minimum amount threshold
     amount_max: Optional[float]  # Maximum amount (null = unlimited)
+
+    # Proposal Filters
     is_budgeted: bool  # Is proposal budgeted?
     category: str  # Category filter
     department_id: str  # Department filter (UUID as string)
     priority: str  # Priority filter
+
+    # Workflow Type (NEW)
+    workflow_type: str  # "cross_utilization" or "proposal" - determines which workflow this matrix applies to
 
 
 class ApprovalLevel(TypedDict, total=False):
