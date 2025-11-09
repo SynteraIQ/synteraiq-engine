@@ -521,7 +521,13 @@ class CrossUtilizationService:
         allocated_by: UUID
     ) -> Dict[str, Any]:
         """
-        HOD allocates budget from department's AOP projects.
+        HOD allocates budget from department's AOP projects (INTERNAL flow).
+
+        **Department Scoping**: In typical INTERNAL flow, HOD allocates from their own department.
+        However, this method does NOT enforce department restrictions - it's the caller's
+        responsibility to filter projects by department.
+
+        **For SPG allocation from ANY department, use allocate_from_any_department() instead.**
 
         Allows partial or full allocation.
         If total >= requested: allocation_complete = True
@@ -530,7 +536,7 @@ class CrossUtilizationService:
             request_id: CrossUtilizationRequest ID
             account_id: Account ID for validation
             project_allocations: List of {aop_project_id: UUID, allocated_amount: Decimal}
-            allocated_by: User making the allocation
+            allocated_by: User making the allocation (typically HOD)
 
         Returns:
             ServiceResult with total_allocated, allocation_complete, shortfall
@@ -538,6 +544,9 @@ class CrossUtilizationService:
         Raises:
             ResourceNotFoundException: If request not found
             ValidationException: If invalid data
+
+        See Also:
+            allocate_from_any_department() - For SPG allocation across multiple departments
         """
         from uuid import uuid4
         from datetime import datetime
@@ -832,6 +841,317 @@ class CrossUtilizationService:
                 "donor_departments_count": len(donor_depts)
             },
             message=f"Allocated ₹{total_allocated:,.2f} from {len(created_allocations)} projects" +
+                   (f" - Status: {request.status}" if allocation_complete else f" - Shortfall: ₹{shortfall:,.2f}")
+        )
+
+    async def allocate_from_any_department(
+        self,
+        request_id: UUID,
+        account_id: UUID,
+        project_allocations: List[Dict[str, Any]],
+        allocated_by: UUID,
+        allocated_by_role: str = 'spg'
+    ) -> Dict[str, Any]:
+        """
+        SPG allocates budget from projects in ANY department.
+
+        This method enables:
+        1. EXTERNAL cross-utilization (SPG allocates from any dept)
+        2. INTERNAL shortfall allocation (SPG fills gap from other depts)
+
+        Unlike allocate_from_projects (HOD), this has NO department restriction.
+
+        Args:
+            request_id: CrossUtilizationRequest ID
+            account_id: Account ID for validation
+            project_allocations: List of {aop_project_id: UUID, allocated_amount: Decimal}
+            allocated_by: User making the allocation (SPG user)
+            allocated_by_role: Role of allocator (default: 'spg')
+
+        Returns:
+            ServiceResult with total_allocated, allocation_complete, shortfall
+
+        Raises:
+            ResourceNotFoundException: If request not found
+            ValidationException: If invalid data
+            BusinessException: If allocation fails
+        """
+        from uuid import uuid4
+        from datetime import datetime
+
+        logger.info(
+            f"═══════════════════════════════════════════════════════════\n"
+            f"🏦 SPG ALLOCATE FROM ANY DEPARTMENT\n"
+            f"═══════════════════════════════════════════════════════════\n"
+            f"Request ID: {request_id}\n"
+            f"Allocated By: {allocated_by} (Role: {allocated_by_role})\n"
+            f"Allocations Count: {len(project_allocations)}\n"
+            f"═══════════════════════════════════════════════════════════"
+        )
+
+        # Get request
+        request = await self.request_repo.get_by_id(request_id)
+        if not request:
+            raise ResourceNotFoundException(f"Request not found: {request_id}")
+
+        logger.info(
+            f"  Request Info:\n"
+            f"    - Type: {request.type}\n"
+            f"    - Status: {request.status}\n"
+            f"    - Requested: ₹{request.requested_amount:,.2f}\n"
+            f"    - Currently Allocated: ₹{request.total_allocated:,.2f}\n"
+            f"    - Allocator Role: {allocated_by_role.upper()}"
+        )
+
+        # Determine fiscal year
+        fiscal_year = datetime.now().year
+
+        # Validate
+        if not project_allocations or len(project_allocations) == 0:
+            raise ValidationException("At least one allocation is required")
+
+        logger.info(f"  Processing {len(project_allocations)} project allocation(s) (SPG - ANY DEPARTMENT)...")
+
+        # Create allocation records
+        total_allocated = Decimal("0.00")
+        created_allocations = []
+
+        for idx, alloc_data in enumerate(project_allocations, 1):
+            logger.info(f"  [{idx}/{len(project_allocations)}] Processing allocation: {alloc_data}")
+
+            aop_project_id_str = alloc_data.get('aop_project_id')
+            allocated_amount = Decimal(str(alloc_data.get('allocated_amount', 0)))
+
+            if not aop_project_id_str:
+                raise ValidationException("aop_project_id is required")
+
+            if allocated_amount <= 0:
+                raise ValidationException("allocated_amount must be greater than 0")
+
+            # Parse UUID
+            try:
+                aop_project_id = UUID(aop_project_id_str)
+            except (ValueError, AttributeError):
+                raise ValidationException(f"Invalid aop_project_id format: {aop_project_id_str}")
+
+            # Get AOP project (can be from ANY department for SPG)
+            logger.info(f"    - Fetching AOP project: {aop_project_id} (ANY DEPARTMENT)")
+            from core_platform.repositories.finance.capex import AOPProjectRepository
+            aop_repo = AOPProjectRepository(self.session)
+            aop_project = await aop_repo.get_by_id(aop_project_id)
+
+            if not aop_project:
+                raise ResourceNotFoundException(f"AOP Project not found: {aop_project_id}")
+
+            logger.info(
+                f"    - AOP Project: {aop_project.name}\n"
+                f"      Department: {aop_project.department_id}\n"
+                f"      ✓ SPG can allocate from ANY department"
+            )
+
+            # Get budget allocation for this AOP project
+            from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+
+            budget_repo = BudgetAllocationRepository(self.session)
+            allocations, _ = await budget_repo.list_by_filters(
+                account_id=account_id,
+                entity_type='AOPProject',
+                entity_id=aop_project_id,
+                fiscal_year=fiscal_year,
+                budget_type='capex',
+                is_active=True,
+                limit=1,
+                offset=0
+            )
+
+            budget_alloc = allocations[0] if allocations else None
+
+            if not budget_alloc:
+                raise ResourceNotFoundException(
+                    f"Budget allocation not found for project {aop_project.name}.\n"
+                    f"Budget allocations should be created automatically during AOP upload.\n"
+                    f"Please re-upload the AOP or contact support."
+                )
+
+            logger.info(
+                f"    ✓ Found budget allocation:\n"
+                f"      ID: {budget_alloc.id}\n"
+                f"      Total: ₹{budget_alloc.total_budget:,.2f}\n"
+                f"      Available: ₹{budget_alloc.available_budget:,.2f}"
+            )
+
+            # Create allocation (marked with SPG role)
+            logger.info(f"    - Creating CrossUtilizationAllocation (allocated_by_role: {allocated_by_role})...")
+            allocation = CrossUtilizationAllocation(
+                id=uuid4(),
+                account_id=account_id,
+                request_id=request_id,
+                donor_budget_id=budget_alloc.id,
+                donor_department_id=aop_project.department_id,
+                donor_project_id=aop_project.id,
+                allocated_amount=allocated_amount,
+                status='pending',
+                allocated_by=allocated_by,
+                donor_name=aop_project.name,
+                donor_code=aop_project.project_no
+            )
+
+            self.session.add(allocation)
+            created_allocations.append(allocation)
+            total_allocated += allocated_amount
+
+            logger.info(
+                f"    ✓ Allocation created:\n"
+                f"      ID: {allocation.id}\n"
+                f"      From: {aop_project.name} (Dept: {aop_project.department_id})\n"
+                f"      Amount: ₹{allocated_amount:,.2f}\n"
+                f"      Running Total: ₹{total_allocated:,.2f}\n"
+                f"      Allocated By Role: {allocated_by_role.upper()}"
+            )
+
+            # Reserve budget in donor's budget allocation
+            logger.info(f"    - Reserving budget from donor budget allocation...")
+            try:
+                await self.budget_mutation_service.reserve_cross_util_allocation(
+                    allocation_id=allocation.id,
+                    donor_allocation_id=budget_alloc.id,
+                    amount=allocated_amount,
+                    reserved_by=allocated_by,
+                    notes=f"SPG cross-util allocation for request {request_id}",
+                    cross_util_request_id=request_id,
+                )
+                logger.info("    ✓ Budget reserved via BudgetMutationService")
+            except Exception as e:
+                logger.error(f"    ❌ Failed to reserve budget: {e}")
+                raise BusinessException(
+                    f"Failed to reserve budget from {aop_project.name}: {str(e)}"
+                )
+
+        # Update request total
+        previous_allocated = request.total_allocated or Decimal("0")
+        request.total_allocated = previous_allocated + total_allocated
+
+        logger.info(
+            f"\n  📊 SPG Allocation Summary:\n"
+            f"    - Previous Allocation: ₹{previous_allocated:,.2f}\n"
+            f"    - SPG Allocation: ₹{total_allocated:,.2f}\n"
+            f"    - New Total: ₹{request.total_allocated:,.2f}"
+        )
+
+        # Generate donor HOD steps (SPG allocations may span multiple departments)
+        logger.info(
+            f"\n┌─────────────────────────────────────────────────────────┐\n"
+            f"│ 🔧 GENERATING DONOR HOD APPROVAL STEPS (SPG)            │\n"
+            f"└─────────────────────────────────────────────────────────┘"
+        )
+
+        # Group allocations by donor department
+        donor_depts = {}
+        for alloc in created_allocations:
+            dept_id = alloc.donor_department_id
+
+            if dept_id not in donor_depts:
+                donor_depts[dept_id] = {
+                    'department_id': dept_id,
+                    'allocations': [],
+                    'total_amount': Decimal('0')
+                }
+
+            donor_depts[dept_id]['allocations'].append(alloc)
+            donor_depts[dept_id]['total_amount'] += alloc.allocated_amount
+
+        logger.info(
+            f"  📊 Donor Department Analysis:\n"
+            f"    - Unique Departments: {len(donor_depts)}\n"
+            f"    - Total Allocations: {len(created_allocations)}"
+        )
+
+        try:
+            from core_platform.services.finance.capex.workflow.cross_util_workflow_generator import CrossUtilWorkflowGenerator
+
+            workflow_generator = CrossUtilWorkflowGenerator(self.session)
+
+            # Generate donor HOD approval steps based on allocations
+            donor_hod_steps = await workflow_generator.generate_donor_hod_steps(
+                request_id=request_id,
+                account_id=account_id
+            )
+
+            logger.info(
+                f"  ✅ Generated {len(donor_hod_steps)} donor HOD approval steps:\n"
+                + "\n".join([
+                    f"    - {step.get('approver_name', 'TBD')} ({step.get('department_id', 'N/A')}): ₹{step.get('amount', 0):,.2f}"
+                    for step in donor_hod_steps
+                ])
+            )
+
+            # Store donor HOD steps in request context
+            if not request.spg_context:
+                request.spg_context = {}
+
+            request.spg_context['donor_hod_steps'] = donor_hod_steps
+            request.spg_context['donor_departments_count'] = len(donor_depts)
+            request.spg_context['total_allocated'] = float(total_allocated)
+            request.spg_context['allocated_by_role'] = allocated_by_role
+
+            logger.info(
+                f"  ✅ Donor HOD steps stored in SPG context for workflow execution"
+            )
+
+        except Exception as e:
+            logger.error(f"  ❌ Failed to generate donor HOD steps: {e}")
+            logger.warning(f"  ⚠️  Continuing with allocation despite workflow generation error")
+
+        # Calculate allocation completion
+        shortfall = max(Decimal("0"), request.requested_amount - request.total_allocated)
+        allocation_complete = request.total_allocated >= request.requested_amount
+
+        logger.info(
+            f"\n  Allocation Summary:\n"
+            f"    - Requested: ₹{request.requested_amount:,.2f}\n"
+            f"    - Total Allocated: ₹{request.total_allocated:,.2f}\n"
+            f"    - Shortfall: ₹{shortfall:,.2f}\n"
+            f"    - Fully Allocated: {allocation_complete}\n"
+            f"    - Allocations Created (SPG): {len(created_allocations)}\n"
+            f"    - Unique Donor Departments: {len(donor_depts)}"
+        )
+
+        # Update request status based on allocation completion
+        if allocation_complete:
+            logger.info(
+                f"\n┌─────────────────────────────────────────────────────────┐\n"
+                f"│ ✅ FULL ALLOCATION ACHIEVED (SPG)!                      │\n"
+                f"│ Status: allocated (workflow will auto-advance)          │\n"
+                f"└─────────────────────────────────────────────────────────┘"
+            )
+            request.status = 'allocated'
+            logger.info(f"  ✓ Request status updated to 'allocated'")
+        else:
+            logger.info(
+                f"\n  ⚠️  Partial allocation (SPG): ₹{shortfall:,.2f} shortfall remaining\n"
+                f"    Workflow will remain pending for additional allocation"
+            )
+
+        logger.info(
+            f"═══════════════════════════════════════════════════════════\n"
+            f"✅ SPG ALLOCATION COMPLETE\n"
+            f"═══════════════════════════════════════════════════════════"
+        )
+
+        return ServiceResult.success_result(
+            data={
+                "request_id": str(request_id),
+                "total_allocated": float(total_allocated),
+                "cumulative_allocated": float(request.total_allocated),
+                "requested_amount": float(request.requested_amount),
+                "allocations_count": len(created_allocations),
+                "allocation_complete": allocation_complete,
+                "shortfall": float(shortfall),
+                "status": request.status,
+                "donor_departments_count": len(donor_depts),
+                "allocated_by_role": allocated_by_role
+            },
+            message=f"SPG allocated ₹{total_allocated:,.2f} from {len(created_allocations)} projects across {len(donor_depts)} department(s)" +
                    (f" - Status: {request.status}" if allocation_complete else f" - Shortfall: ₹{shortfall:,.2f}")
         )
 
