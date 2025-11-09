@@ -25,6 +25,7 @@ from core_platform.entities.finance.capex.cross_utilization_request import Cross
 from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
 from core_platform.utils.logging import get_logger
+from core_platform.services.finance.capex.workflow.resolver_registry import ResolverRegistry
 
 logger = get_logger(__name__)
 
@@ -224,41 +225,35 @@ class CrossUtilWorkflowGenerator:
         """
         Generate initiator HOD approval step.
 
-        HOD is resolved based on requesting_department_id.
+        HOD is resolved using the resolver from ApprovalMatrix config.
         """
         business_role_code = level_config.get("business_role_code", "HOD")
+        resolver_code = level_config.get("resolver", "requesting_department")
 
-        # Resolve HOD for requesting department
+        # Resolve approver using resolver registry
         approver = None
         approver_email = None
 
-        if request.requesting_department_id:
-            # Find HOD business role
-            hod_role = await self.business_role_repo.find_by_code(
-                account_id=account_id,
-                code=business_role_code,
-                playbook_id=None  # Global role
-            )
+        resolver = ResolverRegistry.get(resolver_code)
+        if resolver and request.requesting_department_id:
+            context = {
+                "account_id": account_id,
+                "business_role_code": business_role_code,
+                "department_id": request.requesting_department_id
+            }
 
-            if hod_role:
-                # Find HOD for this department
-                role_map = await self.role_map_repo.resolve_role(
-                    account_id=account_id,
-                    business_role_id=hod_role.id,
-                    department_id=request.requesting_department_id
-                )
-
-                if role_map:
-                    user = await self.user_repo.get_by_id(role_map.user_id)
-                    if user:
-                        approver = user.name or user.email
-                        approver_email = user.email
+            users = await resolver.resolve(self.session, context)
+            if users and len(users) > 0:
+                user = users[0]
+                approver = user.name or user.email
+                approver_email = user.email
 
         return {
             "step_number": level_config.get("level", 1),
             "step_type": "initiator_hod",
             "step_name": level_config.get("name", "Approval Step"),  # From matrix config
             "business_role_code": business_role_code,
+            "resolver": resolver_code,
             "approver_name": approver or "TBD",
             "approver_email": approver_email,
             "status": "pending",
@@ -277,15 +272,20 @@ class CrossUtilWorkflowGenerator:
         Generate SPG allocation step (conditional).
 
         This step only executes if HOD allocates less than requested amount.
+        Condition is evaluated at runtime using ConditionEvaluator.
         """
+        # Get condition from matrix config (defaults to "shortfall_exists")
+        condition = level_config.get("when", "shortfall_exists")
+
         return {
             "step_number": level_config.get("level", 2),
             "step_type": "spg_allocation",
             "step_name": level_config.get("name", "Approval Step"),  # From matrix config
             "business_role_code": level_config.get("business_role_code", "SPG"),
+            "resolver": level_config.get("resolver", "account"),  # SPG is account-level
             "status": "pending",
             "conditional": True,
-            "condition": level_config.get("condition", "total_allocated < requested_amount"),
+            "when": condition,  # Evaluated by ConditionEvaluator at runtime
             "sla_hours": level_config.get("sla_hours", 336),  # 14 days
             "description": level_config.get("description", ""),  # From matrix config
             "note": level_config.get("note", "")  # From matrix config
@@ -300,12 +300,14 @@ class CrossUtilWorkflowGenerator:
         Generate placeholder for donor HOD approvals.
 
         Actual steps will be generated after allocations are finalized.
+        Uses donor_departments resolver for parallel HOD resolution.
         """
-        return {
+        step_data = {
             "step_number": level_config.get("level", 3),
             "step_type": "donor_hod",
             "step_name": level_config.get("name", "Approval Step"),  # From matrix config
             "business_role_code": level_config.get("business_role_code", "HOD"),
+            "resolver": level_config.get("resolver", "donor_departments"),
             "status": "pending",
             "parallel": True,
             "dynamic": True,
@@ -313,6 +315,13 @@ class CrossUtilWorkflowGenerator:
             "description": level_config.get("description", ""),  # From matrix config
             "note": level_config.get("note", "")  # From matrix config
         }
+
+        # Add conditional execution if specified
+        if "when" in level_config:
+            step_data["conditional"] = True
+            step_data["when"] = level_config["when"]
+
+        return step_data
 
     async def _generate_senior_approval_step(
         self,
@@ -324,40 +333,34 @@ class CrossUtilWorkflowGenerator:
         Generate senior leadership approval step.
 
         The role (VP/EVP/DY_CEO/CEO) is determined by the approval matrix
-        based on cross-util amount.
+        and resolved using the account resolver.
         """
         business_role_code = level_config.get("business_role_code")
+        resolver_code = level_config.get("resolver", "account")
 
-        # Resolve senior approver
+        # Resolve senior approver using resolver registry
         approver = None
         approver_email = None
 
-        if business_role_code:
-            # Find business role
-            senior_role = await self.business_role_repo.find_by_code(
-                account_id=account_id,
-                code=business_role_code,
-                playbook_id=None
-            )
+        resolver = ResolverRegistry.get(resolver_code)
+        if resolver and business_role_code:
+            context = {
+                "account_id": account_id,
+                "business_role_code": business_role_code
+            }
 
-            if senior_role:
-                # Find role map (account-level, no department)
-                role_map = await self.role_map_repo.resolve_role(
-                    account_id=account_id,
-                    business_role_id=senior_role.id
-                )
+            users = await resolver.resolve(self.session, context)
+            if users and len(users) > 0:
+                user = users[0]
+                approver = user.name or user.email
+                approver_email = user.email
 
-                if role_map:
-                    user = await self.user_repo.get_by_id(role_map.user_id)
-                    if user:
-                        approver = user.name or user.email
-                        approver_email = user.email
-
-        return {
+        step_data = {
             "step_number": level_config.get("level", 4),
             "step_type": "senior_approval",
             "step_name": level_config.get("name", "Approval Step"),  # From matrix config
             "business_role_code": business_role_code,
+            "resolver": resolver_code,
             "approver_name": approver or "TBD",
             "approver_email": approver_email,
             "status": "pending",
@@ -365,6 +368,13 @@ class CrossUtilWorkflowGenerator:
             "description": level_config.get("description", ""),  # From matrix config
             "approval_reason": f"Cross-util amount: ₹{request.requested_amount:,.2f} requires {business_role_code} approval"
         }
+
+        # Add conditional execution if specified
+        if "when" in level_config:
+            step_data["conditional"] = True
+            step_data["when"] = level_config["when"]
+
+        return step_data
 
     async def generate_donor_hod_steps(
         self,
@@ -407,32 +417,40 @@ class CrossUtilWorkflowGenerator:
         # 3. Generate one step per unique department
         steps = []
 
+        # Use resolver to get all donor HODs at once
+        dept_ids = list(dept_allocations.keys())
+        resolver = ResolverRegistry.get("donor_departments")
+
+        # Resolve all donor HODs
+        donor_hods = []
+        if resolver:
+            context = {
+                "account_id": account_id,
+                "business_role_code": "HOD",
+                "department_ids": dept_ids
+            }
+            donor_hods = await resolver.resolve(self.session, context)
+
+        # Create HOD lookup by department (if user has department_id in context)
+        # For now, map by position - this works if resolver returns in same order as dept_ids
+        hod_by_dept = {}
+        for idx, dept_id in enumerate(dept_ids):
+            if idx < len(donor_hods):
+                hod_by_dept[dept_id] = donor_hods[idx]
+
+        # Generate step for each department
         for dept_id, dept_allocs in dept_allocations.items():
             # Calculate total amount from this department
             total_amount = sum(alloc.allocated_amount for alloc in dept_allocs)
 
-            # Resolve HOD for this department
-            hod_role = await self.business_role_repo.find_by_code(
-                account_id=account_id,
-                code="HOD",
-                playbook_id=None
-            )
-
+            # Get approver from resolved HODs
             approver = None
             approver_email = None
 
-            if hod_role:
-                role_map = await self.role_map_repo.resolve_role(
-                    account_id=account_id,
-                    business_role_id=hod_role.id,
-                    department_id=dept_id
-                )
-
-                if role_map:
-                    user = await self.user_repo.get_by_id(role_map.user_id)
-                    if user:
-                        approver = user.name or user.email
-                        approver_email = user.email
+            hod_user = hod_by_dept.get(dept_id)
+            if hod_user:
+                approver = hod_user.name or hod_user.email
+                approver_email = hod_user.email
 
             # Get project names for context
             project_names = [alloc.donor_name for alloc in dept_allocs]
@@ -442,6 +460,7 @@ class CrossUtilWorkflowGenerator:
                 "step_type": "donor_hod_approval",
                 "step_name": f"Donor HOD Approval",
                 "business_role_code": "HOD",
+                "resolver": "donor_departments",
                 "department_id": str(dept_id),
                 "approver_name": approver or "TBD",
                 "approver_email": approver_email,
