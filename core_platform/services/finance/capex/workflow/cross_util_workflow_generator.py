@@ -105,6 +105,164 @@ class CrossUtilWorkflowGenerator:
             "steps": steps
         }
 
+    async def generate_preview_workflow(
+        self,
+        request_id: UUID,
+        account_id: UUID
+    ) -> Dict[str, Any]:
+        """
+        Generate preview workflow showing ALL possible steps.
+
+        This shows the user what the workflow COULD look like, including:
+        - Always steps: Always execute
+        - Conditional steps: Execute if condition met (e.g., shortfall exists)
+        - Dynamic steps: Steps generated later (donor HODs after allocation)
+
+        This preview is shown BEFORE workflow starts, so user knows what to expect.
+
+        Args:
+            request_id: CrossUtilizationRequest ID
+            account_id: Account ID
+
+        Returns:
+            Preview workflow with all possible steps marked
+        """
+        logger.info(f"🔍 Generating preview workflow for request {request_id}")
+
+        # 1. Get request
+        request = await self.request_repo.get_by_id(request_id)
+        if not request:
+            raise ResourceNotFoundException(f"CrossUtilizationRequest {request_id} not found")
+
+        # 2. Match approval matrix
+        matrix = await self._match_approval_matrix(
+            account_id=account_id,
+            playbook_id=request.playbook_id,
+            amount=request.requested_amount
+        )
+
+        if not matrix:
+            raise BusinessException(
+                "No approval matrix found for cross-utilization. "
+                "Please configure cross-util approval matrix first."
+            )
+
+        logger.info(f"✅ Matched matrix: {matrix.name} (showing ALL possible steps)")
+
+        # 3. Generate preview steps (all steps, including conditional)
+        preview_steps = []
+        approval_levels = matrix.approval_levels or []
+
+        for idx, level_config in enumerate(approval_levels, 1):
+            step_type = level_config.get("step_type", "approval")
+            step_name = level_config.get("name", "Approval Step")
+            business_role_code = level_config.get("business_role_code", "")
+            when_condition = level_config.get("when", "always")
+
+            # Determine if step is conditional or dynamic
+            is_conditional = when_condition != "always"
+            is_dynamic = step_type in ["donor_hod"]
+
+            # Get resolver info
+            resolver_code = level_config.get("resolver", "")
+
+            # Base preview step
+            preview_step = {
+                "step_number": level_config.get("level", idx),
+                "step_type": step_type,
+                "step_name": step_name,
+                "business_role_code": business_role_code,
+                "resolver": resolver_code,
+                "description": level_config.get("description", ""),
+                "sla_hours": level_config.get("sla_hours", 48),
+
+                # Preview metadata
+                "execution_type": self._get_execution_type(is_conditional, is_dynamic),
+                "when_condition": when_condition,
+                "is_conditional": is_conditional,
+                "is_dynamic": is_dynamic,
+                "condition_description": self._get_condition_description(when_condition),
+
+                # For dynamic steps, indicate count is unknown
+                "approver_count": "Multiple (determined after allocation)" if is_dynamic else "1",
+                "note": level_config.get("note", "")
+            }
+
+            # Add specific info for different step types
+            if step_type == "initiator_hod":
+                preview_step["approver_type"] = "Requesting Department HOD"
+                preview_step["department"] = "Requesting Department"
+
+            elif step_type == "spg_allocation":
+                preview_step["approver_type"] = "Strategic Planning Group (SPG)"
+                preview_step["department"] = "Account Level"
+
+            elif step_type == "donor_hod":
+                preview_step["approver_type"] = "Donor Department HOD(s)"
+                preview_step["department"] = "Donor Departments (determined after allocation)"
+                preview_step["parallel_execution"] = True
+
+            elif step_type == "senior_approval":
+                preview_step["approver_type"] = f"Senior Leadership ({business_role_code})"
+                preview_step["department"] = "Account Level"
+
+            preview_steps.append(preview_step)
+
+        logger.info(
+            f"✅ Generated preview with {len(preview_steps)} possible steps:\n"
+            + "\n".join([
+                f"  [{s['step_number']}] {s['step_name']} ({s['execution_type']})"
+                for s in preview_steps
+            ])
+        )
+
+        return {
+            "workflow_type": "cross_utilization",
+            "request_id": str(request_id),
+            "request_type": request.type,
+            "requested_amount": float(request.requested_amount),
+            "matrix_id": str(matrix.id),
+            "matrix_name": matrix.name,
+            "total_possible_steps": len(preview_steps),
+            "has_conditional_steps": any(s["is_conditional"] for s in preview_steps),
+            "has_dynamic_steps": any(s["is_dynamic"] for s in preview_steps),
+            "steps": preview_steps
+        }
+
+    def _get_execution_type(self, is_conditional: bool, is_dynamic: bool) -> str:
+        """Get human-readable execution type for preview."""
+        if is_dynamic:
+            return "Dynamic (generated after allocation)"
+        elif is_conditional:
+            return "Conditional (may be skipped)"
+        else:
+            return "Always"
+
+    def _get_condition_description(self, condition: str) -> str:
+        """Get human-readable description for condition."""
+        condition_descriptions = {
+            "always": "This step always executes",
+            "shortfall_exists": "Executes only if HOD cannot fulfill full request",
+            "no_shortfall": "Executes only if HOD fulfills full request",
+            "external_request": "Executes only for external requests",
+            "internal_request": "Executes only for internal requests",
+        }
+
+        # Check if it's a built-in condition
+        if condition in condition_descriptions:
+            return condition_descriptions[condition]
+
+        # Check for expression patterns
+        if "==" in condition:
+            return f"Executes if {condition}"
+        if "!=" in condition:
+            return f"Executes if {condition}"
+        if ">" in condition or "<" in condition:
+            return f"Executes if {condition}"
+
+        # Default
+        return f"Executes based on: {condition}"
+
     async def _match_approval_matrix(
         self,
         account_id: UUID,
