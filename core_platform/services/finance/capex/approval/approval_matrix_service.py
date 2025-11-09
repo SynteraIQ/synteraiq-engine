@@ -258,9 +258,11 @@ class ApprovalMatrixService:
 
             matrix = await self.matrix_repo.get_by_id(matrix_id)
             if not matrix:
-                return ServiceResult.error_result(
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.NOT_FOUND,
                     message=f"Approval matrix {matrix_id} not found",
-                    status=ServiceResultStatus.NOT_FOUND
+                    data=None
                 )
 
             # Update fields
@@ -314,9 +316,11 @@ class ApprovalMatrixService:
 
             matrix = await self.matrix_repo.get_by_id(matrix_id)
             if not matrix:
-                return ServiceResult.error_result(
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.NOT_FOUND,
                     message=f"Approval matrix {matrix_id} not found",
-                    status=ServiceResultStatus.NOT_FOUND
+                    data=None
                 )
 
             await self.matrix_repo.delete_by_id(
