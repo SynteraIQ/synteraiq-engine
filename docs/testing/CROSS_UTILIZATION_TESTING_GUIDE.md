@@ -17,14 +17,41 @@ This guide provides step-by-step instructions for testing the cross-utilization 
 - S & V Department - Body Scanners (C100758) - ₹317 Cr available
 
 **Test Scenarios:**
-1. **Full Allocation**: Request ₹20L → CEO HOD allocates fully → Approved (L1 only)
-2. **Partial Allocation**: Request ₹60L → CEO HOD allocates ₹40L → SPG approves → IT HOD donates ₹20L → Approved (L1→L2→L3)
+1. **Regular Budgeted Proposal**: Request ₹20L (budgeted) → GM → VP → CEO approval chain (standard workflow)
+2. **Cross-Util - Partial Allocation**: Request ₹60L → CEO HOD allocates ₹40L → SPG approves → IT HOD donates ₹20L → Approved (L1→L2→L3)
 3. **Rejection**: Request rejected at L1, L2, or L3
 
 ## Prerequisites
 
 ### 1. Approval Matrix Setup
-Ensure the following approval matrix exists:
+
+Two approval matrices are required for testing:
+
+#### A. Regular Budgeted Approval Matrix
+
+**Name:** CatchAll (>₹10L Budgeted)
+
+**Workflow Type:** Budgeted
+
+**Amount Range:** ₹10,00,000+ (>₹10L)
+
+**Approval Levels:**
+- **Level 1: GM** (General Manager)
+  - Business Role: GM
+  - SLA: 24 hours
+  - Purpose: Reviews budget allocation from AOP projects
+
+- **Level 2: VP** (Vice President)
+  - Business Role: VP
+  - SLA: 24 hours
+  - Purpose: Strategic alignment and budget approval
+
+- **Level 3: CEO** (Chief Executive Officer)
+  - Business Role: CEO
+  - SLA: 24 hours
+  - Purpose: Final authorization for large budgeted proposals
+
+#### B. Cross-Utilization Approval Matrix
 
 **Name:** Same Dept Cross-Util (₹0-50L)
 
@@ -36,31 +63,38 @@ Ensure the following approval matrix exists:
 - **Level 1: Source HOD**
   - Business Role: HOD
   - SLA: 48 hours
-  - Resolver: Source Department
+  - Resolver: requesting_department
   - When: Always
   - Purpose: Allocates budget from source department projects
 
-- **Level 2: SPG**
+- **Level 2: SPG** (Strategic Planning Group)
   - Business Role: SPG
   - SLA: 48 hours
-  - Resolver: Organization Level
+  - Resolver: account (organization level)
   - When: Shortfall Exists
   - Purpose: Reviews and approves budget reallocation when HOD cannot fulfill
 
 - **Level 3: Donor HODs**
   - Business Role: HOD
   - SLA: 72 hours
-  - Resolver: Donor Departments
+  - Resolver: donor_departments
   - When: Shortfall Exists
   - Purpose: HODs from donor departments approve releasing their budget
 
 ### 2. User Setup
 Ensure the following users exist with proper role mappings:
 
-- **Requester User** - Employee in a department
-- **HOD User** - Has HOD business role for the requesting department
+**For Regular Budgeted Workflow (Scenario 1):**
+- **Requester User** - Employee in CEO Office department
+- **GM User** - Has GM business role (organization level)
+- **VP User** - Has VP business role (organization level)
+- **CEO User** - Has CEO business role (organization level)
+
+**For Cross-Utilization Workflow (Scenario 2):**
+- **Requester User** - Employee in CEO Office department
+- **CEO Office HOD** - Has HOD business role for CEO Office department
 - **SPG User** - Has SPG business role (organization level)
-- **Donor HOD User(s)** - HOD of department(s) with available budget
+- **IT Department HOD** - Has HOD business role for IT department (donor department)
 
 ### 3. Budget Setup - CEO Office Department
 The following AOP projects are available in **CEO Office** department for testing:
@@ -80,49 +114,95 @@ The following AOP projects are available in **CEO Office** department for testin
 
 ---
 
-## Test Scenario 1: Same Department - Full Allocation (No Shortfall)
+## Test Scenario 1: Regular Budgeted Proposal (Standard Workflow)
 
 ### Objective
-Test when CEO Office HOD can fully allocate from their own department's projects.
+Test the **standard budgeted approval workflow** when requesting budget from department's own AOP projects. This follows the regular GM → VP → CEO approval chain (CatchAll matrix for >₹10L).
+
+### Why This Is Important
+When a department has sufficient budget in their own AOP projects, this is a **regular budgeted proposal**, NOT cross-utilization. Cross-utilization only applies when there's a shortfall requiring budget from other departments.
+
+### Approval Matrix Used
+**CatchAll** (>₹10L Budgeted)
+- Level 1: GM (24 hours)
+- Level 2: VP (24 hours)
+- Level 3: CEO (24 hours)
 
 ### Steps
 
-#### Step 1: Create Cross-Utilization Request
-1. Navigate to **Cross-Utilization Requests** page
-2. Click **"Create Request"** button
+#### Step 1: Create Budgeted Proposal
+1. Navigate to **CapEx Proposals** page
+2. Click **"Create Proposal"** button
 3. Fill in the form:
+   - **Proposal Type**: Budgeted
    - **Department**: CEO Office
-   - **Request Type**: Internal (same department)
-   - **Requesting Amount**: ₹20,00,000 (20 lakhs)
-   - **Justification**: "Need budget for urgent infrastructure upgrade"
+   - **Amount**: ₹20,00,000 (20 lakhs)
+   - **Link to AOP Project**: Select **CEO Surplus Budget (C100765)** or **Discretionary Spend (C100764)**
+   - **Title**: "Infrastructure Modernization Project"
+   - **Justification**: "Upgrade critical infrastructure for improved efficiency"
    - **Priority**: High
+   - **Fiscal Year**: 2025
+4. Click **"Submit for Approval"**
 
-#### Step 2: CEO Office HOD Allocates Budget
-1. Login as **HOD user** for CEO Office department
-2. Navigate to **Pending Approvals** or **Workflow Runs**
-3. Find the cross-utilization request
-4. Click **"Allocate Budget"**
-5. Select project(s) from CEO Office:
-   - **CEO Surplus Budget (C100765)**: ₹12,00,000
-   - **Discretionary Spend (C100764)**: ₹8,00,000
-   - **Total**: ₹20,00,000 (full amount)
-6. Click **"Approve & Allocate"**
+#### Step 2: GM Approves (Level 1)
+1. Login as **GM user**
+2. Navigate to **Pending Approvals**
+3. Find the proposal "Infrastructure Modernization Project"
+4. Review:
+   - Amount: ₹20,00,000
+   - Linked to: CEO Surplus Budget (C100765)
+   - Budget available: ₹50 Cr
+   - Justification and details
+5. Add approval notes: "Approved - Budget available in AOP"
+6. Click **"Approve"**
 
-#### Expected Results
-- ✅ Request status: **Approved**
-- ✅ Workflow completes (no Level 2/3 needed)
-- ✅ Budget allocated: ₹20,00,000
-- ✅ Shortfall: ₹0
-- ✅ Budget released from CEO Office projects
-- ✅ CEO Surplus Budget: ₹12L allocated
-- ✅ Discretionary Spend: ₹8L allocated
+#### Expected Results After Step 2
+- ⏳ Proposal status: **Pending** (moves to Level 2)
+- ➡️ Workflow advances to **Level 2: VP**
+- 🔔 VP receives notification
+
+#### Step 3: VP Approves (Level 2)
+1. Login as **VP user**
+2. Navigate to **Pending Approvals**
+3. Find the proposal
+4. Review GM's approval and proposal details
+5. Add approval notes: "Approved - Strategic alignment confirmed"
+6. Click **"Approve"**
+
+#### Expected Results After Step 3
+- ⏳ Proposal status: **Pending** (moves to Level 3)
+- ➡️ Workflow advances to **Level 3: CEO**
+- 🔔 CEO receives notification
+
+#### Step 4: CEO Final Approval (Level 3)
+1. Login as **CEO user**
+2. Navigate to **Pending Approvals**
+3. Find the proposal
+4. Review complete approval chain (GM → VP)
+5. Add final approval notes: "Approved - Authorized for execution"
+6. Click **"Approve"**
+
+#### Expected Results After Step 4
+- ✅ Proposal status: **Approved**
+- ✅ Workflow completes successfully
+- ✅ Budget allocated: ₹20,00,000 from CEO Surplus Budget
+- ✅ AOP project budget reserved/allocated
+- ✅ Complete approval chain: GM → VP → CEO
+- ✅ All participants notified of final approval
+- ✅ Proposal ready for execution
+
+### Key Learnings
+- ✅ Regular budgeted proposals use standard approval matrices (GM/VP/CEO)
+- ✅ Budget allocated from department's own AOP projects
+- ✅ No cross-utilization workflow needed when budget is available in-house
+- ✅ Three-level approval for amounts >₹10L
 
 ---
 
-## Test Scenario 2: Same Department - Partial Allocation (Shortfall Exists)
+## Test Scenario 2: Cross-Utilization - Partial Allocation (Shortfall Exists)
 
 ### Objective
-Test when CEO Office HOD cannot fully allocate, triggering SPG and donor department approvals.
+Test the **cross-utilization workflow** when CEO Office HOD cannot fully allocate from their department, triggering SPG and donor department approvals.
 
 ### Context
 CEO Office HOD can only allocate a portion of the requested amount from their department's projects. The shortfall triggers multi-level approval workflow.
