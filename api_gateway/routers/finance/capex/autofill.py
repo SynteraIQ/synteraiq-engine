@@ -23,15 +23,16 @@ from api_gateway.contracts.v1.finance.capex.autofill import (
 from api_gateway.contracts.v1.base import UserContext
 from api_gateway.contracts.v1.enums import ProposalType
 from api_gateway.contracts.v1.base import ErrorResponse
-from io import BytesIO
-import docx
-import zipfile
-import xml.etree.ElementTree as ET
-import base64
 from datetime import datetime
+
+from ai_platform.core.document_ingestion import DocumentIngestionService
 
 
 logger = logging.getLogger(__name__)
+
+
+async def get_document_ingestion_service() -> DocumentIngestionService:
+    return DocumentIngestionService()
 
 router = APIRouter(
     prefix="/playbooks/{playbook_slug}/autofill",
@@ -60,7 +61,8 @@ async def autofill(
     additional_context: Optional[str] = Form(None),
     field: Optional[str] = Form(None),
     current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
+    session: AsyncSession = Depends(get_async_session),
+    document_ingestion_service: DocumentIngestionService = Depends(get_document_ingestion_service),
 ) -> AutoFillResponse:
     """
     Autofill CapEx form from uploaded documents.
@@ -125,116 +127,24 @@ async def autofill(
         logger.info(f"🔍 Autofill Request Started - Processing {len(files)} files")
         logger.info(f"📋 Request context: proposal_type={proposal_type}, category={category}, priority={priority}, field={field}")
 
-        # Process documents with enriched context
-        # Convert UploadFile objects to document format expected by the service
-        documents = []
-        for i, file in enumerate(files, 1):
-            logger.info(f"📄 Processing file {i}/{len(files)}: {file.filename} (type: {file.content_type}, size: {file.size} bytes)")
+        # Normalize documents via shared ingestion service
+        documents_payloads = await document_ingestion_service.normalize(
+            files=files,
+            additional_context=additional_context,
+        )
+        for payload in documents_payloads:
+            logger.info("📝 Raw text preview for %s: %s...", payload.filename, payload.raw_text[:500])
 
-            # Read file content
-            content = await file.read()
-            # Reset file pointer in case it needs to be read again
-            await file.seek(0)
-
-            # Try to decode content based on file type
-            logger.info(f"🔍 Content type check: isinstance(content, bytes)={isinstance(content, bytes)}, type={type(content)}")
-            logger.info(f"🔍 File content_type: {file.content_type}")
-            logger.info(f"🔍 Filename: {file.filename}, ends with .docx: {file.filename.lower().endswith('.docx')}")
-
-            if isinstance(content, bytes):
-                # Check if it's a DOCX file
-                is_docx = False
-                if file.content_type and 'wordprocessingml' in file.content_type.lower():
-                    is_docx = True
-                    logger.info(f"📄 DOCX detected by content_type: {file.content_type}")
-                elif file.filename.lower().endswith('.docx'):
-                    is_docx = True
-                    logger.info(f"📄 DOCX detected by filename: {file.filename}")
-
-                if is_docx:
-                    logger.info(f"📄 DOCX file detected: {file.filename}")
-                    try:
-                        # Use python-docx for reliable extraction
-
-
-                        # Load DOCX from bytes
-                        doc = docx.Document(BytesIO(content))
-
-                        # Extract all text from paragraphs
-                        texts = []
-                        for paragraph in doc.paragraphs:
-                            if paragraph.text.strip():
-                                texts.append(paragraph.text.strip())
-
-                        # Also extract text from tables
-                        for table in doc.tables:
-                            for row in table.rows:
-                                for cell in row.cells:
-                                    if cell.text.strip():
-                                        texts.append(cell.text.strip())
-
-                        decoded_content = '\n'.join(texts)
-                        logger.info(f"✅ Extracted {len(decoded_content)} chars from DOCX file using python-docx")
-                        logger.debug(f"📝 First 500 chars of extracted text: {decoded_content[:500]}...")
-
-                    except Exception as e:
-                        logger.error(f"Failed to extract text from DOCX: {e}", exc_info=True)
-                        # Try alternative method with zipfile
-                        try:
-
-                            docx_zip = zipfile.ZipFile(BytesIO(content))
-                            xml_content = docx_zip.read('word/document.xml')
-                            tree = ET.fromstring(xml_content)
-
-                            texts = []
-                            for elem in tree.iter('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t'):
-                                if elem.text:
-                                    texts.append(elem.text)
-
-                            decoded_content = ' '.join(texts)
-                            logger.info(f"✅ Extracted {len(decoded_content)} chars using XML parsing")
-                        except Exception as e2:
-                            logger.error(f"XML extraction also failed: {e2}")
-                            # Final fallback to base64
-
-                            decoded_content = base64.b64encode(content).decode('ascii')
-                            logger.warning(f"📦 Falling back to base64 encoding for {file.filename}")
-                else:
-                    try:
-                        # Try UTF-8 decoding for text files
-                        decoded_content = content.decode('utf-8')
-                        logger.info(f"✅ Successfully decoded {file.filename} as UTF-8 text ({len(decoded_content)} chars)")
-                    except UnicodeDecodeError:
-                        # For binary files (PDFs, images, etc.), keep as bytes or base64
-                        decoded_content = base64.b64encode(content).decode('ascii')
-                        logger.info(f"📦 Encoded {file.filename} as base64 (binary file)")
-            else:
-                decoded_content = content
-                logger.info(f"📝 File {file.filename} already decoded")
-
-            documents.append({
-                'content': decoded_content,
-                'filename': file.filename,
-                'content_type': file.content_type or 'application/octet-stream'
-            })
-
-        # Add additional_context as a document for LLM to process
-        if additional_context:
-            logger.info(f"📝 Adding additional_context as document for LLM extraction: {additional_context}")
-            documents.append({
-                'content': f"User provided context:\n{additional_context}",
-                'filename': 'additional_context.txt',
-                'content_type': 'text/plain'
-            })
+        logger.info('🔢 Normalized %s documents for autofill', len(documents_payloads))
 
         # Call the service with confidence scoring
-        logger.info(f"🤖 Calling autofill service with {len(documents)} documents...")
+        logger.info(f"🤖 Calling autofill service with {len(documents_payloads)} documents...")
 
         # If field is specified, only extract that specific field
         target_fields = [field] if field else None
 
         result = await service.autofill_with_confidence(
-            documents=documents,
+            documents=documents_payloads,
             existing_data=request_data.dict() if request_data else None,
             target_fields=target_fields
         )

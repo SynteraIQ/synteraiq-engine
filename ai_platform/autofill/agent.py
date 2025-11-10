@@ -1,0 +1,686 @@
+from __future__ import annotations
+
+import logging
+import base64
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+from llm import (
+    EnhancedLLMClient,
+    ContextAwareLLMClient,
+    OutputParser,
+)
+from llm.prompts.finops.capex_prompts import CapExExtractor
+from llm.prompts.finops.extraction_prompts import InvoiceExtractor, DocumentExtractor
+
+from ai_platform.autofill.ports import (
+    AutofillAgentPort,
+    AutofillResult,
+    AutofillMetadata,
+    AutofillFieldResult,
+    AutofillSuggestion,
+)
+from ai_platform.core.document_ingestion import DocumentPayload, ExtractionMethod
+
+logger = logging.getLogger(__name__)
+
+
+class ConfidenceLevel(Enum):
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+    NONE = "none"
+
+
+@dataclass
+class FieldExtraction:
+    value: Any
+    confidence: float
+    source: str
+    reasoning: str
+    alternatives: Optional[List[Dict[str, Any]]] = None
+    requires_review: bool = False
+
+
+class FieldConfidenceCalculator:
+    @staticmethod
+    def calculate_field_confidence(
+        field_name: str,
+        value: Any,
+        extraction_context: Dict[str, Any]
+    ) -> FieldExtraction:
+        extraction_method = extraction_context.get("method", "unknown")
+        source_doc = extraction_context.get("source", "unknown")
+
+        base_confidence = 0.5
+        reasoning: List[str] = []
+
+        if extraction_method == "direct_match":
+            base_confidence = 0.95
+            reasoning.append("Direct field match in document")
+        elif extraction_method == "llm_extraction":
+            base_confidence = 0.80
+            reasoning.append("LLM-based extraction")
+        elif extraction_method == "narrative_summary":
+            base_confidence = 0.78
+            reasoning.append("Narrative enrichment summary")
+        elif extraction_method == "pdf_extractor":
+            base_confidence = 0.85
+            reasoning.append("Extracted from PDF text")
+        elif extraction_method == "inference":
+            base_confidence = 0.60
+            reasoning.append("Inferred from context")
+        elif extraction_method == "default":
+            base_confidence = 0.30
+            reasoning.append("Default value applied")
+
+        confidence = base_confidence
+
+        if field_name == "budget_requested":
+            confidence = FieldConfidenceCalculator._calculate_budget_confidence(
+                value, extraction_context, base_confidence
+            )
+        elif field_name == "vendor_name":
+            confidence = FieldConfidenceCalculator._calculate_vendor_confidence(
+                value, extraction_context, base_confidence
+            )
+        elif field_name == "payback_roi":
+            confidence = FieldConfidenceCalculator._calculate_roi_confidence(
+                value, extraction_context, base_confidence
+            )
+        elif field_name in ["name", "description"]:
+            confidence = FieldConfidenceCalculator._calculate_text_confidence(
+                value, extraction_context, base_confidence
+            )
+
+        requires_review = confidence < 0.7 or extraction_context.get("ambiguous", False)
+
+        return FieldExtraction(
+            value=value,
+            confidence=confidence,
+            source=source_doc,
+            reasoning=" | ".join(reasoning),
+            alternatives=extraction_context.get("alternatives"),
+            requires_review=requires_review
+        )
+
+    @staticmethod
+    def _calculate_budget_confidence(value: Any, context: Dict[str, Any], base: float) -> float:
+        confidence = base
+        if context.get("multiple_amounts"):
+            confidence *= 0.8
+        if context.get("currency_explicit"):
+            confidence *= 1.1
+        else:
+            confidence *= 0.9
+        if context.get("is_total"):
+            confidence *= 1.15
+        try:
+            amount = float(value)
+            if amount <= 0 or amount > 100000000:
+                confidence *= 0.7
+            elif 1000 <= amount <= 10000000:
+                confidence *= 1.05
+        except Exception:
+            confidence *= 0.5
+        return min(1.0, confidence)
+
+    @staticmethod
+    def _calculate_vendor_confidence(value: Any, context: Dict[str, Any], base: float) -> float:
+        confidence = base
+        if context.get("in_header"):
+            confidence *= 1.2
+        if value and any(suffix in str(value) for suffix in ["Inc", "LLC", "Corp", "Ltd"]):
+            confidence *= 1.1
+        if context.get("known_vendor"):
+            confidence *= 1.3
+        return min(1.0, confidence)
+
+    @staticmethod
+    def _calculate_roi_confidence(value: Any, context: Dict[str, Any], base: float) -> float:
+        confidence = base
+        if context.get("calculation_shown"):
+            confidence *= 1.2
+        if context.get("metrics_consistent"):
+            confidence *= 1.15
+        try:
+            if "%" in str(value):
+                roi_value = float(str(value).replace("%", ""))
+                if not 0 <= roi_value <= 200:
+                    confidence *= 0.8
+        except Exception:
+            pass
+        return min(1.0, confidence)
+
+    @staticmethod
+    def _calculate_text_confidence(value: Any, context: Dict[str, Any], base: float) -> float:
+        confidence = base
+        if value and len(str(value)) > 10:
+            confidence *= 1.05
+        if context.get("from_title"):
+            confidence *= 1.25
+        if context.get("keyword_match"):
+            confidence *= 1.1
+        if context.get("method") == "narrative_summary":
+            confidence *= 1.12
+        if context.get("narrative_fields"):
+            confidence *= 1.05
+        return min(1.0, confidence)
+
+
+class AutofillAgent(AutofillAgentPort):
+    def __init__(self, llm_client: Union[EnhancedLLMClient, ContextAwareLLMClient], field_config: List[Dict[str, Any]]) -> None:
+        if llm_client is None:
+            raise ValueError("AutofillAgent requires an initialized LLM client")
+        self.llm_client = llm_client
+        self.field_config = field_config or []
+        self.field_config_map = {cfg["field_id"]: cfg for cfg in self.field_config}
+        self.structured_field_ids = [cfg["field_id"] for cfg in self.field_config if cfg.get("source", "structured") in ("structured", "both")]
+        self.narrative_field_ids = [cfg["field_id"] for cfg in self.field_config if cfg.get("source", "structured") in ("narrative", "both")]
+        self.struct_paths = {cfg["field_id"]: cfg.get("structured_paths", []) for cfg in self.field_config}
+        self.narrative_keys = {cfg["field_id"]: cfg.get("narrative_key", cfg["field_id"]) for cfg in self.field_config}
+        self.field_types = {cfg["field_id"]: cfg.get("type", "string") for cfg in self.field_config}
+        self.confidence_thresholds = {cfg["field_id"]: cfg.get("confidence_threshold", 0.0) for cfg in self.field_config}
+        self.legacy_fields = [
+            "justification",
+            "budget_requested",
+            "currency",
+            "cost_breakdown",
+            "vendor_name",
+            "vendor_details",
+            "payback_roi",
+            "payback_period",
+            "timeline",
+            "priority",
+            "department",
+            "expected_completion_date",
+            "risks",
+            "proposal_number",
+        ]
+
+        self.parser = OutputParser()
+        self.capex_extractor = CapExExtractor()
+        self.invoice_extractor = InvoiceExtractor()
+        self.document_extractor = DocumentExtractor()
+        self.confidence_calculator = FieldConfidenceCalculator()
+
+    async def run(
+        self,
+        documents: List[DocumentPayload],
+        existing_data: Optional[Dict[str, Any]] = None,
+        target_fields: Optional[List[str]] = None,
+    ) -> AutofillResult:
+        extracted_data = []
+        for payload in documents:
+            logger.info("📄 Processing payload %s", payload.filename)
+            doc_dict = {
+                "content": payload.raw_text,
+                "type": payload.document_type.value,
+                "filename": payload.filename,
+                "content_type": payload.content_type,
+                "extraction_method": payload.extraction_method.value,
+                "metadata": payload.metadata.dict(exclude_none=True),
+            }
+            context = await self._extract_with_context(doc_dict)
+            if context:
+                extracted_data.append(context)
+
+        if target_fields:
+            fields_to_extract = target_fields
+        else:
+            combined = self.structured_field_ids + self.legacy_fields
+            fields_to_extract = list(dict.fromkeys(combined))
+
+        field_extractions: Dict[str, Dict[str, Any]] = {}
+        for field in fields_to_extract:
+            value, context = self._extract_field_from_data(field, extracted_data)
+            if value is not None and value != "NOT_FOUND":
+                extraction = self.confidence_calculator.calculate_field_confidence(field, value, context)
+                field_extractions[field] = {
+                    "value": extraction.value,
+                    "confidence": round(extraction.confidence, 3),
+                    "confidence_level": self._get_confidence_level(extraction.confidence),
+                    "source": extraction.source,
+                    "reasoning": extraction.reasoning,
+                    "requires_review": extraction.requires_review,
+                }
+                threshold = self.confidence_thresholds.get(field)
+                if threshold is not None and field_extractions[field]["confidence"] < threshold:
+                    field_extractions[field]["requires_review"] = True
+                if extraction.alternatives:
+                    field_extractions[field]["alternatives"] = extraction.alternatives
+
+        if existing_data:
+            field_extractions = self._merge_with_existing(field_extractions, existing_data)
+
+        metadata = self._build_metadata(field_extractions, documents)
+        suggestions = self._generate_suggestions(field_extractions)
+
+        fields = {
+            key: AutofillFieldResult(**value)
+            for key, value in field_extractions.items()
+        }
+
+        return AutofillResult(fields=fields, metadata=metadata, suggestions=suggestions)
+
+    async def _extract_with_context(self, document: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        content = document.get("content", "")
+        filename = document.get("filename", "")
+        content_type = document.get("content_type", "")
+        doc_type = document.get("type", "unknown")
+        extraction_method_override = document.get("extraction_method")
+
+        logger.info("🔍 _extract_with_context for %s", filename)
+
+        if not content:
+            logger.warning("⚠️ No content found in %s", filename)
+            return None
+
+        if extraction_method_override == ExtractionMethod.PDF_EXTRACTOR.value:
+            logger.debug("Skipping base64 decode for PDF extractor content")
+        elif extraction_method_override != ExtractionMethod.PDF_EXTRACTOR.value and len(content) > 100 and content[:10].replace('/', '').replace('+', '').isalnum():
+            try:
+                decoded = base64.b64decode(content).decode('utf-8', errors='ignore')
+                if decoded and len(decoded) > 10:
+                    content = decoded
+                    extraction_method_override = ExtractionMethod.UTF8_TEXT.value
+            except Exception:
+                logger.warning("Could not decode base64 content for %s", filename)
+                return {
+                    "data": {},
+                    "context": {"source": filename, "doc_type": content_type, "extraction_method": "not_supported"}
+                }
+
+        extraction_context = {
+            "source": filename,
+            "doc_type": doc_type,
+            "extraction_method": extraction_method_override or "llm_extraction",
+        }
+
+        if filename == "additional_context.txt":
+            extraction_context["extraction_method"] = "direct_match"
+            extraction_context["user_provided"] = True
+            return {
+                "data": {
+                    "additional_context": document.get("content")
+                },
+                "context": extraction_context
+            }
+
+        if self.llm_client is None:
+            raise RuntimeError("LLM client is not initialized")
+
+        try:
+            extracted_data = await self._call_llm(content, filename)
+        except Exception as exc:
+            logger.error("LLM extraction failed for %s: %s", filename, exc, exc_info=True)
+            raise
+
+        if self._needs_narrative_enrichment(extracted_data):
+            logger.info("📝 Running narrative enrichment for %s", filename)
+            await self._enrich_with_narrative_summary(content, extracted_data, extraction_context, filename)
+
+        return {
+            "data": extracted_data,
+            "context": extraction_context
+        }
+
+    def _needs_narrative_enrichment(self, data: Dict[str, Any]) -> bool:
+        for field_id in self.narrative_field_ids:
+            paths = self.struct_paths.get(field_id, [])
+            value = None
+            for mapped_path in paths:
+                value = self._get_nested_value(data, mapped_path)
+                if not self._is_missing_value(value):
+                    break
+            if self._is_missing_value(value):
+                return True
+        return False
+
+    async def _enrich_with_narrative_summary(self, content: str, data: Dict[str, Any], context: Dict[str, Any], filename: str) -> None:
+        try:
+            summary = await self._call_llm_narrative(content, filename)
+        except Exception as exc:
+            logger.warning("Narrative enrichment failed for %s: %s", filename, exc)
+            return
+        if not summary:
+            return
+
+        narrative_fields = context.setdefault("narrative_fields", [])
+        for field_id in self.narrative_field_ids:
+            summary_key = self.narrative_keys.get(field_id, field_id)
+            value = summary.get(summary_key)
+            value = self._coerce_type(field_id, value)
+            if self._is_missing_value(value):
+                continue
+
+            paths = self.struct_paths.get(field_id, [])
+            if paths:
+                self._set_nested_value(data, paths[0], value)
+            else:
+                data[field_id] = value
+
+            if field_id not in narrative_fields:
+                narrative_fields.append(field_id)
+
+    async def _call_llm_narrative(self, content: str, filename: str) -> Optional[Dict[str, Any]]:
+        if not self.narrative_field_ids:
+            return None
+
+        instructions = []
+        for field_id in self.narrative_field_ids:
+            key = self.narrative_keys.get(field_id, field_id)
+            field_type = self.field_types.get(field_id, 'string')
+            instructions.append(f'  - "{key}": {self._describe_type(field_type)}')
+        instruction_text = "\n".join(instructions)
+
+        prompt = f"""You are assisting with CapEx proposal preparation.
+Summarize the following narrative into key proposal details.
+Return a valid JSON object with the following keys:
+{instruction_text}
+If a value cannot be determined, use null.
+
+Narrative:
+{content}
+"""
+
+        from llm.client import LLMExecutorRequest
+        from llm import OutputFormat
+
+        llm_request = LLMExecutorRequest(
+            task_type="summary",
+            prompt=prompt,
+            output_format=OutputFormat.JSON,
+            context={
+                "temperature": 0.2,
+                "max_tokens": 800,
+            },
+            cache_enabled=True,
+        )
+
+        result_dict = await self.llm_client.execute(llm_request)
+        result = result_dict.get("content", "")
+        if not result:
+            return None
+
+        cleaned = self._clean_llm_json(result)
+        logger.info("🧩 Narrative summary for %s: %s", filename, cleaned)
+        return json.loads(cleaned)
+    async def _call_llm(self, content: str, filename: str) -> Optional[Dict[str, Any]]:
+        extraction_prompt = self.capex_extractor.extraction_template
+        max_content_length = 8000
+        if len(content) > max_content_length:
+            truncated_content = content[:max_content_length] + "\n\n[... document truncated for processing ...]"
+        else:
+            truncated_content = content
+
+        formatted_prompt = extraction_prompt.template.format(document_content=truncated_content)
+
+        from llm.client import LLMExecutorRequest
+        from llm import OutputFormat
+
+        llm_request = LLMExecutorRequest(
+            task_type="extraction",
+            prompt=formatted_prompt,
+            output_format=OutputFormat.JSON,
+            context={
+                "temperature": extraction_prompt.temperature or 0.1,
+                "max_tokens": 4000,
+            },
+            cache_enabled=True,
+        )
+
+        result_dict = await self.llm_client.execute(llm_request)
+        result = result_dict.get("content", "")
+        if not result or "error" in result.lower():
+            raise RuntimeError(f"LLM returned invalid response for {filename}")
+
+        try:
+            import json
+            cleaned = self._clean_llm_json(result)
+            logger.info("🧩 Raw LLM payload for %s: %s", filename, cleaned)
+            return json.loads(cleaned)
+        except Exception as exc:
+            raise RuntimeError(f"Failed to parse LLM response for {filename}") from exc
+
+    def _clean_llm_json(self, result: str) -> str:
+        import re
+        json_str = result
+        if "```json" in result:
+            json_str = result.split("```json")[1].split("```")[0].strip()
+        elif "```" in result:
+            json_str = result.split("```")[1].split("```")[0].strip()
+        elif "{" in result:
+            start_idx = result.index("{")
+            end_idx = result.rindex("}") + 1
+            json_str = result[start_idx:end_idx]
+        json_str = json_str.replace('\"', '"')
+        json_str = json_str.replace('""', '"')
+        json_str = re.sub(r',\s*}', '}', json_str)
+        json_str = re.sub(r',\s*]', ']', json_str)
+        return json_str
+
+    def _merge_with_existing(self, new_fields: Dict[str, Any], existing_data: Dict[str, Any]) -> Dict[str, Any]:
+        merged = dict(new_fields)
+        for field, value in existing_data.items():
+            if field not in merged and value:
+                merged[field] = {
+                    "value": value,
+                    "confidence": 1.0,
+                    "confidence_level": ConfidenceLevel.HIGH.value,
+                    "source": "user_provided",
+                    "reasoning": "Provided by user",
+                    "requires_review": False,
+                }
+        return merged
+
+    def _build_metadata(self, field_extractions: Dict[str, Any], documents: List[DocumentPayload]) -> AutofillMetadata:
+        overall_confidence = self._calculate_overall_confidence(field_extractions)
+        fields_requiring_review = [field for field, data in field_extractions.items() if data.get("requires_review")]
+        high_confidence = [field for field, data in field_extractions.items() if data.get("confidence", 0) >= 0.8]
+        low_confidence = [field for field, data in field_extractions.items() if data.get("confidence", 0) < 0.5]
+
+        return AutofillMetadata(
+            overall_confidence=round(overall_confidence, 3),
+            confidence_level=self._get_confidence_level(overall_confidence),
+            fields_requiring_review=fields_requiring_review,
+            high_confidence_fields=high_confidence,
+            low_confidence_fields=low_confidence,
+            extraction_timestamp=datetime.utcnow(),
+            documents_processed=len(documents),
+            source_documents=[doc.filename for doc in documents],
+        )
+
+    def _calculate_overall_confidence(self, field_extractions: Dict[str, Any]) -> float:
+        if not field_extractions:
+            return 0.0
+        field_weights = {
+            "name": 2.0,
+            "budget_requested": 2.0,
+            "description": 1.5,
+            "justification": 1.5,
+            "vendor_name": 1.0,
+            "payback_roi": 1.0,
+            "timeline": 0.8,
+            "department": 0.8,
+        }
+        weighted_sum = 0.0
+        total_weight = 0.0
+        for field, data in field_extractions.items():
+            weight = field_weights.get(field, 0.5)
+            confidence = data.get("confidence", 0)
+            weighted_sum += confidence * weight
+            total_weight += weight
+        return weighted_sum / total_weight if total_weight > 0 else 0.0
+
+    def _get_confidence_level(self, confidence: float) -> str:
+        if confidence >= 0.8:
+            return ConfidenceLevel.HIGH.value
+        if confidence >= 0.5:
+            return ConfidenceLevel.MEDIUM.value
+        if confidence >= 0.2:
+            return ConfidenceLevel.LOW.value
+        return ConfidenceLevel.NONE.value
+
+    def _generate_suggestions(self, field_extractions: Dict[str, Any]) -> List[AutofillSuggestion]:
+        suggestions: List[AutofillSuggestion] = []
+        high_priority_fields = [cfg['field_id'] for cfg in self.field_config if cfg.get('priority', 'medium') == 'high']
+
+        for field_id in high_priority_fields:
+            data = field_extractions.get(field_id)
+            threshold = self.confidence_thresholds.get(field_id, 0.7)
+            if data is None or data.get("confidence", 0) < threshold:
+                suggestions.append(AutofillSuggestion(
+                    type="missing_field",
+                    field=field_id,
+                    message=f"Critical field '{field_id}' is missing or has low confidence",
+                    action=f"Please review and provide {field_id}",
+                    priority="high",
+                ))
+
+        for field_id, data in field_extractions.items():
+            if data.get("requires_review"):
+                suggestions.append(AutofillSuggestion(
+                    type="review_required",
+                    field=field_id,
+                    message=f"Please verify {field_id}",
+                    current_value=data.get("value"),
+                    confidence=data.get("confidence"),
+                    priority="medium",
+                ))
+
+        budget = field_extractions.get("budget_requested", {}).get("value")
+        if budget and isinstance(budget, (int, float)) and budget > 500000:
+            suggestions.append(AutofillSuggestion(
+                type="business_rule",
+                field="approval_level",
+                message="Budget exceeds ₹5 Lakhs - executive approval required",
+                action="Ensure executive sponsor is identified",
+                priority="high",
+            ))
+
+        return suggestions
+
+    def _extract_field_from_data(self, field_name: str, extracted_data: List[Dict[str, Any]]) -> Tuple[Any, Dict[str, Any]]:
+        fallback_paths = {
+            "name": ["project_info.name", "project_name"],
+            "project_name": ["project_info.name", "name"],
+            "description": ["project_info.description", "justification.business_need"],
+            "justification": ["justification"],
+            "budget_requested": ["financial.total_cost", "amount", "estimated_cost"],
+            "estimated_cost": ["financial.total_cost", "amount", "budget_requested"],
+            "currency": ["financial.currency", "currency"],
+            "cost_breakdown": ["financial.cost_breakdown"],
+            "vendor_name": ["vendor_name", "vendor"],
+            "vendor_details": ["vendor_details"],
+            "payback_roi": ["justification.roi_estimate", "roi_percentage"],
+            "roi_percentage": ["justification.roi_estimate", "payback_roi"],
+            "payback_period": ["justification.payback_period", "payback_months"],
+            "payback_months": ["justification.payback_period"],
+            "timeline": ["project_info.timeline", "timeline"],
+            "priority": ["priority"],
+            "department": ["project_info.department", "department"],
+            "expected_completion_date": ["expected_completion_date"],
+            "risks": ["risks_dependencies.risks"],
+            "proposal_number": ["proposal_number"],
+            "start_date": ["project_info.start_date"],
+            "end_date": ["project_info.end_date"],
+            "project_manager": ["project_info.project_manager"],
+            "business_need": ["justification.business_need"],
+            "expected_benefits": ["justification.benefits"],
+            "total_cost": ["financial.total_cost"],
+        }
+
+        paths = self.struct_paths.get(field_name, []) or fallback_paths.get(field_name, [])
+
+        for data in extracted_data:
+            doc_data = data.get("data", {})
+            context = data.get("context", {})
+
+            if field_name in doc_data:
+                value = doc_data[field_name]
+                if not self._is_missing_value(value):
+                    context["field"] = field_name
+                    context.setdefault("method", context.get("extraction_method", "llm_extraction"))
+                    if field_name in context.get("narrative_fields", []):
+                        context["method"] = "narrative_summary"
+                    return value, context
+
+            for mapped_path in paths:
+                value = self._get_nested_value(doc_data, mapped_path)
+                if not self._is_missing_value(value):
+                    context["field"] = field_name
+                    context.setdefault("method", context.get("extraction_method", "llm_extraction"))
+                    if field_name in context.get("narrative_fields", []):
+                        context["method"] = "narrative_summary"
+                    context["mapped_from"] = mapped_path
+                    return value, context
+
+        return None, {"method": "not_found"}
+
+    def _get_nested_value(self, data: Dict[str, Any], path: str) -> Any:
+        value = data
+        for key in path.split('.'):
+            if isinstance(value, dict):
+                value = value.get(key)
+                if value is None:
+                    return None
+            else:
+                return None
+        return value
+
+    def _set_nested_value(self, data: Dict[str, Any], path: str, value: Any) -> None:
+        if not path:
+            return
+        parts = path.split('.')
+        target = data
+        for part in parts[:-1]:
+            target = target.setdefault(part, {})
+        target[parts[-1]] = value
+
+    def _is_missing_value(self, value: Any) -> bool:
+        if value in (None, '', 'NOT_FOUND'):
+            return True
+        if isinstance(value, (list, tuple, set)) and len(value) == 0:
+            return True
+        if isinstance(value, dict) and not value:
+            return True
+        if value == -1:
+            return True
+        return False
+
+    def _coerce_type(self, field_id: str, value: Any) -> Any:
+        if self._is_missing_value(value):
+            return None
+        field_type = self.field_types.get(field_id, 'string')
+        if field_type == 'list':
+            if isinstance(value, str):
+                items = [item.strip() for item in value.split(',') if item.strip()]
+                return items if items else None
+            if isinstance(value, (tuple, set)):
+                return list(value)
+            return value if isinstance(value, list) else [value]
+        if field_type == 'number':
+            try:
+                return float(value)
+            except Exception:
+                return value
+        if field_type == 'date':
+            return str(value).strip() if value else None
+        return value
+
+    def _describe_type(self, field_type: str) -> str:
+        mapping = {
+            'string': 'string or null',
+            'number': 'number (e.g., 12345.67) or null',
+            'list': 'array of strings or null',
+            'date': 'date string (ISO 8601) or null',
+        }
+        return mapping.get(field_type, 'string or null')
+
+
+
+
