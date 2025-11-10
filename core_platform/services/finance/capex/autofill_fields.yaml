@@ -1,0 +1,132 @@
+fields:
+  - field_id: name
+    label: Project Name
+    type: string
+    source: both
+    priority: high
+    confidence_threshold: 0.8
+    structured_paths:
+      - project_info.name
+      - project_name
+    narrative_key: project_name
+
+  - field_id: description
+    label: Project Description
+    type: string
+    source: both
+    priority: high
+    confidence_threshold: 0.7
+    structured_paths:
+      - project_info.description
+      - justification.business_need
+    narrative_key: project_description
+
+  - field_id: business_need
+    label: Business Need
+    type: string
+    source: both
+    priority: high
+    confidence_threshold: 0.7
+    structured_paths:
+      - justification.business_need
+    narrative_key: business_need
+
+  - field_id: expected_benefits
+    label: Expected Benefits
+    type: list
+    source: narrative
+    priority: medium
+    confidence_threshold: 0.6
+    structured_paths:
+      - justification.benefits
+    narrative_key: expected_benefits
+
+  - field_id: department
+    label: Department
+    type: string
+    source: both
+    priority: medium
+    confidence_threshold: 0.6
+    structured_paths:
+      - project_info.department
+    narrative_key: department
+
+  - field_id: start_date
+    label: Start Date
+    type: date
+    source: both
+    priority: medium
+    confidence_threshold: 0.6
+    structured_paths:
+      - project_info.start_date
+    narrative_key: start_date
+
+  - field_id: end_date
+    label: End Date
+    type: date
+    source: both
+    priority: medium
+    confidence_threshold: 0.6
+    structured_paths:
+      - project_info.end_date
+    narrative_key: end_date
+
+  - field_id: project_manager
+    label: Project Manager
+    type: string
+    source: narrative
+    priority: medium
+    confidence_threshold: 0.6
+    structured_paths:
+      - project_info.project_manager
+    narrative_key: project_manager
+
+  - field_id: total_cost
+    label: Total Cost
+    type: number
+    source: structured
+    priority: high
+    confidence_threshold: 0.8
+    structured_paths:
+      - financial.total_cost
+    narrative_key: total_cost
+
+  - field_id: currency
+    label: Currency
+    type: string
+    source: structured
+    priority: high
+    confidence_threshold: 0.8
+    structured_paths:
+      - financial.currency
+    narrative_key: currency
+
+  - field_id: payback_roi
+    label: Payback ROI
+    type: string
+    source: structured
+    priority: medium
+    confidence_threshold: 0.7
+    structured_paths:
+      - justification.roi_estimate
+    narrative_key: payback_roi
+
+  - field_id: payback_period
+    label: Payback Period
+    type: string
+    source: structured
+    priority: medium
+    confidence_threshold: 0.7
+    structured_paths:
+      - justification.payback_period
+    narrative_key: payback_period
+
+  - field_id: risks
+    label: Risks
+    type: list
+    source: both
+    priority: medium
+    confidence_threshold: 0.6
+    structured_paths:
+      - risks_dependencies.risks
+    narrative_key: risks
