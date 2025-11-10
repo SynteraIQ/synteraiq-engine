@@ -1,5 +1,193 @@
 # Cross-Utilization Proposal Testing Guide
 
+## 🎯 Current Testing Status (Updated: 2025-01-09)
+
+### ✅ Completed Setup (Ready)
+
+**1. Permission System Cleanup (v3.0.0)**
+- ✅ Reduced from 86 to 45 permissions
+- ✅ Removed 30 unimplemented permissions (workflows, knowledge, templates)
+- ✅ Removed 11 READ permissions (now public to authenticated users)
+- ✅ Updated all routers to remove READ permission checks
+- ✅ Fixed naming: `admin.playbook.seed` → `playbook.seed`
+- ✅ Single source of truth: `permissions.json` only
+
+**2. Test Users Created (16 users, Password: Test@1234)**
+
+| Email | Name | Intended Role |
+|-------|------|---------------|
+| roja.rani@gmrgroup.in | Roja Rani | System Admin (existing) |
+| aditya.reddy@gmrgroup.in | Aditya Reddy | CEO |
+| priya.sharma@gmrgroup.in | Priya Sharma | EVP |
+| rahul.kumar@gmrgroup.in | Rahul Kumar | DCEO |
+| meera.patel@gmrgroup.in | Meera Patel | VP - Finance |
+| vikram.singh@gmrgroup.in | Vikram Singh | VP - Operations |
+| suresh.nair@gmrgroup.in | Suresh Nair | GM - Engineering |
+| kavita.desai@gmrgroup.in | Kavita Desai | GM - IT |
+| amit.verma@gmrgroup.in | Amit Verma | HOD - Engineering |
+| deepa.iyer@gmrgroup.in | Deepa Iyer | HOD - IT |
+| anand.krishnan@gmrgroup.in | Anand Krishnan | SPG Member |
+| neha.gupta@gmrgroup.in | Neha Gupta | SPG Member |
+| rajesh.menon@gmrgroup.in | Rajesh Menon | Initiator/Employee |
+| sneha.pillai@gmrgroup.in | Sneha Pillai | Initiator/Employee |
+| admin.rbac@gmrgroup.in | RBAC Admin | RBAC Administrator |
+| auditor@gmrgroup.in | Audit User | Viewer/Auditor |
+
+**3. Business Roles Already Created (7 roles)**
+- ✅ CEO
+- ✅ EVP
+- ✅ DCEO
+- ✅ VP
+- ✅ GM
+- ✅ HOD
+- ✅ SPG
+
+---
+
+### ⏳ Pending Setup (To Resume Tomorrow)
+
+**1. Create 7 Platform Roles through UI**
+
+Login as: **roja.rani@gmrgroup.in** (has account-admin role with system.admin permission)
+
+Create these roles (Name, Description, Permissions):
+
+**Role 1: System Admin**
+- Name: System Admin
+- Description: Full system administration access - grants all permissions
+- Permissions: (1)
+  - system.admin
+
+**Role 2: RBAC Administrator**
+- Name: RBAC Administrator
+- Description: Manage platform roles, permissions, and user role assignments
+- Permissions: (9)
+  - user.create, user.update, user.delete
+  - role.create, role.update, role.delete, role.assign
+  - core.business_role.create, core.business_role.update, core.business_role.delete
+
+**Role 3: Approver**
+- Name: Approver
+- Description: Can approve or reject CapEx proposals
+- Permissions: (1)
+  - capex.approval.approve
+
+**Role 4: HOD Approver**
+- Name: HOD Approver
+- Description: Can approve or reject CapEx proposals as HOD
+- Permissions: (1)
+  - capex.approval.approve
+
+**Role 5: SPG Member**
+- Name: SPG Member
+- Description: Strategic Planning Group - review and approve high-value proposals
+- Permissions: (1)
+  - capex.approval.approve
+
+**Role 6: Initiator**
+- Name: Initiator
+- Description: Can create and submit CapEx proposals
+- Permissions: (4)
+  - capex.proposal.create, capex.proposal.update
+  - capex.proposal.delete, capex.proposal.submit
+
+**Role 7: Viewer**
+- Name: Viewer
+- Description: Read-only access for viewing and auditing
+- Permissions: (2)
+  - audit.read, audit.export
+
+---
+
+**2. Assign Platform Roles to Users**
+
+| User | Platform Role |
+|------|---------------|
+| roja.rani@gmrgroup.in | System Admin |
+| admin.rbac@gmrgroup.in | RBAC Administrator |
+| aditya.reddy@gmrgroup.in (CEO) | Approver |
+| priya.sharma@gmrgroup.in (EVP) | Approver |
+| rahul.kumar@gmrgroup.in (DCEO) | Approver |
+| meera.patel@gmrgroup.in (VP Finance) | Approver |
+| vikram.singh@gmrgroup.in (VP Ops) | Approver |
+| suresh.nair@gmrgroup.in (GM Eng) | Approver |
+| kavita.desai@gmrgroup.in (GM IT) | Approver |
+| amit.verma@gmrgroup.in (HOD Eng) | HOD Approver |
+| deepa.iyer@gmrgroup.in (HOD IT) | HOD Approver |
+| anand.krishnan@gmrgroup.in | SPG Member |
+| neha.gupta@gmrgroup.in | SPG Member |
+| rajesh.menon@gmrgroup.in | Initiator |
+| sneha.pillai@gmrgroup.in | Initiator |
+| auditor@gmrgroup.in | Viewer |
+
+---
+
+**3. Map Business Roles to Users with Department Context**
+
+Using Business Role API or UI:
+
+**CEO Level (Account-wide):**
+- Map: aditya.reddy → CEO role (no department)
+
+**EVP Level (Account-wide):**
+- Map: priya.sharma → EVP role (no department)
+
+**DCEO Level (Account-wide):**
+- Map: rahul.kumar → DCEO role (no department)
+
+**VP Level (Account-wide):**
+- Map: meera.patel → VP role (no department)
+- Map: vikram.singh → VP role (no department)
+
+**GM Level (Account-wide):**
+- Map: suresh.nair → GM role (no department)
+- Map: kavita.desai → GM role (no department)
+
+**HOD Level (Department-specific):**
+- Map: amit.verma → HOD role + Engineering Department
+- Map: deepa.iyer → HOD role + IT Department
+- (Note: Need to create departments first if they don't exist)
+
+**SPG Level (Account-wide):**
+- Map: anand.krishnan → SPG role (no department)
+- Map: neha.gupta → SPG role (no department)
+
+---
+
+**4. Create/Verify Approval Matrices**
+
+Two matrices needed (use existing or create new):
+
+**Matrix A: CatchAll (>₹10L Budgeted)**
+- Name: CatchAll
+- Workflow Type: Budgeted
+- Amount Range: ₹10,00,000+
+- Levels:
+  1. GM (Business Role: GM, SLA: 24h)
+  2. VP (Business Role: VP, SLA: 24h)
+  3. CEO (Business Role: CEO, SLA: 24h)
+
+**Matrix B: Same Dept Cross-Util (₹0-50L)**
+- Name: Same Dept Cross-Util
+- Workflow Type: Cross-Utilization
+- Amount Range: ₹0 - ₹50,00,000
+- Levels:
+  1. Source HOD (Business Role: HOD, Resolver: requesting_department, When: Always)
+  2. SPG (Business Role: SPG, Resolver: account, When: Shortfall Exists)
+  3. Donor HODs (Business Role: HOD, Resolver: donor_departments, When: Shortfall Exists)
+
+---
+
+**5. Verify Department and Budget Setup**
+
+Ensure these exist from AOP upload:
+- CEO Office Department (with projects C100765, C100764)
+- IT Department (with project C100096)
+- Engineering Department
+- Other departments as needed
+
+---
+
 ## Overview
 This guide provides step-by-step instructions for testing the cross-utilization workflow in the CapEx system.
 
@@ -152,7 +340,7 @@ When a department has sufficient budget in their own AOP projects, this is a **r
 4. Click **"Submit for Approval"**
 
 #### Step 2: GM Approves (Level 1)
-1. Login as **GM user**
+1. Login as **GM user** (suresh.nair@gmrgroup.in or kavita.desai@gmrgroup.in)
 2. Navigate to **Pending Approvals**
 3. Find the proposal "Infrastructure Modernization Project"
 4. Review:
@@ -169,7 +357,7 @@ When a department has sufficient budget in their own AOP projects, this is a **r
 - 🔔 VP receives notification
 
 #### Step 3: VP Approves (Level 2)
-1. Login as **VP user**
+1. Login as **VP user** (meera.patel@gmrgroup.in or vikram.singh@gmrgroup.in)
 2. Navigate to **Pending Approvals**
 3. Find the proposal
 4. Review GM's approval and proposal details
@@ -182,7 +370,7 @@ When a department has sufficient budget in their own AOP projects, this is a **r
 - 🔔 CEO receives notification
 
 #### Step 4: CEO Final Approval (Level 3)
-1. Login as **CEO user**
+1. Login as **CEO user** (aditya.reddy@gmrgroup.in)
 2. Navigate to **Pending Approvals**
 3. Find the proposal
 4. Review complete approval chain (GM → VP)
@@ -231,7 +419,7 @@ CEO Office HOD can only allocate ₹40L from their department's projects. The �
    - **Priority**: High
 
 #### Phase 1 - Step 2: CEO Office HOD Partial Allocation
-1. Login as **HOD user** for CEO Office
+1. Login as **HOD user** for CEO Office (amit.verma@gmrgroup.in - if mapped to CEO Office)
 2. Navigate to **Pending Approvals**
 3. Find the cross-utilization request
 4. Click **"Allocate Budget"**
@@ -250,7 +438,7 @@ CEO Office HOD can only allocate ₹40L from their department's projects. The �
 - 🔔 SPG users receive notification
 
 #### Phase 1 - Step 3: SPG Reviews and Approves
-1. Login as **SPG user**
+1. Login as **SPG user** (anand.krishnan@gmrgroup.in or neha.gupta@gmrgroup.in)
 2. Navigate to **Pending Approvals**
 3. Find the cross-utilization request
 4. Review allocation details:
@@ -270,7 +458,7 @@ CEO Office HOD can only allocate ₹40L from their department's projects. The �
 - 📧 Notifications sent to HODs of potential donor departments (IT, FMS, S & V)
 
 #### Phase 1 - Step 4: Donor HOD(s) Approve and Release Budget
-1. Login as **Donor HOD user** (e.g., IT Department HOD)
+1. Login as **Donor HOD user** (deepa.iyer@gmrgroup.in - IT Department HOD)
 2. Navigate to **Pending Approvals**
 3. Find the cross-utilization request from CEO Office
 4. Review request details:
@@ -310,7 +498,7 @@ Now that the ₹60L budget has been assembled from multiple sources (cross-utili
 - Level 3: CEO (24 hours)
 
 #### Phase 2 - Step 5: GM Approves Proposal
-1. Login as **GM user**
+1. Login as **GM user** (suresh.nair@gmrgroup.in or kavita.desai@gmrgroup.in)
 2. Navigate to **Pending Approvals**
 3. Find the cross-utilization proposal "Major system upgrade and infrastructure modernization"
 4. Review:
@@ -327,7 +515,7 @@ Now that the ₹60L budget has been assembled from multiple sources (cross-utili
 - 🔔 VP receives notification
 
 #### Phase 2 - Step 6: VP Approves Proposal
-1. Login as **VP user**
+1. Login as **VP user** (meera.patel@gmrgroup.in or vikram.singh@gmrgroup.in)
 2. Navigate to **Pending Approvals**
 3. Find the proposal
 4. Review:
@@ -343,7 +531,7 @@ Now that the ₹60L budget has been assembled from multiple sources (cross-utili
 - 🔔 CEO receives notification
 
 #### Phase 2 - Step 7: CEO Final Approval
-1. Login as **CEO user**
+1. Login as **CEO user** (aditya.reddy@gmrgroup.in)
 2. Navigate to **Pending Approvals**
 3. Find the proposal
 4. Review complete approval chain:
@@ -553,21 +741,43 @@ WHERE d.code = 'CEO_OFFICE' AND p.deleted_at IS NULL;
 ### Assign HOD Role (if not already assigned)
 ```sql
 -- Assign HOD role for CEO Office
-INSERT INTO role_maps (id, account_id, user_id, business_role_code, department_id)
-VALUES (gen_random_uuid(), '<account_id>', '<user_id>', 'HOD',
-  (SELECT id FROM departments WHERE code = 'CEO_OFFICE'));
+INSERT INTO role_maps (id, account_id, user_id, business_role_id, department_id, created_at, updated_at)
+VALUES (
+  gen_random_uuid(),
+  '85a6e5c9-26f8-4f92-971e-db0cbb9b77a1',  -- gmrgroup account_id
+  '<user_id>',
+  (SELECT id FROM business_roles WHERE code = 'HOD' AND account_id = '85a6e5c9-26f8-4f92-971e-db0cbb9b77a1'),
+  (SELECT id FROM departments WHERE code = 'CEO_OFFICE' AND account_id = '85a6e5c9-26f8-4f92-971e-db0cbb9b77a1'),
+  NOW(),
+  NOW()
+);
 
 -- Assign HOD role for IT Department
-INSERT INTO role_maps (id, account_id, user_id, business_role_code, department_id)
-VALUES (gen_random_uuid(), '<account_id>', '<it_hod_user_id>', 'HOD',
-  (SELECT id FROM departments WHERE code = 'IT'));
+INSERT INTO role_maps (id, account_id, user_id, business_role_id, department_id, created_at, updated_at)
+VALUES (
+  gen_random_uuid(),
+  '85a6e5c9-26f8-4f92-971e-db0cbb9b77a1',
+  '<it_hod_user_id>',
+  (SELECT id FROM business_roles WHERE code = 'HOD' AND account_id = '85a6e5c9-26f8-4f92-971e-db0cbb9b77a1'),
+  (SELECT id FROM departments WHERE code = 'IT' AND account_id = '85a6e5c9-26f8-4f92-971e-db0cbb9b77a1'),
+  NOW(),
+  NOW()
+);
 ```
 
 ### Assign SPG Role
 ```sql
 -- Assign SPG role (organization level - no department)
-INSERT INTO role_maps (id, account_id, user_id, business_role_code, department_id)
-VALUES (gen_random_uuid(), '<account_id>', '<spg_user_id>', 'SPG', NULL);
+INSERT INTO role_maps (id, account_id, user_id, business_role_id, department_id, created_at, updated_at)
+VALUES (
+  gen_random_uuid(),
+  '85a6e5c9-26f8-4f92-971e-db0cbb9b77a1',
+  '<spg_user_id>',
+  (SELECT id FROM business_roles WHERE code = 'SPG' AND account_id = '85a6e5c9-26f8-4f92-971e-db0cbb9b77a1'),
+  NULL,  -- Organization level
+  NOW(),
+  NOW()
+);
 ```
 
 ---

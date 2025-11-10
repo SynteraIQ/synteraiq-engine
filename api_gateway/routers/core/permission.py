@@ -50,8 +50,7 @@ router = APIRouter(
 @router.get("/catalog")
 async def get_permission_catalog(
     include_system: bool = Query(True, description="Include system permissions"),
-    current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("role.read"))
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
     Get the complete catalog of available permissions grouped by category.
@@ -127,8 +126,7 @@ async def list_permissions(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("role.read"))
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
     List all permissions with optional filtering and pagination.
@@ -212,8 +210,7 @@ async def list_permissions(
 @router.get("/{permission_key:path}")
 async def get_permission(
     permission_key: str,
-    current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("role.read"))
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
     Get a specific permission by key from permissions.json.

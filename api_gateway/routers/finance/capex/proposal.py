@@ -65,7 +65,6 @@ async def search_proposals_get(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     # Dependencies
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -161,7 +160,6 @@ async def search_proposals_get(
 async def get_proposal(
     proposal_id: UUID,
     ctx: ResolvedContext = Depends(resolve_context),
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -855,7 +853,6 @@ async def download_proposal_attachments(
 async def get_proposal_attachments(
     proposal_id: UUID,
     ctx: ResolvedContext = Depends(resolve_context),
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -898,7 +895,6 @@ async def get_proposal_attachments(
 async def get_workflow_status(
     proposal_id: UUID,
     ctx: ResolvedContext = Depends(resolve_context),
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
