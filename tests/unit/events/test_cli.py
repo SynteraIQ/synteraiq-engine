@@ -66,3 +66,38 @@ def test_emit_dry_run_validates_payload() -> None:
     assert envelope["event_name"] == "proposal.submitted"
     assert envelope["payload"]["proposal_id"] == "prop-123"
 
+
+def test_emit_execute_persists_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    from uuid import uuid4
+
+    event_id = uuid4()
+
+    async def fake_emit(*args, **kwargs):
+        return event_id
+
+    monkeypatch.setattr("flow.events.emitter.emit_event", fake_emit)
+
+    payload = {
+        "proposal_id": "prop-200",
+        "account_id": "tenant-9",
+        "submitted_by": "user-200",
+    }
+
+    result = runner.invoke(
+        app,
+        [
+            "emit",
+            "proposal.submitted",
+            "--execute",
+            "-p",
+            json.dumps(payload),
+            "--tenant-id",
+            "tenant-9",
+            "--correlation-id",
+            "corr-200",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert str(event_id) in result.stdout
+

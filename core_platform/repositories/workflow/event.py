@@ -1,0 +1,138 @@
+"""
+WorkflowEvent repository - data access helpers for workflow_events.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Any, Dict, Iterable, List, Optional
+from uuid import UUID
+
+from sqlalchemy import update, select, and_
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core_platform.entities.workflow.workflow_event import (
+    WorkflowEvent,
+    WorkflowEventStatus,
+)
+from core_platform.repositories.base_repository import BaseRepository
+
+logger = logging.getLogger(__name__)
+
+
+class WorkflowEventRepository(BaseRepository[WorkflowEvent]):
+    """Persistence helpers for workflow events."""
+
+    def __init__(self, session: AsyncSession):
+        super().__init__(WorkflowEvent, session)
+
+    async def create_event(self, **data: Any) -> WorkflowEvent:
+        """Persist a workflow event and flush."""
+        return await self.create(**data)
+
+    async def mark_processing(
+        self,
+        event_id: UUID,
+        worker_id: str,
+    ) -> Optional[WorkflowEvent]:
+        """
+        Mark an event as processing if still pending.
+
+        Returns the updated event or None if not found/pending.
+        """
+        stmt = (
+            update(WorkflowEvent)
+            .where(
+                and_(
+                    WorkflowEvent.id == event_id,
+                    WorkflowEvent.status == WorkflowEventStatus.PENDING.value,
+                )
+            )
+            .values(
+                status=WorkflowEventStatus.PROCESSING.value,
+                locked_by=worker_id,
+                locked_at=datetime.now(timezone.utc),
+                processing_started_at=datetime.now(timezone.utc),
+            )
+            .returning(WorkflowEvent)
+        )
+        result = await self.session.execute(stmt)
+        event = result.scalar_one_or_none()
+        if event is None:
+            logger.debug("WorkflowEvent %s not pending; cannot mark processing.", event_id)
+        return event
+
+    async def mark_completed(self, event_id: UUID) -> Optional[WorkflowEvent]:
+        """Mark an event as completed and clear lock metadata."""
+        stmt = (
+            update(WorkflowEvent)
+            .where(WorkflowEvent.id == event_id)
+            .values(
+                status=WorkflowEventStatus.COMPLETED.value,
+                completed_at=datetime.now(timezone.utc),
+                locked_at=None,
+                locked_by=None,
+            )
+            .returning(WorkflowEvent)
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def mark_failed(
+        self,
+        event_id: UUID,
+        error_message: str,
+        *,
+        max_retries: Optional[int] = None,
+    ) -> Optional[WorkflowEvent]:
+        """
+        Mark an event as failed and record error metadata.
+
+        Optionally override the max_retries to cap future attempts.
+        """
+        values: Dict[str, Any] = {
+            "status": WorkflowEventStatus.FAILED.value,
+            "retry_count": WorkflowEvent.retry_count + 1,  # type: ignore[attr-defined]
+            "last_error": error_message[-1000:],
+            "locked_at": None,
+            "locked_by": None,
+        }
+        if max_retries is not None:
+            values["max_retries"] = max_retries
+
+        stmt = (
+            update(WorkflowEvent)
+            .where(WorkflowEvent.id == event_id)
+            .values(**values)
+            .returning(WorkflowEvent)
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def fetch_pending(
+        self,
+        *,
+        limit: int = 100,
+        tenant_id: Optional[str] = None,
+    ) -> List[WorkflowEvent]:
+        """
+        Retrieve pending events ready for dispatch ordered by availability.
+        """
+        stmt = (
+            select(WorkflowEvent)
+            .where(WorkflowEvent.status == WorkflowEventStatus.PENDING.value)
+            .order_by(WorkflowEvent.available_at, WorkflowEvent.priority)
+            .limit(limit)
+        )
+        if tenant_id:
+            stmt = stmt.where(WorkflowEvent.tenant_id == tenant_id)
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def get_by_ids(self, ids: Iterable[UUID]) -> List[WorkflowEvent]:
+        """Fetch events by identifier list."""
+        return await self.get_many_by_ids(ids)
+
+

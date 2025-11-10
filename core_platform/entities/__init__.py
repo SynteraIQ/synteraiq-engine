@@ -26,7 +26,7 @@ from .core.memberships import AccountMembership, WorkspaceMembership
 from .core.rbac import Role, Permission, RolePermission, UserRole
 
 # Workflow entities  
-from .workflow import WorkflowDefinition, WorkflowRun, StepRun
+from .workflow import WorkflowDefinition, WorkflowRun, StepRun, WorkflowEvent
 
 # Finance entities
 from .finance.capex import (
@@ -56,7 +56,7 @@ __all__ = [
     # RBAC
     "Role", "Permission", "RolePermission", "UserRole",
     # Workflow
-    "WorkflowDefinition", "WorkflowRun", "StepRun",
+    "WorkflowDefinition", "WorkflowRun", "StepRun", "WorkflowEvent",
     # Finance
     "AOPProject", "AOPProjectYear",
     "CapExProposal", "CapExAttachment",

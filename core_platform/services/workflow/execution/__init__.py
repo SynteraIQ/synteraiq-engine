@@ -21,10 +21,12 @@ from .orchestration_service import WorkflowOrchestrationService
 from .step_orchestration_service import WorkflowStepOrchestrationService
 from .step_query_service import StepRunQueryService
 from .query_service import WorkflowQueryService
+from .event_ingestion_service import WorkflowEventIngestionService
 
 __all__ = [
     "WorkflowOrchestrationService",
     "WorkflowStepOrchestrationService",
     "StepRunQueryService",
     "WorkflowQueryService",
+    "WorkflowEventIngestionService",
 ]

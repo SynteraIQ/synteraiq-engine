@@ -139,6 +139,8 @@ def emit_event(
     causation_id: Optional[str] = typer.Option(None, "--causation-id", help="Originating event identifier."),
     triggered_by: Optional[str] = typer.Option(None, "--triggered-by", help="Actor/system emitting the event."),
     trace_id: Optional[str] = typer.Option(None, "--trace-id", help="Tracing identifier."),
+    priority: int = typer.Option(0, "--priority", help="Dispatch priority (lower numbers first)."),
+    source: Optional[str] = typer.Option("cli", "--source", help="Source identifier stored with the event."),
     dry_run: bool = typer.Option(True, "--dry-run/--execute", help="Execute emit after validation."),
     json_output: bool = typer.Option(False, "--json", help="Return envelope as JSON."),
 ) -> None:
@@ -179,19 +181,33 @@ def emit_event(
     try:
         import asyncio
 
-        emitted = asyncio.run(temporal_emit_event(event_name, payload_dict))
+        event_id = asyncio.run(
+            temporal_emit_event(
+                event_name,
+                payload_dict,
+                context=context,
+                priority=priority,
+                source=source,
+                target_workflow_id=None,
+                target_workflow_type=None,
+            )
+        )
     except Exception as exc:  # pylint: disable=broad-except
         typer.secho(f"Failed to emit event: {exc}", err=True, fg=typer.colors.RED)
         raise typer.Exit(code=1)
 
-    if not emitted:
-        typer.secho("Event validation passed but emit returned False.", err=True, fg=typer.colors.YELLOW)
-        raise typer.Exit(code=2)
-
     if json_output:
-        typer.echo(_dump_json(envelope.model_dump(), pretty=True))
+        typer.echo(
+            _dump_json(
+                {
+                    "event_id": str(event_id),
+                    "envelope": envelope.model_dump(),
+                },
+                pretty=True,
+            )
+        )
     else:
-        typer.echo(f"Event '{event_name}' emitted successfully.")
+        typer.echo(f"Event '{event_name}' persisted with id {event_id}")
 
 
 def main() -> None:
