@@ -10,6 +10,9 @@ from flow.events.base import (
     BaseEvent,
     EventMetadata,
     EventType,
+    EventCategory,
+    EventContext,
+    EventEnvelope,
     EventNotFoundError,
     EventValidationError,
 )
@@ -29,6 +32,9 @@ __all__ = [
     "BaseEvent",
     "EventMetadata",
     "EventType",
+    "EventCategory",
+    "EventContext",
+    "EventEnvelope",
     # Exceptions
     "EventNotFoundError",
     "EventValidationError",
