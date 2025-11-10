@@ -3,13 +3,9 @@ CapEx Autofill Service (adapter around ai_platform AutofillAgent)
 """
 
 import logging
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional
 
-from llm import (
-    EnhancedLLMClient,
-    ContextAwareLLMClient,
-    create_llm_client,
-)
+from ai_platform.llm_gateway.client import LLMClient, create_llm_client
 
 from ai_platform.autofill.agent import AutofillAgent
 from ai_platform.autofill.ports import AutofillResult
@@ -24,7 +20,7 @@ class CapExAutofillService:
 
     def __init__(
         self,
-        llm_client: Optional[Union[EnhancedLLMClient, ContextAwareLLMClient]] = None,
+        llm_client: Optional[LLMClient] = None,
     ) -> None:
         if llm_client is None:
             try:
