@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, cast
 from uuid import UUID
 
-from sqlalchemy import update, select, and_
+from sqlalchemy import update, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.workflow.workflow_event import (
@@ -41,14 +41,11 @@ class WorkflowEventRepository(BaseRepository[WorkflowEvent]):
 
         Returns the updated event or None if not found/pending.
         """
+        id_condition = cast(Any, WorkflowEvent.id == event_id)
+        status_condition = cast(Any, WorkflowEvent.status == WorkflowEventStatus.PENDING.value)
         stmt = (
             update(WorkflowEvent)
-            .where(
-                and_(
-                    WorkflowEvent.id == event_id,
-                    WorkflowEvent.status == WorkflowEventStatus.PENDING.value,
-                )
-            )
+            .where(id_condition, status_condition)
             .values(
                 status=WorkflowEventStatus.PROCESSING.value,
                 locked_by=worker_id,
@@ -65,9 +62,10 @@ class WorkflowEventRepository(BaseRepository[WorkflowEvent]):
 
     async def mark_completed(self, event_id: UUID) -> Optional[WorkflowEvent]:
         """Mark an event as completed and clear lock metadata."""
+        id_condition = cast(Any, WorkflowEvent.id == event_id)
         stmt = (
             update(WorkflowEvent)
-            .where(WorkflowEvent.id == event_id)
+            .where(id_condition)
             .values(
                 status=WorkflowEventStatus.COMPLETED.value,
                 completed_at=datetime.now(timezone.utc),
@@ -101,9 +99,10 @@ class WorkflowEventRepository(BaseRepository[WorkflowEvent]):
         if max_retries is not None:
             values["max_retries"] = max_retries
 
+        id_condition = cast(Any, WorkflowEvent.id == event_id)
         stmt = (
             update(WorkflowEvent)
-            .where(WorkflowEvent.id == event_id)
+            .where(id_condition)
             .values(**values)
             .returning(WorkflowEvent)
         )
@@ -119,14 +118,16 @@ class WorkflowEventRepository(BaseRepository[WorkflowEvent]):
         """
         Retrieve pending events ready for dispatch ordered by availability.
         """
+        status_condition = cast(Any, WorkflowEvent.status == WorkflowEventStatus.PENDING.value)
         stmt = (
             select(WorkflowEvent)
-            .where(WorkflowEvent.status == WorkflowEventStatus.PENDING.value)
+            .where(status_condition)
             .order_by(WorkflowEvent.available_at, WorkflowEvent.priority)
             .limit(limit)
         )
         if tenant_id:
-            stmt = stmt.where(WorkflowEvent.tenant_id == tenant_id)
+            tenant_condition = cast(Any, WorkflowEvent.tenant_id == tenant_id)
+            stmt = stmt.where(tenant_condition)
 
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
@@ -134,5 +135,48 @@ class WorkflowEventRepository(BaseRepository[WorkflowEvent]):
     async def get_by_ids(self, ids: Iterable[UUID]) -> List[WorkflowEvent]:
         """Fetch events by identifier list."""
         return await self.get_many_by_ids(ids)
+
+    async def recover_stuck_events(self, cutoff: datetime) -> List[WorkflowEvent]:
+        """
+        Reset events stuck in PROCESSING beyond the cutoff back to pending.
+        """
+        locked_at_column = cast(Any, WorkflowEvent.locked_at)
+        status_condition = cast(Any, WorkflowEvent.status == WorkflowEventStatus.PROCESSING.value)
+        locked_present = cast(Any, locked_at_column.isnot(None))
+        stale_condition = cast(Any, locked_at_column < cutoff)
+        stmt = (
+            update(WorkflowEvent)
+            .where(status_condition, locked_present, stale_condition)
+            .values(
+                status=WorkflowEventStatus.PENDING.value,
+                locked_at=None,
+                locked_by=None,
+                processing_started_at=None,
+            )
+            .returning(WorkflowEvent)
+        )
+        result = await self.session.execute(stmt)
+        recovered = list(result.scalars().all())
+        if recovered:
+            logger.warning(
+                "Recovered %s stuck workflow events older than %s",
+                len(recovered),
+                cutoff.isoformat(),
+            )
+        return recovered
+
+    async def heartbeat(self, event_id: UUID, worker_id: str) -> None:
+        """
+        Refresh the processing lock timestamp for an in-flight event.
+        """
+        id_condition = cast(Any, WorkflowEvent.id == event_id)
+        status_condition = cast(Any, WorkflowEvent.status == WorkflowEventStatus.PROCESSING.value)
+        worker_condition = cast(Any, WorkflowEvent.locked_by == worker_id)
+        stmt = (
+            update(WorkflowEvent)
+            .where(id_condition, status_condition, worker_condition)
+            .values(locked_at=datetime.now(timezone.utc))
+        )
+        await self.session.execute(stmt)
 
 

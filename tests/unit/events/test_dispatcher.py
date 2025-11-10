@@ -18,6 +18,8 @@ class StubRepository:
         self.completed: List[UUID] = []
         self.failed: List[Tuple[UUID, str]] = []
         self.pending: List[WorkflowEvent] = []
+        self.recovery_events: List[WorkflowEvent] = []
+        self.heartbeat_calls: List[UUID] = []
 
     async def fetch_pending(self, *, limit: int) -> List[WorkflowEvent]:
         return self.pending[:limit]
@@ -36,6 +38,14 @@ class StubRepository:
     async def mark_failed(self, event_id: UUID, error_message: str, *, max_retries: int | None = None) -> None:
         self.failed.append((event_id, error_message))
         self.pending = [event for event in self.pending if event.id != event_id]
+
+    async def recover_stuck_events(self, cutoff: datetime) -> List[WorkflowEvent]:
+        events = list(self.recovery_events)
+        self.recovery_events.clear()
+        return events
+
+    async def heartbeat(self, event_id: UUID, worker_id: str) -> None:
+        self.heartbeat_calls.append(event_id)
 
 
 def make_event(**overrides: Any) -> WorkflowEvent:
@@ -173,3 +183,71 @@ def test_dispatcher_marks_event_failed_on_exception() -> None:
 
     assert repo.completed == []
     assert repo.failed and repo.failed[0][0] == event.id
+
+
+def test_dispatcher_recovers_stale_events() -> None:
+    reset_handlers()
+
+    processed: List[UUID] = []
+
+    @event_handler("proposal.submitted")
+    async def handle(event: WorkflowEvent, envelope):
+        processed.append(event.id)
+
+    repo = StubRepository()
+    stale_event = make_event()
+    repo.recovery_events = [stale_event]
+
+    @asynccontextmanager
+    async def repo_provider():
+        yield repo
+
+    dispatcher = EventDispatcher(
+        repository_provider=repo_provider,
+        config=DispatcherConfig(worker_count=1, enable_poller=False),
+    )
+
+    async def scenario():
+        await dispatcher.start()
+        await asyncio.sleep(0.05)
+        await dispatcher.stop()
+
+    run_async(scenario())
+
+    assert processed == [stale_event.id]
+    assert stale_event.id in repo.completed
+
+
+def test_dispatcher_sends_heartbeat_for_long_handler() -> None:
+    reset_handlers()
+
+    repo = StubRepository()
+
+    @event_handler("proposal.submitted", max_concurrency=1)
+    async def handle(event: WorkflowEvent, envelope):
+        await asyncio.sleep(0.05)
+
+    @asynccontextmanager
+    async def repo_provider():
+        yield repo
+
+    dispatcher = EventDispatcher(
+        repository_provider=repo_provider,
+        config=DispatcherConfig(
+            worker_count=1,
+            enable_poller=False,
+            heartbeat_interval_seconds=0.01,
+        ),
+    )
+
+    event = make_event()
+
+    async def scenario():
+        await dispatcher.start()
+        await dispatcher.enqueue_event(event)
+        await asyncio.sleep(0.1)
+        await dispatcher.stop()
+
+    run_async(scenario())
+
+    assert event.id in repo.heartbeat_calls

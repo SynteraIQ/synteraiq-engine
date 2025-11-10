@@ -14,12 +14,11 @@ import asyncio
 import logging
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import AsyncContextManager, Any, Callable, Dict, List, Optional, Set, cast
 from uuid import UUID, uuid4
 
-from core_platform.entities.workflow.workflow_event import (
-    WorkflowEvent,
-)
+from core_platform.entities.workflow.workflow_event import WorkflowEvent
 from core_platform.repositories.workflow.event import WorkflowEventRepository
 from flow.events.base import EventContext, EventEnvelope
 from flow.events.handlers import HandlerDefinition, handler_registry
@@ -37,6 +36,8 @@ class DispatcherConfig:
     poll_batch_size: int = 50
     enable_poller: bool = True
     worker_shutdown_timeout: float = 5.0
+    recovery_stale_after_seconds: float = 60.0
+    heartbeat_interval_seconds: float = 10.0
 
 
 RepositoryProvider = Callable[[], AsyncContextManager[WorkflowEventRepository]]
@@ -77,6 +78,7 @@ class EventDispatcher:
             self._config.queue_size,
         )
         self._stopped = False
+        await self._recover_stale_events()
 
         for index in range(self._config.worker_count):
             task = asyncio.create_task(self._worker_loop(worker_index=index))
@@ -168,11 +170,18 @@ class EventDispatcher:
         event_name = cast(str, event.event_name)
         handler_definitions = handler_registry.get(event_name)
         envelope = self._build_envelope(event)
+        log_extra = {
+            "event_id": str(event.id),
+            "event_name": event_name,
+            "tenant_id": getattr(event, "tenant_id", None),
+            "correlation_id": getattr(event, "correlation_id", None),
+        }
 
         if not handler_definitions:
             logger.info(
                 "No handlers registered for event '%s'. Marking completed.",
                 event_name,
+                extra=log_extra,
             )
             await self._mark_completed(event)
             self._inflight_event_ids.discard(event.id)
@@ -183,6 +192,7 @@ class EventDispatcher:
             worker_name,
             event.id,
             len(handler_definitions),
+            extra=log_extra,
         )
 
         try:
@@ -199,6 +209,7 @@ class EventDispatcher:
             )
             await self._mark_failed(event, str(exc))
         else:
+            logger.info("Event %s processed successfully.", event.id, extra=log_extra)
             await self._mark_completed(event)
         finally:
             self._inflight_event_ids.discard(event.id)
@@ -211,12 +222,26 @@ class EventDispatcher:
     ) -> None:
         semaphore = self._get_semaphore(definition)
         async with semaphore:
-            handler_coro = definition.func(event, envelope)
-            if definition.timeout_seconds:
-                await asyncio.wait_for(handler_coro, timeout=definition.timeout_seconds)
-            else:
-                await handler_coro
+            stop_event = asyncio.Event()
+            heartbeat_task: Optional[asyncio.Task[None]] = None
+            if self._config.heartbeat_interval_seconds > 0:
+                heartbeat_task = asyncio.create_task(
+                    self._heartbeat(event.id, stop_event),
+                    name=f"heartbeat-{event.id}",
+                )
 
+            handler_coro = definition.func(event, envelope)
+            try:
+                if definition.timeout_seconds:
+                    await asyncio.wait_for(handler_coro, timeout=definition.timeout_seconds)
+                else:
+                    await handler_coro
+            finally:
+                stop_event.set()
+                if heartbeat_task is not None:
+                    heartbeat_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await heartbeat_task
     async def _mark_completed(self, event: WorkflowEvent) -> None:
         async with self._repository_provider() as repo:
             await repo.mark_completed(event.id)
@@ -258,3 +283,29 @@ class EventDispatcher:
     @property
     def dispatcher_id(self) -> str:
         return self._dispatcher_id
+
+    async def _recover_stale_events(self) -> None:
+        cutoff = datetime.now(timezone.utc) - timedelta(
+            seconds=self._config.recovery_stale_after_seconds
+        )
+        async with self._repository_provider() as repo:
+            recovered = await repo.recover_stuck_events(cutoff)
+        if not recovered:
+            return
+        for event in recovered:
+            await self.enqueue_event(event)
+        logger.warning("Recovered %s workflow events stuck in processing.", len(recovered))
+
+    async def _heartbeat(self, event_id: UUID, stop_event: asyncio.Event) -> None:
+        interval = self._config.heartbeat_interval_seconds
+        if interval <= 0:
+            return
+        try:
+            while not stop_event.is_set():
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=interval)
+                except asyncio.TimeoutError:
+                    async with self._repository_provider() as repo:
+                        await repo.heartbeat(event_id, self._dispatcher_id)
+        except asyncio.CancelledError:
+            raise
