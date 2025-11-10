@@ -15,7 +15,7 @@ from temporalio.client import Client
 from core_platform.db.async_session import get_async_session_context
 from core_platform.entities.workflow.workflow_event import WorkflowEvent
 from core_platform.services.workflow.execution import WorkflowEventIngestionService
-from flow.events.base import EventContext, EventMetadata
+from flow.events.base import EventContext, EventEnvelope, EventMetadata, EventNotFoundError
 from flow.events.registry import event_registry
 
 logger = logging.getLogger(__name__)
