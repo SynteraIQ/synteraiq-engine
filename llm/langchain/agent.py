@@ -51,17 +51,36 @@ class LangChainAgent:
                 "input": message,
                 "chat_history": context.get("chat_history", [])
             })
-            
+
             # Log the agent's output for debugging
             self.logger.info(f"Agent output length: {len(result.get('output', ''))}")
             self.logger.debug(f"Agent full output: {result.get('output', '')[:500]}...")  # First 500 chars
-            self.logger.info(f"Tools used: {len(result.get('intermediate_steps', []))}")
+            intermediate_steps = result.get("intermediate_steps", [])
+            self.logger.info(f"Tools used: {len(intermediate_steps)}")
+            self.logger.debug(f"Intermediate steps: {intermediate_steps}")
+
+            dynamic_components: List[Dict[str, Any]] = []
+            tool_messages: List[str] = []
+
+            for _, observation in intermediate_steps:
+                self.logger.debug(f"Observation: {observation}")
+                if isinstance(observation, dict):
+                    components = observation.get("dynamic_components")
+                    if isinstance(components, list):
+                        dynamic_components.extend(components)
+                    message_value = observation.get("message")
+                    if isinstance(message_value, str) and message_value.strip():
+                        tool_messages.append(message_value.strip())
+
+            final_output = result.get("output", "")
 
             return {
                 "success": True,
-                "output": result["output"],
-                "tools_used": result.get("intermediate_steps", []),
-                "fallback": False
+                "output": final_output,
+                "tools_used": intermediate_steps,
+                "fallback": False,
+                "dynamic_components": dynamic_components,
+                "tool_messages": tool_messages
             }
 
         except Exception as e:
@@ -94,7 +113,8 @@ class LangChainAgent:
             tools=tools,
             verbose=False,  # Set to False to prevent duplicate output
             handle_parsing_errors=True,
-            max_iterations=5
+            max_iterations=5,
+            return_intermediate_steps=True
         )
 
         return executor

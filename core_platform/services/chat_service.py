@@ -145,13 +145,20 @@ class ChatService(BaseService):
         )
 
         # Return format expected by the router
+        base_metadata = response.metadata if isinstance(response.metadata, dict) else {}
+        response_metadata = dict(base_metadata)
+        dynamic_components = response_metadata.pop("dynamic_components", [])
+
+        response_metadata.update({
+            "suggestions": response.suggestions,
+            "actions": response.actions,
+            "agent_type": agent_type
+        })
+
         return {
             "content": response.message,
-            "metadata": {
-                "suggestions": response.suggestions,
-                "actions": response.actions,
-                "agent_type": agent_type
-            }
+            "metadata": response_metadata,
+            "dynamic_components": dynamic_components
         }
 
     async def get_suggestions(
@@ -337,6 +344,10 @@ class ChatService(BaseService):
             self.logger.info(f"📤 CHAT: Returning LLM response, length: {len(output_message)}")
             self.logger.debug(f"📤 CHAT: First 500 chars of response: {output_message[:500]}...")
 
+            dynamic_components = result.get("dynamic_components")
+            if not isinstance(dynamic_components, list):
+                dynamic_components = []
+
             return ChatResponse(
                 message=output_message,
                 suggestions=suggestions,
@@ -346,7 +357,8 @@ class ChatService(BaseService):
                     "model": "langchain_agent",
                     "tools_used": result.get("tools_used", []),
                     "response_type": "langchain_agent",
-                    "conversation_id": conversation_id
+                    "conversation_id": conversation_id,
+                    "dynamic_components": dynamic_components
                 }
             )
 

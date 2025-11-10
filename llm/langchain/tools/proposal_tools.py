@@ -2,11 +2,13 @@
 Proposal-related tools for LangChain
 """
 
-from typing import Dict, Any, Optional, Type
+import json
+from typing import Dict, Any, Optional, Type, List, Union
 from decimal import Decimal
 from langchain.tools import BaseTool
 from pydantic import BaseModel, Field
 from core_platform.utils.logging import get_logger
+from core_platform.dynamic_components import build_dynamic_component
 from ..utils import LocaleAwareFormatter
 
 
@@ -84,6 +86,29 @@ def get_currency_context(proposals: list) -> dict:
         'total_by_currency': total_by_currency,
         'mixed_currencies': len(currency_counts) > 1
     }
+
+
+def build_proposals_table(proposals: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Build proposals table with properly serialized data.
+
+    Args:
+        proposals: List of enriched proposal data from service
+
+    Returns:
+        Dynamic component dict with JSON-serializable data
+    """
+    from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
+
+    # Transform enriched data to serializable response format
+    serialized_proposals = CapExProposalMapper.transform_entities_to_response_list(proposals)
+
+    # Build and return the dynamic table component
+    return build_dynamic_component(
+        component_type="proposals-table",
+        data=serialized_proposals,
+    )
+
 
 class ListAOPProjectsInput(BaseModel):
     workspace_id: str = Field(description="Workspace ID to list AOP projects for")
@@ -232,7 +257,7 @@ class ListProposalsTool(BaseTool):
         """List proposals synchronously"""
         return "Use async version for actual data"
 
-    async def _arun(self, workspace_id: str, account_id: str, status: Optional[str] = None, priority: Optional[str] = None, include_unbudgeted_only: Optional[bool] = False) -> str:
+    async def _arun(self, workspace_id: str, account_id: str, status: Optional[str] = None, priority: Optional[str] = None, include_unbudgeted_only: Optional[bool] = False) -> Union[str, Dict[str, Any]]:
         """List all CapEx proposals in a workspace"""
         try:
             # Fix common status confusion: "pending" should be "pending_approval"
@@ -298,60 +323,6 @@ class ListProposalsTool(BaseTool):
                     currency_context = get_currency_context(proposals)
                     total_proposals = len(proposals)
 
-                    # Create markdown formatted proposal list
-                    proposal_sections = []
-
-                    for status, status_prop_list in sorted(status_proposals.items()):
-                        status_display = status.replace('_', ' ').title()
-                        proposal_sections.append(f"\n### 📋 {status_display} ({len(status_prop_list)} proposals)")
-
-                        if len(status_prop_list) > 0:
-                            # Create a table for better structure
-                            proposal_sections.append("\n| Proposal | Amount | Priority | Department | Created |")
-                            proposal_sections.append("|----------|--------|----------|------------|---------|")
-
-                            for p in sorted(status_prop_list, key=lambda x: getattr(x.get('proposal'), 'created_at', None) or '', reverse=True):
-                                # Extract proposal entity and enriched data
-                                proposal_entity = p.get('proposal')
-                                if not proposal_entity:
-                                    continue
-
-                                amount = getattr(proposal_entity, 'amount', 0) or 0
-                                currency = getattr(proposal_entity, 'currency', 'Lacs')
-                                title = getattr(proposal_entity, 'name', 'Unknown')
-                                category = getattr(proposal_entity, 'category', 'Unknown')
-                                priority = getattr(proposal_entity, 'priority', 'Medium')
-                                created_date = getattr(proposal_entity, 'created_at', 'Unknown')
-
-                                # Use enriched data for additional context
-                                department_name = p.get('department_name', 'Unknown')
-                                aop_project_name = p.get('aop_project_name', 'Not assigned')
-                                creator_name = p.get('creator_name', 'Unknown')
-
-                                # Format date
-                                if created_date and created_date != 'Unknown':
-                                    try:
-                                        if hasattr(created_date, 'strftime'):
-                                            created_date = created_date.strftime('%d/%m/%Y')
-                                        elif isinstance(created_date, str):
-                                            from datetime import datetime
-                                            dt = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
-                                            created_date = dt.strftime('%d/%m/%Y')
-                                    except:
-                                        created_date = str(created_date)
-
-                                # Priority emoji
-                                priority_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(priority.lower(), "⚪")
-
-                                # Format amount with currency awareness
-                                formatted_amount = format_currency_amount(amount, currency)
-
-                                proposal_sections.append(
-                                    f"| **{title}** | {formatted_amount} | {priority_emoji} {priority} | {department_name} | {created_date} |"
-                                )
-
-                    proposal_summary = "\n".join(proposal_sections)
-
                     # Build dynamic header based on filters
                     filters = []
                     if status:
@@ -404,10 +375,17 @@ class ListProposalsTool(BaseTool):
 > **🎯 Priority Focus:** {total_proposals} {priority.lower()} priority proposals require attention.
 """
 
-                    return f"""{summary_stats}{insights}{proposal_summary}
+                    message = f"""{summary_stats}{insights}
 
 ---
 *Use proposal names to get detailed information about specific proposals.*"""
+
+                    return {
+                        "message": message,
+                        "dynamic_components": [
+                            build_proposals_table(proposals)
+                        ]
+                    }
                 else:
                     return f"No proposals found in workspace {workspace_id}"
 
