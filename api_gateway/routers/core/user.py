@@ -105,7 +105,6 @@ async def search_users(
     workspace_id: Optional[UUID] = Query(None, description="Filter by workspace"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    _: bool = Depends(PermissionChecker("user.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -176,7 +175,6 @@ async def search_users(
 @router.get("/{user_id}")
 async def get_user(
     user_id: UUID,
-    _: bool = Depends(PermissionChecker("user.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -411,7 +409,6 @@ async def change_own_password(
 @router.get("/{user_id}/roles")
 async def get_user_roles(
     user_id: UUID,
-    _: bool = Depends(PermissionChecker("user.roles.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

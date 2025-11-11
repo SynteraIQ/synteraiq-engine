@@ -6,7 +6,7 @@ Handles all CapEx budget-related endpoints following clean architecture:
 2. Budget Movements - Complete audit trail (read-only)
 3. Budget Check - Check availability for proposals
 
-All operations delegate to CapExBudgetService.
+All operations delegate to BudgetQueryService.
 """
 
 from typing import Optional, Dict, Any
@@ -21,7 +21,7 @@ from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.service_handler import ServiceHandler
-from core_platform.services.finance.capex import CapExBudgetService
+from core_platform.services.finance.capex import BudgetQueryService
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ async def check_budget_availability(
     department_id: UUID = Query(..., description="Department ID"),
     fiscal_year: int = Query(..., description="Fiscal year"),
     amount: float = Query(..., description="Required amount"),
-    _: bool = Depends(PermissionChecker("capex.budget.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -49,7 +49,7 @@ async def check_budget_availability(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=CapExBudgetService,
+        service_class=BudgetQueryService,
         method_name="check_budget_availability",
         department_id=department_id,
         fiscal_year=fiscal_year,
@@ -84,7 +84,7 @@ async def search_budget_allocations(
     # Sorting
     sort_by: str = Query("department_id", description="Sort by field"),
     sort_order: str = Query("asc", description="Sort order: asc or desc"),
-    _: bool = Depends(PermissionChecker("capex.budget.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -97,7 +97,7 @@ async def search_budget_allocations(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=CapExBudgetService,
+        service_class=BudgetQueryService,
         method_name="list_budget_allocations",
         account_id=current_user.account_id,
         fiscal_year=fiscal_year,
@@ -158,7 +158,7 @@ async def search_budget_allocations(
 async def get_budget_allocation(
     playbook_slug: str,
     allocation_id: UUID,
-    _: bool = Depends(PermissionChecker("capex.budget.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -168,7 +168,7 @@ async def get_budget_allocation(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=CapExBudgetService,
+        service_class=BudgetQueryService,
         method_name="get_budget_allocation",
         allocation_id=allocation_id,
         account_id=current_user.account_id
@@ -206,7 +206,7 @@ async def list_budget_movements(
     end_date: Optional[datetime] = Query(None, description="To date"),
     limit: int = Query(100, ge=1, le=500, description="Max records"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
-    _: bool = Depends(PermissionChecker("capex.budget.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -216,7 +216,7 @@ async def list_budget_movements(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=CapExBudgetService,
+        service_class=BudgetQueryService,
         method_name="list_budget_movements",
         account_id=current_user.account_id,
         proposal_id=proposal_id,
@@ -246,7 +246,7 @@ async def list_budget_movements(
 async def get_budget_movement(
     playbook_slug: str,
     movement_id: UUID,
-    _: bool = Depends(PermissionChecker("capex.budget.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -256,7 +256,7 @@ async def get_budget_movement(
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
-        service_class=CapExBudgetService,
+        service_class=BudgetQueryService,
         method_name="get_budget_movement",
         movement_id=movement_id,
         account_id=current_user.account_id
@@ -288,7 +288,7 @@ async def get_projects_with_available_budget(
     fiscal_year: int = Query(..., description="Fiscal year"),
     department_id: Optional[UUID] = Query(None, description="Filter by department (None = all departments)"),
     min_available: float = Query(0, description="Minimum available budget"),
-    _: bool = Depends(PermissionChecker("capex.budget.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:

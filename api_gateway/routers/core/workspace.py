@@ -32,7 +32,6 @@ async def search_workspaces(
     page_size: int = Query(15, ge=1, le=100, description="Items per page"),
     search: Optional[str] = Query(None, description="Search by name or description"),
     status: Optional[str] = Query(None, description="Filter by status"),
-    _: bool = Depends(PermissionChecker("workspace.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -95,7 +94,6 @@ async def search_workspaces(
 @router.get("/{workspace_id}")
 async def get_workspace(
     workspace_id: UUID,
-    _: bool = Depends(PermissionChecker("workspace.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

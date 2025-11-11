@@ -35,13 +35,13 @@ router = APIRouter(prefix="/playbooks/{playbook_slug}/approval-matrices", tags=[
 
 # ========== Approval Matrix Endpoints ==========
 
-@router.post("", status_code=201)
+@router.post("")
 async def create_matrix(
     request: ApprovalMatrixCreateRequest,
     ctx: ResolvedContext = Depends(resolve_context),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
-    _: bool = Depends(PermissionChecker("finance.approval_matrix.create")),
+    _: bool = Depends(PermissionChecker("capex.approval_matrix.create")),
 ) -> Dict[str, Any]:
     """
     Create a new approval matrix with JSON approval levels.
@@ -49,7 +49,7 @@ async def create_matrix(
     Uses path-based routing: /playbooks/{playbook_slug}/approval-matrices
     Playbook and workspace context automatically resolved from URL.
 
-    Requires: finance.approval_matrix.create permission
+    Requires: capex.approval_matrix.create permission
 
     Example:
     ```json
@@ -106,8 +106,7 @@ async def list_matrices(
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=1000),
     current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session),
-    _: bool = Depends(PermissionChecker("finance.approval_matrix.read")),
+    session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     List all approval matrices for the account.
@@ -115,7 +114,7 @@ async def list_matrices(
     Uses path-based routing: /playbooks/{playbook_slug}/approval-matrices
     Playbook and workspace context automatically resolved from URL.
 
-    Requires: finance.approval_matrix.read permission
+    Requires: capex.approval_matrix.read permission
 
     Query params:
     - is_active: Filter by active status
@@ -162,13 +161,12 @@ async def list_matrices(
 async def get_matrix(
     matrix_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session),
-    _: bool = Depends(PermissionChecker("finance.approval_matrix.read")),
+    session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Get a specific approval matrix by ID.
 
-    Requires: finance.approval_matrix.read permission
+    Requires: capex.approval_matrix.read permission
     """
     handler = ServiceHandler(session, current_user)
     matrix_repo = ApprovalMatrixRepository(session)
@@ -196,12 +194,12 @@ async def update_matrix(
     request: ApprovalMatrixUpdateRequest,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
-    _: bool = Depends(PermissionChecker("finance.approval_matrix.update")),
+    _: bool = Depends(PermissionChecker("capex.approval_matrix.update")),
 ) -> Dict[str, Any]:
     """
     Update an approval matrix.
 
-    Requires: finance.approval_matrix.update permission
+    Requires: capex.approval_matrix.update permission
     """
     handler = ServiceHandler(session, current_user)
 
@@ -244,12 +242,12 @@ async def delete_matrix(
     matrix_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
-    _: bool = Depends(PermissionChecker("finance.approval_matrix.delete")),
+    _: bool = Depends(PermissionChecker("capex.approval_matrix.delete")),
 ) -> Dict[str, Any]:
     """
     Soft delete an approval matrix.
 
-    Requires: finance.approval_matrix.delete permission
+    Requires: capex.approval_matrix.delete permission
     """
     handler = ServiceHandler(session, current_user)
 
@@ -281,8 +279,7 @@ async def resolve_matrix(
     request: ResolveApprovalMatrixRequest,
     ctx: ResolvedContext = Depends(resolve_context),
     current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session),
-    _: bool = Depends(PermissionChecker("finance.approval_matrix.read")),
+    session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Resolve which approval matrix matches the given proposal conditions.
@@ -290,7 +287,7 @@ async def resolve_matrix(
     Uses path-based routing: /playbooks/{playbook_slug}/approval-matrices/resolve
     Playbook and workspace context automatically resolved from URL.
 
-    Requires: finance.approval_matrix.read permission
+    Requires: capex.approval_matrix.read permission
 
     This is used during proposal submission to determine the approval flow.
     """

@@ -35,7 +35,7 @@ router = APIRouter(prefix="/core/playbooks", tags=["Playbooks"])
 # USER ENDPOINTS (Read Access)
 # ==========================================
 
-@router.get("", dependencies=[Depends(PermissionChecker("playbook.read"))])
+@router.get("")
 async def list_playbooks(
     workspace_id: Optional[UUID] = Query(None),
     department_id: Optional[UUID] = Query(None),
@@ -101,7 +101,7 @@ async def list_playbooks(
     )
 
 
-@router.get("/by-slug/{slug}", response_model=PlaybookDetailResponse, dependencies=[Depends(PermissionChecker("playbook.read"))])
+@router.get("/by-slug/{slug}", response_model=PlaybookDetailResponse)
 async def get_playbook_by_slug(
     slug: str,
     session: AsyncSession = Depends(get_async_session),
@@ -137,7 +137,7 @@ async def get_playbook_by_slug(
         raise HTTPException(status_code=500, detail="Failed to get playbook")
 
 
-@router.get("/{playbook_id}", response_model=PlaybookDetailResponse, dependencies=[Depends(PermissionChecker("playbook.read"))])
+@router.get("/{playbook_id}", response_model=PlaybookDetailResponse)
 async def get_playbook(
     playbook_id: UUID,
     session: AsyncSession = Depends(get_async_session),
@@ -312,7 +312,7 @@ async def delete_playbook(
 # SYSTEM ADMIN ENDPOINTS
 # ==========================================
 
-@router.post("/seed", response_model=PlaybookSeedResponse, dependencies=[Depends(PermissionChecker("admin.playbook.seed"))])
+@router.post("/seed", response_model=PlaybookSeedResponse, dependencies=[Depends(PermissionChecker("playbook.seed"))])
 async def seed_native_playbooks(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -323,7 +323,7 @@ async def seed_native_playbooks(
     Creates or updates native playbooks from predefined definitions.
     Safe to call multiple times.
 
-    Permissions: admin.playbook.seed (system admin only)
+    Permissions: playbook.seed (system admin only)
     """
     try:
         logger.info(f"Seeding native playbooks for account {current_user.account_id} by user {current_user.id}")

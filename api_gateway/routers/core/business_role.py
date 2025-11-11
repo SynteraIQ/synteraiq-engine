@@ -43,14 +43,14 @@ role_map_router = APIRouter(prefix="/role-maps", tags=["Role Maps"])
 @router.post("", summary="Create business role")
 async def create_business_role(
     request_body: BusinessRoleCreateRequest,
-    _: bool = Depends(PermissionChecker("system.admin")),
+    _: bool = Depends(PermissionChecker("core.business_role.create")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Create a new business role.
 
-    Requires permission: system.admin
+    Requires permission: core.business_role.create
     """
     handler = ServiceHandler(session, current_user)
 
@@ -91,14 +91,13 @@ async def list_business_roles(
     page_size: int = 100,
     playbook_id: Optional[UUID] = None,
     scope: Optional[str] = None,
-    _: bool = Depends(PermissionChecker("system.admin")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     List all business roles for the account with pagination.
 
-    Requires permission: system.admin
+    Requires permission: core.business_role.read
     """
     handler = ServiceHandler(session, current_user)
 
@@ -137,14 +136,13 @@ async def list_business_roles(
 @router.get("/{role_id}", summary="Get business role")
 async def get_business_role(
     role_id: UUID,
-    _: bool = Depends(PermissionChecker("system.admin")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Get business role by ID.
 
-    Requires permission: system.admin
+    Requires permission: core.business_role.read
     """
     handler = ServiceHandler(session, current_user)
 
@@ -168,14 +166,14 @@ async def get_business_role(
 async def update_business_role(
     role_id: UUID,
     request_body: BusinessRoleUpdateRequest,
-    _: bool = Depends(PermissionChecker("system.admin")),
+    _: bool = Depends(PermissionChecker("core.business_role.update")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Update a business role.
 
-    Requires permission: system.admin
+    Requires permission: core.business_role.update
     """
     handler = ServiceHandler(session, current_user)
 
@@ -208,14 +206,14 @@ async def update_business_role(
 @router.delete("/{role_id}", summary="Delete business role")
 async def delete_business_role(
     role_id: UUID,
-    _: bool = Depends(PermissionChecker("system.admin")),
+    _: bool = Depends(PermissionChecker("core.business_role.delete")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Delete a business role.
 
-    Requires permission: system.admin
+    Requires permission: core.business_role.delete
     """
     handler = ServiceHandler(session, current_user)
 
@@ -236,14 +234,14 @@ async def delete_business_role(
 @role_map_router.post("", summary="Create role mapping")
 async def create_role_mapping(
     request_body: RoleMapCreateRequest,
-    _: bool = Depends(PermissionChecker("system.admin")),
+    _: bool = Depends(PermissionChecker("core.business_role.create")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Assign a business role to a user.
 
-    Requires permission: system.admin
+    Requires permission: core.business_role.create
     """
     handler = ServiceHandler(session, current_user)
 
@@ -266,14 +264,13 @@ async def create_role_mapping(
 @role_map_router.get("/role/{business_role_id}", summary="Get role's users")
 async def get_role_users(
     business_role_id: UUID,
-    _: bool = Depends(PermissionChecker("system.admin")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Get all users assigned to a business role.
 
-    Requires permission: system.admin
+    Requires permission: core.business_role.read
     """
     handler = ServiceHandler(session, current_user)
 
@@ -294,14 +291,13 @@ async def get_role_users(
 async def get_user_roles(
     user_id: UUID,
     playbook_id: Optional[UUID] = None,
-    _: bool = Depends(PermissionChecker("system.admin")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Get all roles assigned to a user.
 
-    Requires permission: system.admin
+    Requires permission: core.business_role.read
     """
     handler = ServiceHandler(session, current_user)
 
@@ -321,14 +317,13 @@ async def get_user_roles(
 @role_map_router.post("/resolve", summary="Resolve role to user")
 async def resolve_role(
     request_body: RoleResolveRequest,
-    _: bool = Depends(PermissionChecker("system.admin")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Resolve a role code to a user based on context.
 
-    Requires permission: system.admin
+    Requires permission: core.business_role.read
     """
     handler = ServiceHandler(session, current_user)
 
@@ -368,14 +363,14 @@ async def resolve_role(
 @role_map_router.delete("/{role_map_id}", summary="Delete role mapping")
 async def delete_role_mapping(
     role_map_id: UUID,
-    _: bool = Depends(PermissionChecker("system.admin")),
+    _: bool = Depends(PermissionChecker("core.business_role.delete")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Remove a role assignment.
 
-    Requires permission: system.admin
+    Requires permission: core.business_role.delete
     """
     handler = ServiceHandler(session, current_user)
 

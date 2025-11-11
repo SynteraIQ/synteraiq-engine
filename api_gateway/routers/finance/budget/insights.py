@@ -28,7 +28,6 @@ router = APIRouter()
 async def get_budget_summary_insights(
     fiscal_year: Optional[str] = Query(None, description="Fiscal year (e.g., 2024-2025)", pattern="^\d{4}-\d{4}$"),
     workspace_id: Optional[UUID] = Query(None, description="Workspace ID"),
-    _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -104,7 +103,6 @@ async def get_department_insights(
     fiscal_year: Optional[str] = Query(None, description="Fiscal year"),
     limit: int = Query(10, description="Number of departments to return"),
     workspace_id: Optional[UUID] = Query(None, description="Workspace ID"),
-    _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -165,7 +163,6 @@ async def get_department_insights(
 async def get_budget_trends(
     months: int = Query(6, description="Number of months to analyze"),
     workspace_id: Optional[UUID] = Query(None, description="Workspace ID"),
-    _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -191,7 +188,6 @@ async def get_budget_trends(
 @router.get("/insights/alerts", summary="Get budget alerts")
 async def get_budget_alerts(
     workspace_id: Optional[UUID] = Query(None, description="Workspace ID"),
-    _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:

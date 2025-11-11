@@ -55,8 +55,7 @@ async def list_roles(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("role.read"))
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List all roles for the current account.
 
@@ -105,8 +104,7 @@ async def get_role(
     request: Request,
     role_id: UUID,
     session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("role.read"))
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get a specific role by ID.
 

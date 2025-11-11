@@ -21,8 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories.finance.capex import CapExProposalRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-from core_platform.repositories.finance.capex.budget import CapExBudgetMovementRepository
-from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
 from core_platform.exceptions import BusinessException
 from core_platform.utils.logging import get_logger
 
@@ -51,8 +49,25 @@ class CapExProposalWorkflowLifecycleHandler:
         self.session = session
         self.proposal_repo = CapExProposalRepository(session)
         self.budget_repo = BudgetAllocationRepository(session)
-        self.aop_year_repo = AOPProjectYearRepository(session)
-        self.budget_movement_repo = CapExBudgetMovementRepository(session)
+        self._budget_mutation_service = None
+        self._budget_project_port = None
+
+    @property
+    def budget_mutation_service(self):
+        """Lazy-load BudgetMutationService for workflow lifecycle events."""
+        if self._budget_mutation_service is None:
+            from ..budget.mutation_service import BudgetMutationService
+            from ..budget.project_port_adapter import AOPProjectPortAdapter
+
+            if self._budget_project_port is None:
+                self._budget_project_port = AOPProjectPortAdapter(self.session)
+
+            self._budget_mutation_service = BudgetMutationService(
+                session=self.session,
+                project_service=self._budget_project_port,
+            )
+
+        return self._budget_mutation_service
 
     async def on_workflow_started(
         self,
@@ -226,17 +241,7 @@ class CapExProposalWorkflowLifecycleHandler:
     # ========================================
 
     def _convert_to_absolute_rupees(self, amount: Decimal, currency: str) -> Decimal:
-        """
-        Convert proposal amount to absolute rupees for budget tables.
-
-        Args:
-            amount: Amount in proposal currency
-            currency: Currency unit (Lacs, Crores, INR, etc.) - case-insensitive
-
-        Returns:
-            Amount in absolute rupees
-        """
-        # Normalize currency (case-insensitive, strip whitespace)
+        """Convert amount in Lacs/Crores to absolute rupees."""
         normalized = currency.strip().upper() if currency else 'INR'
 
         # Check for Lacs/Lakhs variants
@@ -249,21 +254,41 @@ class CapExProposalWorkflowLifecycleHandler:
             # Assume already in absolute rupees (INR, Rupees, etc.)
             return amount
 
+    async def _get_primary_budget_allocation(self, proposal) -> Optional[object]:
+        """Fetch the active budget allocation backing the proposal."""
+        if not proposal.department_id:
+            return None
+
+        fiscal_year_value = proposal.fiscal_year
+
+        if isinstance(fiscal_year_value, int):
+            fiscal_year_int = fiscal_year_value
+        else:
+            try:
+                fiscal_year_int = int(str(fiscal_year_value).split('-')[0])
+            except ValueError:
+                logger.warning(
+                    "⚠️ Unable to parse fiscal year for proposal",
+                    extra={"proposal_id": str(proposal.id), "fiscal_year": fiscal_year_value},
+                )
+                return None
+
+        return await self.budget_repo.find_one(
+            account_id=proposal.account_id,
+            workspace_id=proposal.workspace_id,
+            department_id=proposal.department_id,
+            fiscal_year=fiscal_year_int,
+            aop_project_id=proposal.aop_project_id,
+            is_active=True,
+        )
+
     async def _finalize_budget_on_approval(self, proposal) -> None:
         """
         Move budget from reserved → allocated when proposal is approved.
 
-        Budget Lifecycle:
-        - Draft/Pending: reserved_amount (budget is reserved)
-        - Approved: allocated_amount (budget is finalized)
-
-        This method:
-        1. Decreases reserved_amount by proposal.amount
-        2. Increases allocated_amount by proposal.amount
-        3. Creates budget movement audit record
-
-        Args:
-            proposal: CapEx proposal entity (must have category='budgeted')
+        Delegates the mutation to BudgetMutationService so that the same
+        invariants (reservations, movements, AOP updates) are applied as
+        other budget flows.
         """
         # Only for budgeted proposals with AOP project
         if proposal.category != 'budgeted' or not proposal.aop_project_id:
@@ -274,163 +299,61 @@ class CapExProposalWorkflowLifecycleHandler:
             )
             return
 
-        logger.info("="*80)
+        logger.info("=" * 80)
         logger.info(f"💰 FINALIZING BUDGET ON APPROVAL - Proposal {proposal.id}")
-        logger.info("="*80)
+        logger.info("=" * 80)
         logger.info(f"  Amount (proposal): ₹{proposal.amount:,.2f} {proposal.currency}")
 
-        # Convert to absolute rupees for budget tables
-        absolute_amount = self._convert_to_absolute_rupees(proposal.amount, proposal.currency)
-        logger.info(f"  Amount (absolute): ₹{absolute_amount:,.2f}")
-
         try:
-            fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+            allocation = await self._get_primary_budget_allocation(proposal)
 
-            # ========== UPDATE 1: budget_allocations table ==========
-            logger.info("")
-            logger.info("🔍 UPDATE 1/2: budget_allocations table...")
-
-            if proposal.department_id:
-                budget_allocation = await self.budget_repo.find_one(
-                    account_id=proposal.account_id,
-                    workspace_id=proposal.workspace_id,
-                    department_id=proposal.department_id,
-                    fiscal_year=fiscal_year_int,
-                    aop_project_id=proposal.aop_project_id,
-                    is_active=True
+            if not allocation:
+                logger.warning(
+                    "⚠️ No budget allocation available for approval finalization",
+                    extra={"proposal_id": str(proposal.id)},
                 )
+                return
 
-                if budget_allocation:
-                    logger.info(f"  ✅ Found budget_allocation: {budget_allocation.id}")
-                    logger.info(f"  📊 BEFORE:")
-                    logger.info(f"     Reserved:  ₹{budget_allocation.reserved:,.2f}")
-                    logger.info(f"     Allocated: ₹{budget_allocation.allocated_amount:,.2f}")
-                    logger.info(f"     Available: ₹{budget_allocation.available_budget:,.2f}")
-
-                    # Defensive: Ensure reserved amount is sufficient
-                    if budget_allocation.reserved >= absolute_amount:
-                        budget_allocation.reserved -= absolute_amount
-                        budget_allocation.allocated_amount += absolute_amount
-                        logger.info(f"  ✅ Moved ₹{absolute_amount:,.2f} from reserved → allocated")
-                    else:
-                        logger.warning(
-                            f"  ⚠️ PARTIAL MOVE: Reserved only has ₹{budget_allocation.reserved:,.2f}, "
-                            f"need ₹{absolute_amount:,.2f}"
-                        )
-                        # Move what we can
-                        move_amount = budget_allocation.reserved
-                        budget_allocation.reserved = Decimal('0')
-                        budget_allocation.allocated_amount += move_amount
-                        logger.warning(f"  ⚠️ Moved ₹{move_amount:,.2f} from reserved → allocated (partial)")
-
-                    logger.info(f"  📊 AFTER:")
-                    logger.info(f"     Reserved:  ₹{budget_allocation.reserved:,.2f}")
-                    logger.info(f"     Allocated: ₹{budget_allocation.allocated_amount:,.2f}")
-                    logger.info(f"     Available: ₹{budget_allocation.available_budget:,.2f}")
-                else:
-                    logger.warning("  ⚠️ No budget_allocation found!")
-
-            # ========== UPDATE 2: aop_project_years table ==========
-            logger.info("")
-            logger.info("🔍 UPDATE 2/2: aop_project_years table...")
-
-            project_year = await self.aop_year_repo.find_by_project_and_year(
-                project_id=proposal.aop_project_id,
-                fiscal_year=fiscal_year_int
+            absolute_amount = self._convert_to_absolute_rupees(
+                proposal.amount,
+                proposal.currency,
             )
 
-            if project_year:
-                logger.info(f"  ✅ Found aop_project_year!")
-                logger.info(f"  📊 BEFORE:")
-                logger.info(f"     Reserved:  ₹{project_year.reserved_amount:,.2f}")
-                logger.info(f"     Allocated: ₹{project_year.allocated_amount:,.2f}")
-                logger.info(f"     Available: ₹{project_year.available_amount:,.2f}")
+            performer = (
+                proposal.updated_by
+                or getattr(proposal, "approved_by", None)
+                or proposal.created_by
+            )
 
-                # Defensive: Ensure reserved amount is sufficient
-                if project_year.reserved_amount >= absolute_amount:
-                    project_year.reserved_amount -= absolute_amount
-                    project_year.allocated_amount += absolute_amount
-                    logger.info(f"  ✅ Moved ₹{absolute_amount:,.2f} from reserved → allocated")
-                else:
-                    logger.warning(
-                        f"  ⚠️ PARTIAL MOVE: Reserved only has ₹{project_year.reserved_amount:,.2f}, "
-                        f"need ₹{absolute_amount:,.2f}"
-                    )
-                    # Move what we can
-                    move_amount = project_year.reserved_amount
-                    project_year.reserved_amount = Decimal('0')
-                    project_year.allocated_amount += move_amount
-                    logger.warning(f"  ⚠️ Moved ₹{move_amount:,.2f} from reserved → allocated (partial)")
-
-                logger.info(f"  📊 AFTER:")
-                logger.info(f"     Reserved:  ₹{project_year.reserved_amount:,.2f}")
-                logger.info(f"     Allocated: ₹{project_year.allocated_amount:,.2f}")
-                logger.info(f"     Available: ₹{project_year.available_amount:,.2f}")
-            else:
-                logger.warning("  ⚠️ No aop_project_year found!")
-
-            # ========== CREATE AUDIT TRAIL ==========
-            logger.info("")
-            logger.info("📝 Creating approval audit trail...")
-
-            from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-            from uuid import uuid4
-
-            movement = CapExBudgetMovement(
-                id=uuid4(),
-                account_id=proposal.account_id,
+            await self.budget_mutation_service.allocate_proposal_budget(
                 proposal_id=proposal.id,
-                movement_type='approve',
-                from_entity_type='CapExProposal',
-                from_entity_id=proposal.id,
-                to_entity_type='CapExProposal',
-                to_entity_id=proposal.id,
-                amount=proposal.amount,
-                currency=proposal.currency,
-                fiscal_year=proposal.fiscal_year,
-                performed_by=proposal.updated_by or proposal.created_by,
-                performed_at=datetime.now(),
-                reason=f"Proposal approved - budget finalized from reserved to allocated",
-                context={
-                    "proposal_no": proposal.proposal_no,
-                    "proposal_name": proposal.name,
-                    "category": proposal.category,
-                    "aop_project_id": str(proposal.aop_project_id) if proposal.aop_project_id else None,
-                    "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
-                }
+                allocation_id=allocation.id,
+                allocated_by=performer,
+                notes=f"Proposal {proposal.proposal_no or proposal.id} approved",
             )
 
-            self.session.add(movement)
-            logger.info("  ✅ Audit trail created")
+            logger.info(
+                "✅ Reserved budget converted to allocated",
+                extra={
+                    "proposal_id": str(proposal.id),
+                    "allocation_id": str(allocation.id),
+                    "amount_abs": str(absolute_amount),
+                },
+            )
 
-            logger.info("="*80)
-            logger.info("✅ Budget finalization completed successfully")
-            logger.info("="*80)
-
-        except Exception as e:
-            logger.error("="*80)
-            logger.error(f"❌ BUDGET FINALIZATION FAILED")
-            logger.error("="*80)
-            logger.error(f"Error: {str(e)}", exc_info=True)
-            logger.error("="*80)
-            # Don't re-raise - approval should succeed even if budget update fails
-            # The proposal is still approved, budget can be manually corrected
+        except Exception:  # pragma: no cover - defensive logging
+            logger.error(
+                "❌ Budget finalization failed",
+                extra={"proposal_id": str(proposal.id)},
+                exc_info=True,
+            )
 
     async def _release_budget_on_rejection(self, proposal, reason: str = "Proposal rejected") -> None:
         """
         Release budget from reserved when proposal is rejected/cancelled/failed.
 
-        Budget Lifecycle:
-        - Draft/Pending: reserved_amount (budget is reserved)
-        - Rejected/Cancelled/Failed: reserved_amount released (budget returned to pool)
-
-        This method:
-        1. Decreases reserved_amount by proposal.amount
-        2. Creates budget movement audit record
-
-        Args:
-            proposal: CapEx proposal entity
-            reason: Reason for budget release (for audit trail)
+        Delegates to BudgetMutationService for consistent handling of
+        reservations, audit movements, and AOP project adjustments.
         """
         # Only for budgeted proposals with AOP project
         if proposal.category != 'budgeted' or not proposal.aop_project_id:
@@ -441,129 +364,43 @@ class CapExProposalWorkflowLifecycleHandler:
             )
             return
 
-        logger.info("="*80)
+        logger.info("=" * 80)
         logger.info(f"💸 RELEASING BUDGET ON REJECTION - Proposal {proposal.id}")
-        logger.info("="*80)
+        logger.info("=" * 80)
         logger.info(f"  Reason: {reason}")
         logger.info(f"  Amount (proposal): ₹{proposal.amount:,.2f} {proposal.currency}")
 
-        # Convert to absolute rupees for budget tables
-        absolute_amount = self._convert_to_absolute_rupees(proposal.amount, proposal.currency)
-        logger.info(f"  Amount (absolute): ₹{absolute_amount:,.2f}")
-
         try:
-            fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+            allocation = await self._get_primary_budget_allocation(proposal)
 
-            # ========== UPDATE 1: budget_allocations table ==========
-            logger.info("")
-            logger.info("🔍 RELEASE 1/2: budget_allocations table...")
-
-            if proposal.department_id:
-                budget_allocation = await self.budget_repo.find_one(
-                    account_id=proposal.account_id,
-                    workspace_id=proposal.workspace_id,
-                    department_id=proposal.department_id,
-                    fiscal_year=fiscal_year_int,
-                    aop_project_id=proposal.aop_project_id,
-                    is_active=True
+            if not allocation:
+                logger.warning(
+                    "⚠️ No budget allocation available for rejection release",
+                    extra={"proposal_id": str(proposal.id)},
                 )
+                return
 
-                if budget_allocation:
-                    logger.info(f"  ✅ Found budget_allocation: {budget_allocation.id}")
-                    logger.info(f"  📊 BEFORE:")
-                    logger.info(f"     Reserved:  ₹{budget_allocation.reserved:,.2f}")
-                    logger.info(f"     Available: ₹{budget_allocation.available_budget:,.2f}")
+            performer = proposal.updated_by or proposal.created_by
 
-                    # Defensive: Don't go negative
-                    if budget_allocation.reserved >= absolute_amount:
-                        budget_allocation.reserved -= absolute_amount
-                        logger.info(f"  ✅ Released ₹{absolute_amount:,.2f} from reserved")
-                    elif budget_allocation.reserved > 0:
-                        logger.warning(f"  ⚠️ PARTIAL RELEASE: Only ₹{budget_allocation.reserved:,.2f} reserved")
-                        budget_allocation.reserved = Decimal('0')
-                    else:
-                        logger.warning(f"  ⚠️ NO BUDGET TO RELEASE (reserved already ₹0.00)")
-
-                    logger.info(f"  📊 AFTER:")
-                    logger.info(f"     Reserved:  ₹{budget_allocation.reserved:,.2f}")
-                    logger.info(f"     Available: ₹{budget_allocation.available_budget:,.2f}")
-                else:
-                    logger.warning("  ⚠️ No budget_allocation found!")
-
-            # ========== UPDATE 2: aop_project_years table ==========
-            logger.info("")
-            logger.info("🔍 RELEASE 2/2: aop_project_years table...")
-
-            project_year = await self.aop_year_repo.find_by_project_and_year(
-                project_id=proposal.aop_project_id,
-                fiscal_year=fiscal_year_int
-            )
-
-            if project_year:
-                logger.info(f"  ✅ Found aop_project_year!")
-                logger.info(f"  📊 BEFORE:")
-                logger.info(f"     Reserved:  ₹{project_year.reserved_amount:,.2f}")
-                logger.info(f"     Available: ₹{project_year.available_amount:,.2f}")
-
-                # Defensive: Don't go negative
-                if project_year.reserved_amount >= absolute_amount:
-                    project_year.reserved_amount -= absolute_amount
-                    logger.info(f"  ✅ Released ₹{absolute_amount:,.2f} from reserved")
-                elif project_year.reserved_amount > 0:
-                    logger.warning(f"  ⚠️ PARTIAL RELEASE: Only ₹{project_year.reserved_amount:,.2f} reserved")
-                    project_year.reserved_amount = Decimal('0')
-                else:
-                    logger.warning(f"  ⚠️ NO BUDGET TO RELEASE (reserved already ₹0.00)")
-
-                logger.info(f"  📊 AFTER:")
-                logger.info(f"     Reserved:  ₹{project_year.reserved_amount:,.2f}")
-                logger.info(f"     Available: ₹{project_year.available_amount:,.2f}")
-            else:
-                logger.warning("  ⚠️ No aop_project_year found!")
-
-            # ========== CREATE AUDIT TRAIL ==========
-            logger.info("")
-            logger.info("📝 Creating rejection audit trail...")
-
-            from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-            from uuid import uuid4
-
-            movement = CapExBudgetMovement(
-                id=uuid4(),
-                account_id=proposal.account_id,
+            await self.budget_mutation_service.release_proposal_budget(
                 proposal_id=proposal.id,
-                movement_type='reject',
-                from_entity_type='CapExProposal',
-                from_entity_id=proposal.id,
-                to_entity_type=None,
-                to_entity_id=None,
-                amount=proposal.amount,
-                currency=proposal.currency,
-                fiscal_year=proposal.fiscal_year,
-                performed_by=proposal.updated_by or proposal.created_by,
-                performed_at=datetime.now(),
+                allocation_id=allocation.id,
+                released_by=performer,
                 reason=reason,
-                context={
-                    "proposal_no": proposal.proposal_no,
-                    "proposal_name": proposal.name,
-                    "category": proposal.category,
-                    "aop_project_id": str(proposal.aop_project_id) if proposal.aop_project_id else None,
-                    "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
-                }
             )
 
-            self.session.add(movement)
-            logger.info("  ✅ Audit trail created")
+            logger.info(
+                "✅ Released reserved budget after rejection",
+                extra={
+                    "proposal_id": str(proposal.id),
+                    "allocation_id": str(allocation.id),
+                },
+            )
 
-            logger.info("="*80)
-            logger.info("✅ Budget release completed successfully")
-            logger.info("="*80)
-
-        except Exception as e:
-            logger.error("="*80)
-            logger.error(f"❌ BUDGET RELEASE FAILED")
-            logger.error("="*80)
-            logger.error(f"Error: {str(e)}", exc_info=True)
-            logger.error("="*80)
-            # Don't re-raise - rejection should succeed even if budget update fails
+        except Exception:  # pragma: no cover - defensive logging
+            logger.error(
+                "❌ Budget release failed",
+                extra={"proposal_id": str(proposal.id)},
+                exc_info=True,
+            )
 

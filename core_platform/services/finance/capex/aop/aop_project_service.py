@@ -843,17 +843,36 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 # Future: SELECT available_amount FROM budget_allocations
                 #         WHERE entity_type='Project' AND entity_id=project.id
 
-                # Get the project's planned budget for the fiscal year
-                project_budget = Decimal(0)
+                # Get the project's available budget for the fiscal year
+                # Use available_amount property which accounts for allocated/reserved/spent amounts
+                project_planned = Decimal(0)
+                project_available = Decimal(0)
+                project_allocated = Decimal(0)
+                project_spent = Decimal(0)
+
                 if hasattr(project, 'years') and project.years:
                     # Find the year allocation for this fiscal year
                     for year_alloc in project.years:
                         if year_alloc.fiscal_year == fiscal_year:
-                            project_budget = year_alloc.planned or Decimal(0)
-                            logger.info(f"   ✓ Project '{project.name}' - FY{fiscal_year} Planned: {project_budget}L")
+                            project_planned = year_alloc.planned or Decimal(0)
+                            project_available = year_alloc.available_amount  # Calculated property
+                            project_allocated = year_alloc.allocated_amount or Decimal(0)
+                            project_spent = year_alloc.actuals_till_date or Decimal(0)
+                            logger.info(
+                                f"   ✓ Project '{project.name}' - FY{fiscal_year} | "
+                                f"Planned: ₹{project_planned:,.0f} | "
+                                f"Available: ₹{project_available:,.0f} | "
+                                f"Allocated: ₹{project_allocated:,.0f} | "
+                                f"Spent: ₹{project_spent:,.0f}"
+                            )
                             break
                 else:
                     logger.debug(f"   ✗ Project '{project.name}' - No year allocations found")
+
+                # Only include projects with available budget > min_available
+                if project_available < min_available:
+                    projects_with_no_budget += 1
+                    continue
 
                 projects_with_budget.append({
                     "id": str(project.id),
@@ -861,9 +880,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     "project_no": project.project_no,
                     "department_id": str(project_dept_id),
                     "department_name": getattr(project, 'department_name', None),
-                    "available_budget": float(project_budget),  # TEMPORARY: From AOP, not budget_allocations
-                    "allocated_budget": float(project_budget),
-                    "spent_budget": 0.0
+                    "available_budget": float(project_available),  # Actual available (planned - allocated - reserved - spent)
+                    "allocated_budget": float(project_allocated),  # Amount already allocated to proposals
+                    "spent_budget": float(project_spent)  # Actuals till date
                 })
 
             logger.info(

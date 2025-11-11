@@ -1,7 +1,7 @@
 {
-  "version": "1.0.0",
-  "last_updated": "2025-10-18",
-  "description": "System-wide permission definitions organized by platform and playbook structure",
+  "version": "3.0.0",
+  "last_updated": "2025-01-09",
+  "description": "System-wide permission definitions - removed workflow/knowledge/template modules, removed READ permissions (public to authenticated users)",
   "categories": [
     {
       "key": "account",
@@ -11,7 +11,7 @@
     },
     {
       "key": "workspace",
-      "name": "Organization Management",
+      "name": "Workspace Management",
       "description": "Organization and department management (workspaces)",
       "ui_order": 2
     },
@@ -24,7 +24,7 @@
     {
       "key": "role",
       "name": "Role Management",
-      "description": "Role and permission management",
+      "description": "Platform role and permission management",
       "ui_order": 4
     },
     {
@@ -52,40 +52,40 @@
       "ui_order": 10
     },
     {
-      "key": "capex.workflow",
-      "name": "CapEx - Workflows",
-      "description": "CapEx workflow management",
-      "ui_order": 11
-    },
-    {
-      "key": "capex.knowledge",
-      "name": "CapEx - Knowledge",
-      "description": "CapEx knowledge base and documents",
-      "ui_order": 12
-    },
-    {
-      "key": "capex.proposals",
+      "key": "capex.proposal",
       "name": "CapEx - Proposals",
       "description": "CapEx proposal management",
       "ui_order": 13
     },
     {
-      "key": "capex.approvals",
+      "key": "capex.approval",
       "name": "CapEx - Approvals",
       "description": "CapEx approval actions",
       "ui_order": 14
     },
     {
-      "key": "capex.projects",
-      "name": "CapEx - Projects",
-      "description": "CapEx project tracking",
+      "key": "capex.approval_matrix",
+      "name": "CapEx - Approval Matrices",
+      "description": "CapEx approval workflow configuration",
       "ui_order": 15
     },
     {
-      "key": "capex.templates",
-      "name": "CapEx - Templates",
-      "description": "CapEx proposal and SoW templates",
+      "key": "capex.project",
+      "name": "CapEx - Projects",
+      "description": "CapEx project tracking",
+      "ui_order": 16
+    },
+    {
+      "key": "capex.budget",
+      "name": "CapEx - Budget",
+      "description": "CapEx budget information",
       "ui_order": 17
+    },
+    {
+      "key": "core.business_role",
+      "name": "Business Roles",
+      "description": "Business role management (CEO, VP, GM, HOD, etc.)",
+      "ui_order": 19
     },
     {
       "key": "budget",
@@ -94,7 +94,7 @@
       "ui_order": 20
     },
     {
-      "key": "budget.allocations",
+      "key": "budget.allocation",
       "name": "Budget - Allocations",
       "description": "Department budget allocation management",
       "ui_order": 21
@@ -104,24 +104,6 @@
       "name": "Field Operations Playbook",
       "description": "Field operations management",
       "ui_order": 30
-    },
-    {
-      "key": "field.workflow",
-      "name": "Field - Workflows",
-      "description": "Field operation workflows",
-      "ui_order": 31
-    },
-    {
-      "key": "field.knowledge",
-      "name": "Field - Knowledge",
-      "description": "Field procedures and manuals",
-      "ui_order": 32
-    },
-    {
-      "key": "field.templates",
-      "name": "Field - Templates",
-      "description": "Field procedure and inspection templates",
-      "ui_order": 33
     }
   ],
   "permissions": [
@@ -166,14 +148,6 @@
       "ui_display_name": "Create New Business Unit"
     },
     {
-      "key": "workspace.read",
-      "name": "View Business Unit",
-      "description": "View business unit information",
-      "category": "workspace",
-      "ui_visible": true,
-      "ui_display_name": "View Business Unit Details"
-    },
-    {
       "key": "workspace.update",
       "name": "Update Business Unit",
       "description": "Update business unit settings",
@@ -198,14 +172,6 @@
       "ui_display_name": "Add New User"
     },
     {
-      "key": "user.read",
-      "name": "View Users",
-      "description": "View user information",
-      "category": "user",
-      "ui_visible": true,
-      "ui_display_name": "View User Details"
-    },
-    {
       "key": "user.update",
       "name": "Update User",
       "description": "Update user information",
@@ -224,23 +190,15 @@
     {
       "key": "role.create",
       "name": "Create Role",
-      "description": "Create new roles",
+      "description": "Create new platform roles",
       "category": "role",
       "ui_visible": true,
       "ui_display_name": "Create New Role"
     },
     {
-      "key": "role.read",
-      "name": "View Roles",
-      "description": "View role information",
-      "category": "role",
-      "ui_visible": true,
-      "ui_display_name": "View Role Details"
-    },
-    {
       "key": "role.update",
       "name": "Update Role",
-      "description": "Update role settings and permissions",
+      "description": "Update platform role settings and permissions",
       "category": "role",
       "ui_visible": true,
       "ui_display_name": "Edit Role"
@@ -248,7 +206,7 @@
     {
       "key": "role.delete",
       "name": "Delete Role",
-      "description": "Delete roles",
+      "description": "Delete platform roles",
       "category": "role",
       "ui_visible": true,
       "ui_display_name": "Remove Role"
@@ -256,7 +214,7 @@
     {
       "key": "role.assign",
       "name": "Assign Role",
-      "description": "Assign roles to users",
+      "description": "Assign platform roles to users",
       "category": "role",
       "ui_visible": true,
       "ui_display_name": "Assign Role to Users"
@@ -268,14 +226,6 @@
       "category": "system",
       "ui_visible": false,
       "ui_display_name": "System Administrator"
-    },
-    {
-      "key": "playbook.read",
-      "name": "View Playbooks",
-      "description": "View playbook details and configurations",
-      "category": "playbook",
-      "ui_visible": true,
-      "ui_display_name": "View Playbooks"
     },
     {
       "key": "playbook.create",
@@ -302,7 +252,7 @@
       "ui_display_name": "Delete Playbooks"
     },
     {
-      "key": "admin.playbook.seed",
+      "key": "playbook.seed",
       "name": "Seed Native Playbooks",
       "description": "Seed native playbook templates (system admin only)",
       "category": "playbook",
@@ -326,388 +276,148 @@
       "ui_display_name": "Export Audit Reports"
     },
     {
-      "key": "capex.workflow.create",
-      "name": "Create CapEx Workflow",
-      "description": "Create CapEx workflow templates",
-      "category": "capex.workflow",
-      "ui_visible": true,
-      "ui_display_name": "Create Workflow"
-    },
-    {
-      "key": "capex.workflow.read",
-      "name": "View CapEx Workflows",
-      "description": "View CapEx workflow templates and instances",
-      "category": "capex.workflow",
-      "ui_visible": true,
-      "ui_display_name": "View Workflows"
-    },
-    {
-      "key": "capex.workflow.update",
-      "name": "Update CapEx Workflow",
-      "description": "Modify CapEx workflow templates",
-      "category": "capex.workflow",
-      "ui_visible": true,
-      "ui_display_name": "Edit Workflow"
-    },
-    {
-      "key": "capex.workflow.delete",
-      "name": "Delete CapEx Workflow",
-      "description": "Remove CapEx workflow templates",
-      "category": "capex.workflow",
-      "ui_visible": true,
-      "ui_display_name": "Delete Workflow"
-    },
-    {
-      "key": "capex.workflow.execute",
-      "name": "Execute CapEx Workflow",
-      "description": "Start CapEx workflow instances",
-      "category": "capex.workflow",
-      "ui_visible": true,
-      "ui_display_name": "Run Workflow"
-    },
-    {
-      "key": "capex.knowledge.create",
-      "name": "Create CapEx Knowledge",
-      "description": "Create CapEx guides and templates",
-      "category": "capex.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "Create Knowledge"
-    },
-    {
-      "key": "capex.knowledge.read",
-      "name": "View CapEx Knowledge",
-      "description": "View CapEx guides and templates",
-      "category": "capex.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "View Knowledge"
-    },
-    {
-      "key": "capex.knowledge.update",
-      "name": "Update CapEx Knowledge",
-      "description": "Edit CapEx guides and templates",
-      "category": "capex.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "Edit Knowledge"
-    },
-    {
-      "key": "capex.knowledge.delete",
-      "name": "Delete CapEx Knowledge",
-      "description": "Remove CapEx guides and templates",
-      "category": "capex.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "Delete Knowledge"
-    },
-    {
-      "key": "capex.knowledge.publish",
-      "name": "Publish CapEx Knowledge",
-      "description": "Publish CapEx content to knowledge base",
-      "category": "capex.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "Publish Knowledge"
-    },
-    {
-      "key": "capex.knowledge.review",
-      "name": "Review CapEx Knowledge",
-      "description": "Review and approve CapEx content",
-      "category": "capex.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "Review Knowledge"
-    },
-    {
-      "key": "capex.proposals.create",
+      "key": "capex.proposal.create",
       "name": "Create CapEx Proposal",
       "description": "Create CapEx proposals",
-      "category": "capex.proposals",
+      "category": "capex.proposal",
       "ui_visible": true,
       "ui_display_name": "Create Proposal"
     },
     {
-      "key": "capex.proposals.read",
-      "name": "View CapEx Proposals",
-      "description": "View CapEx proposals and approval status",
-      "category": "capex.proposals",
-      "ui_visible": true,
-      "ui_display_name": "View Proposals"
-    },
-    {
-      "key": "capex.proposals.update",
+      "key": "capex.proposal.update",
       "name": "Update CapEx Proposal",
       "description": "Edit CapEx proposals",
-      "category": "capex.proposals",
+      "category": "capex.proposal",
       "ui_visible": true,
       "ui_display_name": "Edit Proposal"
     },
     {
-      "key": "capex.proposals.delete",
+      "key": "capex.proposal.delete",
       "name": "Delete CapEx Proposal",
       "description": "Delete CapEx proposals",
-      "category": "capex.proposals",
+      "category": "capex.proposal",
       "ui_visible": true,
       "ui_display_name": "Remove Proposal"
     },
     {
-      "key": "capex.proposals.submit",
+      "key": "capex.proposal.submit",
       "name": "Submit CapEx Proposal",
       "description": "Submit CapEx proposals for approval",
-      "category": "capex.proposals",
+      "category": "capex.proposal",
       "ui_visible": true,
       "ui_display_name": "Submit for Approval"
     },
     {
-      "key": "capex.approvals.approve",
-      "name": "Approve CapEx Proposal",
-      "description": "Approve CapEx proposals",
-      "category": "capex.approvals",
+      "key": "capex.approval.approve",
+      "name": "Approve/Reject CapEx Proposal",
+      "description": "Approve or reject CapEx proposals (includes both actions)",
+      "category": "capex.approval",
       "ui_visible": true,
-      "ui_display_name": "Approve Request"
+      "ui_display_name": "Approve/Reject Request"
     },
     {
-      "key": "capex.approvals.reject",
-      "name": "Reject CapEx Proposal",
-      "description": "Reject CapEx proposals",
-      "category": "capex.approvals",
+      "key": "capex.approval_matrix.create",
+      "name": "Create Approval Matrix",
+      "description": "Create new CapEx approval workflow configurations",
+      "category": "capex.approval_matrix",
       "ui_visible": true,
-      "ui_display_name": "Reject Request"
+      "ui_display_name": "Create Approval Matrix"
     },
     {
-      "key": "capex.approvals.hold",
-      "name": "Hold CapEx Approval",
-      "description": "Put CapEx approval on hold",
-      "category": "capex.approvals",
+      "key": "capex.approval_matrix.update",
+      "name": "Update Approval Matrix",
+      "description": "Edit CapEx approval workflow configurations",
+      "category": "capex.approval_matrix",
       "ui_visible": true,
-      "ui_display_name": "Put on Hold"
+      "ui_display_name": "Edit Approval Matrix"
     },
     {
-      "key": "capex.approvals.release",
-      "name": "Release CapEx Approval",
-      "description": "Release CapEx proposals from hold",
-      "category": "capex.approvals",
+      "key": "capex.approval_matrix.delete",
+      "name": "Delete Approval Matrix",
+      "description": "Remove CapEx approval workflow configurations",
+      "category": "capex.approval_matrix",
       "ui_visible": true,
-      "ui_display_name": "Release from Hold"
+      "ui_display_name": "Remove Approval Matrix"
     },
     {
-      "key": "capex.projects.create",
+      "key": "capex.project.create",
       "name": "Create CapEx Project",
       "description": "Create CapEx projects from approved proposals",
-      "category": "capex.projects",
+      "category": "capex.project",
       "ui_visible": true,
       "ui_display_name": "Create Project"
     },
     {
-      "key": "capex.projects.read",
-      "name": "View CapEx Projects",
-      "description": "View CapEx project details and status",
-      "category": "capex.projects",
-      "ui_visible": true,
-      "ui_display_name": "View Projects"
-    },
-    {
-      "key": "capex.projects.update",
+      "key": "capex.project.update",
       "name": "Update CapEx Project",
       "description": "Modify CapEx project information",
-      "category": "capex.projects",
+      "category": "capex.project",
       "ui_visible": true,
       "ui_display_name": "Edit Project"
     },
     {
-      "key": "capex.projects.delete",
+      "key": "capex.project.delete",
       "name": "Delete CapEx Project",
       "description": "Remove CapEx projects",
-      "category": "capex.projects",
+      "category": "capex.project",
       "ui_visible": true,
       "ui_display_name": "Remove Project"
     },
     {
-      "key": "capex.templates.create",
-      "name": "Create CapEx Template",
-      "description": "Create proposal and SoW templates",
-      "category": "capex.templates",
+      "key": "core.business_role.create",
+      "name": "Create Business Role",
+      "description": "Create new business roles and assign to users",
+      "category": "core.business_role",
       "ui_visible": true,
-      "ui_display_name": "Create Template"
+      "ui_display_name": "Create Business Role"
     },
     {
-      "key": "capex.templates.read",
-      "name": "View CapEx Templates",
-      "description": "View available templates",
-      "category": "capex.templates",
+      "key": "core.business_role.update",
+      "name": "Update Business Role",
+      "description": "Edit business roles and update assignments",
+      "category": "core.business_role",
       "ui_visible": true,
-      "ui_display_name": "View Templates"
+      "ui_display_name": "Edit Business Role"
     },
     {
-      "key": "capex.templates.update",
-      "name": "Update CapEx Template",
-      "description": "Modify existing templates",
-      "category": "capex.templates",
+      "key": "core.business_role.delete",
+      "name": "Delete Business Role",
+      "description": "Delete business roles and remove assignments",
+      "category": "core.business_role",
       "ui_visible": true,
-      "ui_display_name": "Edit Template"
+      "ui_display_name": "Remove Business Role"
     },
     {
-      "key": "capex.templates.delete",
-      "name": "Delete CapEx Template",
-      "description": "Remove templates",
-      "category": "capex.templates",
-      "ui_visible": true,
-      "ui_display_name": "Remove Template"
-    },
-    {
-      "key": "budget.allocations.create",
+      "key": "budget.allocation.create",
       "name": "Create Budget",
       "description": "Create budget allocations",
-      "category": "budget.allocations",
+      "category": "budget.allocation",
       "ui_visible": true,
       "ui_display_name": "Create Allocation"
     },
     {
-      "key": "budget.allocations.read",
-      "name": "View Budget",
-      "description": "View budget information",
-      "category": "budget.allocations",
-      "ui_visible": true,
-      "ui_display_name": "View Allocations"
-    },
-    {
-      "key": "budget.allocations.update",
+      "key": "budget.allocation.update",
       "name": "Update Budget",
       "description": "Modify budget allocations",
-      "category": "budget.allocations",
+      "category": "budget.allocation",
       "ui_visible": true,
       "ui_display_name": "Edit Allocation"
     },
     {
-      "key": "budget.allocations.delete",
+      "key": "budget.allocation.delete",
       "name": "Delete Budget",
       "description": "Remove budget allocations",
-      "category": "budget.allocations",
+      "category": "budget.allocation",
       "ui_visible": true,
       "ui_display_name": "Remove Allocation"
     },
     {
-      "key": "budget.allocations.approve",
+      "key": "budget.allocation.approve",
       "name": "Approve Budget",
       "description": "Approve budget changes",
-      "category": "budget.allocations",
+      "category": "budget.allocation",
       "ui_visible": true,
       "ui_display_name": "Approve Allocation"
-    },
-    {
-      "key": "field.workflow.create",
-      "name": "Create Field Workflow",
-      "description": "Create field operation workflows",
-      "category": "field.workflow",
-      "ui_visible": true,
-      "ui_display_name": "Create Workflow"
-    },
-    {
-      "key": "field.workflow.read",
-      "name": "View Field Workflows",
-      "description": "View field operation workflows",
-      "category": "field.workflow",
-      "ui_visible": true,
-      "ui_display_name": "View Workflows"
-    },
-    {
-      "key": "field.workflow.update",
-      "name": "Update Field Workflow",
-      "description": "Modify field operation workflows",
-      "category": "field.workflow",
-      "ui_visible": true,
-      "ui_display_name": "Edit Workflow"
-    },
-    {
-      "key": "field.workflow.delete",
-      "name": "Delete Field Workflow",
-      "description": "Remove field operation workflows",
-      "category": "field.workflow",
-      "ui_visible": true,
-      "ui_display_name": "Delete Workflow"
-    },
-    {
-      "key": "field.workflow.execute",
-      "name": "Execute Field Workflow",
-      "description": "Start field operation workflows",
-      "category": "field.workflow",
-      "ui_visible": true,
-      "ui_display_name": "Run Workflow"
-    },
-    {
-      "key": "field.knowledge.create",
-      "name": "Create Field Knowledge",
-      "description": "Create field operation procedures and manuals",
-      "category": "field.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "Create Knowledge"
-    },
-    {
-      "key": "field.knowledge.read",
-      "name": "View Field Knowledge",
-      "description": "View field operation procedures and manuals",
-      "category": "field.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "View Knowledge"
-    },
-    {
-      "key": "field.knowledge.update",
-      "name": "Update Field Knowledge",
-      "description": "Edit field operation procedures and manuals",
-      "category": "field.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "Edit Knowledge"
-    },
-    {
-      "key": "field.knowledge.delete",
-      "name": "Delete Field Knowledge",
-      "description": "Remove field operation procedures and manuals",
-      "category": "field.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "Delete Knowledge"
-    },
-    {
-      "key": "field.knowledge.publish",
-      "name": "Publish Field Knowledge",
-      "description": "Publish field content to knowledge base",
-      "category": "field.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "Publish Knowledge"
-    },
-    {
-      "key": "field.knowledge.review",
-      "name": "Review Field Knowledge",
-      "description": "Review and approve field content",
-      "category": "field.knowledge",
-      "ui_visible": true,
-      "ui_display_name": "Review Knowledge"
-    },
-    {
-      "key": "field.templates.create",
-      "name": "Create Field Template",
-      "description": "Create procedure and inspection templates",
-      "category": "field.templates",
-      "ui_visible": true,
-      "ui_display_name": "Create Template"
-    },
-    {
-      "key": "field.templates.read",
-      "name": "View Field Templates",
-      "description": "View available templates",
-      "category": "field.templates",
-      "ui_visible": true,
-      "ui_display_name": "View Templates"
-    },
-    {
-      "key": "field.templates.update",
-      "name": "Update Field Template",
-      "description": "Modify existing templates",
-      "category": "field.templates",
-      "ui_visible": true,
-      "ui_display_name": "Edit Template"
-    },
-    {
-      "key": "field.templates.delete",
-      "name": "Delete Field Template",
-      "description": "Remove templates",
-      "category": "field.templates",
-      "ui_visible": true,
-      "ui_display_name": "Remove Template"
     }
   ]
 }

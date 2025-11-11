@@ -16,7 +16,6 @@ router = APIRouter(prefix="/engineering/field", tags=["FieldIQ"])
 
 @router.get("")
 async def field_overview(
-    _: bool = Depends(PermissionChecker("knowledge.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -33,7 +32,6 @@ async def field_overview(
 @router.get("/ask")
 async def field_ask(
     q: Optional[str] = Query(None, description="Question to ask FieldIQ"),
-    _: bool = Depends(PermissionChecker("knowledge.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

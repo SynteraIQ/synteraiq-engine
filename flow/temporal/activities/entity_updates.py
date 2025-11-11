@@ -137,6 +137,27 @@ async def _update_proposal_status(
                 }
                 logger.info(f"Updating proposal {proposal_id} to 'approved'")
 
+                # Convert budget reservation to allocation
+                from core_platform.services.finance.capex.budget import BudgetMutationService
+                budget_service = BudgetMutationService(session)
+
+                # Get proposal's budget allocation
+                if proposal.budget_allocation_id:
+                    try:
+                        await budget_service.allocate_proposal_budget(
+                            proposal_id=proposal_id,
+                            allocation_id=proposal.budget_allocation_id,
+                            allocated_by=decided_by or proposal.created_by,
+                            notes="Budget allocated after workflow approval"
+                        )
+                        logger.info(f"Converted budget reservation to allocation for proposal {proposal_id}")
+                    except Exception as budget_error:
+                        logger.error(f"Failed to allocate budget for proposal {proposal_id}: {str(budget_error)}")
+                        # Don't fail the entire approval if budget allocation fails
+                        # The proposal is still approved, but budget needs manual intervention
+                else:
+                    logger.warning(f"Proposal {proposal_id} has no budget_allocation_id - skipping budget allocation")
+
             elif final_status.lower() == "rejected":
                 update_data = {
                     'status': 'rejected',
@@ -144,6 +165,25 @@ async def _update_proposal_status(
                     'is_locked': True  # Lock rejected proposals
                 }
                 logger.info(f"Updating proposal {proposal_id} to 'rejected'")
+
+                # Release budget reservation
+                from core_platform.services.finance.capex.budget import BudgetMutationService
+                budget_service = BudgetMutationService(session)
+
+                if proposal.budget_allocation_id:
+                    try:
+                        await budget_service.release_proposal_budget(
+                            proposal_id=proposal_id,
+                            allocation_id=proposal.budget_allocation_id,
+                            released_by=decided_by or proposal.created_by,
+                            notes="Budget released after workflow rejection"
+                        )
+                        logger.info(f"Released budget reservation for rejected proposal {proposal_id}")
+                    except Exception as budget_error:
+                        logger.error(f"Failed to release budget for proposal {proposal_id}: {str(budget_error)}")
+                        # Don't fail the entire rejection if budget release fails
+                else:
+                    logger.warning(f"Proposal {proposal_id} has no budget_allocation_id - skipping budget release")
 
             elif final_status.lower() == "on_hold":
                 update_data = {

@@ -82,6 +82,21 @@ class CrossUtilizationRequest(BaseEntity, StandardEntityMixin):
         doc="ID of the requesting entity"
     )
 
+    # Department Context (for HOD resolution)
+    requesting_department_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("departments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        doc="Department of the requesting entity (for HOD resolution in cross-util workflow)"
+    )
+
+    # Fiscal Year (for budget tracking)
+    fiscal_year: Mapped[int] = mapped_column(
+        nullable=False,
+        index=True,
+        doc="Fiscal year for this cross-utilization request"
+    )
+
     # Request Type
     type: Mapped[str] = mapped_column(
         String(20),

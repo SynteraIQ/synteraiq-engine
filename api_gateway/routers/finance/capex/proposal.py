@@ -65,7 +65,6 @@ async def search_proposals_get(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     # Dependencies
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -161,7 +160,6 @@ async def search_proposals_get(
 async def get_proposal(
     proposal_id: UUID,
     ctx: ResolvedContext = Depends(resolve_context),
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -385,7 +383,7 @@ async def create_proposal(
         json_content = json.dumps(final_response)
         return Response(
             content=json_content,
-            status_code=201,
+            status_code=200,
             media_type="application/json"
         )
     except TypeError as e:
@@ -401,7 +399,7 @@ async def create_proposal(
         }
         return Response(
             content=json.dumps(fallback_response),
-            status_code=201,
+            status_code=200,
             media_type="application/json"
         )
 
@@ -686,8 +684,7 @@ async def upload_attachment(
 
     return handler.success_response(
         data=service_result.data,
-        message="Attachment uploaded successfully",
-        status_code=201
+        message="Attachment uploaded successfully"
     )
 
 
@@ -721,28 +718,7 @@ async def download_proposal_attachments(
     # Get current user from resolved context
     current_user = ctx.current_user
 
-    # Check permissions
-    from core_platform.services.core.permission_service import PermissionService
-    permission_service = PermissionService(session)
-
-    has_permission = await permission_service.check_permission(
-        user_id=current_user.id,
-        permission_key="proposal.read",
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id
-    )
-
-    if not has_permission.success or not has_permission.data:
-        logger.warning(f"Permission denied for user {current_user.email} to download proposal {proposal_id}")
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "message": "Insufficient permissions",
-                "code": "PERMISSION_DENIED",
-                "required_permissions": ["proposal.read"]
-            }
-        )
-
+    # Authentication only - READ is public to all authenticated users
     handler = ServiceHandler(session, current_user)
 
     logger.info(f"Download request for proposal {proposal_id} by user {current_user.email}")
@@ -855,7 +831,6 @@ async def download_proposal_attachments(
 async def get_proposal_attachments(
     proposal_id: UUID,
     ctx: ResolvedContext = Depends(resolve_context),
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -898,7 +873,6 @@ async def get_proposal_attachments(
 async def get_workflow_status(
     proposal_id: UUID,
     ctx: ResolvedContext = Depends(resolve_context),
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

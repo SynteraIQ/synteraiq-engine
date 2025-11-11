@@ -127,7 +127,6 @@ async def get_workspace_members(
     active_only: bool = Query(default=True, description="Only return active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("workspace.member.read"))
 ) -> WorkspaceMembershipListResponse:
     """Get all members of a workspace"""
     try:
@@ -212,7 +211,6 @@ async def get_user_workspaces(
     active_only: bool = Query(default=True, description="Only return active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("user.workspace.read"))
 ) -> WorkspaceMembershipListResponse:
     """Get all workspaces a user belongs to"""
     try:
@@ -361,7 +359,6 @@ async def check_user_workspace_membership(
     active_only: bool = Query(default=True, description="Only check active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("workspace.member.read"))
 ) -> Dict[str, Any]:
     """Check if a user is a member of a workspace"""
     try:
@@ -403,7 +400,6 @@ async def get_workspace_member_count(
     active_only: bool = Query(default=True, description="Only count active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("workspace.member.read"))
 ) -> Dict[str, int]:
     """Get the number of members in a workspace"""
     try:
@@ -433,7 +429,6 @@ async def get_user_workspace_count(
     active_only: bool = Query(default=True, description="Only count active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("user.workspace.read"))
 ) -> Dict[str, int]:
     """Get the number of workspaces a user belongs to"""
     try:
