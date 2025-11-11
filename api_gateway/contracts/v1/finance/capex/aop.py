@@ -318,6 +318,16 @@ class AOPProjectYearResponse(BaseResponse):
     likely: Decimal = Decimal("0")
     approved: Decimal = Decimal("0")
 
+    # Budget breakdown fields
+    reserved: Optional[Decimal] = Field(Decimal("0"), description="Budget reserved by draft proposals")
+    allocated: Optional[Decimal] = Field(Decimal("0"), description="Budget allocated to approved proposals")
+    available_budget: Optional[Decimal] = Field(Decimal("0"), description="Available budget for new proposals")
+
+    # Display fields for budget breakdown
+    reserved_display: Optional[str] = Field(None, description="Formatted reserved amount")
+    allocated_display: Optional[str] = Field(None, description="Formatted allocated amount")
+    available_budget_display: Optional[str] = Field(None, description="Formatted available budget")
+
     # Computed
     @property
     def variance(self) -> Decimal:
@@ -380,6 +390,17 @@ class AOPProjectResponse(BaseResponse):
     approved_display: str = Field("₹0", description="Formatted approved amount")
     actuals_display: str = Field("₹0", description="Formatted actuals")
     balance_display: str = Field("₹0", description="Formatted balance")
+
+    # Budget breakdown fields (raw values)
+    total_allocated: Optional[float] = Field(0.0, description="Budget allocated to approved proposals")
+    total_reserved: Optional[float] = Field(0.0, description="Budget reserved by draft proposals")
+    total_available: Optional[float] = Field(0.0, description="Available budget for new proposals")
+
+    # Display-formatted budget breakdown fields
+    total_allocated_display: Optional[str] = Field("₹0", description="Formatted allocated amount")
+    total_reserved_display: Optional[str] = Field("₹0", description="Formatted reserved amount")
+    total_available_display: Optional[str] = Field("₹0", description="Formatted available amount")
+    total_actuals_display: Optional[str] = Field("₹0", description="Formatted actuals amount")
 
     # Progress information
     progress_percentage: float = Field(0.0, description="Progress percentage (0-100)")
