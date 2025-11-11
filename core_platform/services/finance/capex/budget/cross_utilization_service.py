@@ -185,7 +185,7 @@ class CrossUtilizationService:
             Created CrossUtilizationRequest
         """
         # Validate playbook exists
-        playbook = await self.playbook_repo.get_by_id(playbook_id)
+        playbook = await self.playbook_repo.get_by_id(playbook_id, account_id)
         if not playbook:
             raise ResourceNotFoundException(f"Playbook not found: {playbook_id}")
 
