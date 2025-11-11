@@ -813,7 +813,7 @@ class GetProposalDetailsTool(BaseTool):
         """Get proposal details synchronously"""
         return "Use async version for actual data"
 
-    async def _arun(self, proposal_name: str, workspace_id: str, account_id: str, focus: Optional[str] = None) -> str:
+    async def _arun(self, proposal_name: str, workspace_id: str, account_id: str, focus: Optional[str] = None) -> Union[str, Dict[str, Any]]:
         """Get detailed information about a specific proposal"""
         try:
             if self.logger:
@@ -1041,7 +1041,15 @@ class GetProposalDetailsTool(BaseTool):
                                 other_matches.append(title)
                         details += f"\n\n💡 Note: Found {len(matching_proposals)} proposals with similar names. Other matches: {', '.join(other_matches)}"
 
-                    return details
+                    return {
+                        "message": details,
+                        "dynamic_components": [
+                            build_dynamic_component(
+                                component_type="proposal-details",
+                                proposal_id=proposal_id
+                            )
+                        ]
+                    }
 
                 else:
                     # Return available proposals so user can see what's available
