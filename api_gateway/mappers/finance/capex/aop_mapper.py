@@ -248,10 +248,19 @@ class AOPMapper(BaseDisplayMapper):
                 year_actuals = float(year.actuals_till_date or 0)
                 year_available = float(year.available_amount)
 
+                # Debug: Check if reserved is being subtracted
+                calculated_available = year_planned - year_allocated - year_reserved - year_actuals
+
                 logger.info(
                     f"  FY{year.fiscal_year}: planned={year_planned:,.0f}, "
                     f"allocated={year_allocated:,.0f}, reserved={year_reserved:,.0f}, "
                     f"available={year_available:,.0f}, actuals={year_actuals:,.0f}"
+                )
+                logger.info(
+                    f"  FY{year.fiscal_year} VERIFICATION: "
+                    f"calculated={calculated_available:,.0f}, "
+                    f"from_property={year_available:,.0f}, "
+                    f"match={abs(calculated_available - year_available) < 0.01}"
                 )
 
                 raw_total_planned += year_planned
@@ -297,9 +306,15 @@ class AOPMapper(BaseDisplayMapper):
         project_dict['total_available_display'] = cls.format_currency(raw_total_available, currency)
 
         logger.info(
-            f"  Response fields: allocated_display={project_dict['total_allocated_display']}, "
-            f"available_display={project_dict['total_available_display']}, "
-            f"budget_display={project_dict['total_budget_display']}"
+            f"  RAW VALUES: total_available={raw_total_available:,.0f}, "
+            f"total_allocated={raw_total_allocated:,.0f}, "
+            f"total_reserved={raw_total_reserved:,.0f}"
+        )
+        logger.info(
+            f"  DISPLAY VALUES: allocated={project_dict['total_allocated_display']}, "
+            f"reserved={project_dict['total_reserved_display']}, "
+            f"available={project_dict['total_available_display']}, "
+            f"budget={project_dict['total_budget_display']}"
         )
 
         return AOPProjectResponse.model_validate(project_dict)
@@ -389,11 +404,16 @@ class AOPMapper(BaseDisplayMapper):
         sign = "-" if amount < 0 else ""
 
         if abs_amount >= 10000000:  # 1 Crore or more
-            formatted = f"{abs_amount / 10000000:.1f} Cr".rstrip('0').rstrip('.')
+            # No rounding - show exact value with up to 4 decimals, strip trailing zeros BEFORE adding unit
+            value = f"{abs_amount / 10000000:.4f}".rstrip('0').rstrip('.')
+            formatted = f"{value} Cr"
         elif abs_amount >= 100000:  # 1 Lac or more
-            formatted = f"{abs_amount / 100000:.1f} L".rstrip('0').rstrip('.')
+            # No rounding - show exact value with up to 4 decimals, strip trailing zeros BEFORE adding unit
+            value = f"{abs_amount / 100000:.4f}".rstrip('0').rstrip('.')
+            formatted = f"{value} L"
         elif abs_amount >= 1000:  # 1 Thousand or more
-            formatted = f"{abs_amount / 1000:.1f}K".rstrip('0').rstrip('.')
+            value = f"{abs_amount / 1000:.2f}".rstrip('0').rstrip('.')
+            formatted = f"{value}K"
         else:
             formatted = f"{abs_amount:,.0f}"
 

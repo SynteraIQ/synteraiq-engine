@@ -793,34 +793,22 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             ServiceResult with list of projects with budget details
         """
         try:
-            # Get projects - either from specific department or all departments
-            if department_id:
-                # Get projects from specific department
-                projects = await self._project_repo.find_by_department_and_year(
-                    department_id=department_id,
-                    fiscal_year=fiscal_year
-                )
-                logger.info(f"Found {len(projects)} projects for department {department_id}, fiscal year {fiscal_year}")
-            else:
-                # Get all projects for this account
-                # Note: workspace_id is optional for AOP projects (can be account-level)
-                # But playbook_id is required, so we should use the repository method
-                # which properly handles all the filters
+            # Get projects using list_by_account (works for both specific department and all departments)
+            # This ensures consistent relationship loading with list_projects
+            projects = await self._project_repo.list_by_account(
+                account_id=account_id,
+                workspace_id=workspace_id,  # Optional - will fetch all if None
+                dept_id=department_id,  # Filter by department if provided
+                fiscal_year=fiscal_year,  # Filter by fiscal year
+                limit=10000,  # Get all projects
+                offset=0
+            )
 
-                # Use repository method for consistency with list_projects
-                # Note: We need year allocations loaded to show budget info
-                projects = await self._project_repo.list_by_account(
-                    account_id=account_id,
-                    workspace_id=workspace_id,  # Optional - will fetch all if None
-                    fiscal_year=fiscal_year,  # Filter by fiscal year if needed
-                    limit=10000,  # Get all projects
-                    offset=0
-                )
-
-                logger.info(
-                    f"Found {len(projects)} projects for account {account_id}, "
-                    f"workspace_id={workspace_id or 'ALL'}, fiscal_year={fiscal_year}"
-                )
+            logger.info(
+                f"Found {len(projects)} projects for account {account_id}, "
+                f"department={department_id or 'ALL'}, "
+                f"workspace_id={workspace_id or 'ALL'}, fiscal_year={fiscal_year}"
+            )
 
             # Get budget for each project and filter
             projects_with_budget = []
