@@ -130,44 +130,8 @@ class CapExWorkflowResolutionService:
             else:
                 logger.warning(f"No cross_util_request found for proposal {proposal.id}")
 
-        # Step 1: Match approval matrix (optional for external cross-util)
-        matrix = await self._match_approval_matrix(proposal)
-        approval_steps = []
-
-        if not matrix:
-            # For ANY proposal (external cross-util or not), approval matrix is required
-            formatted_amount = format_currency(Decimal(str(proposal.amount)), proposal.currency or 'Lacs')
-            logger.error(
-                f"No approval matrix configured for proposal | "
-                f"amount={formatted_amount} | "
-                f"category={proposal.category} | "
-                f"is_budgeted={proposal.category == 'budgeted'} | "
-                f"workspace={proposal.workspace_id}"
-            )
-            raise BusinessException(
-                message=(
-                    f"No approval matrix configured for proposals with amount {formatted_amount} "
-                    f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
-                ),
-                code="NO_APPROVAL_MATRIX"
-            )
-        else:
-            logger.info(f"Matched matrix: {matrix.name} (priority={matrix.priority})")
-
-            # Step 2: Check approval levels from JSON
-            if not matrix.approval_levels or len(matrix.approval_levels) == 0:
-                logger.error(f"Approval matrix '{matrix.name}' has no approval levels configured")
-                raise BusinessException(
-                    message=f"Approval matrix '{matrix.name}' has no approval levels configured. Please configure approval levels.",
-                    code="NO_APPROVAL_LEVELS"
-                )
-
-            logger.info(f"Using {len(matrix.approval_levels)} approval levels from matrix JSON")
-
-            # Step 3: Resolve approvers for each level
-            approval_steps = await self._resolve_approval_steps(matrix.approval_levels, proposal)
-
-        # Step 4: Check budget availability (if budgeted)
+        # Step 1: Check budget availability FIRST (if budgeted)
+        # This determines if we need cross-util and the shortfall amount
         needs_cross_util = False
         budget_shortfall = Decimal('0')
 
@@ -181,17 +145,73 @@ class CapExWorkflowResolutionService:
                     f"aop_project={proposal.aop_project_id}"
                 )
 
-            # Also check budget availability (for future use)
+            # Check budget availability
             budget_status = await self._check_budget_availability(proposal)
             if budget_status['shortfall'] > 0:
                 needs_cross_util = True
                 budget_shortfall = budget_status['shortfall']
+
+                # Store shortfall in proposal for audit/tracking
+                from core_platform.repositories.finance.capex import CapExProposalRepository
+                proposal_repo = CapExProposalRepository(self.session)
+                await proposal_repo.update_proposal(
+                    proposal_id=proposal.id,
+                    update_data={'budget_shortfall': budget_shortfall}
+                )
+                logger.info(f"Saved budget shortfall to proposal: {budget_shortfall}")
+
                 logger.warning(
                     f"💰 Budget shortfall detected | "
                     f"required={proposal.amount} | "
                     f"available={budget_status['available']} | "
                     f"shortfall={budget_shortfall}"
                 )
+
+        # Step 2: Match approval matrix
+        # IMPORTANT: For cross-util, use shortfall amount instead of total amount
+        if needs_cross_util and budget_shortfall > 0:
+            # Create a modified proposal copy with shortfall amount for matrix matching
+            matrix = await self._match_approval_matrix(proposal, override_amount=budget_shortfall)
+            logger.info(f"Matched approval matrix using shortfall amount: ₹{budget_shortfall:,.2f}")
+        else:
+            matrix = await self._match_approval_matrix(proposal)
+
+        approval_steps = []
+
+        if not matrix:
+            # For ANY proposal (external cross-util or not), approval matrix is required
+            amount_for_display = budget_shortfall if (needs_cross_util and budget_shortfall > 0) else proposal.amount
+            formatted_amount = format_currency(Decimal(str(amount_for_display)), proposal.currency or 'Lacs')
+            logger.error(
+                f"No approval matrix configured for proposal | "
+                f"amount={formatted_amount} | "
+                f"category={proposal.category} | "
+                f"is_budgeted={proposal.category == 'budgeted'} | "
+                f"cross_util={needs_cross_util} | "
+                f"workspace={proposal.workspace_id}"
+            )
+            raise BusinessException(
+                message=(
+                    f"No approval matrix configured for proposals with amount {formatted_amount} "
+                    f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
+                ),
+                code="NO_APPROVAL_MATRIX"
+            )
+        else:
+            logger.info(f"Matched matrix: {matrix.name} (priority={matrix.priority})")
+
+            # Step 3: Check approval levels from JSON
+            if not matrix.approval_levels or len(matrix.approval_levels) == 0:
+                logger.error(f"Approval matrix '{matrix.name}' has no approval levels configured")
+                raise BusinessException(
+                    message=f"Approval matrix '{matrix.name}' has no approval levels configured. Please configure approval levels.",
+                    code="NO_APPROVAL_LEVELS"
+                )
+
+            logger.info(f"Using {len(matrix.approval_levels)} approval levels from matrix JSON")
+
+            # Step 4: Resolve approvers for each level
+            approval_steps = await self._resolve_approval_steps(matrix.approval_levels, proposal)
 
         # Step 5: Generate workflow definition
         workflow_def = await self._generate_workflow_definition(
@@ -240,7 +260,8 @@ class CapExWorkflowResolutionService:
 
     async def _match_approval_matrix(
         self,
-        proposal: CapExProposal
+        proposal: CapExProposal,
+        override_amount: Optional[Decimal] = None
     ) -> Optional[ApprovalMatrix]:
         """
         Find the highest-priority matrix that matches proposal conditions.
@@ -251,18 +272,33 @@ class CapExWorkflowResolutionService:
         - is_budgeted matches (if set)
         - Other custom conditions in matrix.conditions JSON
 
+        Args:
+            proposal: The proposal to match
+            override_amount: Optional amount to use instead of proposal.amount
+                           (used for cross-util shortfall matching)
+
         Returns:
             Matching ApprovalMatrix or None if no match
         """
         # Build proposal conditions dict
         # IMPORTANT: Convert amount to absolute rupees for comparison with matrix
         # Proposal stores in display units (Lacs/Crores), matrix stores in rupees
-        amount_in_rupees = self._convert_to_absolute_rupees(proposal.amount, proposal.currency)
 
-        logger.info(
-            f"Converted proposal amount for matrix matching: "
-            f"{proposal.amount} {proposal.currency} → ₹{amount_in_rupees:,.0f} (absolute)"
-        )
+        # Use override amount if provided (for cross-util shortfall)
+        # Otherwise use proposal amount
+        amount_to_match = override_amount if override_amount is not None else proposal.amount
+        amount_in_rupees = self._convert_to_absolute_rupees(amount_to_match, proposal.currency)
+
+        if override_amount is not None:
+            logger.info(
+                f"Matching approval matrix with OVERRIDE amount (shortfall): "
+                f"{override_amount} {proposal.currency} → ₹{amount_in_rupees:,.0f} (absolute)"
+            )
+        else:
+            logger.info(
+                f"Converted proposal amount for matrix matching: "
+                f"{proposal.amount} {proposal.currency} → ₹{amount_in_rupees:,.0f} (absolute)"
+            )
 
         proposal_conditions = {
             "amount": float(amount_in_rupees),  # Absolute rupees for matrix comparison
@@ -386,21 +422,65 @@ class CapExWorkflowResolutionService:
 
         Returns:
             {
-                "available": Decimal,
-                "required": Decimal,
-                "shortfall": Decimal
+                "available": Decimal,  # Available budget in department (in proposal currency units)
+                "required": Decimal,   # Proposal amount (in proposal currency units)
+                "shortfall": Decimal   # Amount exceeding available budget (in proposal currency units)
             }
         """
-        # For Phase 1, we'll do a simple check
-        # In Phase 2, this will integrate with BudgetCheckHelper
+        # If no AOP project, no budget check needed
+        if not proposal.aop_project_id:
+            return {
+                "available": proposal.amount,
+                "required": proposal.amount,
+                "shortfall": Decimal('0')
+            }
 
-        # TODO: Implement proper budget check
-        # For now, assume budget is always available (no shortfall)
+        # Get AOP project year to check available budget
+        from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
+        aop_year_repo = AOPProjectYearRepository(self.session)
+
+        # Get the project year for the proposal's fiscal year
+        project_year = await aop_year_repo.find_by_project_and_year(
+            project_id=proposal.aop_project_id,
+            fiscal_year=proposal.fiscal_year
+        )
+
+        if not project_year:
+            logger.warning(f"No AOP project year found for project {proposal.aop_project_id}, FY {proposal.fiscal_year}")
+            return {
+                "available": Decimal('0'),
+                "required": proposal.amount,
+                "shortfall": proposal.amount
+            }
+
+        # Get available budget (in absolute rupees)
+        # available = planned - allocated - reserved - actuals
+        available_rupees = project_year.available_amount
+
+        # Convert to same currency unit as proposal for comparison
+        # Proposal is in LACS, so convert available from rupees to lacs
+        currency = proposal.currency or 'LACS'
+        if currency.upper() in ['LACS', 'L', 'LAC', 'LAKHS', 'LAKH']:
+            available_in_units = available_rupees / Decimal('100000')  # Rupees to Lacs
+        elif currency.upper() in ['CR', 'CRORES', 'CRORE']:
+            available_in_units = available_rupees / Decimal('10000000')  # Rupees to Crores
+        else:
+            available_in_units = available_rupees  # Already in rupees
+
+        # Calculate shortfall (in proposal currency units)
+        shortfall = max(Decimal('0'), proposal.amount - available_in_units)
+
+        logger.info(
+            f"Budget check | "
+            f"available={available_in_units} {currency} | "
+            f"required={proposal.amount} {currency} | "
+            f"shortfall={shortfall} {currency}"
+        )
 
         return {
-            "available": proposal.amount,
+            "available": available_in_units,
             "required": proposal.amount,
-            "shortfall": Decimal('0')
+            "shortfall": shortfall
         }
 
     async def _generate_workflow_definition(
@@ -522,6 +602,16 @@ class CapExWorkflowResolutionService:
                     "name": "HOD: Review Budget Allocation",
                     "type": "approval",
                     "agent_type": "approval",  # Use approval agent
+                    "assignment": {
+                        "type": "business_role",
+                        "role_code": "HOD",
+                        "role_name": "Head of Department"
+                    },
+                    "level": 0,
+                    "level_order": 1,
+                    "decision_type": "any",
+                    "sla_hours": 48,
+                    "allows_delegation": True,
                     "inputs": {
                         "operation": "approval",
                         "entity_type": "CrossUtilizationRequest",
@@ -531,7 +621,6 @@ class CapExWorkflowResolutionService:
                         "action": "review_internal_allocations",
                         "proposal_id": str(proposal.id)
                     },
-                    "level_order": 0,
                     "business_role_code": "HOD",
                     "business_role_name": "Head of Department",
                     "is_cross_util_step": True,
@@ -551,6 +640,16 @@ class CapExWorkflowResolutionService:
                     "name": "SPG: Allocate Remaining Budget",
                     "type": "approval",
                     "agent_type": "approval",  # Use approval agent
+                    "assignment": {
+                        "type": "business_role",
+                        "role_code": "SPG",
+                        "role_name": "Strategic Planning Group"
+                    },
+                    "level": 1,
+                    "level_order": 1,
+                    "decision_type": "any",
+                    "sla_hours": 72,
+                    "allows_delegation": True,
                     "inputs": {
                         "operation": "approval",
                         "entity_type": "CrossUtilizationRequest",
@@ -561,7 +660,6 @@ class CapExWorkflowResolutionService:
                         "conditional": True,
                         "condition": "hod_allocated_partial"
                     },
-                    "level_order": 1,
                     "business_role_code": "SPG",
                     "business_role_name": "Strategic Planning Group",
                     "is_cross_util_step": True,

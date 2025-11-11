@@ -156,6 +156,12 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         comment="Cross-utilization type: internal | external | none"
     )
 
+    budget_shortfall = Column(
+        DECIMAL(15, 2),
+        nullable=True,
+        comment="Budget shortfall amount for cross-utilization (in proposal currency units)"
+    )
+
     cross_util_initiator_selections = Column(
         JSONB,
         nullable=True,

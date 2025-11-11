@@ -26,7 +26,7 @@ import logging
 from typing import List, Optional, Dict, Any, Literal
 from uuid import UUID
 from datetime import datetime
-from fastapi import APIRouter, Query, Body, status, Depends
+from fastapi import APIRouter, Query, Body, status, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
@@ -123,7 +123,6 @@ async def search_workflow_runs_get(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     # Dependencies
-    _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -197,7 +196,6 @@ async def search_workflow_runs_get(
 @router.get("/{run_id}/detail")
 async def get_workflow_detail(
     run_id: UUID,
-    # _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -254,7 +252,6 @@ async def get_workflow_detail(
 async def get_step_run(
     run_id: UUID,
     step_id: UUID,
-    _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -305,7 +302,6 @@ async def execute_step_action(
     run_id: UUID,
     step_id: str,
     request: WorkflowStepActionRequest = Body(...),
-    _: bool = Depends(PermissionChecker("workflow.execute")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -319,21 +315,62 @@ async def execute_step_action(
     - release: Release a workflow step from hold
 
     Actions work for all entity types:
-    - CapEx proposal approvals
-    - Purchase order approvals
-    - Invoice approvals
+    - CapEx proposal approvals (requires capex.approval.approve)
+    - Purchase order approvals (requires po.approval.approve)
+    - Invoice approvals (requires invoice.approval.approve)
     - Any future entity approvals
 
+    Permission Model:
+    - All actions (approve/reject/hold/release) require the SAME permission
+    - Permission is determined by entity type (CapExProposal, PurchaseOrder, etc.)
+    - If you can approve/reject, you can also hold/release
+    - Simplifies permission model for approvers
+
     Flow:
-    1. Validates user can execute action (RBAC)
-    2. Routes to appropriate service method based on action type
-    3. Sends signal to Temporal
-    4. Temporal calls activity
-    5. Activity updates domain entity (CapEx, PO, etc.)
+    1. Fetches workflow run to determine entity type
+    2. Maps entity type to required approval permission
+    3. Validates user has approval permission (RBAC)
+    4. Routes to appropriate service method based on action type
+    5. Sends signal to Temporal
+    6. Temporal calls activity
+    7. Activity updates domain entity (CapEx, PO, etc.)
 
     Database updates happen via Temporal activities (Temporal-first!).
     """
     handler = ServiceHandler(session, current_user)
+
+    # Permission check - all workflow actions use entity-specific approval permission
+    from api_gateway.middleware.authorization import PermissionChecker as PermCheck
+
+    # Get workflow run to determine entity type
+    query_service = WorkflowQueryService(session)
+    workflow_run_result = await query_service.get_workflow_run(
+        workflow_run_id=run_id,
+        account_id=current_user.account_id
+    )
+
+    if not workflow_run_result or not workflow_run_result.success:
+        raise HTTPException(status_code=404, detail="Workflow run not found")
+
+    # Map entity type to approval permission
+    # All actions (approve/reject/hold/release) use the same permission
+    workflow_run = workflow_run_result.data
+    entity_type = workflow_run.entity_type if workflow_run else None
+    entity_permission_map = {
+        "CapExProposal": "capex.approval.approve",
+        # Future entity types can be added here:
+        # "PurchaseOrder": "po.approval.approve",
+        # "Invoice": "invoice.approval.approve",
+    }
+
+    required_permission = entity_permission_map.get(
+        entity_type,
+        "capex.approval.approve"  # Default for now, can introduce generic approval.approve later
+    )
+
+    # Check if user has required permission
+    permission_checker = PermCheck(required_permission)
+    await permission_checker(current_user, session)
 
     # Determine the service method based on action
     method_name = f"{request.action}_step"

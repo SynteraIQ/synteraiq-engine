@@ -47,7 +47,7 @@ def transform_attachments_to_response(attachments: List[Any]) -> List[Dict[str, 
 @router.get("/{attachment_id}/download")
 async def download_attachment(
     attachment_id: UUID,
-    _: bool = Depends(PermissionChecker("capex.attachment.read")),
+    # Authentication only - READ is public to all authenticated users
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> FileResponse:
@@ -92,7 +92,7 @@ async def download_attachment(
 @router.get("/{attachment_id}")
 async def get_attachment_info(
     attachment_id: UUID,
-    _: bool = Depends(PermissionChecker("capex.attachment.read")),
+    # Authentication only - READ is public to all authenticated users
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -131,7 +131,7 @@ async def list_attachments(
     file_type: Optional[str] = Query(None, description="Filter by file type"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    _: bool = Depends(PermissionChecker("capex.attachment.read")),
+    # Authentication only - READ is public to all authenticated users
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -255,8 +255,7 @@ async def upload_attachment(
 
     return handler.success_response(
         data=transform_attachment_to_response(service_result.data),
-        message="File uploaded successfully",
-        status_code=201
+        message="File uploaded successfully"
     )
 
 
@@ -394,7 +393,7 @@ async def delete_attachment(
 @router.get("/{attachment_id}/analysis")
 async def get_attachment_analysis(
     attachment_id: UUID,
-    _: bool = Depends(PermissionChecker("capex.attachment.read")),
+    # Authentication only - READ is public to all authenticated users
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

@@ -112,7 +112,7 @@ async def create_workflow_definition(
     return handler.success_response(
         data=transformed_data,
         message="Workflow definition created successfully",
-        status_code=201
+        status_code=200
     )
 
 
@@ -126,7 +126,6 @@ async def list_workflow_definitions(
     search: Optional[str] = Query(None, description="Search by name or description"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -203,7 +202,6 @@ async def search_workflow_definitions_get(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     # Dependencies
-    _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -274,7 +272,6 @@ async def search_workflow_definitions_get(
 async def get_workflow_definition(
     definition_id: UUID,
     include_stats: bool = Query(False, description="Include execution statistics"),
-    _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -597,7 +594,7 @@ async def clone_workflow_definition(
     return handler.success_response(
         data=transform_definition_to_response(service_result.data),
         message="Workflow definition cloned successfully",
-        status_code=201
+        status_code=200
     )
 
 
@@ -607,7 +604,6 @@ async def clone_workflow_definition(
 @router.post("/validate")
 async def validate_workflow_schema(
     schema_data: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -772,5 +768,5 @@ async def import_workflow_definition(
     return handler.success_response(
         data=transform_definition_to_response(service_result.data),
         message="Workflow definition imported successfully",
-        status_code=201
+        status_code=200
     )

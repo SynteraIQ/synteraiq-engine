@@ -44,7 +44,7 @@
 
 ---
 
-### ⏳ Pending Setup (To Resume Tomorrow)
+### ⏳ Completed (To Resume Tomorrow)
 
 **1. Create 7 Platform Roles through UI**
 
@@ -92,6 +92,12 @@ Create these roles (Name, Description, Permissions):
   - capex.proposal.delete, capex.proposal.submit
 
 **Role 7: Viewer**
+- Name: Viewer
+- Description: Read-only access for viewing and auditing
+- Permissions: (2)
+  - audit.read, audit.export
+
+  **Role 8: SPG Admin**
 - Name: Viewer
 - Description: Read-only access for viewing and auditing
 - Permissions: (2)
@@ -438,7 +444,7 @@ CEO Office HOD can only allocate ₹40L from their department's projects. The �
 - 🔔 SPG users receive notification
 
 #### Phase 1 - Step 3: SPG Reviews and Approves
-1. Login as **SPG user** (anand.krishnan@gmrgroup.in or neha.gupta@gmrgroup.in)
+1. Login as **SPG user & SPG Admin** (anand.krishnan@gmrgroup.in or neha.gupta@gmrgroup.in)
 2. Navigate to **Pending Approvals**
 3. Find the cross-utilization request
 4. Review allocation details:

@@ -34,7 +34,6 @@ router = APIRouter(
     description="Returns metadata for all registered approver resolution strategies (for Admin UI)"
 )
 async def list_resolvers(
-    _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

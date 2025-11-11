@@ -48,7 +48,6 @@ async def get_user_activity(
     action_types: Optional[str] = Query(None, description="Comma-separated action types to filter"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum records to return"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
-    _: bool = Depends(PermissionChecker("audit.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
@@ -112,7 +111,6 @@ async def get_entity_history(
     end_date: Optional[datetime] = Query(None, description="End date for filtering"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum records to return"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
-    _: bool = Depends(PermissionChecker("audit.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
@@ -176,7 +174,6 @@ async def get_financial_audit_trail(
     action_types: Optional[str] = Query(None, description="Comma-separated action types to filter"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum records to return"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
-    _: bool = Depends(PermissionChecker("audit.financial.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
@@ -243,7 +240,6 @@ async def get_security_changes(
     end_date: Optional[datetime] = Query(None, description="End date for filtering"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum records to return"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
-    _: bool = Depends(PermissionChecker("audit.security.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):

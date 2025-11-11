@@ -142,7 +142,7 @@ class CrossUtilizationService:
             CrossUtilizationRequest ID or None if not found
         """
         # Delegate to repository
-        return await self._request_repo.get_id_by_triggering_entity(
+        return await self.request_repo.get_id_by_triggering_entity(
             triggering_entity_type=triggering_entity_type,
             triggering_entity_id=triggering_entity_id
         )

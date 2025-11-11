@@ -409,7 +409,6 @@ async def change_own_password(
 @router.get("/{user_id}/roles")
 async def get_user_roles(
     user_id: UUID,
-    _: bool = Depends(PermissionChecker("user.roles.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

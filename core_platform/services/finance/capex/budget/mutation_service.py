@@ -73,6 +73,7 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
             entity_type="CapExProposal",
             entity_id=proposal_id,
             amount=amount,
+            account_id=allocation.account_id,
             reserved_by=reserved_by,
             notes=notes,
         )
@@ -455,6 +456,7 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
             entity_type="CrossUtilizationAllocation",
             entity_id=allocation_id,
             amount=amount,
+            account_id=donor_allocation.account_id,
             reserved_by=reserved_by,
             notes=notes,
         )

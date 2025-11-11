@@ -87,7 +87,7 @@ async def create_request(
 @router.get("/{request_id}", summary="Get cross-utilization request")
 async def get_request(
     request_id: UUID,
-    _: bool = Depends(PermissionChecker("finance.cross_utilization.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -128,7 +128,7 @@ async def get_request(
 @router.get("/by-proposal/{proposal_id}", summary="Get cross-utilization request by proposal ID")
 async def get_request_by_proposal(
     proposal_id: UUID,
-    _: bool = Depends(PermissionChecker("finance.cross_utilization.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -177,7 +177,7 @@ async def get_request_by_proposal(
 @router.get("/{request_id}/workflow-preview", summary="Get workflow preview")
 async def get_workflow_preview(
     request_id: UUID,
-    _: bool = Depends(PermissionChecker("finance.cross_utilization.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -362,7 +362,7 @@ async def transfer_budget(
 async def list_requests(
     ctx: ResolvedContext = Depends(resolve_context),
     filters: CrossUtilizationFilters = Depends(),
-    _: bool = Depends(PermissionChecker("finance.cross_utilization.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -523,7 +523,7 @@ async def approve_initiator_hod(
 @router.get("/allocations/pending", summary="Get pending donor HOD approvals")
 async def get_pending_donor_hod_approvals(
     department_id: UUID = None,
-    _: bool = Depends(PermissionChecker("finance.cross_utilization.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -922,7 +922,7 @@ async def transfer_budget_endpoint(
 @router.get("/{request_id}/workflow-preview", summary="Get workflow preview")
 async def get_workflow_preview(
     request_id: UUID,
-    _: bool = Depends(PermissionChecker("finance.cross_utilization.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:

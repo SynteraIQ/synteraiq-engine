@@ -35,7 +35,7 @@ router = APIRouter(prefix="/playbooks/{playbook_slug}/approval-matrices", tags=[
 
 # ========== Approval Matrix Endpoints ==========
 
-@router.post("", status_code=201)
+@router.post("")
 async def create_matrix(
     request: ApprovalMatrixCreateRequest,
     ctx: ResolvedContext = Depends(resolve_context),

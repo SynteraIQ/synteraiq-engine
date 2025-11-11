@@ -428,7 +428,6 @@ async def get_user_permissions(
     user_id: UUID,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("user.read"))
 ) -> Dict[str, Any]:
     """
     Get all permissions for a user (account-level).
