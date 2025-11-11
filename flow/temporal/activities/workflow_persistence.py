@@ -493,7 +493,6 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                             entity = None
                             if entity_type == "capex_proposal":
                                 from core_platform.entities.finance.capex import CapExProposal
-                                from sqlalchemy import select
 
                                 stmt = select(CapExProposal).where(CapExProposal.id == entity_id)
                                 result = await session.execute(stmt)
@@ -782,43 +781,8 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             result_step = await session.execute(stmt_step)
             step = result_step.scalar_one_or_none()
 
-            if step and step.config:
-                step_config = step.config
-
-                # Check if this is a cross-util allocation step
-                if step_config.get('entity_type') == 'CrossUtilizationRequest':
-                    cross_util_request_id = step_config.get('entity_id')
-
-                    if cross_util_request_id and status in ['approved', 'completed']:
-                        logger.info(f"🔄 Cross-util step completed - executing budget transfers")
-
-                        try:
-                            from core_platform.services.finance.capex.budget import CrossUtilizationService
-
-                            cu_service = CrossUtilizationService(session)
-
-                            # Execute budget transfers for this request
-                            transfer_result = await cu_service.execute_budget_transfers(
-                                request_id=UUID(cross_util_request_id),
-                                performed_by=UUID(params.get('performed_by', step.created_by))
-                            )
-
-                            logger.info(
-                                f"✅ Cross-util budget transfers executed | "
-                                f"request={cross_util_request_id} | "
-                                f"transferred={transfer_result.get('total_transferred', 0)}"
-                            )
-
-                            await session.commit()
-
-                        except Exception as e:
-                            logger.error(
-                                f"❌ Cross-util budget transfer failed: {str(e)}",
-                                exc_info=True
-                            )
-                            # Don't fail the step - log and continue
-                            # Budget can be manually corrected
-
+            # Note: Entity-specific business logic should be handled in lifecycle handlers
+            # not in generic workflow persistence activities
             logger.info(f"Step {step_id} completed with status {status}")
 
             return {
@@ -872,12 +836,23 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
         completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
     final_comments = params.get("final_comments")
 
-    logger.info(f"🔍 [RECORD-COMPLETION] Workflow {workflow_run_id} - Received status='{status}', final_comments='{final_comments}'")
+    logger.info(
+        f"🔍 [RECORD-COMPLETION] ═════════════════════════════════════════════════════════════\n"
+        f"🔍 [RECORD-COMPLETION] ACTIVITY ENTRY: record_workflow_completed\n"
+        f"🔍 [RECORD-COMPLETION] ═════════════════════════════════════════════════════════════\n"
+        f"🔍 [RECORD-COMPLETION] Parameters:\n"
+        f"🔍 [RECORD-COMPLETION]   - workflow_run_id: {workflow_run_id}\n"
+        f"🔍 [RECORD-COMPLETION]   - status: '{status}'\n"
+        f"🔍 [RECORD-COMPLETION]   - final_comments: '{final_comments}'\n"
+        f"🔍 [RECORD-COMPLETION]   - completed_at: {completed_at}\n"
+        f"🔍 [RECORD-COMPLETION]   - outputs keys: {list(outputs.keys()) if outputs else []}\n"
+        f"🔍 [RECORD-COMPLETION] ═════════════════════════════════════════════════════════════"
+    )
 
     # Map extended status to core status
     core_status = _map_to_core_workflow_status(status)
 
-    logger.info(f"🔍 [RECORD-COMPLETION] Workflow {workflow_run_id} - Mapped to core_status='{core_status}'")
+    logger.info(f"🔍 [RECORD-COMPLETION] Status mapping: '{status}' → '{core_status}'")
 
 
     async for session in get_async_session():
@@ -888,10 +863,22 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             workflow_run = result_get.scalar_one_or_none()
 
             if not workflow_run:
+                logger.error(
+                    f"🔍 [RECORD-COMPLETION] ❌ ERROR: Workflow run not found | "
+                    f"workflow_run_id={workflow_run_id}"
+                )
                 return {
                     "success": False,
                     "error": f"Workflow run {workflow_run_id} not found"
                 }
+
+            logger.info(
+                f"🔍 [RECORD-COMPLETION] ✅ Workflow run loaded from database:\n"
+                f"🔍 [RECORD-COMPLETION]   - entity_type: '{workflow_run.entity_type}'\n"
+                f"🔍 [RECORD-COMPLETION]   - entity_id: {workflow_run.entity_id}\n"
+                f"🔍 [RECORD-COMPLETION]   - current_status: '{workflow_run.status}'\n"
+                f"🔍 [RECORD-COMPLETION]   - already_completed: {workflow_run.completed_at is not None}"
+            )
 
             # ✅ IDEMPOTENCY: If already completed, return success without updating
             if workflow_run.completed_at is not None:
@@ -959,6 +946,21 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             await session.execute(stmt)
             await session.commit()
 
+            logger.info(
+                f"🔍 [RECORD-COMPLETION] ✅ Database updated: workflow_run.status = '{core_status}', completed_at = {completed_at}"
+            )
+
+            logger.info(
+                f"🔍 [RECORD-COMPLETION] ─────────────────────────────────────────────────────────────\n"
+                f"🔍 [RECORD-COMPLETION] CALLING LIFECYCLE DISPATCHER:\n"
+                f"🔍 [RECORD-COMPLETION]   - workflow_run_id: {workflow_run_id}\n"
+                f"🔍 [RECORD-COMPLETION]   - entity_type: '{workflow_run.entity_type}'\n"
+                f"🔍 [RECORD-COMPLETION]   - entity_id: {workflow_run.entity_id}\n"
+                f"🔍 [RECORD-COMPLETION]   - event_type: 'completed'\n"
+                f"🔍 [RECORD-COMPLETION]   - final_status: '{status}'\n"
+                f"🔍 [RECORD-COMPLETION] ─────────────────────────────────────────────────────────────"
+            )
+
             # Notify entity about workflow completion
             await _handle_entity_workflow_lifecycle_event(
                 session=session,
@@ -969,8 +971,16 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             await session.commit()
 
             logger.info(
-                f"Workflow {workflow_run_id} completed with status {status} "
-                f"(duration: {duration_hours:.2f} hours)"
+                f"🔍 [RECORD-COMPLETION] ✅ Lifecycle handler returned successfully, changes committed"
+            )
+
+            logger.info(
+                f"🔍 [RECORD-COMPLETION] ═════════════════════════════════════════════════════════════\n"
+                f"🔍 [RECORD-COMPLETION] ACTIVITY EXIT: record_workflow_completed - SUCCESS\n"
+                f"🔍 [RECORD-COMPLETION]   - workflow_run_id: {workflow_run_id}\n"
+                f"🔍 [RECORD-COMPLETION]   - final_status: '{status}'\n"
+                f"🔍 [RECORD-COMPLETION]   - duration: {duration_hours:.2f} hours\n"
+                f"🔍 [RECORD-COMPLETION] ═════════════════════════════════════════════════════════════"
             )
 
             return {
@@ -1020,20 +1030,25 @@ def _map_to_core_workflow_status(extended_status: str) -> str:
 
 
 def _find_step_in_snapshot(snapshot: Dict[str, Any], step_id: str) -> Optional[Dict[str, Any]]:
-    """Find step configuration in workflow snapshot."""
-    # Check direct steps
-    if "steps" in snapshot:
-        for step in snapshot["steps"]:
-            if step.get("id") == step_id:
-                return step
+    """
+    Find step configuration in workflow snapshot.
 
-    # Check step groups
-    if "step_groups" in snapshot:
-        for group in snapshot["step_groups"]:
-            if "steps" in group:
-                for step in group["steps"]:
-                    if step.get("id") == step_id:
-                        return step
+    Supports the new 'items' structure where each item can be:
+    - A Step (has 'id' directly)
+    - A StepGroup (has nested 'steps' list)
+    """
+    if "items" not in snapshot:
+        return None
+
+    for item in snapshot["items"]:
+        # Check if item is a Step (has id directly)
+        if item.get("id") == step_id:
+            return item
+        # Check if item is a StepGroup (has nested steps)
+        if "steps" in item:
+            for step in item["steps"]:
+                if step.get("id") == step_id:
+                    return step
 
     return None
 
@@ -1135,14 +1150,42 @@ async def _handle_entity_workflow_lifecycle_event(
         step_name: Step name (for started event)
         **kwargs: Event-specific parameters
     """
+    logger.info(
+        f"🔍 [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════\n"
+        f"🔍 [LIFECYCLE-DISPATCHER] DISPATCHER ENTRY: _handle_entity_workflow_lifecycle_event\n"
+        f"🔍 [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════\n"
+        f"🔍 [LIFECYCLE-DISPATCHER] Parameters:\n"
+        f"🔍 [LIFECYCLE-DISPATCHER]   - workflow_run_id: {workflow_run.id}\n"
+        f"🔍 [LIFECYCLE-DISPATCHER]   - entity_type: '{workflow_run.entity_type}'\n"
+        f"🔍 [LIFECYCLE-DISPATCHER]   - entity_id: {workflow_run.entity_id}\n"
+        f"🔍 [LIFECYCLE-DISPATCHER]   - event_type: '{event_type}'\n"
+        f"🔍 [LIFECYCLE-DISPATCHER]   - step_id: {step_id}\n"
+        f"🔍 [LIFECYCLE-DISPATCHER]   - step_name: {step_name}\n"
+        f"🔍 [LIFECYCLE-DISPATCHER]   - kwargs: {kwargs}\n"
+        f"🔍 [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════"
+    )
+
+    # ✅ Capture values BEFORE try block to avoid lazy-loading in exception handler
+    # (SQLAlchemy will raise PendingRollbackError if session is rolled back)
+    entity_type_str = str(workflow_run.entity_type)
+    entity_id_str = str(workflow_run.entity_id)
+    workflow_run_id_str = str(workflow_run.id)
+
     try:
         # Route to entity-specific handler
-        if workflow_run.entity_type == 'CapExProposal':
+        if workflow_run.entity_type == 'capex_proposal':
+            logger.info(
+                f"🔍 [LIFECYCLE-DISPATCHER] ✅ MATCHED entity_type='capex_proposal' → Using CapExProposalWorkflowLifecycleHandler"
+            )
             from core_platform.services.finance.capex.workflow import CapExProposalWorkflowLifecycleHandler
 
             handler = CapExProposalWorkflowLifecycleHandler(session)
+            logger.info(f"🔍 [LIFECYCLE-DISPATCHER] Handler instantiated successfully")
 
             if event_type == 'started':
+                logger.info(
+                    f"🔍 [LIFECYCLE-DISPATCHER] Event type 'started' - checking if this is first step"
+                )
                 # Check if this is the first step
                 from core_platform.entities.workflow import StepRun
 
@@ -1155,28 +1198,73 @@ async def _handle_entity_workflow_lifecycle_event(
 
                 # Only update entity on FIRST step
                 if len(existing_started_steps) <= 1:  # Only current step
+                    logger.info(
+                        f"🔍 [LIFECYCLE-DISPATCHER] ✅ First step detected, calling handler.on_workflow_started"
+                    )
                     await handler.on_workflow_started(
                         proposal_id=workflow_run.entity_id,
                         workflow_run_id=workflow_run.id,
                         step_name=step_name or step_id
                     )
                     await session.commit()
+                    logger.info(
+                        f"🔍 [LIFECYCLE-DISPATCHER] ✅ on_workflow_started completed and committed"
+                    )
+                else:
+                    logger.info(
+                        f"🔍 [LIFECYCLE-DISPATCHER] ⏭️  Not first step ({len(existing_started_steps)} steps already started), skipping on_workflow_started"
+                    )
 
             elif event_type == 'completed':
+                final_status = kwargs.get('final_status', 'completed')
+                logger.info(
+                    f"🔍 [LIFECYCLE-DISPATCHER] BEFORE handler.on_workflow_completed | "
+                    f"proposal_id={workflow_run.entity_id}, workflow_run_id={workflow_run.id}, "
+                    f"final_status='{final_status}'"
+                )
+
                 await handler.on_workflow_completed(
                     proposal_id=workflow_run.entity_id,
                     workflow_run_id=workflow_run.id,
-                    final_status=kwargs.get('final_status', 'completed')
+                    final_status=final_status
                 )
+
+                logger.info(
+                    f"🔍 [LIFECYCLE-DISPATCHER] AFTER handler.on_workflow_completed (before commit) | "
+                    f"proposal_id={workflow_run.entity_id}"
+                )
+
                 await session.commit()
 
+                logger.info(
+                    f"🔍 [LIFECYCLE-DISPATCHER] AFTER session.commit | "
+                    f"proposal_id={workflow_run.entity_id} - COMPLETED SUCCESSFULLY"
+                )
+
             elif event_type == 'failed':
+                error_message = kwargs.get('error', '')
+                logger.info(
+                    f"🔍 [LIFECYCLE-DISPATCHER] Event type 'failed', calling handler.on_workflow_failed | "
+                    f"error='{error_message}'"
+                )
                 await handler.on_workflow_failed(
                     proposal_id=workflow_run.entity_id,
                     workflow_run_id=workflow_run.id,
-                    error=kwargs.get('error', '')
+                    error=error_message
                 )
                 await session.commit()
+                logger.info(
+                    f"🔍 [LIFECYCLE-DISPATCHER] ✅ on_workflow_failed completed and committed"
+                )
+
+            logger.info(
+                f"🔍 [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════\n"
+                f"🔍 [LIFECYCLE-DISPATCHER] DISPATCHER EXIT: SUCCESS\n"
+                f"🔍 [LIFECYCLE-DISPATCHER]   - entity_type: '{workflow_run.entity_type}'\n"
+                f"🔍 [LIFECYCLE-DISPATCHER]   - event_type: '{event_type}'\n"
+                f"🔍 [LIFECYCLE-DISPATCHER]   - entity_id: {workflow_run.entity_id}\n"
+                f"🔍 [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════"
+            )
 
         # FUTURE: Add more entity types here (copy pattern above)
         # elif workflow_run.entity_type == 'PurchaseOrder':
@@ -1187,18 +1275,32 @@ async def _handle_entity_workflow_lifecycle_event(
         #     ...
 
         else:
-            # No handler registered for this entity type
-            logger.debug(f"No workflow lifecycle handler for entity type: {workflow_run.entity_type}")
+            logger.warning(
+                f"⚠️ [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════\n"
+                f"⚠️ [LIFECYCLE-DISPATCHER] NO HANDLER FOUND\n"
+                f"⚠️ [LIFECYCLE-DISPATCHER]   - entity_type: '{workflow_run.entity_type}' (not recognized)\n"
+                f"⚠️ [LIFECYCLE-DISPATCHER]   - entity_id: {workflow_run.entity_id}\n"
+                f"⚠️ [LIFECYCLE-DISPATCHER]   - event_type: '{event_type}'\n"
+                f"⚠️ [LIFECYCLE-DISPATCHER]   - Available handlers: ['capex_proposal']\n"
+                f"⚠️ [LIFECYCLE-DISPATCHER]   - Entity status will NOT be updated!\n"
+                f"⚠️ [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════"
+            )
 
     except Exception as e:
+        # ✅ Use captured string values to avoid lazy-loading from potentially rolled-back session
         logger.error(
-            f"Error handling workflow lifecycle event | "
-            f"entity_type: {workflow_run.entity_type} | "
-            f"event: {event_type} | "
-            f"error: {e}",
+            f"❌ [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════\n"
+            f"❌ [LIFECYCLE-DISPATCHER] EXCEPTION IN DISPATCHER\n"
+            f"❌ [LIFECYCLE-DISPATCHER]   - workflow_run_id: {workflow_run_id_str}\n"
+            f"❌ [LIFECYCLE-DISPATCHER]   - entity_type: '{entity_type_str}'\n"
+            f"❌ [LIFECYCLE-DISPATCHER]   - entity_id: {entity_id_str}\n"
+            f"❌ [LIFECYCLE-DISPATCHER]   - event_type: '{event_type}'\n"
+            f"❌ [LIFECYCLE-DISPATCHER]   - error: {str(e)}\n"
+            f"❌ [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════",
             exc_info=True
         )
-        # Don't raise - workflow should continue even if entity update fails
+        # Re-raise to ensure Temporal sees the failure
+        raise
 
 
 @activity.defn(name="get_workflow_step_statuses")
@@ -1241,7 +1343,11 @@ async def get_workflow_step_statuses(params: Dict[str, Any]) -> Dict[str, Any]:
                     "completed_at": step_run.completed_at.isoformat() if step_run.completed_at else None
                 })
 
-            logger.info(f"Retrieved {len(steps)} step statuses for workflow {workflow_run_id}")
+            logger.info(
+                f"🔍 [GET-STEP-STATUSES] Retrieved {len(steps)} step runs | "
+                f"workflow_run_id={workflow_run_id} | "
+                f"Details: {[(s['step_id'], s['status']) for s in steps]}"
+            )
 
             return {
                 "workflow_run_id": str(workflow_run_id),

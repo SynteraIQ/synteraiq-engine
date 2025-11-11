@@ -149,39 +149,94 @@ class CapExProposalWorkflowLifecycleHandler:
             workflow_run_id: ID of the workflow run
             final_status: Final workflow status (approved/rejected/cancelled)
         """
+        logger.info(
+            f"🔍 [LIFECYCLE-HANDLER] ═════════════════════════════════════════════════════════════\n"
+            f"🔍 [LIFECYCLE-HANDLER] METHOD ENTRY: on_workflow_completed\n"
+            f"🔍 [LIFECYCLE-HANDLER] ═════════════════════════════════════════════════════════════\n"
+            f"🔍 [LIFECYCLE-HANDLER] Parameters:\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - proposal_id: {proposal_id}\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - workflow_run_id: {workflow_run_id}\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - final_status: '{final_status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER] ═════════════════════════════════════════════════════════════"
+        )
+
         proposal = await self.proposal_repo.get_by_id(proposal_id)
 
         if not proposal:
-            logger.error(f"Proposal {proposal_id} not found on workflow completion")
+            logger.error(
+                f"🔍 [LIFECYCLE-HANDLER] ❌ ERROR: Proposal not found | "
+                f"proposal_id={proposal_id}"
+            )
             return
 
+        logger.info(
+            f"🔍 [LIFECYCLE-HANDLER] ✅ Proposal loaded from database:\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - proposal_no: {proposal.proposal_no}\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - current_status: '{proposal.status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - is_locked: {proposal.is_locked}\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - amount: {proposal.amount} {proposal.currency}"
+        )
+
         # Map workflow status to proposal status
+        # Note: Workflow passes 'completed' when all approvals succeed
+        # We need to map 'completed' → 'approved' for the proposal
         status_map = {
             'approved': 'approved',
+            'completed': 'approved',  # Workflow passes 'completed' when all steps approved
             'rejected': 'rejected',
             'cancelled': 'cancelled'
         }
 
-        new_status = status_map.get(final_status, 'completed')
+        new_status = status_map.get(final_status, final_status)
 
         logger.info(
-            f"Updating proposal {proposal_id} on workflow completion | "
-            f"status: {proposal.status} → {new_status} | "
-            f"workflow_status: {final_status}"
+            f"🔍 [LIFECYCLE-HANDLER] Status mapping: '{final_status}' → '{new_status}'"
         )
 
+        logger.info(
+            f"🔍 [LIFECYCLE-HANDLER] Updating proposal entity:\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - status: '{proposal.status}' → '{new_status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - is_locked: {proposal.is_locked} (unchanged)"
+        )
+
+        # ✅ Only update status, don't touch is_locked property
         proposal.status = new_status
-        proposal.is_locked = False  # Unlock on completion
 
         self.session.add(proposal)
 
+        logger.info(
+            f"🔍 [LIFECYCLE-HANDLER] ✅ Proposal entity updated (pre-commit) | "
+            f"proposal.status='{proposal.status}', is_locked={proposal.is_locked}"
+        )
+
         # Handle budget transitions based on final status
-        if final_status == 'approved':
+        # Check for both 'approved' and 'completed' (workflow sends 'completed')
+        if final_status in ['approved', 'completed']:
+            logger.info(
+                f"🔍 [LIFECYCLE-HANDLER] Triggering budget finalization | "
+                f"proposal_id={proposal_id}, final_status='{final_status}'"
+            )
             # Move budget from reserved → allocated
             await self._finalize_budget_on_approval(proposal)
         elif final_status in ['rejected', 'cancelled']:
+            logger.info(
+                f"🔍 [LIFECYCLE-HANDLER] Triggering budget release | "
+                f"proposal_id={proposal_id}, final_status='{final_status}'"
+            )
             # Release budget from reserved
             await self._release_budget_on_rejection(proposal)
+
+        logger.info(
+            f"🔍 [LIFECYCLE-HANDLER] ═════════════════════════════════════════════════════════════\n"
+            f"🔍 [LIFECYCLE-HANDLER] METHOD EXIT: on_workflow_completed - SUCCESS\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - proposal_id: {proposal_id}\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - final_status: '{final_status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - new_status: '{new_status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - proposal.status: '{proposal.status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - is_locked: {proposal.is_locked}\n"
+            f"🔍 [LIFECYCLE-HANDLER] Note: Changes will be committed by calling activity\n"
+            f"🔍 [LIFECYCLE-HANDLER] ═════════════════════════════════════════════════════════════"
+        )
 
         # Note: Commit is handled by calling activity
 
@@ -256,6 +311,9 @@ class CapExProposalWorkflowLifecycleHandler:
 
     async def _get_primary_budget_allocation(self, proposal) -> Optional[object]:
         """Fetch the active budget allocation backing the proposal."""
+        # ✅ Capture proposal.id early to avoid lazy-loading in exception handler
+        proposal_id_str = str(proposal.id)
+
         if not proposal.department_id:
             return None
 
@@ -269,7 +327,7 @@ class CapExProposalWorkflowLifecycleHandler:
             except ValueError:
                 logger.warning(
                     "⚠️ Unable to parse fiscal year for proposal",
-                    extra={"proposal_id": str(proposal.id), "fiscal_year": fiscal_year_value},
+                    extra={"proposal_id": proposal_id_str, "fiscal_year": fiscal_year_value},
                 )
                 return None
 
@@ -290,17 +348,20 @@ class CapExProposalWorkflowLifecycleHandler:
         invariants (reservations, movements, AOP updates) are applied as
         other budget flows.
         """
+        # ✅ Capture proposal.id BEFORE try block to avoid lazy-loading in exception handler
+        proposal_id_str = str(proposal.id)
+
         # Only for budgeted proposals with AOP project
         if proposal.category != 'budgeted' or not proposal.aop_project_id:
             logger.info(
-                f"Proposal {proposal.id} is not budgeted or has no AOP project | "
+                f"Proposal {proposal_id_str} is not budgeted or has no AOP project | "
                 f"category: {proposal.category}, aop_project_id: {proposal.aop_project_id} | "
                 f"Skipping budget finalization"
             )
             return
 
         logger.info("=" * 80)
-        logger.info(f"💰 FINALIZING BUDGET ON APPROVAL - Proposal {proposal.id}")
+        logger.info(f"💰 FINALIZING BUDGET ON APPROVAL - Proposal {proposal_id_str}")
         logger.info("=" * 80)
         logger.info(f"  Amount (proposal): ₹{proposal.amount:,.2f} {proposal.currency}")
 
@@ -310,7 +371,7 @@ class CapExProposalWorkflowLifecycleHandler:
             if not allocation:
                 logger.warning(
                     "⚠️ No budget allocation available for approval finalization",
-                    extra={"proposal_id": str(proposal.id)},
+                    extra={"proposal_id": proposal_id_str},
                 )
                 return
 
@@ -319,34 +380,55 @@ class CapExProposalWorkflowLifecycleHandler:
                 proposal.currency,
             )
 
+            logger.info(
+                f"🔍 [BUDGET-FINALIZE] Found allocation | "
+                f"proposal_id={proposal_id_str}, allocation_id={allocation.id}, "
+                f"amount={proposal.amount}, currency={proposal.currency}, "
+                f"absolute_amount={absolute_amount}"
+            )
+
             performer = (
                 proposal.updated_by
                 or getattr(proposal, "approved_by", None)
                 or proposal.created_by
             )
 
+            logger.info(
+                f"🔍 [BUDGET-FINALIZE] BEFORE allocate_proposal_budget | "
+                f"proposal_id={proposal_id_str}, allocation_id={allocation.id}, "
+                f"absolute_amount={absolute_amount}, performer={performer}"
+            )
+
             await self.budget_mutation_service.allocate_proposal_budget(
                 proposal_id=proposal.id,
                 allocation_id=allocation.id,
                 allocated_by=performer,
-                notes=f"Proposal {proposal.proposal_no or proposal.id} approved",
+                notes=f"Proposal {proposal.proposal_no or proposal_id_str} approved",
+            )
+
+            logger.info(
+                f"🔍 [BUDGET-FINALIZE] AFTER allocate_proposal_budget SUCCESS | "
+                f"proposal_id={proposal_id_str}, allocation_id={allocation.id}"
             )
 
             logger.info(
                 "✅ Reserved budget converted to allocated",
                 extra={
-                    "proposal_id": str(proposal.id),
+                    "proposal_id": proposal_id_str,
                     "allocation_id": str(allocation.id),
                     "amount_abs": str(absolute_amount),
                 },
             )
 
         except Exception:  # pragma: no cover - defensive logging
+            # ✅ Use captured string to avoid lazy-loading after potential session error
             logger.error(
                 "❌ Budget finalization failed",
-                extra={"proposal_id": str(proposal.id)},
+                extra={"proposal_id": proposal_id_str},
                 exc_info=True,
             )
+            # Don't re-raise - budget finalization failure shouldn't fail the workflow
+            # The proposal is still approved, just the budget state might be inconsistent
 
     async def _release_budget_on_rejection(self, proposal, reason: str = "Proposal rejected") -> None:
         """
@@ -355,17 +437,20 @@ class CapExProposalWorkflowLifecycleHandler:
         Delegates to BudgetMutationService for consistent handling of
         reservations, audit movements, and AOP project adjustments.
         """
+        # ✅ Capture proposal.id BEFORE try block to avoid lazy-loading in exception handler
+        proposal_id_str = str(proposal.id)
+
         # Only for budgeted proposals with AOP project
         if proposal.category != 'budgeted' or not proposal.aop_project_id:
             logger.info(
-                f"Proposal {proposal.id} is not budgeted or has no AOP project | "
+                f"Proposal {proposal_id_str} is not budgeted or has no AOP project | "
                 f"category: {proposal.category}, aop_project_id: {proposal.aop_project_id} | "
                 f"Skipping budget release"
             )
             return
 
         logger.info("=" * 80)
-        logger.info(f"💸 RELEASING BUDGET ON REJECTION - Proposal {proposal.id}")
+        logger.info(f"💸 RELEASING BUDGET ON REJECTION - Proposal {proposal_id_str}")
         logger.info("=" * 80)
         logger.info(f"  Reason: {reason}")
         logger.info(f"  Amount (proposal): ₹{proposal.amount:,.2f} {proposal.currency}")
@@ -376,7 +461,7 @@ class CapExProposalWorkflowLifecycleHandler:
             if not allocation:
                 logger.warning(
                     "⚠️ No budget allocation available for rejection release",
-                    extra={"proposal_id": str(proposal.id)},
+                    extra={"proposal_id": proposal_id_str},
                 )
                 return
 
@@ -392,15 +477,17 @@ class CapExProposalWorkflowLifecycleHandler:
             logger.info(
                 "✅ Released reserved budget after rejection",
                 extra={
-                    "proposal_id": str(proposal.id),
+                    "proposal_id": proposal_id_str,
                     "allocation_id": str(allocation.id),
                 },
             )
 
         except Exception:  # pragma: no cover - defensive logging
+            # ✅ Use captured string to avoid lazy-loading after potential session error
             logger.error(
                 "❌ Budget release failed",
-                extra={"proposal_id": str(proposal.id)},
+                extra={"proposal_id": proposal_id_str},
                 exc_info=True,
             )
+            # Don't re-raise - budget release failure shouldn't fail the workflow
 

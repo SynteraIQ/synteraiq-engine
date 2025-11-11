@@ -133,7 +133,7 @@ class CapExProposalWorkflowLifecycleHandler:
 
 # Dispatcher (in activity)
 async def _handle_entity_workflow_lifecycle_event(session, workflow_run, event_type):
-    if workflow_run.entity_type == 'CapExProposal':
+    if workflow_run.entity_type == 'capex_proposal':
         handler = CapExProposalWorkflowLifecycleHandler(session)
         if event_type == 'started':
             await handler.on_workflow_started(...)

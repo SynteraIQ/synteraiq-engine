@@ -51,14 +51,12 @@ from flow.temporal.workflows.helpers import (
     execute_step_with_agent,
     execute_regular_step
 )
+from flow.temporal.config import ACTIVITY_TASK_QUEUE
 # Activities should not be imported at module level in workflows
 # to avoid loading SQLAlchemy models in the workflow sandbox.
 # We'll use string references when calling activities.
 
 logger = logging.getLogger(__name__)
-
-# Task queue for activities
-ACTIVITY_TASK_QUEUE = "workflow-execution-queue"
 
 
 @workflow.defn
@@ -167,7 +165,7 @@ class DefinitionExecutorWorkflow:
             f"📊 Workflow Name: {self.workflow_name}\n"
             f"🎯 Entity Type: {input.entity_type}\n"
             f"🆔 Entity ID: {input.entity_id}\n"
-            f"📁 Step Groups: {len(input.workflow_definition.step_groups)}\n"
+            f"📋 Workflow Items: {len(input.workflow_definition.items)}\n"
             f"🏢 Account: {input.account_id}\n"
             f"🏢 Workspace: {input.workspace_id}\n"
             f"👤 Started By: {input.started_by}\n"
@@ -175,14 +173,17 @@ class DefinitionExecutorWorkflow:
             f"{'='*80}"
         )
 
-        # Log step groups detail
-        for i, group in enumerate(input.workflow_definition.step_groups, 1):
-            steps_count = len(group.steps) if hasattr(group, 'steps') and group.steps else 0
-            workflow.logger.info(
-                f"📦 Step Group {i}: "
-                f"Type={group.execution_type if hasattr(group, 'execution_type') else 'sequential'}, "
-                f"Steps={steps_count}"
-            )
+        # Log workflow items detail
+        for i, item in enumerate(input.workflow_definition.items, 1):
+            if isinstance(item, Step):
+                workflow.logger.info(f"📝 Item {i}: Step '{item.name}' (type={item.type.value})")
+            elif isinstance(item, StepGroup):
+                steps_count = len(item.steps) if item.steps else 0
+                workflow.logger.info(
+                    f"📦 Item {i}: StepGroup "
+                    f"(type={item.execution_type if hasattr(item, 'execution_type') else 'sequential'}, "
+                    f"steps={steps_count})"
+                )
 
         try:
             # Record workflow start in database
@@ -210,27 +211,23 @@ class DefinitionExecutorWorkflow:
 
             # Initialize step runs in database
             # Use retry policy with backoff to handle transaction isolation issues
+            # Get flat list of all steps (from items: Steps or StepGroups)
+            all_steps = input.workflow_definition.get_all_steps()
+
             await workflow.execute_activity(
                 "initialize_step_runs_activity",
                 args=[{
                     "workflow_run_id": str(self.workflow_run_id),
-                    "definition": {
-                        "step_groups": [
-                            {
-                                "steps": [
-                                    {
-                                        "id": step.id,
-                                        "name": step.name,
-                                        "type": step.type.value,
-                                        "sequence": idx,
-                                        "inputs": step.inputs
-                                    }
-                                    for idx, step in enumerate(sg.steps)
-                                ]
-                            }
-                            for sg in input.workflow_definition.step_groups
-                        ]
-                    },
+                    "steps": [
+                        {
+                            "id": step.id,
+                            "name": step.name,
+                            "type": step.type.value,
+                            "sequence": idx,
+                            "inputs": step.inputs
+                        }
+                        for idx, step in enumerate(all_steps)
+                    ],
                     "account_id": str(input.account_id) if input.account_id else None,
                     "workspace_id": str(input.workspace_id) if input.workspace_id else None
                 }],
@@ -244,10 +241,8 @@ class DefinitionExecutorWorkflow:
                 )
             )
 
-            # Execute step groups sequentially
-            for index, step_group in enumerate(input.workflow_definition.step_groups):
-                self.state.current_step_group_index = index
-
+            # Execute workflow items in order (each item can be a Step or StepGroup)
+            for index, item in enumerate(input.workflow_definition.items):
                 # Check if cancelled
                 if self._is_cancelled:
                     workflow.logger.info("Workflow cancelled by user")
@@ -260,8 +255,12 @@ class DefinitionExecutorWorkflow:
                     await workflow.wait_condition(lambda: not self._is_paused)
                     workflow.logger.info("Workflow resumed")
 
-                # Execute step group
-                await self._execute_step_group(step_group, input)
+                # Execute based on item type
+                if isinstance(item, Step):
+                    await self._execute_step(item, input, step_group=None)
+                elif isinstance(item, StepGroup):
+                    self.state.current_step_group_index = index
+                    await self._execute_step_group(item, input)
 
             # Mark as completed (if not cancelled)
             if not self._is_cancelled:
@@ -283,6 +282,16 @@ class DefinitionExecutorWorkflow:
                 )
 
                 # Update workflow_run status in database
+                workflow.logger.info(
+                    f"🔍 [WORKFLOW-COMPLETION] ═════════════════════════════════════════════════════════════\n"
+                    f"🔍 [WORKFLOW-COMPLETION] CALLING ACTIVITY: record_workflow_completed\n"
+                    f"🔍 [WORKFLOW-COMPLETION]   - workflow_run_id: {self.workflow_run_id}\n"
+                    f"🔍 [WORKFLOW-COMPLETION]   - status: '{workflow_status}'\n"
+                    f"🔍 [WORKFLOW-COMPLETION]   - entity_id: {input.entity_id}\n"
+                    f"🔍 [WORKFLOW-COMPLETION]   - task_queue: {ACTIVITY_TASK_QUEUE}\n"
+                    f"🔍 [WORKFLOW-COMPLETION] ═════════════════════════════════════════════════════════════"
+                )
+
                 await workflow.execute_activity(
                     "record_workflow_completed",
                     args=[{
@@ -299,31 +308,14 @@ class DefinitionExecutorWorkflow:
                     )
                 )
 
-                # Update the associated entity (e.g., proposal) status
-                # Only update if we have a definitive status (approved/rejected)
-                entity_type = input.entity_type
-                entity_id = input.entity_id
+                workflow.logger.info(
+                    f"🔍 [WORKFLOW-COMPLETION] ✅ Activity 'record_workflow_completed' returned successfully"
+                )
 
-                if entity_type and entity_id and entity_status in ["approved", "rejected"]:
-                    workflow.logger.info(f"🔍 [WORKFLOW-COMPLETION] Updating entity {entity_id} to status={entity_status}")
-                    await workflow.execute_activity(
-                        "update_entity_status_activity",
-                        args=[{
-                            "entity_type": entity_type,
-                            "entity_id": str(entity_id),
-                            "final_status": entity_status,
-                            "decided_by": None,
-                            "comment": None
-                        }],
-                        task_queue=ACTIVITY_TASK_QUEUE,
-                        start_to_close_timeout=timedelta(seconds=30),
-                        retry_policy=RetryPolicy(
-                            maximum_attempts=3,
-                            initial_interval=timedelta(seconds=1)
-                        )
-                    )
-                else:
-                    workflow.logger.warning(f"⚠️ [WORKFLOW-COMPLETION] Not updating entity - status={entity_status}, entity_type={entity_type}")
+                # Note: Entity status updates are handled by record_workflow_completed activity
+                # via CapExWorkflowLifecycleHandler.on_workflow_completed()
+                # This ensures status is only updated after ALL approvals are complete
+                workflow.logger.info(f"🔍 [WORKFLOW-COMPLETION] Entity {input.entity_id} status should now be updated by lifecycle handler")
             else:
                 await self._track_event(
                     event_type="workflow_cancelled",

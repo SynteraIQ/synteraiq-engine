@@ -570,24 +570,29 @@ Time: {datetime.utcnow().isoformat()}
 async def send_approval_decision_notification_activity(data: Dict[str, Any]) -> None:
     """
     Let approval agent send decision notification to submitter.
-    
+
     This activity delegates to the approval agent's notification method.
     """
     from flow.agents.registry import agent_registry
-    
+
     agent_type = data["agent_type"]
     decision = data["decision"]
     decided_by = data["decided_by"]
     comment = data.get("comment", "")
     context = data["context"]
-    
+
+    # ✅ Default to approval_agent if agent_type is empty
+    if not agent_type or agent_type.strip() == "":
+        agent_type = "approval_agent"
+        logger.info(f"send_approval_decision_notification_activity: agent_type was empty, defaulting to 'approval_agent'")
+
     logger.info(f"send_approval_decision_notification_activity called")
     logger.info(f"  agent_type: {agent_type}")
     logger.info(f"  decision: {decision}")
     logger.info(f"  decided_by: {decided_by}")
     logger.info(f"  context keys: {list(context.keys())}")
     logger.info(f"  entity: {context.get('entity')}")
-    
+
     try:
         agent = agent_registry.get_agent(agent_type)
         logger.info(f"Agent {agent_type} resolved: {agent.__class__.__name__}")
@@ -611,19 +616,24 @@ async def send_approval_decision_notification_activity(data: Dict[str, Any]) -> 
 async def send_approval_timeout_notification_activity(data: Dict[str, Any]) -> None:
     """
     Let approval agent send timeout notification to submitter.
-    
+
     This activity delegates to the approval agent's notification method.
     """
     from flow.agents.registry import agent_registry
-    
+
     agent_type = data["agent_type"]
     context = data["context"]
-    
+
+    # ✅ Default to approval_agent if agent_type is empty
+    if not agent_type or agent_type.strip() == "":
+        agent_type = "approval_agent"
+        logger.info(f"send_approval_timeout_notification_activity: agent_type was empty, defaulting to 'approval_agent'")
+
     logger.info(f"send_approval_timeout_notification_activity called")
     logger.info(f"  agent_type: {agent_type}")
     logger.info(f"  context keys: {list(context.keys())}")
     logger.info(f"  entity: {context.get('entity')}")
-    
+
     try:
         agent = agent_registry.get_agent(agent_type)
         logger.info(f"Agent {agent_type} resolved: {agent.__class__.__name__}")
