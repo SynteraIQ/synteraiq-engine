@@ -101,7 +101,7 @@ async def create_workflow_from_builder(
             "definition": workflow.definition,
             "settings": workflow.settings,
             "node_count": workflow.settings.get("node_count", 0),
-            "step_groups": len(workflow.definition.get("step_groups", [])),
+            "total_items": len(workflow.definition.get("items", [])),
             "created_at": workflow.created_at.isoformat() if workflow.created_at else None,
             "updated_at": workflow.updated_at.isoformat() if workflow.updated_at else None
         }
@@ -170,7 +170,7 @@ async def save_workflow_draft(
             "definition": workflow.definition,
             "settings": workflow.settings,
             "node_count": workflow.settings.get("node_count", 0),
-            "step_groups": len(workflow.definition.get("step_groups", [])),
+            "total_items": len(workflow.definition.get("items", [])),
             "created_at": workflow.created_at.isoformat() if workflow.created_at else None,
             "updated_at": workflow.updated_at.isoformat() if workflow.updated_at else None
         }
@@ -232,7 +232,7 @@ async def update_workflow_draft(
             "definition": workflow.definition,
             "settings": workflow.settings,
             "node_count": workflow.settings.get("node_count", 0),
-            "step_groups": len(workflow.definition.get("step_groups", [])),
+            "total_items": len(workflow.definition.get("items", [])),
             "created_at": workflow.created_at.isoformat() if workflow.created_at else None,
             "updated_at": workflow.updated_at.isoformat() if workflow.updated_at else None
         }
@@ -391,7 +391,7 @@ async def update_workflow(
             "definition": workflow.definition,
             "settings": workflow.settings,
             "node_count": workflow.settings.get("node_count", 0),
-            "step_groups": len(workflow.definition.get("step_groups", [])),
+            "total_items": len(workflow.definition.get("items", [])),
             "created_at": workflow.created_at.isoformat() if workflow.created_at else None,
             "updated_at": workflow.updated_at.isoformat() if workflow.updated_at else None
         }
@@ -436,7 +436,7 @@ async def validate_workflow(
                 "summary": None,
                 "node_count": 0,
                 "edge_count": 0,
-                "step_groups": 0,
+                "total_items": 0,
                 "total_steps": 0
             }
         }
@@ -452,7 +452,7 @@ async def validate_workflow(
             "summary": validation_data.get("summary"),
             "node_count": validation_data.get("summary", {}).get("node_count", 0),
             "edge_count": validation_data.get("summary", {}).get("edge_count", 0),
-            "step_groups": validation_data.get("step_groups", 0),
+            "total_items": validation_data.get("total_items", 0),
             "total_steps": validation_data.get("total_steps", 0)
         }
     }

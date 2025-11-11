@@ -13,10 +13,7 @@ from temporalio.common import RetryPolicy
 
 from flow.core.models import Step
 from flow.temporal.models import WorkflowInput, StepExecutionInput, StepExecutionResult
-
-
-# Task queue for activities
-ACTIVITY_TASK_QUEUE = "workflow-execution-queue"
+from flow.temporal.config import ACTIVITY_TASK_QUEUE
 
 
 async def execute_regular_step(

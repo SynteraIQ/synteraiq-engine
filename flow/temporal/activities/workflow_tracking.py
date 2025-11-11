@@ -134,36 +134,39 @@ async def update_step_status_activity(data: Dict[str, Any]) -> None:
             return
         
         # Update status
+        logger.info(
+            f"🔍 [UPDATE-STEP-STATUS] BEFORE updating step status | "
+            f"workflow_run_id={data['workflow_run_id']}, step_id={data['step_id']}, "
+            f"old_status={step_run.status}, new_status={data['status']}"
+        )
+
         step_run.status = data["status"]
-        
+
         # Update timestamps
         if data.get("started_at"):
             if isinstance(data["started_at"], str):
                 step_run.started_at = datetime.fromisoformat(data["started_at"])  # type: ignore[assignment]
             else:
                 step_run.started_at = data["started_at"]  # type: ignore[assignment]
-                
+
         if data.get("completed_at"):
             if isinstance(data["completed_at"], str):
                 step_run.completed_at = datetime.fromisoformat(data["completed_at"])  # type: ignore[assignment]
             else:
                 step_run.completed_at = data["completed_at"]  # type: ignore[assignment]
-        
+
         # Update result/error
         if data.get("result"):
             step_run.result = data["result"]
         if data.get("error_message"):
             step_run.error_message = data["error_message"]
-        
+
         await session.commit()
-        
+
         logger.info(
-            f"Updated step {data['step_id']} to status {data['status']}",
-            extra={
-                "workflow_run_id": data["workflow_run_id"],
-                "step_id": data["step_id"],
-                "status": data["status"]
-            }
+            f"🔍 [UPDATE-STEP-STATUS] AFTER commit - step status updated | "
+            f"workflow_run_id={data['workflow_run_id']}, step_id={data['step_id']}, "
+            f"status={data['status']}, completed_at={data.get('completed_at')}"
         )
 
 
@@ -171,17 +174,17 @@ async def update_step_status_activity(data: Dict[str, Any]) -> None:
 async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
     """
     Create StepRun records for all steps in workflow.
-    
+
     Initializes the database records for all steps in a workflow definition.
     This is called at workflow start to pre-create step run records with
     "pending" status, which are then updated as the workflow progresses.
-    
+
     This activity is idempotent - it will skip creating step runs that already exist.
-    
+
     Args:
         data: Initialization data containing:
             - workflow_run_id (UUID): The workflow run ID
-            - definition (dict): WorkflowDefinition dict with step_groups and steps
+            - steps (list): Flat list of step dicts with id, name, type, sequence, inputs
             - account_id (UUID): Account ID for tenant scoping
             - workspace_id (UUID): Workspace ID for workspace scoping
     """
@@ -191,30 +194,30 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
     from sqlalchemy import select
     
     async for session in get_async_session():
-        definition = data["definition"]
+        steps = data["steps"]
         workflow_run_id = UUID(data["workflow_run_id"])
         account_id = UUID(data.get("account_id")) if data.get("account_id") else None
         workspace_id = UUID(data.get("workspace_id")) if data.get("workspace_id") else None
-        
+
         # CRITICAL: Verify workflow_run exists before creating step_runs
         # This handles transaction isolation issues where the workflow_run
         # was just committed in a different session
         workflow_run_query = select(WorkflowRun.id).where(WorkflowRun.id == workflow_run_id)
         workflow_run_result = await session.execute(workflow_run_query)
         workflow_run_exists = workflow_run_result.scalar_one_or_none()
-        
+
         if not workflow_run_exists:
             # Wait a bit and retry once (for transaction commit propagation)
             logger.warning(
                 f"Workflow run {workflow_run_id} not found, waiting for transaction commit..."
             )
             await asyncio.sleep(0.5)  # Wait 500ms for transaction to commit
-            
+
             # Refresh session and retry
             await session.rollback()  # Clear any cached state
             workflow_run_result = await session.execute(workflow_run_query)
             workflow_run_exists = workflow_run_result.scalar_one_or_none()
-            
+
             if not workflow_run_exists:
                 error_msg = (
                     f"WorkflowRun {workflow_run_id} not found in database. "
@@ -222,49 +225,48 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
                 )
                 logger.error(error_msg)
                 raise ValueError(error_msg)
-        
+
         logger.info(f"Verified workflow_run {workflow_run_id} exists")
-        
+
         # Check if step runs already exist for this workflow
         existing_query = select(StepRun.step_definition_id).where(
             StepRun.workflow_run_id == workflow_run_id
         )
         result = await session.execute(existing_query)
         existing_step_ids = {row[0] for row in result.fetchall()}
-        
+
         step_count = 0
         skipped_count = 0
-        
+
         # Create step runs for all steps that don't already exist
-        for step_group in definition.get("step_groups", []):
-            for step in step_group.get("steps", []):
-                step_id = step["id"]
-                
-                # Skip if already exists
-                if step_id in existing_step_ids:
-                    skipped_count += 1
-                    logger.debug(
-                        f"Step run already exists for step {step_id}, skipping",
-                        extra={
-                            "workflow_run_id": str(workflow_run_id),
-                            "step_id": step_id
-                        }
-                    )
-                    continue
-                
-                step_run = StepRun(
-                    workflow_run_id=workflow_run_id,
-                    step_id=step_id,
-                    step_name=step["name"],
-                    step_type=step.get("type", "action"),
-                    status="pending",
-                    sequence=step.get("sequence", 0),
-                    context=step.get("inputs", {}),
-                    account_id=account_id,
-                    workspace_id=workspace_id
+        for step in steps:
+            step_id = step["id"]
+
+            # Skip if already exists
+            if step_id in existing_step_ids:
+                skipped_count += 1
+                logger.debug(
+                    f"Step run already exists for step {step_id}, skipping",
+                    extra={
+                        "workflow_run_id": str(workflow_run_id),
+                        "step_id": step_id
+                    }
                 )
-                session.add(step_run)
-                step_count += 1
+                continue
+
+            step_run = StepRun(
+                workflow_run_id=workflow_run_id,
+                step_id=step_id,
+                step_name=step["name"],
+                step_type=step.get("type", "action"),
+                status="pending",
+                sequence=step.get("sequence", 0),
+                context=step.get("inputs", {}),
+                account_id=account_id,
+                workspace_id=workspace_id
+            )
+            session.add(step_run)
+            step_count += 1
         
         if step_count > 0:
             await session.commit()

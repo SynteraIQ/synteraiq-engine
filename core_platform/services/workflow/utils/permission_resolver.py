@@ -76,7 +76,7 @@ class WorkflowPermissionResolver:
         except Exception:
             assignment_type = 'unknown'
 
-        logger.info(
+        logger.debug(
             f"🔒 Permission Check:\n"
             f"  User: {user_id}\n"
             f"  Step: {step_run.step_name} ({step_run.step_definition_id})\n"
@@ -88,7 +88,7 @@ class WorkflowPermissionResolver:
         # Allow actions on: waiting (approve/reject/hold), on_hold (release), pending, running
         actionable_statuses = ['pending', 'running', 'waiting', 'on_hold']
         if step_run.status not in actionable_statuses:
-            logger.info(f"  ❌ Step not actionable (status: {step_run.status})")
+            logger.debug(f"  ❌ Step not actionable (status: {step_run.status})")
             return False, f"Step is {step_run.status} and cannot be modified"
 
         # Step 2: Get step configuration
@@ -101,7 +101,7 @@ class WorkflowPermissionResolver:
         # Step 3: Check based on assignment type
         if not isinstance(config, ApprovalStepConfig):
             # Non-approval steps (triggers, notifications) have different rules
-            logger.info(f"  ℹ️ Non-approval step type: {type(config).__name__}")
+            logger.debug(f"  ℹ️ Non-approval step type: {type(config).__name__}")
             return True, "Non-approval steps are always actionable"
 
         assignment = config.assignment
@@ -112,7 +112,7 @@ class WorkflowPermissionResolver:
             step_run
         )
 
-        logger.info(
+        logger.debug(
             f"  📋 Eligible users resolved:\n"
             f"    Method: {resolution_method}\n"
             f"    Count: {len(eligible_users)}\n"
@@ -121,7 +121,7 @@ class WorkflowPermissionResolver:
 
         # Step 5: Check if current user is eligible
         if user_id in eligible_users:
-            logger.info(f"  ✅ User {user_id} is eligible")
+            logger.debug(f"  ✅ User {user_id} is eligible")
             return True, "User is authorized to act on this step"
         else:
             logger.warning(f"  ❌ User {user_id} not in eligible list")
@@ -149,12 +149,12 @@ class WorkflowPermissionResolver:
         # Check 1: Already resolved users (from context)
         resolved_users = step_run.get_resolved_users()
         if resolved_users:
-            logger.info(f"  ✓ Using pre-resolved users: {len(resolved_users)}")
+            logger.debug(f"  ✓ Using pre-resolved users: {len(resolved_users)}")
             return resolved_users, "pre_resolved"
 
         # Check 2: Business Role Assignment
         if isinstance(assignment, BusinessRoleAssignment):
-            logger.info(f"  → Resolving business role: {assignment.role_code}")
+            logger.debug(f"  → Resolving business role: {assignment.role_code}")
             user_ids = await self._resolve_business_role_members(
                 assignment.role_code,
                 step_run.account_id  # Use direct account_id from TenantScopedMixin
@@ -163,7 +163,7 @@ class WorkflowPermissionResolver:
 
         # Check 3: Role Assignment
         if isinstance(assignment, RoleAssignment):
-            logger.info(f"  → Resolving role: {assignment.role_name}")
+            logger.debug(f"  → Resolving role: {assignment.role_name}")
             user_ids = await self._resolve_role_members(
                 assignment.role_id,
                 step_run.account_id  # Use direct account_id from TenantScopedMixin
@@ -172,7 +172,7 @@ class WorkflowPermissionResolver:
 
         # Check 4: User Assignment
         if isinstance(assignment, UserAssignment):
-            logger.info(f"  → Using direct user assignment: {len(assignment.users)} users")
+            logger.debug(f"  → Using direct user assignment: {len(assignment.users)} users")
             return assignment.users, "user"
 
         # Unknown assignment type
@@ -281,7 +281,7 @@ class WorkflowPermissionResolver:
                     'resolution_method': method,
                     'resolved_at': datetime.utcnow().isoformat()
                 })
-                logger.info(
+                logger.debug(
                     f"  ✓ Cached {len(user_ids)} resolved assignees for step {step_run.step_definition_id}"
                 )
 

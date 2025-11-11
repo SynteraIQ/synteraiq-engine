@@ -41,13 +41,6 @@ from flow.temporal.activities.notifications import (
 from flow.temporal.activities.approval_persistence import (
     update_approval_request_activity
 )
-from flow.temporal.activities.entity_updates import (
-    update_entity_status_activity
-)
-from flow.temporal.activities.decision_handler import (
-    handle_approval_decision_activity,
-    handle_rejection_decision_activity
-)
 from flow.temporal.activities.workflow_tracking import (
     track_workflow_event_activity,
     update_step_status_activity,
@@ -159,11 +152,6 @@ class WorkflowWorker:
                 send_approval_timeout_notification_activity,
                 # Approval persistence
                 update_approval_request_activity,
-                # Entity updates
-                update_entity_status_activity,
-                # Decision handlers (post-approval business logic)
-                handle_approval_decision_activity,
-                handle_rejection_decision_activity,
                 # Cleanup
                 cleanup_workflow_resources_activity,
             ],

@@ -60,6 +60,29 @@ def _ensure_json_serializable(obj: Any) -> Any:
         return str(obj)
 
 
+def _count_steps_in_items(items: List[Dict[str, Any]]) -> int:
+    """
+    Count total steps in items list.
+
+    Items can be Steps (direct) or StepGroups (containing nested steps).
+
+    Args:
+        items: List of workflow items (Steps or StepGroups)
+
+    Returns:
+        Total number of steps
+    """
+    total = 0
+    for item in items:
+        # Check if item is a StepGroup (has nested 'steps')
+        if 'steps' in item and isinstance(item['steps'], list):
+            total += len(item['steps'])
+        else:
+            # It's a direct Step
+            total += 1
+    return total
+
+
 class CapExWorkflowResolutionService:
     """
     Service for dynamically resolving workflows based on proposal details.
@@ -640,6 +663,7 @@ class CapExWorkflowResolutionService:
             steps.append(step)
 
         # Generate complete workflow definition (simplified - no chain references)
+        # CapEx uses simple sequential approval with direct steps in items list
         workflow_def = {
             "workflow_type": "capex_approval",
             "entity_type": "capex_proposal",
@@ -653,16 +677,8 @@ class CapExWorkflowResolutionService:
             "matched_matrix_name": matrix.name if matrix else "External Cross-Util Only",
             "approval_levels": matrix.approval_levels if matrix else [],  # Include JSON levels in workflow
 
-            # Use step_groups for proper sequential workflow execution
-            # This ensures ALL steps are seeded, but only first is active
-            "step_groups": [
-                {
-                    "id": "approval_sequence",
-                    "name": "Approval Sequence",
-                    "execution_type": "sequential",  # One at a time
-                    "steps": steps
-                }
-            ],
+            # Workflow items: list of steps in execution order
+            "items": steps,
 
             "total_approval_levels": len(approval_steps),
             "needs_cross_util": needs_cross_util,
@@ -718,9 +734,9 @@ class CapExWorkflowResolutionService:
         # Ensure entire workflow dict is JSON serializable (UUIDs → strings)
         workflow_dict = _ensure_json_serializable(workflow_dict)
 
-        logger.info(
-            f"✓ Resolved workflow: {len(workflow_dict.get('step_groups', [{}])[0].get('steps', []))} steps"
-        )
+        # Count steps from items (can be Steps or StepGroups)
+        total_steps = _count_steps_in_items(workflow_dict.get('items', []))
+        logger.info(f"✓ Resolved workflow: {total_steps} steps")
 
         # 2. Generate dynamic workflow name from metadata (not hardcoded)
         matrix_name = workflow_dict.get('matched_matrix_name', 'Unknown_Matrix')
@@ -754,7 +770,7 @@ class CapExWorkflowResolutionService:
             f"✅ Created workflow definition: {workflow_def.id} | "
             f"name={workflow_name} | "
             f"matrix={matrix_name} | "
-            f"steps={len(workflow_dict.get('step_groups', [{}])[0].get('steps', []))}"
+            f"steps={total_steps}"
         )
 
         # 5. Return entity (ready to use)

@@ -16,6 +16,33 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def _get_action_url(entity_type: str, workflow_run_id: str, step_id: str) -> str:
+    """
+    Generate entity-specific action URL for approval notifications.
+
+    Args:
+        entity_type: Type of entity (e.g., 'capex_proposal', 'purchase_order')
+        workflow_run_id: Workflow run ID
+        step_id: Step ID
+
+    Returns:
+        Action URL for the entity workflow
+    """
+    # Map entity types to their workflow URLs
+    url_mapping = {
+        'capex_proposal': f"/finance/capex/workflow/?workflow_run_id={workflow_run_id}&step_id={step_id}",
+        'CapExProposal': f"/finance/capex/workflow/?workflow_run_id={workflow_run_id}&step_id={step_id}",
+        # Add more entity types as needed:
+        # 'purchase_order': f"/procurement/po/workflow/?workflow_run_id={workflow_run_id}&step_id={step_id}",
+    }
+
+    # Return entity-specific URL or generic fallback
+    return url_mapping.get(
+        entity_type,
+        f"/workflow/?workflow_run_id={workflow_run_id}&step_id={step_id}"  # Generic fallback
+    )
+
+
 class ApprovalAgent(BaseAgent):
     """
     Role-based approval agent with dual notifications.
@@ -240,7 +267,7 @@ Please review and approve or reject this request."""
                     "workflow_run_id": str(workflow_run_id),
                     "step_id": input.step_id,
                     "approval_required": True,
-                    "action_url": f"/finance/capex/workflow/?workflow_run_id={workflow_run_id}&step_id={input.step_id}"
+                    "action_url": _get_action_url(entity_type, str(workflow_run_id), input.step_id)
                 }
             })
             

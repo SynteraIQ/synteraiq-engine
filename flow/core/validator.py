@@ -146,111 +146,111 @@ class WorkflowValidator:
         return workflow
     
     def _normalize_schema(self, schema: Dict[str, Any], context: ValidationContext) -> Dict[str, Any]:
-        """Normalize the schema with sorted IDs and consistent structure."""
+        """
+        Normalize the schema with sorted IDs and consistent structure.
+
+        Converts legacy formats (step_groups/steps) to unified items format.
+        """
         normalized = schema.copy()
-        
+
         # Ensure required top-level fields
         normalized.setdefault("name", "")
         normalized.setdefault("description", "")
         normalized.setdefault("version", "1.0.0")
-        normalized.setdefault("steps", [])
-        normalized.setdefault("step_groups", [])
-        normalized.setdefault("triggers", [])
-        normalized.setdefault("inputs_schema", {})
-        normalized.setdefault("outputs_schema", {})
-        normalized.setdefault("metadata", {})
-        normalized.setdefault("tags", [])
-        
-        # Sort step IDs within groups
-        for i, group in enumerate(normalized.get("step_groups", [])):
-            context.push_path(f"step_groups[{i}]")
-            
-            if "steps" in group and isinstance(group["steps"], list):
-                # Sort steps by ID
-                group["steps"] = sorted(
-                    group["steps"],
+
+        # Convert legacy formats to items if needed
+        if "items" not in normalized:
+            items = []
+
+            # Add step_groups first (if present)
+            if "step_groups" in normalized and normalized["step_groups"]:
+                items.extend(normalized["step_groups"])
+
+            # Add direct steps (if present)
+            if "steps" in normalized and normalized["steps"]:
+                items.extend(normalized["steps"])
+
+            normalized["items"] = items
+
+        # Sort items - for StepGroups, sort nested steps by ID
+        for i, item in enumerate(normalized.get("items", [])):
+            context.push_path(f"items[{i}]")
+
+            # Check if it's a StepGroup (has nested 'steps')
+            if "steps" in item and isinstance(item["steps"], list):
+                # Sort steps within the group by ID
+                item["steps"] = sorted(
+                    item["steps"],
                     key=lambda s: s.get("id", "")
                 )
-            
+
             context.pop_path()
-        
-        # Sort direct steps by ID
-        if normalized.get("steps"):
-            normalized["steps"] = sorted(
-                normalized["steps"],
-                key=lambda s: s.get("id", "")
-            )
-        
-        # Sort tags
-        if normalized.get("tags"):
-            normalized["tags"] = sorted(set(normalized["tags"]))
-        
+
         return normalized
     
     def _validate_required_fields(self, schema: Dict[str, Any], context: ValidationContext):
         """Validate required top-level fields."""
         if not schema.get("name"):
             context.add_error("Workflow name is required")
-        
+
         if not schema.get("description"):
             context.add_warning("Workflow description is recommended")
-        
+
         # Validate version format
         version = schema.get("version", "")
         if version and not re.match(r'^\d+\.\d+\.\d+(-[a-zA-Z0-9]+)?$', version):
             context.push_path("version")
             context.add_error(f"Invalid version format '{version}'. Expected semantic version (e.g., 1.0.0)")
             context.pop_path()
-        
-        # Check for at least one step or group
-        if not schema.get("steps") and not schema.get("step_groups"):
-            context.add_error("Workflow must have at least one step or step group")
+
+        # Check for at least one item
+        if not schema.get("items"):
+            context.add_error("Workflow must have at least one item (Step or StepGroup)")
     
     def _validate_workflow(self, schema: Dict[str, Any], context: ValidationContext) -> WorkflowDefinition:
-        """Validate and convert to WorkflowDefinition dataclass."""
-        # Validate direct steps
-        steps = []
-        for i, step_data in enumerate(schema.get("steps", [])):
-            context.push_path(f"steps[{i}]")
-            step = self._validate_step(step_data, context)
-            if step:
-                steps.append(step)
+        """
+        Validate and convert to WorkflowDefinition dataclass.
+
+        Works with the items format where each item can be a Step or StepGroup.
+        """
+        # Validate items (can be Steps or StepGroups)
+        items = []
+        for i, item_data in enumerate(schema.get("items", [])):
+            context.push_path(f"items[{i}]")
+
+            # Detect if it's a StepGroup or Step based on structure
+            if 'steps' in item_data and isinstance(item_data['steps'], list):
+                # It's a StepGroup (has nested steps)
+                group = self._validate_step_group(item_data, context)
+                if group:
+                    items.append(group)
+            else:
+                # It's a direct Step
+                step = self._validate_step(item_data, context)
+                if step:
+                    items.append(step)
+
             context.pop_path()
-        
-        # Validate step groups
-        step_groups = []
-        for i, group_data in enumerate(schema.get("step_groups", [])):
-            context.push_path(f"step_groups[{i}]")
-            group = self._validate_step_group(group_data, context)
-            if group:
-                step_groups.append(group)
-            context.pop_path()
-        
+
         # Check for duplicate IDs across all steps
         self._check_duplicate_ids(context)
-        
-        # Create WorkflowDefinition
+
+        # Create WorkflowDefinition with new structure
         try:
             workflow = WorkflowDefinition(
                 name=schema["name"],
                 description=schema.get("description", ""),
                 version=schema.get("version", "1.0.0"),
-                steps=steps,
-                step_groups=step_groups,
-                triggers=schema.get("triggers", []),
-                inputs_schema=schema.get("inputs_schema", {}),
-                outputs_schema=schema.get("outputs_schema", {}),
-                metadata=schema.get("metadata", {}),
-                tags=schema.get("tags", [])
+                items=items
             )
-            
+
             # Run dataclass validation
             validation_errors = workflow.validate()
             for error in validation_errors:
                 context.add_error(error)
-            
+
             return workflow
-            
+
         except Exception as e:
             context.add_error(f"Failed to create workflow definition: {str(e)}")
             return None

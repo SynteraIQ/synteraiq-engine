@@ -126,7 +126,7 @@ class TransformationOrchestrator:
                 name=workflow_name
             )
             
-            logger.info(f"✓ Transform complete: {len(workflow_def.step_groups)} groups")
+            logger.info(f"✓ Transform complete: {len(workflow_def.items)} items")
             
             # STEP 3: Validate internal format
             validation_result = None
@@ -295,14 +295,14 @@ class PipelineResult:
         """Total number of steps"""
         if not self.workflow:
             return 0
-        return sum(len(group.steps) for group in self.workflow.step_groups)
-    
+        return len(self.workflow.get_all_steps())
+
     @property
-    def group_count(self) -> int:
-        """Number of step groups"""
+    def item_count(self) -> int:
+        """Number of workflow items (Steps or StepGroups)"""
         if not self.workflow:
             return 0
-        return len(self.workflow.step_groups)
+        return len(self.workflow.items)
     
     @property
     def error_count(self) -> int:

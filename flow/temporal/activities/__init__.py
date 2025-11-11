@@ -7,8 +7,6 @@ Activities are the building blocks of workflows, organized by concern:
 - workflow_tracking.py: Event tracking and step status updates
 - notifications.py: Sending notifications via various channels
 - approval_persistence.py: Approval request updates
-- entity_updates.py: Entity status updates
-- decision_handler.py: Post-approval business logic
 """
 
 # Execution activities
@@ -29,11 +27,6 @@ from flow.temporal.activities.notifications import (
     send_approval_timeout_notification_activity
 )
 
-# Entity update activities
-from flow.temporal.activities.entity_updates import (
-    update_entity_status_activity
-)
-
 # Approval persistence activities
 from flow.temporal.activities.approval_persistence import (
     update_approval_request_activity
@@ -51,12 +44,6 @@ from flow.temporal.activities.workflow_persistence import (
     record_step_completed,
     record_workflow_started,
     get_workflow_step_statuses
-)
-
-# Decision handler activities (post-approval business logic)
-from flow.temporal.activities.decision_handler import (
-    handle_approval_decision_activity,
-    handle_rejection_decision_activity
 )
 
 # Backward compatibility aliases
@@ -86,9 +73,6 @@ __all__ = [
     "send_approval_decision_notification_activity",
     "send_approval_timeout_notification_activity",
 
-    # Entity Updates
-    "update_entity_status_activity",
-
     # Approval Persistence
     "update_approval_request_activity",
 
@@ -101,10 +85,6 @@ __all__ = [
     "record_step_completed",
     "get_workflow_step_statuses",
     "record_workflow_started",
-
-    # Decision Handlers
-    "handle_approval_decision_activity",
-    "handle_rejection_decision_activity",
 
     # Backward compatibility
     "send_approval_notification_activity",

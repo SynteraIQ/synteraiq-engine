@@ -75,21 +75,15 @@ class WorkflowBuilder:
         steps = self._map_nodes_to_steps(react_flow)
         logger.info(f"Mapped {len(steps)} steps")
         
-        # 2. Build step groups
+        # 2. Build step groups (stored as items in WorkflowDefinition)
         step_groups = self._build_step_groups(react_flow, steps)
         logger.info(f"Created {len(step_groups)} step groups")
-        
-        # 3. Extract triggers from start node
-        triggers = self._extract_triggers(react_flow)
-        logger.info(f"Extracted {len(triggers)} triggers")
-        
-        # 4. Create workflow definition
+
+        # 3. Create workflow definition (items = step_groups)
         workflow_def = WorkflowDefinition(
             name=name or "Untitled Workflow",
             description="Workflow created from visual builder",
-            step_groups=step_groups,
-            triggers=triggers,
-            metadata=self._build_metadata(react_flow)
+            items=step_groups  # StepGroups are valid items
         )
         
         logger.info(f"Built workflow definition: {workflow_def.name}")

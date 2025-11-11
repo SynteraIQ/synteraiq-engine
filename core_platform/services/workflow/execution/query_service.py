@@ -453,7 +453,7 @@ class WorkflowQueryService(BaseService):
                 if assignment.type == 'user':
                     if str(assignment.user_id) == str(user_id):
                         is_assigned = True
-                        logger.info(
+                        logger.debug(
                             f"✓ USER match: step '{step_run.step_name}' "
                             f"assigned to user {user_id}"
                         )
@@ -461,7 +461,7 @@ class WorkflowQueryService(BaseService):
                 elif assignment.type == 'role':
                     if assignment.role_name in user_role_names:
                         is_assigned = True
-                        logger.info(
+                        logger.debug(
                             f"✓ ROLE match: step '{step_run.step_name}' "
                             f"requires '{assignment.role_name}', user has it"
                         )
@@ -474,7 +474,7 @@ class WorkflowQueryService(BaseService):
                 elif assignment.type == 'business_role':
                     if assignment.role_name in user_business_role_names or assignment.role_code in user_business_role_names:
                         is_assigned = True
-                        logger.info(
+                        logger.debug(
                             f"✓ BUSINESS_ROLE match: step '{step_run.step_name}' "
                             f"requires '{assignment.role_name}' (code: {assignment.role_code}), user has it"
                         )

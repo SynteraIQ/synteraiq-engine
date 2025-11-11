@@ -84,8 +84,8 @@ class WorkflowValidator:
         # 1. Basic structure validation
         issues.extend(self._validate_structure(workflow))
         
-        # 2. Step group validation
-        issues.extend(self._validate_step_groups(workflow))
+        # 2. Items validation (Steps or StepGroups)
+        issues.extend(self._validate_items(workflow))
         
         # 3. Dependency validation
         issues.extend(self._validate_dependencies(workflow))
@@ -119,17 +119,17 @@ class WorkflowValidator:
     ) -> List[ValidationIssue]:
         """Validate basic workflow structure"""
         issues = []
-        
-        # Must have at least one step group
-        if not workflow.step_groups:
+
+        # Must have at least one item
+        if not workflow.items:
             issues.append(ValidationIssue(
                 severity='error',
-                code='NO_STEP_GROUPS',
-                message="Workflow must have at least one step group"
+                code='NO_ITEMS',
+                message="Workflow must have at least one item (Step or StepGroup)"
             ))
-        
+
         # Must have at least one step
-        total_steps = sum(len(group.steps) for group in workflow.step_groups)
+        total_steps = len(workflow.get_all_steps())
         if total_steps == 0:
             issues.append(ValidationIssue(
                 severity='error',
@@ -147,55 +147,67 @@ class WorkflowValidator:
         
         return issues
     
-    def _validate_step_groups(
+    def _validate_items(
         self,
         workflow: WorkflowDefinition
     ) -> List[ValidationIssue]:
-        """Validate step groups"""
+        """Validate workflow items (Steps or StepGroups)"""
         issues = []
-        
-        for i, group in enumerate(workflow.step_groups):
-            # Group must have steps
-            if not group.steps:
-                issues.append(ValidationIssue(
-                    severity='error',
-                    code='EMPTY_GROUP',
-                    message=f"Step group '{group.name}' is empty",
-                    context={'group_id': group.id, 'group_index': i}
-                ))
-            
-            # Check for duplicate step IDs within group
-            step_ids = [step.id for step in group.steps]
-            duplicates = set([id for id in step_ids if step_ids.count(id) > 1])
-            if duplicates:
-                issues.append(ValidationIssue(
-                    severity='error',
-                    code='DUPLICATE_STEP_IDS',
-                    message=f"Duplicate step IDs in group '{group.name}': {duplicates}",
-                    context={'group_id': group.id, 'duplicates': list(duplicates)}
-                ))
-            
-            # Validate each step
-            for step in group.steps:
-                issues.extend(self._validate_step(step, group))
-        
+
+        for i, item in enumerate(workflow.items):
+            # Check if item is a StepGroup (has 'steps' attribute)
+            if hasattr(item, 'steps') and hasattr(item, 'name'):
+                # It's a StepGroup
+                group = item
+
+                # Group must have steps
+                if not group.steps:
+                    issues.append(ValidationIssue(
+                        severity='error',
+                        code='EMPTY_GROUP',
+                        message=f"Step group '{group.name}' is empty",
+                        context={'group_id': group.id, 'group_index': i}
+                    ))
+
+                # Check for duplicate step IDs within group
+                step_ids = [step.id for step in group.steps]
+                duplicates = set([id for id in step_ids if step_ids.count(id) > 1])
+                if duplicates:
+                    issues.append(ValidationIssue(
+                        severity='error',
+                        code='DUPLICATE_STEP_IDS',
+                        message=f"Duplicate step IDs in group '{group.name}': {duplicates}",
+                        context={'group_id': group.id, 'duplicates': list(duplicates)}
+                    ))
+
+                # Validate each step
+                for step in group.steps:
+                    issues.extend(self._validate_step(step, group))
+            else:
+                # It's a direct Step
+                step = item
+                issues.extend(self._validate_step(step, None))
+
         return issues
     
     def _validate_step(
         self,
         step: Step,
-        group: StepGroup
+        group: Optional[StepGroup]
     ) -> List[ValidationIssue]:
         """Validate individual step"""
         issues = []
-        
+
         # Step name should not be empty
         if not step.name or step.name.strip() == '':
+            context = {'step_id': step.id}
+            if group:
+                context['group_id'] = group.id
             issues.append(ValidationIssue(
                 severity='warning',
                 code='EMPTY_STEP_NAME',
                 message=f"Step '{step.id}' has no name",
-                context={'step_id': step.id, 'group_id': group.id}
+                context=context
             ))
         
         # Agent type should be specified
@@ -233,15 +245,11 @@ class WorkflowValidator:
         """Validate step dependencies"""
         issues = []
         
-        # Build step ID map
-        all_step_ids = set()
-        for group in workflow.step_groups:
-            for step in group.steps:
-                all_step_ids.add(step.id)
-        
+        # Build step ID map using get_all_steps()
+        all_step_ids = set(step.id for step in workflow.get_all_steps())
+
         # Check dependencies
-        for group in workflow.step_groups:
-            for step in group.steps:
+        for step in workflow.get_all_steps():
                 depends_on = getattr(step, 'depends_on', None)
                 if depends_on:
                     for dep_id in depends_on:
@@ -312,19 +320,23 @@ class WorkflowValidator:
     ) -> List[ValidationIssue]:
         """Check if all steps are reachable"""
         issues = []
-        
-        if not workflow.step_groups:
+
+        if not workflow.items:
             return issues
-        
+
         # Get all steps
-        all_steps = set()
-        for group in workflow.step_groups:
-            for step in group.steps:
-                all_steps.add(step.id)
-        
-        # BFS from first group
+        all_steps = set(step.id for step in workflow.get_all_steps())
+
+        # BFS from first item
         reachable = set()
-        queue = deque([step.id for step in workflow.step_groups[0].steps])
+        first_item = workflow.items[0]
+        # Handle first item being a Step or StepGroup
+        if hasattr(first_item, 'steps'):
+            # It's a StepGroup
+            queue = deque([step.id for step in first_item.steps])
+        else:
+            # It's a direct Step
+            queue = deque([first_item.id])
         
         graph = self._build_graph(workflow)
         
@@ -358,9 +370,8 @@ class WorkflowValidator:
     ) -> List[ValidationIssue]:
         """Validate agent configurations"""
         issues = []
-        
-        for group in workflow.step_groups:
-            for step in group.steps:
+
+        for step in workflow.get_all_steps():
                 # Check agent-specific requirements
                 if step.type.value == 'approval':
                     if not step.inputs.get('approvers'):
@@ -385,21 +396,34 @@ class WorkflowValidator:
     def _build_graph(self, workflow: WorkflowDefinition) -> Dict[str, List[str]]:
         """
         Build adjacency list representation of workflow graph.
-        
-        For now, assumes sequential step groups.
+
+        For now, assumes sequential items.
         In future, can be enhanced to handle explicit edges.
         """
         graph = {}
-        
-        for i, group in enumerate(workflow.step_groups):
-            for step in group.steps:
+
+        for i, item in enumerate(workflow.items):
+            # Get steps from item (can be Step or StepGroup)
+            if hasattr(item, 'steps'):
+                # It's a StepGroup
+                current_steps = item.steps
+            else:
+                # It's a direct Step
+                current_steps = [item]
+
+            for step in current_steps:
                 graph[step.id] = []
-                
-                # Add edges to next group's steps
-                if i < len(workflow.step_groups) - 1:
-                    next_group = workflow.step_groups[i + 1]
-                    graph[step.id] = [s.id for s in next_group.steps]
-        
+
+                # Add edges to next item's steps
+                if i < len(workflow.items) - 1:
+                    next_item = workflow.items[i + 1]
+                    if hasattr(next_item, 'steps'):
+                        # Next item is a StepGroup
+                        graph[step.id] = [s.id for s in next_item.steps]
+                    else:
+                        # Next item is a direct Step
+                        graph[step.id] = [next_item.id]
+
         return graph
 
 
