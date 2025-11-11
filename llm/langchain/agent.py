@@ -196,6 +196,20 @@ class LangChainAgent:
     • "What is the budget available for proposal X" → use `get_proposal_details` with focus='budget'
     • "What are the project timelines" → use `get_proposal_details` with focus='timeline'
 
+    🔍 FOR CREATING PROPOSALS (use `create_proposal`):
+    • "Create a new proposal" → use `create_proposal`
+    • "I want to submit a proposal" → use `create_proposal`
+    • "Start a new proposal" → use `create_proposal`
+    • "Create a CapEx proposal" → use `create_proposal`
+    • "I need to create a proposal" → use `create_proposal`
+
+    🔍 FOR EDITING PROPOSALS (use `edit_proposal`):
+    • "Edit the Q4 server upgrade proposal" → use `edit_proposal`
+    • "I want to modify the data center proposal" → use `edit_proposal`
+    • "Update the cloud migration proposal" → use `edit_proposal`
+    • "Change details in the infrastructure proposal" → use `edit_proposal`
+    • "Modify proposal X" → use `edit_proposal`
+
     🔧 AVAILABLE TOOLS:
     1. `get_proposal_context` - Comprehensive proposal landscape overview
     2. `list_aop_projects` - AOP projects available for proposals
@@ -203,6 +217,8 @@ class LangChainAgent:
     4. `list_approvals` - List approval requests that need action (USE THIS for "approvals I need to handle")
     5. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
     6. `list_proposals_by_project` - Proposals associated with specific AOP projects
+    7. `create_proposal` - Create a new CapEx proposal with interactive form (USE THIS when user wants to create/start a new proposal)
+    8. `edit_proposal` - Edit an existing CapEx proposal with pre-filled form (USE THIS when user wants to edit/modify/update a proposal)
 
     🎯 KEY DISTINCTION:
     • "My pending proposals" = proposals I created that are pending → use `list_proposals`
@@ -277,6 +293,20 @@ class LangChainAgent:
     • "My approved proposals" → use `list_proposals` with status='approved'
     • "Recently rejected proposals" → use `list_proposals` with status='rejected'
 
+    🔍 FOR CREATING PROPOSALS (use `create_proposal`):
+    • "Create a new proposal" → use `create_proposal`
+    • "I want to submit a proposal" → use `create_proposal`
+    • "Start a new proposal" → use `create_proposal`
+    • "Create a CapEx proposal" → use `create_proposal`
+    • "I need to create a proposal" → use `create_proposal`
+
+    🔍 FOR EDITING PROPOSALS (use `edit_proposal`):
+    • "Edit the Q4 server upgrade proposal" → use `edit_proposal`
+    • "I want to modify the data center proposal" → use `edit_proposal`
+    • "Update the cloud migration proposal" → use `edit_proposal`
+    • "Change details in the infrastructure proposal" → use `edit_proposal`
+    • "Modify proposal X" → use `edit_proposal`
+
     🔧 AVAILABLE TOOLS:
     1. `get_proposal_context` - Comprehensive proposal landscape overview
     2. `list_aop_projects` - AOP projects available for proposals
@@ -284,6 +314,8 @@ class LangChainAgent:
     4. `list_approvals` - List approval requests that need action (USE THIS for "approvals I need to handle")
     5. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
     6. `list_proposals_by_project` - Proposals associated with specific AOP projects
+    7. `create_proposal` - Create a new CapEx proposal with interactive form (USE THIS when user wants to create/start a new proposal)
+    8. `edit_proposal` - Edit an existing CapEx proposal with pre-filled form (USE THIS when user wants to edit/modify/update a proposal)
 
     🎯 KEY DISTINCTION:
     • "My pending proposals" = proposals I created that are pending → use `list_proposals`

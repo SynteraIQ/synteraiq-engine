@@ -387,21 +387,7 @@ class ChatService(BaseService):
 
         message_lower = message.lower()
 
-        if any(word in message_lower for word in ["capex", "proposal", "capital"]):
-            return ChatResponse(
-                message="I can help you with CapEx proposals. You can create new proposals, check approval status, or review spending thresholds. What specifically would you like to know?",
-                suggestions=[
-                    "Create a new CapEx proposal",
-                    "Check my proposal status",
-                    "View approval thresholds"
-                ],
-                actions=[
-                    {"type": "navigate", "target": "/capex/proposals"},
-                    {"type": "create", "entity": "capex_proposal"}
-                ]
-            )
-
-        elif any(word in message_lower for word in ["workflow", "approval", "pending"]):
+        if any(word in message_lower for word in ["workflow", "pending"]):
             return ChatResponse(
                 message="I can help you with workflow management and approvals. You can check workflow status, approve pending items, or get help with stuck workflows.",
                 suggestions=[

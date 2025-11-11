@@ -4,19 +4,20 @@ Table Builder for Dynamic Components
 Provides utilities for building dynamic components that can be rendered
 """
 
-from typing import List, Dict, Any
+from typing import Any, Dict, Optional
 
 
 def build_dynamic_component(
     component_type: str,
-    data: List[Dict[str, Any]],
+    data: Optional[Any] = None,
     **config
 ) -> Dict[str, Any]:
-  
+
+    props = {**config}
+    if data is not None:
+        props["data"] = data
+
     return {
         "type": component_type,
-        "props": {
-            "data": data,
-            **config
-        }
+        "props": props
     }

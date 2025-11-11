@@ -813,7 +813,7 @@ class GetProposalDetailsTool(BaseTool):
         """Get proposal details synchronously"""
         return "Use async version for actual data"
 
-    async def _arun(self, proposal_name: str, workspace_id: str, account_id: str, focus: Optional[str] = None) -> str:
+    async def _arun(self, proposal_name: str, workspace_id: str, account_id: str, focus: Optional[str] = None) -> Union[str, Dict[str, Any]]:
         """Get detailed information about a specific proposal"""
         try:
             if self.logger:
@@ -1041,7 +1041,15 @@ class GetProposalDetailsTool(BaseTool):
                                 other_matches.append(title)
                         details += f"\n\n💡 Note: Found {len(matching_proposals)} proposals with similar names. Other matches: {', '.join(other_matches)}"
 
-                    return details
+                    return {
+                        "message": details,
+                        "dynamic_components": [
+                            build_dynamic_component(
+                                component_type="proposal-details",
+                                proposal_id=proposal_id
+                            )
+                        ]
+                    }
 
                 else:
                     # Return available proposals so user can see what's available
@@ -1298,6 +1306,150 @@ Please try searching with a different proposal name or check the list above."""
 
         return status_map.get(status.lower(), 'Status-specific next steps to be determined')
 
+class CreateProposalInput(BaseModel):
+    """No input parameters needed - just triggers the proposal creation form"""
+    pass
+
+class CreateProposalTool(BaseTool):
+    name: str = "create_proposal"
+    description: str = "Create a new CapEx proposal with an interactive form. Use this when the user wants to create, submit, or start a new proposal."
+    args_schema: Type[BaseModel] = CreateProposalInput
+
+    logger: Any = Field(default=None, exclude=True)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.logger = get_logger(__name__)
+
+    def _run(self) -> str:
+        """Create proposal synchronously"""
+        return "Use async version for actual data"
+
+    async def _arun(self) -> Dict[str, Any]:
+        """Show proposal creation form"""
+        try:
+            if self.logger:
+                self.logger.info("Showing proposal creation form")
+
+            return {
+                "message": "Here's the form to create a new proposal",
+                "dynamic_components": [
+                    build_dynamic_component(component_type="form-proposal")
+                ]
+            }
+
+        except Exception as e:
+            error_msg = f"Error showing proposal creation form: {str(e)}"
+            if self.logger:
+                self.logger.error(error_msg)
+            return {"message": error_msg}
+
+class EditProposalInput(BaseModel):
+    """Input for editing an existing proposal"""
+    proposal_name: str = Field(description="Name or title of the proposal to edit")
+    workspace_id: str = Field(description="Workspace ID for multi-tenant isolation")
+    account_id: str = Field(description="Account ID for multi-tenant isolation")
+
+class EditProposalTool(BaseTool):
+    name: str = "edit_proposal"
+    description: str = "Edit an existing CapEx proposal with a pre-filled form. Use this when the user wants to modify, update, or edit a proposal."
+    args_schema: Type[BaseModel] = EditProposalInput
+
+    logger: Any = Field(default=None, exclude=True)
+    proposal_service: Any = Field(default=None, exclude=True)
+
+    def __init__(self, proposal_service=None, **kwargs):
+        super().__init__(**kwargs)
+        self.proposal_service = proposal_service
+        self.logger = get_logger(__name__)
+
+    def _run(self, proposal_name: str, workspace_id: str, account_id: str) -> str:
+        """Edit proposal synchronously"""
+        return "Use async version for actual data"
+
+    async def _arun(self, proposal_name: str, workspace_id: str, account_id: str) -> Union[str, Dict[str, Any]]:
+        """Show proposal edit form with pre-filled data"""
+        try:
+            if self.logger:
+                self.logger.info(f"Showing edit form for proposal: {proposal_name} in workspace: {workspace_id}")
+
+            if self.proposal_service:
+                # First, get all proposals to find the matching one
+                proposals_result = await self.proposal_service.list_proposals(
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    limit=100
+                )
+
+                if not proposals_result.success:
+                    return f"Error fetching proposals: {proposals_result.message}"
+
+                proposals = proposals_result.data.get('items', []) if proposals_result.data else []
+
+                # Find proposal by name (case-insensitive search)
+                matching_proposals = []
+                for p in proposals:
+                    # Handle nested proposal structure - proposals come from enriched data
+                    proposal_entity = p.get('proposal')
+                    if proposal_entity:
+                        title = getattr(proposal_entity, 'name', '').lower()
+                        if proposal_name.lower() in title or title in proposal_name.lower():
+                            matching_proposals.append(p)
+
+                if matching_proposals:
+                    # Take the first match (most relevant)
+                    proposal_data = matching_proposals[0]
+
+                    # Extract proposal entity from enriched data
+                    proposal_entity = proposal_data.get('proposal')
+
+                    if proposal_entity:
+                        proposal_id = getattr(proposal_entity, 'id', None)
+                        title = getattr(proposal_entity, 'name', 'Unknown')
+
+                        if proposal_id:
+                            return {
+                                "message": f"Here's the form to edit '{title}'",
+                                "dynamic_components": [
+                                    build_dynamic_component(
+                                        component_type="form-proposal",
+                                        proposal_id=str(proposal_id)
+                                    )
+                                ]
+                            }
+                        else:
+                            return f"Error: Could not find ID for proposal '{title}'"
+                    else:
+                        return f"Error: Could not extract proposal entity from data"
+
+                else:
+                    # Return available proposals so user can see what's available
+                    available_proposals = []
+                    for p in proposals[:10]:
+                        proposal_entity = p.get('proposal')
+                        if proposal_entity:
+                            title = getattr(proposal_entity, 'name', 'Unknown')
+                            available_proposals.append(title)
+
+                    proposal_list = "\n".join([f"  • {title}" for title in available_proposals])
+
+                    return f"""❌ Proposal "{proposal_name}" not found in workspace {workspace_id}.
+
+Available proposals in this workspace:
+{proposal_list}
+
+Total proposals in workspace: {len(proposals)}
+
+Please try searching with a different proposal name or check the list above."""
+
+            return f"Error: Proposal service not available"
+
+        except Exception as e:
+            error_msg = f"Error showing proposal edit form for '{proposal_name}': {str(e)}"
+            if self.logger:
+                self.logger.error(error_msg)
+            return error_msg
+
 class ProposalTools:
     """Collection of proposal-related tools"""
 
@@ -1337,6 +1489,14 @@ class ProposalTools:
         """Get the list proposals by project tool instance"""
         return ListProposalsByProjectTool(proposal_service=self.proposal_service)
 
+    def get_create_proposal_tool(self) -> CreateProposalTool:
+        """Get the create proposal tool instance"""
+        return CreateProposalTool()
+
+    def get_edit_proposal_tool(self) -> EditProposalTool:
+        """Get the edit proposal tool instance"""
+        return EditProposalTool(proposal_service=self.proposal_service)
+
     def get_all_tools(self) -> list:
         """Get all proposal tools"""
         return [
@@ -1345,5 +1505,7 @@ class ProposalTools:
             self.get_list_approvals_tool(),
             self.get_proposal_context_tool(),
             self.get_proposal_details_tool(),
-            self.get_list_proposals_by_project_tool()
+            self.get_list_proposals_by_project_tool(),
+            self.get_create_proposal_tool(),
+            self.get_edit_proposal_tool()
         ]
