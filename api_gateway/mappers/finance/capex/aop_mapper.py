@@ -633,8 +633,8 @@ class AOPMapper(BaseDisplayMapper):
             formatted_project['allocated_budget_display'] = cls.format_currency(
                 project.get('allocated_budget', 0.0), currency
             )
-            formatted_project['spent_budget_display'] = cls.format_currency(
-                project.get('spent_budget', 0.0), currency
+            formatted_project['reserved_budget_display'] = cls.format_currency(
+                project.get('reserved_budget', 0.0), currency
             )
 
             formatted_projects.append(formatted_project)

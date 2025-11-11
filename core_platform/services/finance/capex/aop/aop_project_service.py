@@ -848,7 +848,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 project_planned = Decimal(0)
                 project_available = Decimal(0)
                 project_allocated = Decimal(0)
-                project_spent = Decimal(0)
+                project_reserved = Decimal(0)
 
                 if hasattr(project, 'years') and project.years:
                     # Find the year allocation for this fiscal year
@@ -857,13 +857,13 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                             project_planned = year_alloc.planned or Decimal(0)
                             project_available = year_alloc.available_amount  # Calculated property
                             project_allocated = year_alloc.allocated_amount or Decimal(0)
-                            project_spent = year_alloc.actuals_till_date or Decimal(0)
+                            project_reserved = year_alloc.reserved_amount or Decimal(0)
                             logger.info(
                                 f"   ✓ Project '{project.name}' - FY{fiscal_year} | "
                                 f"Planned: ₹{project_planned:,.0f} | "
                                 f"Available: ₹{project_available:,.0f} | "
                                 f"Allocated: ₹{project_allocated:,.0f} | "
-                                f"Spent: ₹{project_spent:,.0f}"
+                                f"Reserved: ₹{project_reserved:,.0f}"
                             )
                             break
                 else:
@@ -882,7 +882,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     "department_name": getattr(project, 'department_name', None),
                     "available_budget": float(project_available),  # Actual available (planned - allocated - reserved - spent)
                     "allocated_budget": float(project_allocated),  # Amount already allocated to proposals
-                    "spent_budget": float(project_spent)  # Actuals till date
+                    "reserved_budget": float(project_reserved)  # Amount reserved by pending proposals
                 })
 
             logger.info(
