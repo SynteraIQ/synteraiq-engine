@@ -156,10 +156,12 @@ class CrossUtilizationService:
         triggering_entity_id: UUID,
         requesting_entity_type: str,
         requesting_entity_id: UUID,
+        fiscal_year: int,
         request_type: str,
         requested_amount: Decimal,
         justification: str,
-        initiated_by: UUID
+        initiated_by: UUID,
+        requesting_department_id: Optional[UUID] = None
     ) -> CrossUtilizationRequest:
         """
         Create a new cross-utilization request.
@@ -172,10 +174,12 @@ class CrossUtilizationService:
             triggering_entity_id: ID of triggering entity
             requesting_entity_type: Who needs budget (e.g., "Department")
             requesting_entity_id: ID of requesting entity
+            fiscal_year: Fiscal year for budget tracking
             request_type: "internal" or "external"
             requested_amount: Amount requested
             justification: Why budget is needed
             initiated_by: User who created the request
+            requesting_department_id: Optional department context for HOD resolution
 
         Returns:
             Created CrossUtilizationRequest
@@ -209,6 +213,8 @@ class CrossUtilizationService:
             triggering_entity_id=triggering_entity_id,
             requesting_entity_type=requesting_entity_type,
             requesting_entity_id=requesting_entity_id,
+            requesting_department_id=requesting_department_id,
+            fiscal_year=fiscal_year,
             type=request_type,
             requested_amount=requested_amount,
             total_allocated=Decimal("0"),

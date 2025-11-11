@@ -109,27 +109,6 @@ class CapExWorkflowResolutionService:
             f"cross_util_type={proposal.cross_util_type}"
         )
 
-        # Check if cross-util is needed (internal or external)
-        is_external_cross_util = proposal.cross_util_type == 'external'
-        is_internal_cross_util = proposal.cross_util_type == 'internal'
-        needs_cross_util_steps = is_external_cross_util or is_internal_cross_util
-
-        # Get cross_util_request_id if it exists
-        cross_util_request_id = None
-        if needs_cross_util_steps:
-            from ..budget import CrossUtilizationService
-
-            cross_util_service = CrossUtilizationService(self.session)
-            cross_util_request_id = await cross_util_service.get_request_id_by_triggering_entity(
-                triggering_entity_type='CapExProposal',
-                triggering_entity_id=proposal.id
-            )
-
-            if cross_util_request_id:
-                logger.info(f"Found cross_util_request: {cross_util_request_id} (type={proposal.cross_util_type})")
-            else:
-                logger.warning(f"No cross_util_request found for proposal {proposal.id}")
-
         # Step 1: Check budget availability FIRST (if budgeted)
         # This determines if we need cross-util and the shortfall amount
         needs_cross_util = False
@@ -167,14 +146,75 @@ class CapExWorkflowResolutionService:
                     f"shortfall={budget_shortfall}"
                 )
 
-        # Step 2: Match approval matrix
-        # IMPORTANT: For cross-util, use shortfall amount instead of total amount
+        # Create CrossUtilizationRequest if needed and doesn't exist
+        cross_util_request_id = None
         if needs_cross_util and budget_shortfall > 0:
-            # Create a modified proposal copy with shortfall amount for matrix matching
-            matrix = await self._match_approval_matrix(proposal, override_amount=budget_shortfall)
-            logger.info(f"Matched approval matrix using shortfall amount: ₹{budget_shortfall:,.2f}")
+            from ..budget import CrossUtilizationService
+
+            cross_util_service = CrossUtilizationService(self.session)
+
+            # Check if request already exists
+            existing_request_id = await cross_util_service.get_request_id_by_triggering_entity(
+                triggering_entity_type='CapExProposal',
+                triggering_entity_id=proposal.id
+            )
+
+            if existing_request_id:
+                cross_util_request_id = existing_request_id
+                logger.info(f"✅ Found existing CrossUtilizationRequest: {cross_util_request_id}")
+            else:
+                # Create new CrossUtilizationRequest
+                logger.info(f"📝 Creating CrossUtilizationRequest for proposal {proposal.id}")
+
+                # Validate required fields
+                if not proposal.department_id:
+                    logger.error("Cannot create CrossUtilizationRequest: proposal has no department_id")
+                    raise BusinessException(
+                        message="Proposal must be linked to a department for cross-utilization",
+                        code="MISSING_DEPARTMENT"
+                    )
+
+                if not proposal.submitted_by:
+                    logger.error("Cannot create CrossUtilizationRequest: proposal has no submitted_by")
+                    raise BusinessException(
+                        message="Proposal must be submitted by a user",
+                        code="MISSING_SUBMITTER"
+                    )
+
+                cross_util_request = await cross_util_service.create_request(
+                    account_id=proposal.account_id,
+                    workspace_id=proposal.workspace_id,
+                    playbook_id=proposal.playbook_id,
+                    triggering_entity_type='CapExProposal',
+                    triggering_entity_id=proposal.id,
+                    requesting_entity_type='Department',
+                    requesting_entity_id=proposal.department_id,
+                    fiscal_year=proposal.fiscal_year,
+                    request_type=proposal.cross_util_type,  # 'internal' or 'external'
+                    requested_amount=budget_shortfall,
+                    justification=proposal.justification or f"Budget shortfall for proposal {proposal.proposal_no}",
+                    initiated_by=proposal.submitted_by,
+                    requesting_department_id=proposal.department_id  # Same as requesting_entity_id for department requests
+                )
+                cross_util_request_id = cross_util_request.id
+                logger.info(
+                    f"✅ Created CrossUtilizationRequest {cross_util_request_id} | "
+                    f"shortfall={budget_shortfall} | type={proposal.cross_util_type}"
+                )
+
+        # Step 2: Match approval matrix
+        # IMPORTANT: For cross-util, use shortfall amount AND cross-util matrices
+        if needs_cross_util and budget_shortfall > 0:
+            # Match cross-util approval matrix using shortfall amount
+            matrix = await self._match_approval_matrix(
+                proposal,
+                override_amount=budget_shortfall,
+                is_cross_util=True  # Match cross-util approval matrices
+            )
+            logger.info(f"Matched CROSS-UTIL approval matrix using shortfall amount: ₹{budget_shortfall:,.2f}")
         else:
-            matrix = await self._match_approval_matrix(proposal)
+            # Match regular proposal approval matrix
+            matrix = await self._match_approval_matrix(proposal, is_cross_util=False)
 
         approval_steps = []
 
@@ -261,7 +301,8 @@ class CapExWorkflowResolutionService:
     async def _match_approval_matrix(
         self,
         proposal: CapExProposal,
-        override_amount: Optional[Decimal] = None
+        override_amount: Optional[Decimal] = None,
+        is_cross_util: bool = False
     ) -> Optional[ApprovalMatrix]:
         """
         Find the highest-priority matrix that matches proposal conditions.
@@ -270,12 +311,15 @@ class CapExWorkflowResolutionService:
         - amount_min <= proposal.amount (converted to absolute rupees)
         - amount_max >= proposal.amount (converted to absolute rupees)
         - is_budgeted matches (if set)
+        - workflow_type: "cross_utilization" (if is_cross_util=True)
         - Other custom conditions in matrix.conditions JSON
 
         Args:
             proposal: The proposal to match
             override_amount: Optional amount to use instead of proposal.amount
                            (used for cross-util shortfall matching)
+            is_cross_util: If True, match cross-util approval matrices
+                          (with workflow_type="cross_utilization")
 
         Returns:
             Matching ApprovalMatrix or None if no match
@@ -304,6 +348,15 @@ class CapExWorkflowResolutionService:
             "amount": float(amount_in_rupees),  # Absolute rupees for matrix comparison
             "is_budgeted": (proposal.category == 'budgeted'),
         }
+
+        # Add workflow_type for cross-util proposals
+        if is_cross_util:
+            proposal_conditions["workflow_type"] = "cross_utilization"
+            logger.info("Matching CROSS-UTIL approval matrix (workflow_type=cross_utilization)")
+        else:
+            # For regular proposals, don't set workflow_type
+            # This allows matching matrices without workflow_type condition
+            pass
 
         if proposal.department_id:
             proposal_conditions["department_id"] = str(proposal.department_id)
@@ -569,218 +622,21 @@ class CapExWorkflowResolutionService:
         trigger_step_dict = trigger_step.dict()
         steps.append(_ensure_json_serializable(trigger_step_dict))
 
-        # Add cross-util approval steps if cross-util is needed
-        if needs_cross_util and proposal.cross_util_type in ['internal', 'external']:
-            logger.info(
-                f"┌─────────────────────────────────────────────────────────┐\n"
-                f"│ 🔄 ADDING CROSS-UTIL WORKFLOW STEPS                     │\n"
-                f"├─────────────────────────────────────────────────────────┤\n"
-                f"│ Type: {proposal.cross_util_type.upper():41s} │\n"
-                f"│ Request ID: {str(cross_util_request_id)[:36] if cross_util_request_id else 'None':36s}   │\n"
-                f"│ Shortfall: ₹{budget_shortfall:,.2f}                      │\n"
-                f"└─────────────────────────────────────────────────────────┘"
-            )
+        # Add standard approval steps from matrix
+        # For cross-util proposals, these steps come from the cross-util approval matrix
+        # which was matched using the shortfall amount
+        logger.info(f"Adding {len(approval_steps)} approval steps from matrix: {matrix.name}")
 
-            # REFACTOR NOTE: This hardcoded workflow should be replaced with CrossUtilWorkflowGenerator
-            # See: core_platform/services/finance/capex/workflow/cross_util_workflow_generator.py
-            # The generator already supports data-driven workflow from ApprovalMatrix
-            # Example usage:
-            #   workflow_generator = CrossUtilWorkflowGenerator(self.session)
-            #   cross_util_workflow = await workflow_generator.generate_workflow(
-            #       request_id=cross_util_request_id,
-            #       account_id=proposal.account_id
-            #   )
-            #   steps.extend(cross_util_workflow["steps"])
-
-            if proposal.cross_util_type == 'internal':
-                logger.info(f"  Creating INTERNAL cross-util workflow steps:")
-
-                # INTERNAL: HOD reviews initiator's project selections
-                logger.info(f"    1. HOD Review Step (review_internal_allocations)")
-                steps.append({
-                    "id": "cross_util_hod_review",
-                    "name": "HOD: Review Budget Allocation",
-                    "type": "approval",
-                    "agent_type": "approval",  # Use approval agent
-                    "assignment": {
-                        "type": "business_role",
-                        "role_code": "HOD",
-                        "role_name": "Head of Department"
-                    },
-                    "level": 0,
-                    "level_order": 1,
-                    "decision_type": "any",
-                    "sla_hours": 48,
-                    "allows_delegation": True,
-                    "inputs": {
-                        "operation": "approval",
-                        "entity_type": "CrossUtilizationRequest",
-                        "entity_id": str(cross_util_request_id) if cross_util_request_id else None,
-                        "business_role_code": "HOD",
-                        "department_id": str(proposal.department_id) if proposal.department_id else None,
-                        "action": "review_internal_allocations",
-                        "proposal_id": str(proposal.id)
-                    },
-                    "business_role_code": "HOD",
-                    "business_role_name": "Head of Department",
-                    "is_cross_util_step": True,
-                    "cross_util_type": "internal",
-                    "cross_util_action": "review_internal_allocations",
-                    "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
-                    "shortfall_amount": float(budget_shortfall),
-                    "required_amount": float(proposal.amount),
-                    "description": "HOD reviews and can edit initiator's budget source selections"
-                })
-
-                # SPG step (for internal) - In case HOD allocates less than required
-                # This step will be conditional - only executes if HOD's total < requested
-                logger.info(f"    2. SPG Step (allocate_remaining_sources) [CONDITIONAL]")
-                steps.append({
-                    "id": "cross_util_spg_internal",
-                    "name": "SPG: Allocate Remaining Budget",
-                    "type": "approval",
-                    "agent_type": "approval",  # Use approval agent
-                    "assignment": {
-                        "type": "business_role",
-                        "role_code": "SPG",
-                        "role_name": "Strategic Planning Group"
-                    },
-                    "level": 1,
-                    "level_order": 1,
-                    "decision_type": "any",
-                    "sla_hours": 72,
-                    "allows_delegation": True,
-                    "inputs": {
-                        "operation": "approval",
-                        "entity_type": "CrossUtilizationRequest",
-                        "entity_id": str(cross_util_request_id) if cross_util_request_id else None,
-                        "business_role_code": "SPG",
-                        "action": "allocate_remaining_sources",
-                        "proposal_id": str(proposal.id),
-                        "conditional": True,
-                        "condition": "hod_allocated_partial"
-                    },
-                    "business_role_code": "SPG",
-                    "business_role_name": "Strategic Planning Group",
-                    "is_cross_util_step": True,
-                    "cross_util_type": "internal",
-                    "cross_util_action": "allocate_remaining_sources",
-                    "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
-                    "shortfall_amount": float(budget_shortfall),
-                    "required_amount": float(proposal.amount),
-                    "description": "SPG allocates remaining budget if HOD's allocation was insufficient",
-                    "conditional": True,  # Only runs if HOD allocated < requested
-                    "condition": "hod_allocated_partial"
-                })
-
-            elif proposal.cross_util_type == 'external':
-                logger.info(f"  Creating EXTERNAL cross-util workflow steps:")
-
-                # EXTERNAL FLOW:
-                # 1. Initiator HOD approves cross-util request
-                # 2. SPG allocates from donor departments
-                # 3. [PLACEHOLDER] Donor HODs + Senior approvals (dynamic)
-                # 4. Main proposal approval chain
-
-                # Step 1: Initiator HOD - Approve Cross-Util Request
-                logger.info(f"    1. Initiator HOD Approval (approve cross-util request)")
-                steps.append({
-                    "id": "cross_util_initiator_hod",
-                    "name": "Initiator HOD: Approve Cross-Utilization Request",
-                    "type": "approval",
-                    "agent_type": "approval",  # Use approval agent
-                    "inputs": {
-                        "operation": "approval",
-                        "entity_type": "CrossUtilizationRequest",
-                        "entity_id": str(cross_util_request_id) if cross_util_request_id else None,
-                        "business_role_code": "HOD",
-                        "department_id": str(proposal.department_id) if proposal.department_id else None,
-                        "action": "approve_cross_util_initiation",
-                        "proposal_id": str(proposal.id)
-                    },
-                    "level_order": 0,
-                    "business_role_code": "HOD",
-                    "business_role_name": "Head of Department (Initiator's)",
-                    "is_cross_util_step": True,
-                    "cross_util_type": "external",
-                    "cross_util_action": "approve_cross_util_initiation",
-                    "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
-                    "shortfall_amount": float(budget_shortfall),
-                    "required_amount": float(proposal.amount),
-                    "description": "Initiator's HOD approves requesting budget from other departments",
-                    "metadata": {
-                        "approval_type": "cross_util_initiation",
-                        "department_id": str(proposal.department_id) if proposal.department_id else None
-                    }
-                })
-
-                # Step 2: SPG - Allocate Budget Sources
-                logger.info(f"    2. SPG Allocation Step (allocate_budget_sources)")
-                steps.append({
-                    "id": "cross_util_spg",
-                    "name": "SPG: Allocate Budget Sources",
-                    "type": "approval",
-                    "agent_type": "approval",  # Use approval agent
-                    "inputs": {
-                        "operation": "approval",
-                        "entity_type": "CrossUtilizationRequest",
-                        "entity_id": str(cross_util_request_id) if cross_util_request_id else None,
-                        "business_role_code": "SPG",
-                        "action": "allocate_budget_sources",
-                        "proposal_id": str(proposal.id),
-                        "triggers_dynamic_injection": True
-                    },
-                    "level_order": 1,
-                    "business_role_code": "SPG",
-                    "business_role_name": "Strategic Planning Group",
-                    "is_cross_util_step": True,
-                    "cross_util_type": "external",
-                    "cross_util_action": "allocate_budget_sources",
-                    "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
-                    "shortfall_amount": float(budget_shortfall),
-                    "required_amount": float(proposal.amount),
-                    "description": "SPG selects AOP projects from donor departments to cover shortfall",
-                    "metadata": {
-                        "triggers_dynamic_injection": True  # This step triggers donor HOD injection
-                    }
-                })
-
-                # Step 3: PLACEHOLDER for Dynamic Donor HOD + Senior Approvals
-                logger.info(f"    3. Placeholder for dynamic approvals (donor HODs + seniors)")
-                steps.append({
-                    "id": "cross_util_dynamic_placeholder",
-                    "name": "Pending: Donor Department Approvals",
-                    "type": "placeholder",
-                    "agent_type": "workflow",  # Use workflow agent for step injection
-                    "inputs": {
-                        "operation": "dynamic_injection",
-                        "entity_type": "CrossUtilizationRequest",
-                        "entity_id": str(cross_util_request_id) if cross_util_request_id else None,
-                        "depends_on": "cross_util_spg",
-                        "replacement_trigger": "spg_allocation_complete"
-                    },
-                    "level_order": 2,
-                    "is_placeholder": True,
-                    "is_cross_util_step": True,
-                    "cross_util_type": "external",
-                    "description": (
-                        "After SPG allocates budget, donor department HODs must approve "
-                        "the budget transfer. Senior leadership approval may also be required "
-                        "based on the cross-utilization amount. These approval steps will be "
-                        "added automatically after SPG completes allocation."
-                    ),
-                    "metadata": {
-                        "will_be_replaced": True,
-                        "estimated_steps": "2-8 steps (depends on SPG allocation)",
-                        "depends_on": "cross_util_spg",
-                        "replacement_trigger": "spg_allocation_complete"
-                    }
-                })
-
-        # Add standard approval steps (already typed from _resolve_approval_steps)
-        # Steps are already ApprovalStepConfig dicts with all fields properly set
-        # including metadata with business_role_id, business_role_code, business_role_name
+        # Add approval steps from matrix with optional cross-util metadata
         for step in approval_steps:
+            # Add cross-util metadata to each step if this is a cross-util proposal
+            if needs_cross_util:
+                step['is_cross_util_step'] = True
+                step['cross_util_type'] = proposal.cross_util_type
+                step['cross_util_request_id'] = str(cross_util_request_id) if cross_util_request_id else None
+                step['shortfall_amount'] = float(budget_shortfall)
+                step['required_amount'] = float(proposal.amount)
+
             steps.append(step)
 
         # Generate complete workflow definition (simplified - no chain references)
