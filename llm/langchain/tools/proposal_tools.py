@@ -1306,6 +1306,44 @@ Please try searching with a different proposal name or check the list above."""
 
         return status_map.get(status.lower(), 'Status-specific next steps to be determined')
 
+class CreateProposalInput(BaseModel):
+    """No input parameters needed - just triggers the proposal creation form"""
+    pass
+
+class CreateProposalTool(BaseTool):
+    name: str = "create_proposal"
+    description: str = "Create a new CapEx proposal with an interactive form. Use this when the user wants to create, submit, or start a new proposal."
+    args_schema: Type[BaseModel] = CreateProposalInput
+
+    logger: Any = Field(default=None, exclude=True)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.logger = get_logger(__name__)
+
+    def _run(self) -> str:
+        """Create proposal synchronously"""
+        return "Use async version for actual data"
+
+    async def _arun(self) -> Dict[str, Any]:
+        """Show proposal creation form"""
+        try:
+            if self.logger:
+                self.logger.info("Showing proposal creation form")
+
+            return {
+                "message": "Here's the form to create a new proposal",
+                "dynamic_components": [
+                    build_dynamic_component(component_type="form-proposal")
+                ]
+            }
+
+        except Exception as e:
+            error_msg = f"Error showing proposal creation form: {str(e)}"
+            if self.logger:
+                self.logger.error(error_msg)
+            return {"message": error_msg}
+
 class ProposalTools:
     """Collection of proposal-related tools"""
 
@@ -1345,6 +1383,10 @@ class ProposalTools:
         """Get the list proposals by project tool instance"""
         return ListProposalsByProjectTool(proposal_service=self.proposal_service)
 
+    def get_create_proposal_tool(self) -> CreateProposalTool:
+        """Get the create proposal tool instance"""
+        return CreateProposalTool()
+
     def get_all_tools(self) -> list:
         """Get all proposal tools"""
         return [
@@ -1353,5 +1395,6 @@ class ProposalTools:
             self.get_list_approvals_tool(),
             self.get_proposal_context_tool(),
             self.get_proposal_details_tool(),
-            self.get_list_proposals_by_project_tool()
+            self.get_list_proposals_by_project_tool(),
+            self.get_create_proposal_tool()
         ]
