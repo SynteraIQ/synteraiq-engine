@@ -189,20 +189,7 @@ class CrossUtilizationService:
         if not playbook:
             raise ResourceNotFoundException(f"Playbook not found: {playbook_id}")
 
-        # Validate cross-utilization is enabled
-        manifest = playbook.manifest or {}
-        cu_config = manifest.get('cross_utilization', {})
-        if not cu_config.get('enabled', False):
-            raise BusinessException(
-                f"Cross-utilization is not enabled for playbook '{playbook.name}'"
-            )
-
-        # Validate request type
-        if request_type == 'internal' and not cu_config.get('allow_internal', True):
-            raise BusinessException("Internal cross-utilization is not allowed")
-
-        if request_type == 'external' and not cu_config.get('allow_external', True):
-            raise BusinessException("External cross-utilization is not allowed")
+        # Cross-utilization manifest checks removed - no longer blocking based on playbook config
 
         # Create request
         request = await self.request_repo.create(
