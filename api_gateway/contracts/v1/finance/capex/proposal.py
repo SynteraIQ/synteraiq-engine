@@ -1189,6 +1189,32 @@ class ProposalListItemResponse(BaseResponse):
         description="Formatted total cost"
     )
 
+    # ========== Budget Allocation (from AOP Project) ==========
+    budget_available: Optional[float] = Field(
+        None,
+        description="Available budget from AOP project allocation"
+    )
+    budget_allocated: Optional[float] = Field(
+        None,
+        description="Already allocated budget from AOP project"
+    )
+    budget_reserved: Optional[float] = Field(
+        None,
+        description="Reserved/locked budget from AOP project"
+    )
+    budget_available_display: Optional[str] = Field(
+        None,
+        description="Formatted available budget"
+    )
+    budget_allocated_display: Optional[str] = Field(
+        None,
+        description="Formatted allocated budget"
+    )
+    budget_reserved_display: Optional[str] = Field(
+        None,
+        description="Formatted reserved budget"
+    )
+
     # ========== People ==========
     submitted_by: Optional[str] = Field(
         None,

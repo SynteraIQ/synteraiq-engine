@@ -2376,6 +2376,16 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         users_map = await self.batch_fetch_users(user_ids)
         departments_map = await self.batch_fetch_departments(department_ids)
 
+        # Batch fetch budget allocations for AOP projects
+        budget_allocations_map = {}
+        if aop_project_ids:
+            from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+            budget_repo = BudgetAllocationRepository(self.session)
+            budget_allocations_map = await budget_repo.find_by_aop_projects_batch(
+                list(aop_project_ids),
+                fiscal_year=None  # Get latest allocation regardless of year
+            )
+
         # Always try to fetch workflow runs for proposals
         workflow_runs_map = {}
         workflow_data_map = {}
@@ -2440,6 +2450,11 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 status=proposal.status
             )
 
+            # Get budget allocation for this proposal's AOP project
+            budget_allocation = None
+            if proposal.aop_project_id:
+                budget_allocation = budget_allocations_map.get(proposal.aop_project_id)
+
             # Build enriched data using pre-calculated values
             enriched = {
                 # Core entity
@@ -2469,6 +2484,11 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
                 # TAT display
                 'tat_display': tat_display,
+
+                # Budget allocation data (Available, Allocated, Reserved)
+                'budget_available': float(budget_allocation.available_budget) if budget_allocation else None,
+                'budget_allocated': float(budget_allocation.allocated_amount) if budget_allocation else None,
+                'budget_reserved': float(budget_allocation.reserved) if budget_allocation else None,
             }
 
             enriched_proposals.append(enriched)

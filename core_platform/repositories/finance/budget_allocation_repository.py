@@ -465,6 +465,50 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
+    async def find_by_aop_projects_batch(
+        self,
+        aop_project_ids: List[UUID],
+        fiscal_year: Optional[int] = None
+    ) -> Dict[UUID, BudgetAllocation]:
+        """
+        Batch fetch budget allocations for multiple AOP projects.
+
+        Prevents N+1 query problems when loading budget data for proposals list.
+
+        Args:
+            aop_project_ids: List of AOP project IDs
+            fiscal_year: Optional fiscal year filter
+
+        Returns:
+            Dict mapping aop_project_id to BudgetAllocation
+        """
+        if not aop_project_ids:
+            return {}
+
+        stmt = select(BudgetAllocation).where(
+            and_(
+                BudgetAllocation.aop_project_id.in_(aop_project_ids),
+                BudgetAllocation.is_active == True
+            )
+        )
+
+        if fiscal_year:
+            stmt = stmt.where(BudgetAllocation.fiscal_year == fiscal_year)
+
+        stmt = stmt.options(
+            selectinload(BudgetAllocation.aop_project),
+            selectinload(BudgetAllocation.department)
+        )
+
+        result = await self.session.execute(stmt)
+        allocations = result.scalars().all()
+
+        return {
+            alloc.aop_project_id: alloc
+            for alloc in allocations
+            if alloc.aop_project_id
+        }
+
     async def list_available_budgets(
         self,
         account_id: UUID,
