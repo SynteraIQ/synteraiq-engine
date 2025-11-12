@@ -30,6 +30,7 @@ from flow.temporal.activities.workflow_persistence import (
     record_step_started,
     record_step_completed,
     record_workflow_completed,
+    record_workflow_held,
     update_workflow_current_step_activity,
     get_workflow_step_statuses,
 )
@@ -139,6 +140,7 @@ class WorkflowWorker:
                 record_step_started,
                 record_step_completed,
                 record_workflow_completed,
+                record_workflow_held,
                 update_workflow_current_step_activity,
                 get_workflow_step_statuses,
                 # Workflow tracking

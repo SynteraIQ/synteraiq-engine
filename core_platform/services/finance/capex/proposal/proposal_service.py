@@ -583,7 +583,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
                 # Try to find the year (assumes current fiscal year for now)
                 # In production, fiscal_year should be passed as parameter
-                aop_years = await aop_year_repo.get_by_project_id(aop_project_id)
+                aop_years = await aop_year_repo.list_by_project(aop_project_id)
 
                 if aop_years:
                     # Use the first year (or match by fiscal_year when available)
@@ -1007,17 +1007,27 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         if currency is None:
             currency = 'Lacs'  # Default currency
 
-        # Filter out fields that don't exist in the entity or are passed explicitly
-        invalid_fields = {
-            'alternatives_considered', 'risk_assessment', 'expected_completion_date'
-        }
+        # Filter out fields that are passed explicitly as constructor arguments
+        # Note: API-level fields like idempotency_key are already filtered by contract.to_service_dict()
         explicit_fields = {
             'name', 'description', 'amount', 'category', 'priority', 'justification',
             'account_id', 'workspace_id', 'aop_project_id', 'department_id',
-            'status', 'proposal_no', 'fiscal_year', 'created_by'
+            'status', 'proposal_no', 'fiscal_year', 'created_by', 'currency'
         }
         filtered_additional = {k: v for k, v in additional_data.items()
-                             if k not in invalid_fields and k not in explicit_fields}
+                             if k not in explicit_fields}
+
+        # Debug: Log if cross_util_initiator_selections is present
+        cross_util_selections = None
+        if 'cross_util_initiator_selections' in filtered_additional:
+            cross_util_selections = filtered_additional['cross_util_initiator_selections']
+            count = len(cross_util_selections) if cross_util_selections else 0
+            self.logger.info(
+                f"🔍 [PROPOSAL-CREATE] cross_util_initiator_selections found in filtered_additional: "
+                f"{count} selections - {cross_util_selections}"
+            )
+        else:
+            self.logger.info(f"🔍 [PROPOSAL-CREATE] filtered_additional keys: {list(filtered_additional.keys())}")
 
         # account_id is now passed as a parameter (required)
         # workspace_id is optional (None for account-level operations)
@@ -1071,6 +1081,12 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             created_by=created_by,
             **filtered_additional
         )
+
+        # Explicitly set cross_util_initiator_selections if present
+        # (SQLAlchemy sometimes doesn't pick it up from **kwargs)
+        if cross_util_selections is not None:
+            proposal.cross_util_initiator_selections = cross_util_selections
+            self.logger.info(f"✅ [PROPOSAL-CREATE] Explicitly set cross_util_initiator_selections on proposal entity")
 
         session.add(proposal)
         # FastAPI will commit at end of request - no manual flush needed
@@ -2399,10 +2415,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             approver = users_map.get(proposal.approved_by) if proposal.approved_by else None
 
             # Debug logging for this proposal
-            logger.info(f"🔍 Proposal {proposal.id} ({proposal.proposal_no}):")
-            logger.info(f"  created_by={proposal.created_by}, creator_found={creator is not None}")
+            logger.debug(f"🔍 Proposal {proposal.id} ({proposal.proposal_no}):")
+            logger.debug(f"  created_by={proposal.created_by}, creator_found={creator is not None}")
             if creator:
-                logger.info(f"  creator_display_name={creator.get('display_name')}")
+                logger.debug(f"  creator_display_name={creator.get('display_name')}")
             else:
                 logger.warning(f"  ⚠️ Creator not found in users_map! created_by={proposal.created_by}")
 

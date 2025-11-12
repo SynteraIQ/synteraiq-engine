@@ -137,11 +137,6 @@ class CreateProposalRequest(BaseRequest):
         example="high"
     )
 
-    expected_completion_date: Optional[datetime] = Field(
-        None,
-        description="Expected project completion date"
-    )
-
     # Workflow Integration
     workflow_definition_id: Optional[UUID] = Field(
         None,

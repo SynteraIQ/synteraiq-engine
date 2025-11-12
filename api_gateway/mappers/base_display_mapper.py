@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 import re
+import pytz
 
 from core_platform.constants import (
     STEP_STATUS_SEMANTIC_MAP,
@@ -35,6 +36,37 @@ class BaseDisplayMapper:
     """
 
     @staticmethod
+    def convert_to_account_timezone(dt: datetime, account_timezone: Optional[str] = None) -> datetime:
+        """
+        Convert a datetime to the account's timezone.
+
+        Args:
+            dt: Datetime to convert (assumed to be in UTC if timezone-naive)
+            account_timezone: Account timezone string (e.g., 'Asia/Kolkata', 'America/New_York')
+                            If None, returns the original datetime
+
+        Returns:
+            Datetime converted to account timezone
+        """
+        if not dt or not account_timezone:
+            return dt
+
+        try:
+            # Parse timezone string
+            tz = pytz.timezone(account_timezone)
+
+            # Ensure datetime is timezone-aware (assume UTC if naive)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+
+            # Convert to account timezone
+            return dt.astimezone(tz)
+
+        except Exception:
+            # If timezone conversion fails, return original datetime
+            return dt
+
+    @staticmethod
     def format_file_size(size_bytes: Optional[int]) -> str:
         """
         Format file size in human-readable format.
@@ -58,13 +90,14 @@ class BaseDisplayMapper:
             size_bytes /= 1024.0
         return f"{size_bytes:.1f} PB"
 
-    @staticmethod
-    def format_relative_time(dt: Optional[Union[datetime, str]]) -> str:
+    @classmethod
+    def format_relative_time(cls, dt: Optional[Union[datetime, str]], account_timezone: Optional[str] = None) -> str:
         """
         Format datetime as relative time.
 
         Args:
             dt: Datetime to format (can be datetime object or ISO string)
+            account_timezone: Optional account timezone for display (e.g., 'Asia/Kolkata')
 
         Returns:
             Relative time string like "2 hours ago" or "Just now"
@@ -104,20 +137,22 @@ class BaseDisplayMapper:
             days = total_seconds // 86400
             return f"{days} day{'s' if days != 1 else ''} ago"
         else:
-            # For longer periods, just show the formatted date
-            return dt.strftime("%b %d, %Y")
+            # For longer periods, convert to account timezone and show formatted date
+            dt_local = cls.convert_to_account_timezone(dt, account_timezone)
+            return dt_local.strftime("%b %d, %Y")
 
-    @staticmethod
-    def format_display_date(dt: Optional[Union[datetime, str]], format_style: str = "indian") -> str:
+    @classmethod
+    def format_display_date(cls, dt: Optional[Union[datetime, str]], format_style: str = "indian", account_timezone: Optional[str] = None) -> str:
         """
         Format datetime for display based on locale preference.
 
         Args:
             dt: Datetime to format (can be datetime object or ISO string)
             format_style: "indian" (DD/MM/YYYY) or "us" (MM/DD/YYYY)
+            account_timezone: Optional account timezone for display (e.g., 'Asia/Kolkata')
 
         Returns:
-            Formatted date string
+            Formatted date string in the account's timezone
         """
         if not dt:
             return ""
@@ -133,27 +168,31 @@ class BaseDisplayMapper:
         if not isinstance(dt, datetime):
             return str(dt)
 
+        # Convert to account timezone if provided
+        dt_local = cls.convert_to_account_timezone(dt, account_timezone)
+
         if format_style == "indian":
             # Indian format: DD/MM/YYYY at HH:MM
-            return dt.strftime("%d/%m/%Y at %H:%M")
+            return dt_local.strftime("%d/%m/%Y at %H:%M")
         elif format_style == "us":
             # US format: Dec 1, 2024 at 10:30 AM
-            return dt.strftime("%b %d, %Y at %I:%M %p")
+            return dt_local.strftime("%b %d, %Y at %I:%M %p")
         else:
             # ISO format as fallback
-            return dt.isoformat()
+            return dt_local.isoformat()
 
-    @staticmethod
-    def format_date_only(dt: Optional[datetime], format_style: str = "indian") -> str:
+    @classmethod
+    def format_date_only(cls, dt: Optional[datetime], format_style: str = "indian", account_timezone: Optional[str] = None) -> str:
         """
         Format date without time.
 
         Args:
             dt: Datetime to format
             format_style: "indian" (DD/MM/YYYY) or "us" (MM/DD/YYYY)
+            account_timezone: Optional account timezone for display (e.g., 'Asia/Kolkata')
 
         Returns:
-            Formatted date string
+            Formatted date string in the account's timezone
         """
         if not dt:
             return ""
@@ -161,12 +200,15 @@ class BaseDisplayMapper:
         if not isinstance(dt, datetime):
             return str(dt)
 
+        # Convert to account timezone if provided
+        dt_local = cls.convert_to_account_timezone(dt, account_timezone)
+
         if format_style == "indian":
-            return dt.strftime("%d/%m/%Y")
+            return dt_local.strftime("%d/%m/%Y")
         elif format_style == "us":
-            return dt.strftime("%m/%d/%Y")
+            return dt_local.strftime("%m/%d/%Y")
         else:
-            return dt.strftime("%Y-%m-%d")
+            return dt_local.strftime("%Y-%m-%d")
 
     @staticmethod
     def get_fiscal_year_display(fiscal_year: Optional[str]) -> str:

@@ -50,11 +50,13 @@ class RouteHandler:
             request_data: Dict[str, Any] = Body(...),
             handler: RouteHandler = Depends()
         ):
-            # Validate input
-            is_valid, validated_data, error_msg = ProposalValidator.validate_create(request_data)
-            if not is_valid:
-                return handler.validation_error(error_msg)
-            
+            # Validate input using Pydantic contract
+            try:
+                contract = CreateProposalRequest(**request_data)
+                validated_data = contract.model_dump(exclude_unset=False, exclude_none=False)
+            except Exception as e:
+                return handler.validation_error(f"Validation error: {str(e)}")
+
             # Execute with automatic error handling
             return await handler.execute(
                 operation_name="create_proposal",

@@ -24,7 +24,6 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.middleware.rbac_access_middleware import RBACAccessMiddleware
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
-from api_gateway.validators.finance.capex import ProposalValidator
 from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
 from api_gateway.mappers.finance.capex.attachment import AttachmentMapper
 from api_gateway.utils.pagination_helper import build_paginated_response
@@ -251,12 +250,26 @@ async def create_proposal(
             status_code=400
         )
 
-    # Validate request data
-    is_valid, validated_data, error_message = ProposalValidator.validate_creation(request_data)
+    # Debug: Log raw request_data BEFORE Pydantic validation
+    logger.info(f"🔍 [API-CREATE] RAW request_data keys: {list(request_data.keys())}")
+    if 'cross_util_initiator_selections' in request_data:
+        logger.info(f"🔍 [API-CREATE] RAW cross_util_initiator_selections: {request_data['cross_util_initiator_selections']}")
+    else:
+        logger.info(f"🔍 [API-CREATE] RAW request_data does NOT contain cross_util_initiator_selections")
 
-    if not is_valid:
+    # Validate request data using Pydantic contract directly
+    try:
+        from api_gateway.contracts.v1.finance.capex.proposal import CreateProposalRequest
+        contract = CreateProposalRequest(**request_data)
+        validated_data = contract.to_service_dict(exclude_unset=False)
+
+        # Debug: Log what to_service_dict() returned
+        logger.info(f"🔍 [API-CREATE] to_service_dict() returned keys: {list(validated_data.keys())}")
+        if 'cross_util_initiator_selections' in validated_data:
+            logger.info(f"🔍 [API-CREATE] cross_util_initiator_selections from to_service_dict: {validated_data['cross_util_initiator_selections']}")
+    except Exception as e:
         handler.error_response(
-            message=error_message,
+            message=f"Validation error: {str(e)}",
             code="VALIDATION_ERROR",
             status_code=400
         )
@@ -282,6 +295,12 @@ async def create_proposal(
     if "total_budget" in validated_data and validated_data["total_budget"] is not None:
         from decimal import Decimal
         validated_data["total_budget"] = Decimal(str(validated_data["total_budget"]))
+
+    # Debug: Log cross_util_initiator_selections at API layer
+    if 'cross_util_initiator_selections' in validated_data:
+        logger.info(f"🔍 [API-CREATE] cross_util_initiator_selections in validated_data: {validated_data['cross_util_initiator_selections']}")
+    else:
+        logger.info(f"🔍 [API-CREATE] cross_util_initiator_selections NOT in validated_data. Keys: {list(validated_data.keys())}")
 
     # Execute proposal creation with service
     service_result = await handler.execute_service(
@@ -425,12 +444,14 @@ async def update_proposal(
 
     handler = ServiceHandler(session, current_user)
 
-    # Validate update data
-    is_valid, validated_data, error_msg = ProposalValidator.validate_update(request_body)
-
-    if not is_valid:
+    # Validate update data using Pydantic contract directly
+    try:
+        from api_gateway.contracts.v1.finance.capex.proposal import UpdateProposalRequest
+        contract = UpdateProposalRequest(**request_body)
+        validated_data = contract.to_service_dict(exclude_unset=True)
+    except Exception as e:
         handler.error_response(
-            message=error_msg,
+            message=f"Validation error: {str(e)}",
             code="VALIDATION_ERROR",
             status_code=400
         )

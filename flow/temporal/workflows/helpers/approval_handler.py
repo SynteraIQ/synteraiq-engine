@@ -83,6 +83,11 @@ async def wait_for_approval_decision(
                 "decided_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at)
             })
 
+            # Store project selections if provided (for cross-util HOD allocations)
+            if decision.project_selections:
+                workflow_state.outputs[step.id]["project_selections"] = decision.project_selections
+                workflow.logger.info(f"💰 Project selections received: {len(decision.project_selections)} projects")
+
             workflow.logger.info(f"Approval decision received: {decision.decision}")
 
             # Handle hold first - it may change the decision
@@ -101,8 +106,17 @@ async def wait_for_approval_decision(
                     status="on_hold"
                 )
 
-                # Note: Entity status updates for hold/release removed
-                # The step status update (line 102) is sufficient for UI to show hold state
+                # Update entity status (proposal) to on_hold via lifecycle handler
+                await workflow.execute_activity(
+                    "record_workflow_held",
+                    args=[{
+                        "workflow_run_id": str(workflow_run_id),
+                        "step_id": step.id,
+                        "reason": decision.comment
+                    }],
+                    task_queue=ACTIVITY_TASK_QUEUE,
+                    start_to_close_timeout=timedelta(seconds=30)
+                )
 
                 # Wait for release or final decision (approve/reject)
                 workflow.logger.info(f"⏸️  Step on hold - waiting for release or final decision")
@@ -129,8 +143,16 @@ async def wait_for_approval_decision(
                         status="waiting"
                     )
 
-                    # Note: Entity status updates for hold/release removed
-                    # The step status update (line 131) is sufficient for UI
+                    # Update entity status (proposal) back to pending_approval via lifecycle handler
+                    await workflow.execute_activity(
+                        "record_workflow_released",
+                        args=[{
+                            "workflow_run_id": str(workflow_run_id),
+                            "step_id": step.id
+                        }],
+                        task_queue=ACTIVITY_TASK_QUEUE,
+                        start_to_close_timeout=timedelta(seconds=30)
+                    )
 
                     # Clear the release decision so wait_condition doesn't retrigger
                     del approval_decisions[step.id]
@@ -159,6 +181,44 @@ async def wait_for_approval_decision(
 
         if decision.decision == "approved":
             workflow.logger.info(f"✅ [APPROVAL-HANDLER] Approval received for step {step.id}")
+
+            # Save HOD project selections if provided (cross-util flow)
+            if decision.project_selections and len(decision.project_selections) > 0:
+                workflow.logger.info(
+                    f"💰 Saving HOD allocations | "
+                    f"step={step.id} | "
+                    f"projects={len(decision.project_selections)} | "
+                    f"total_amount={sum(s.get('amount', 0) for s in decision.project_selections)}"
+                )
+
+                try:
+                    # Call activity to save allocations and calculate shortfall
+                    allocation_result = await workflow.execute_activity(
+                        "save_hod_cross_util_allocations",
+                        args=[{
+                            "step_id": step.id,
+                            "workflow_run_id": str(workflow_run_id),
+                            "project_selections": decision.project_selections,
+                            "allocated_by": str(decision.actor_id),
+                            "context": workflow_state.context
+                        }],
+                        task_queue=ACTIVITY_TASK_QUEUE,
+                        start_to_close_timeout=timedelta(seconds=60)
+                    )
+
+                    # Update workflow context with shortfall info for SPG condition evaluation
+                    if allocation_result:
+                        workflow_state.context["shortfall_after_hod"] = allocation_result.get("remaining_shortfall", 0)
+                        workflow_state.context["hod_allocated_amount"] = allocation_result.get("total_allocated", 0)
+
+                        workflow.logger.info(
+                            f"📊 HOD Allocation Summary | "
+                            f"allocated={allocation_result.get('total_allocated', 0)} | "
+                            f"remaining_shortfall={allocation_result.get('remaining_shortfall', 0)}"
+                        )
+                except Exception as e:
+                    workflow.logger.error(f"❌ Failed to save HOD allocations: {e}")
+                    # Continue with approval even if allocation save fails (can be retried)
 
             # Update step status to approved in database
             workflow.logger.info(

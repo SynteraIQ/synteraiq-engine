@@ -162,11 +162,14 @@ class CapExWorkflowResolutionService:
                 )
                 logger.info(f"Saved budget shortfall to proposal: {budget_shortfall}")
 
-                logger.warning(
-                    f"💰 Budget shortfall detected | "
-                    f"required={proposal.amount} | "
-                    f"available={budget_status['available']} | "
-                    f"shortfall={budget_shortfall}"
+                logger.info(
+                    f"💰 Budget Check Results | "
+                    f"proposal={proposal.id} | "
+                    f"available={budget_status['available']} {proposal.currency} | "
+                    f"required={proposal.amount} {proposal.currency} | "
+                    f"shortfall={budget_shortfall} {proposal.currency} | "
+                    f"needs_cross_util={needs_cross_util} | "
+                    f"cross_util_type={proposal.cross_util_type}"
                 )
 
         # Create CrossUtilizationRequest if needed and doesn't exist
@@ -203,6 +206,15 @@ class CapExWorkflowResolutionService:
                         message="Proposal must be submitted by a user",
                         code="MISSING_SUBMITTER"
                     )
+
+                logger.info(
+                    f"🔄 Creating CrossUtilizationRequest | "
+                    f"proposal={proposal.id} | "
+                    f"type={proposal.cross_util_type} | "
+                    f"shortfall={budget_shortfall} {proposal.currency} | "
+                    f"department={proposal.department_id} | "
+                    f"fiscal_year={proposal.fiscal_year}"
+                )
 
                 cross_util_request = await cross_util_service.create_request(
                     account_id=proposal.account_id,
@@ -246,11 +258,13 @@ class CapExWorkflowResolutionService:
             amount_for_display = budget_shortfall if (needs_cross_util and budget_shortfall > 0) else proposal.amount
             formatted_amount = format_currency(Decimal(str(amount_for_display)), proposal.currency or 'Lacs')
             logger.error(
-                f"No approval matrix configured for proposal | "
+                f"❌ NO APPROVAL MATRIX MATCHED | "
+                f"proposal={proposal.id} | "
                 f"amount={formatted_amount} | "
                 f"category={proposal.category} | "
                 f"is_budgeted={proposal.category == 'budgeted'} | "
-                f"cross_util={needs_cross_util} | "
+                f"is_cross_util={needs_cross_util} | "
+                f"workflow_type={'cross_utilization' if needs_cross_util else 'proposal'} | "
                 f"workspace={proposal.workspace_id}"
             )
             raise BusinessException(
@@ -261,7 +275,16 @@ class CapExWorkflowResolutionService:
                 code="NO_APPROVAL_MATRIX"
             )
         else:
-            logger.info(f"Matched matrix: {matrix.name} (priority={matrix.priority})")
+            amount_for_display = budget_shortfall if (needs_cross_util and budget_shortfall > 0) else proposal.amount
+            formatted_amount = format_currency(Decimal(str(amount_for_display)), proposal.currency or 'Lacs')
+            logger.info(
+                f"✅ APPROVAL MATRIX MATCHED | "
+                f"matrix_id={matrix.id} | "
+                f"matrix_name={matrix.name} | "
+                f"priority={matrix.priority} | "
+                f"approval_levels={len(matrix.approval_levels)} | "
+                f"amount_matched={formatted_amount}"
+            )
 
             # Step 3: Check approval levels from JSON
             if not matrix.approval_levels or len(matrix.approval_levels) == 0:
@@ -356,16 +379,13 @@ class CapExWorkflowResolutionService:
         amount_to_match = override_amount if override_amount is not None else proposal.amount
         amount_in_rupees = self._convert_to_absolute_rupees(amount_to_match, proposal.currency)
 
-        if override_amount is not None:
-            logger.info(
-                f"Matching approval matrix with OVERRIDE amount (shortfall): "
-                f"{override_amount} {proposal.currency} → ₹{amount_in_rupees:,.0f} (absolute)"
-            )
-        else:
-            logger.info(
-                f"Converted proposal amount for matrix matching: "
-                f"{proposal.amount} {proposal.currency} → ₹{amount_in_rupees:,.0f} (absolute)"
-            )
+        logger.info(
+            f"🔢 Amount Conversion for Matrix Matching | "
+            f"original={amount_to_match} {proposal.currency} | "
+            f"converted={amount_in_rupees:,.0f} INR (absolute rupees) | "
+            f"is_cross_util={is_cross_util} | "
+            f"is_override={'Yes' if override_amount is not None else 'No'}"
+        )
 
         proposal_conditions = {
             "amount": float(amount_in_rupees),  # Absolute rupees for matrix comparison
@@ -654,11 +674,40 @@ class CapExWorkflowResolutionService:
         for step in approval_steps:
             # Add cross-util metadata to each step if this is a cross-util proposal
             if needs_cross_util:
-                step['is_cross_util_step'] = True
-                step['cross_util_type'] = proposal.cross_util_type
-                step['cross_util_request_id'] = str(cross_util_request_id) if cross_util_request_id else None
-                step['shortfall_amount'] = float(budget_shortfall)
-                step['required_amount'] = float(proposal.amount)
+                # Ensure metadata dict exists
+                if 'metadata' not in step:
+                    step['metadata'] = {}
+
+                # Add cross-util flags to metadata
+                step['metadata']['is_cross_util_step'] = True
+                step['metadata']['cross_util_type'] = proposal.cross_util_type
+                step['metadata']['cross_util_request_id'] = str(cross_util_request_id) if cross_util_request_id else None
+                step['metadata']['shortfall_amount'] = float(budget_shortfall)
+                step['metadata']['required_amount'] = float(proposal.amount)
+
+                # Debug: Check if can_edit_allocations exists
+                logger.info(f"🔍 Step '{step.get('name')}': can_edit_allocations={step.get('can_edit_allocations')}, step_keys={list(step.keys())}")
+
+                # For HOD step in cross-util, always add allocation editing capability
+                # Check if this is a HOD step (level 1 or business_role_code == HOD)
+                is_hod_step = (
+                    step.get('level') == 1 or
+                    step.get('business_role_code') == 'HOD' or
+                    'HOD' in step.get('name', '')
+                )
+
+                if is_hod_step:
+                    step['metadata']['can_edit_allocations'] = True
+                    # Add additional context for the project selection dialog
+                    step['metadata']['department_id'] = str(proposal.department_id) if proposal.department_id else None
+                    step['metadata']['fiscal_year'] = proposal.fiscal_year
+                    # Add initiator selections if available
+                    if proposal.cross_util_initiator_selections:
+                        step['metadata']['initiator_selections'] = proposal.cross_util_initiator_selections
+                    logger.info(f"✅ Added can_edit_allocations to HOD step metadata")
+                elif 'can_edit_allocations' in step:
+                    # Preserve can_edit_allocations from step if explicitly set
+                    step['metadata']['can_edit_allocations'] = step['can_edit_allocations']
 
             steps.append(step)
 
@@ -736,7 +785,16 @@ class CapExWorkflowResolutionService:
 
         # Count steps from items (can be Steps or StepGroups)
         total_steps = _count_steps_in_items(workflow_dict.get('items', []))
-        logger.info(f"✓ Resolved workflow: {total_steps} steps")
+
+        logger.info(
+            f"🔧 Workflow Definition Generated | "
+            f"proposal={proposal.id} | "
+            f"workflow_type={workflow_dict.get('workflow_type')} | "
+            f"matrix={workflow_dict.get('matched_matrix_name')} | "
+            f"total_steps={total_steps} | "
+            f"needs_cross_util={workflow_dict.get('needs_cross_util', False)} | "
+            f"approval_levels={workflow_dict.get('total_approval_levels', 0)}"
+        )
 
         # 2. Generate dynamic workflow name from metadata (not hardcoded)
         matrix_name = workflow_dict.get('matched_matrix_name', 'Unknown_Matrix')

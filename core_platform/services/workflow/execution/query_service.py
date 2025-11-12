@@ -614,6 +614,18 @@ class WorkflowQueryService(BaseService):
                         'reject_reason': reject_reason
                     }
 
+            # Get account timezone for datetime formatting
+            account_timezone = None
+            try:
+                from core_platform.repositories.core.account import AccountRepository
+                account_repo = AccountRepository(self.session)
+                account = await account_repo.get_by_id(account_id)  # Use account_id parameter
+                if account and account.timezone:
+                    account_timezone = account.timezone
+                    logger.debug(f"Using account timezone: {account_timezone}")
+            except Exception as e:
+                logger.warning(f"Failed to load account timezone: {e}")
+
             # Convert entities to dicts for serialization using mappers
             workflow_run_dict = WorkflowRunMapper.to_dict(workflow_run)
 
@@ -631,7 +643,8 @@ class WorkflowQueryService(BaseService):
                     step,
                     users_map=users_map,
                     current_user_id=str(current_user_id) if current_user_id else None,
-                    precomputed_permissions=permissions  # ✅ Pass pre-computed permissions
+                    precomputed_permissions=permissions,  # ✅ Pass pre-computed permissions
+                    account_timezone=account_timezone  # ✅ Pass account timezone for datetime formatting
                 )
                 steps_dicts.append(step_dict)
 

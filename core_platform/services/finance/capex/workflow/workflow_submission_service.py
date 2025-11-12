@@ -1251,6 +1251,24 @@ class WorkflowSubmissionService(BaseService):
             temporal_workflow_id = f"capex-{proposal.proposal_no}-{workflow_run.id}"
             logger.info(f"🆔 Temporal Workflow ID: {temporal_workflow_id}")
 
+            # Build workflow context
+            workflow_context = {
+                "run_number": workflow_run.run_number,
+                "submission_notes": workflow_run.context.get('submission_notes') if workflow_run.context else None
+            }
+
+            # Add cross-util data if present (needed for HOD allocation activity)
+            if proposal.cross_util_request:
+                workflow_context["cross_util_request_id"] = str(proposal.cross_util_request.id)
+                workflow_context["cross_util_type"] = proposal.cross_util_type
+                workflow_context["cross_util_department_id"] = str(proposal.cross_util_request.requesting_department_id) if proposal.cross_util_request.requesting_department_id else None
+                workflow_context["cross_util_fiscal_year"] = proposal.cross_util_request.fiscal_year
+                workflow_context["cross_util_requested_amount"] = float(proposal.cross_util_request.requested_amount)
+                logger.info(
+                    f"📊 Cross-util context added: request_id={proposal.cross_util_request.id}, "
+                    f"type={proposal.cross_util_type}, amount={proposal.cross_util_request.requested_amount}"
+                )
+
             # Create WorkflowInput object
             workflow_input = WorkflowInput(
                 workflow_run_id=workflow_run.id,
@@ -1261,10 +1279,7 @@ class WorkflowSubmissionService(BaseService):
                 workspace_id=proposal.workspace_id,
                 account_id=proposal.account_id,
                 started_by=proposal.created_by or workflow_run.started_by,
-                context={
-                    "run_number": workflow_run.run_number,
-                    "submission_notes": workflow_run.context.get('submission_notes') if workflow_run.context else None
-                }
+                context=workflow_context
             )
             logger.info(
                 f"📦 WorkflowInput created:\n"

@@ -195,9 +195,9 @@ class WorkflowPermissionResolver:
             List of user UUIDs with this business role
         """
         try:
-            logger.info(f"  🔍 Querying business role members:")
-            logger.info(f"    Role Code: {role_code}")
-            logger.info(f"    Account ID: {account_id}")
+            logger.debug(f"  🔍 Querying business role members:")
+            logger.debug(f"    Role Code: {role_code}")
+            logger.debug(f"    Account ID: {account_id}")
 
             # ✅ Use repository for clean architecture
             user_ids = await self.role_map_repo.get_user_ids_by_business_role_code(
@@ -205,16 +205,16 @@ class WorkflowPermissionResolver:
                 account_id=account_id
             )
 
-            logger.info(f"  ✓ Found {len(user_ids)} users with business role '{role_code}'")
+            logger.debug(f"  ✓ Found {len(user_ids)} users with business role '{role_code}'")
             if user_ids:
-                logger.info(f"    User IDs: {[str(uid) for uid in user_ids[:5]]}")
+                logger.debug(f"    User IDs: {[str(uid) for uid in user_ids[:5]]}")
             else:
                 logger.warning(f"  ⚠️ No users found with business role '{role_code}' in account {account_id}")
 
             return user_ids
 
         except Exception as e:
-            logger.error(f"  ✗ Failed to resolve business role '{role_code}': {e}", exc_info=True)
+            logger.error(f"  ✗ Failed to resolve business role '{role_code}': {e}", exc_debug=True)
             return []
 
     async def _resolve_role_members(
@@ -241,7 +241,7 @@ class WorkflowPermissionResolver:
 
             # Get user IDs from role members
             user_ids = [member.user_id for member in role.members if member.is_active]
-            logger.info(f"  ✓ Found {len(user_ids)} users with role '{role.name}'")
+            logger.debug(f"  ✓ Found {len(user_ids)} users with role '{role.name}'")
             return user_ids
 
         except Exception as e:

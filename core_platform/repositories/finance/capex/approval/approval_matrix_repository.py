@@ -80,7 +80,12 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         logger = logging.getLogger(__name__)
 
         for matrix in matrices:
-            logger.info(f"Checking matrix '{matrix.name}': conditions={matrix.conditions}, proposal={proposal_conditions}")
+            logger.info(
+                f"📋 Evaluating Matrix: {matrix.name} | "
+                f"priority={matrix.priority} | "
+                f"matrix_conditions={matrix.conditions} | "
+                f"proposal_values={proposal_conditions}"
+            )
             if self._matches_conditions(matrix.conditions, proposal_conditions):
                 logger.info(f"✅ Matrix '{matrix.name}' MATCHED!")
                 return matrix

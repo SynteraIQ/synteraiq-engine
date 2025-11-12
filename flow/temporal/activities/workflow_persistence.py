@@ -8,6 +8,7 @@ using the immutable definition snapshot with SLA tracking.
 from typing import Optional, Dict, Any, List
 from uuid import UUID, uuid4
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from enum import Enum
 import logging
 
@@ -639,8 +640,8 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
         # Convert to timezone-naive for database
         if completed_at.tzinfo is not None:
             completed_at = completed_at.replace(tzinfo=None)
-    else:
-        completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    # Don't default to now() - only set if explicitly provided for terminal statuses
+
     approvals_received = params.get("approvals_received", [])
     comments = params.get("comments")
     meeting_notes = params.get("meeting_notes")
@@ -655,9 +656,12 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
             result_data = {
                 "extended_status": status,
                 "outputs": outputs,
-                "completed_at": completed_at.isoformat(),
                 "approvals_received": approvals_received
             }
+
+            # Only include completed_at in result if it was provided
+            if completed_at:
+                result_data["completed_at"] = completed_at.isoformat()
 
             if error:
                 result_data["error"] = error
@@ -1000,6 +1004,151 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
 
     # This should never be reached
     raise Exception("Unexpected code path in record_workflow_completed")
+
+
+@activity.defn(name="record_workflow_held")
+async def record_workflow_held(params: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Record workflow hold event and update entity status.
+
+    Calls the entity-specific lifecycle handler to update proposal status.
+
+    Args:
+        params: {
+            workflow_run_id: UUID,
+            step_id: str,
+            reason: str (optional)
+        }
+
+    Returns:
+        Dict with success status
+    """
+    workflow_run_id = UUID(params["workflow_run_id"])
+    step_id = params["step_id"]
+    reason = params.get("reason")
+
+    logger.info(
+        f"🔍 [RECORD-HOLD] Recording workflow hold | "
+        f"workflow_run_id={workflow_run_id} | step_id={step_id} | reason={reason}"
+    )
+
+    async for session in get_async_session():
+        try:
+            # Get workflow run to determine entity type
+            stmt = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
+            result = await session.execute(stmt)
+            workflow_run = result.scalar_one_or_none()
+
+            if not workflow_run:
+                logger.error(f"Workflow run {workflow_run_id} not found")
+                return {"success": False, "error": "Workflow run not found"}
+
+            # Call entity-specific lifecycle handler
+            if workflow_run.entity_type == "capex_proposal":
+                from core_platform.services.finance.capex.workflow.capex_workflow_lifecycle_handler import (
+                    CapExProposalWorkflowLifecycleHandler
+                )
+
+                handler = CapExProposalWorkflowLifecycleHandler(session)
+                await handler.on_workflow_held(
+                    proposal_id=workflow_run.entity_id,
+                    workflow_run_id=workflow_run_id,
+                    step_id=step_id,
+                    reason=reason
+                )
+
+            await session.commit()
+
+            logger.info(
+                f"✅ Workflow hold recorded | "
+                f"workflow_run_id={workflow_run_id} | "
+                f"entity_type={workflow_run.entity_type} | "
+                f"entity_id={workflow_run.entity_id}"
+            )
+
+            return {
+                "success": True,
+                "workflow_run_id": str(workflow_run_id),
+                "step_id": step_id
+            }
+
+        except Exception as e:
+            await session.rollback()
+            logger.error(f"Error recording workflow hold: {e}")
+            raise Exception(f"Failed to record workflow hold for {workflow_run_id}: {str(e)}") from e
+
+    raise Exception("Unexpected code path in record_workflow_held")
+
+
+@activity.defn(name="record_workflow_released")
+async def record_workflow_released(params: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Record workflow release event and update entity status.
+
+    Calls the entity-specific lifecycle handler to update proposal status.
+
+    Args:
+        params: {
+            workflow_run_id: UUID,
+            step_id: str
+        }
+
+    Returns:
+        Dict with success status
+    """
+    workflow_run_id = UUID(params["workflow_run_id"])
+    step_id = params["step_id"]
+
+    logger.info(
+        f"🔍 [RECORD-RELEASE] Recording workflow release | "
+        f"workflow_run_id={workflow_run_id} | step_id={step_id}"
+    )
+
+    async for session in get_async_session():
+        try:
+            # Get workflow run to determine entity type
+            stmt = select(WorkflowRun).where(WorkflowRun.id == workflow_run_id)
+            result = await session.execute(stmt)
+            workflow_run = result.scalar_one_or_none()
+
+            if not workflow_run:
+                logger.error(f"Workflow run {workflow_run_id} not found")
+                return {"success": False, "error": "Workflow run not found"}
+
+            # Call entity-specific lifecycle handler
+            if workflow_run.entity_type == "capex_proposal":
+                from core_platform.services.finance.capex.workflow.capex_workflow_lifecycle_handler import (
+                    CapExProposalWorkflowLifecycleHandler
+                )
+
+                handler = CapExProposalWorkflowLifecycleHandler(session)
+                await handler.on_workflow_released(
+                    proposal_id=workflow_run.entity_id,
+                    workflow_run_id=workflow_run_id,
+                    step_id=step_id
+                )
+
+            await session.commit()
+
+            logger.info(
+                f"✅ Workflow release recorded | "
+                f"workflow_run_id={workflow_run_id} | "
+                f"entity_type={workflow_run.entity_type} | "
+                f"entity_id={workflow_run.entity_id}"
+            )
+
+            return {
+                "success": True,
+                "workflow_run_id": str(workflow_run_id),
+                "step_id": step_id
+            }
+
+        except Exception as e:
+            await session.rollback()
+            logger.error(f"Error recording workflow release: {e}")
+            raise Exception(f"Failed to record workflow release for {workflow_run_id}: {str(e)}") from e
+
+    raise Exception("Unexpected code path in record_workflow_released")
 
 
 # Helper functions
@@ -1359,3 +1508,168 @@ async def get_workflow_step_statuses(params: Dict[str, Any]) -> Dict[str, Any]:
             raise Exception(f"Failed to get step statuses for {workflow_run_id}: {str(e)}") from e
 
     raise Exception("Unexpected code path in get_workflow_step_statuses")
+
+
+@activity.defn(name="save_hod_cross_util_allocations")
+async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Save HOD's project selections for cross-utilization and calculate remaining shortfall.
+
+    Args:
+        params: {
+            "step_id": str,
+            "workflow_run_id": str,
+            "project_selections": [{"project_id": str, "project_name": str, "amount": float}, ...],
+            "allocated_by": str (UUID),
+            "context": dict (workflow context with cross_util_request_id, etc.)
+        }
+
+    Returns:
+        {
+            "total_allocated": float,
+            "remaining_shortfall": float,
+            "allocations_saved": int
+        }
+    """
+    project_selections = params["project_selections"]
+    allocated_by = UUID(params["allocated_by"])
+    context = params.get("context", {})
+
+    # Get cross_util_request_id from context
+    cross_util_request_id = context.get("cross_util_request_id")
+    if not cross_util_request_id:
+        logger.warning("No cross_util_request_id in context, cannot save HOD allocations")
+        return {"total_allocated": 0, "remaining_shortfall": 0, "allocations_saved": 0}
+
+    cross_util_request_id = UUID(cross_util_request_id) if isinstance(cross_util_request_id, str) else cross_util_request_id
+
+    # Calculate total allocated
+    total_allocated = sum(Decimal(str(sel.get("amount", 0))) for sel in project_selections)
+
+    logger.info(
+        f"💰 Saving HOD allocations | "
+        f"request={cross_util_request_id} | "
+        f"projects={len(project_selections)} | "
+        f"total_allocated={total_allocated}"
+    )
+
+    async for session in get_async_session():
+        try:
+            # Import here to avoid circular dependency
+            from core_platform.repositories.finance.capex.budget import (
+                CrossUtilizationRequestRepository,
+                CrossUtilizationAllocationRepository
+            )
+            from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+            from core_platform.entities.finance.capex import CrossUtilizationAllocation
+            from core_platform.services.finance.capex.budget.mutation_service import BudgetMutationService
+            from core_platform.services.finance.capex.budget.project_port_adapter import AOPProjectPortAdapter
+
+            request_repo = CrossUtilizationRequestRepository(session)
+            allocation_repo = CrossUtilizationAllocationRepository(session)
+            budget_alloc_repo = BudgetAllocationRepository(session)
+
+            # Get the cross-util request to get requested amount
+            cross_util_request = await request_repo.get_by_id(cross_util_request_id)
+            if not cross_util_request:
+                raise Exception(f"Cross-util request {cross_util_request_id} not found")
+
+            requested_amount = cross_util_request.requested_amount
+            fiscal_year = cross_util_request.fiscal_year
+
+            # Initialize budget mutation service for reservations
+            project_port = AOPProjectPortAdapter(session)
+            budget_mutation_service = BudgetMutationService(session=session, project_service=project_port)
+
+            # Save allocations and reserve budget
+            allocations_created = []
+            for selection in project_selections:
+                project_id = UUID(selection["project_id"])
+                allocation_amount = Decimal(str(selection["amount"]))
+
+                # Find the budget allocation for this project and fiscal year
+                budget_allocation = await budget_alloc_repo.get_by_project_and_fiscal_year(
+                    aop_project_id=project_id,
+                    fiscal_year=fiscal_year
+                )
+
+                if not budget_allocation:
+                    raise Exception(
+                        f"No budget allocation found for project {project_id} in fiscal year {fiscal_year}"
+                    )
+
+                if budget_allocation.available_budget < allocation_amount:
+                    raise Exception(
+                        f"Insufficient budget in project {selection.get('project_name', project_id)}. "
+                        f"Available: {budget_allocation.available_budget}, Required: {allocation_amount}"
+                    )
+
+                # Create allocation record
+                allocation = CrossUtilizationAllocation(
+                    id=uuid4(),
+                    request_id=cross_util_request_id,
+                    source_project_id=project_id,
+                    donor_budget_id=budget_allocation.id,  # Store budget allocation ID
+                    amount=Decimal(str(selection["amount"])),
+                    allocated_by=allocated_by,
+                    allocation_type="hod",  # Source: HOD allocation
+                    status="pending",  # Will be approved when workflow completes
+                    created_at=datetime.now(timezone.utc)
+                )
+                session.add(allocation)
+                allocations_created.append(allocation)
+
+                logger.info(
+                    f"  ➕ Created allocation: project={selection.get('project_name')} | "
+                    f"amount={allocation_amount} | budget_alloc={budget_allocation.id}"
+                )
+
+            # Flush to get allocation IDs before reserving
+            await session.flush()
+
+            # Now reserve budget for each allocation
+            for allocation in allocations_created:
+                logger.info(
+                    f"  🔒 Reserving budget: allocation_id={allocation.id} | "
+                    f"donor_budget_id={allocation.donor_budget_id} | amount={allocation.amount}"
+                )
+
+                try:
+                    await budget_mutation_service.reserve_cross_util_allocation(
+                        allocation_id=allocation.id,
+                        donor_allocation_id=allocation.donor_budget_id,
+                        amount=allocation.amount,
+                        reserved_by=allocated_by,
+                        notes=f"HOD allocation for cross-util request {cross_util_request_id}",
+                        cross_util_request_id=cross_util_request_id
+                    )
+                    logger.info(f"  ✅ Budget reserved successfully")
+                except Exception as e:
+                    logger.error(f"  ❌ Failed to reserve budget: {e}")
+                    raise Exception(f"Failed to reserve budget: {str(e)}") from e
+
+            await session.commit()
+
+            # Calculate remaining shortfall
+            remaining_shortfall = requested_amount - total_allocated
+
+            logger.info(
+                f"✅ HOD allocations saved | "
+                f"saved={len(allocations_created)} | "
+                f"total_allocated={total_allocated} | "
+                f"requested={requested_amount} | "
+                f"remaining_shortfall={remaining_shortfall}"
+            )
+
+            return {
+                "total_allocated": float(total_allocated),
+                "remaining_shortfall": float(remaining_shortfall),
+                "allocations_saved": len(allocations_created)
+            }
+
+        except Exception as e:
+            logger.error(f"❌ Error saving HOD allocations: {e}", exc_info=True)
+            await session.rollback()
+            raise Exception(f"Failed to save HOD allocations: {str(e)}") from e
+
+    raise Exception("Unexpected code path in save_hod_cross_util_allocations")

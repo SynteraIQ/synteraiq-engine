@@ -43,7 +43,10 @@ from flow.temporal.activities.workflow_persistence import (
     record_step_started,
     record_step_completed,
     record_workflow_started,
-    get_workflow_step_statuses
+    record_workflow_held,
+    record_workflow_released,
+    get_workflow_step_statuses,
+    save_hod_cross_util_allocations
 )
 
 # Backward compatibility aliases
@@ -85,6 +88,9 @@ __all__ = [
     "record_step_completed",
     "get_workflow_step_statuses",
     "record_workflow_started",
+    "record_workflow_held",
+    "record_workflow_released",
+    "save_hod_cross_util_allocations",
 
     # Backward compatibility
     "send_approval_notification_activity",

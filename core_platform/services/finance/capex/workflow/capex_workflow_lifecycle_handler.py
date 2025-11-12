@@ -291,6 +291,115 @@ class CapExProposalWorkflowLifecycleHandler:
 
         # Note: Commit is handled by calling activity
 
+    async def on_workflow_held(
+        self,
+        proposal_id: UUID,
+        workflow_run_id: UUID,
+        step_id: str,
+        reason: Optional[str] = None
+    ) -> None:
+        """
+        Called when a workflow step is put on hold.
+
+        Updates proposal:
+        - Status: pending_approval → on_hold
+        - Keep locked (prevent editing)
+
+        Args:
+            proposal_id: ID of the proposal
+            workflow_run_id: ID of the workflow run
+            step_id: ID of the step being held
+            reason: Optional reason for hold
+        """
+        proposal = await self.proposal_repo.get_by_id(proposal_id)
+
+        if not proposal:
+            logger.error(f"Proposal {proposal_id} not found on workflow hold")
+            return
+
+        # Only update if currently in pending_approval state (idempotency)
+        if proposal.status != 'pending_approval':
+            logger.warning(
+                f"Proposal {proposal_id} status is '{proposal.status}', expected 'pending_approval'. "
+                f"Skipping hold update (already processed or in wrong state)."
+            )
+            return
+
+        logger.info(
+            f"Updating proposal {proposal_id} on workflow hold | "
+            f"status: {proposal.status} → on_hold | "
+            f"step_id: {step_id} | "
+            f"reason: {reason or 'Not specified'}"
+        )
+
+        # Update proposal state
+        proposal.status = 'on_hold'
+        # Keep is_locked = True (proposal remains locked during hold)
+
+        # Update workflow state metadata
+        proposal.workflow_state = proposal.workflow_state or {}
+        proposal.workflow_state.update({
+            'hold_step_id': step_id,
+            'hold_reason': reason,
+            'held_at': datetime.now(timezone.utc).isoformat()
+        })
+
+        self.session.add(proposal)
+        # Note: Commit is handled by calling activity
+
+    async def on_workflow_released(
+        self,
+        proposal_id: UUID,
+        workflow_run_id: UUID,
+        step_id: str
+    ) -> None:
+        """
+        Called when a workflow step is released from hold.
+
+        Updates proposal:
+        - Status: on_hold → pending_approval
+        - Keep locked (prevent editing)
+
+        Args:
+            proposal_id: ID of the proposal
+            workflow_run_id: ID of the workflow run
+            step_id: ID of the step being released
+        """
+        proposal = await self.proposal_repo.get_by_id(proposal_id)
+
+        if not proposal:
+            logger.error(f"Proposal {proposal_id} not found on workflow release")
+            return
+
+        # Only update if currently on_hold (idempotency)
+        if proposal.status != 'on_hold':
+            logger.warning(
+                f"Proposal {proposal_id} status is '{proposal.status}', expected 'on_hold'. "
+                f"Skipping release update (already processed or in wrong state)."
+            )
+            return
+
+        logger.info(
+            f"Updating proposal {proposal_id} on workflow release | "
+            f"status: {proposal.status} → pending_approval | "
+            f"step_id: {step_id}"
+        )
+
+        # Update proposal state
+        proposal.status = 'pending_approval'
+        # Keep is_locked = True (proposal remains locked after release)
+
+        # Update workflow state metadata
+        proposal.workflow_state = proposal.workflow_state or {}
+        proposal.workflow_state.update({
+            'released_at': datetime.now(timezone.utc).isoformat(),
+            'hold_step_id': None,  # Clear hold metadata
+            'hold_reason': None
+        })
+
+        self.session.add(proposal)
+        # Note: Commit is handled by calling activity
+
     # ========================================
     # Budget Transition Helpers
     # ========================================
@@ -430,6 +539,10 @@ class CapExProposalWorkflowLifecycleHandler:
             # Don't re-raise - budget finalization failure shouldn't fail the workflow
             # The proposal is still approved, just the budget state might be inconsistent
 
+        # If this is a cross-util proposal, also release the original reservation and finalize transfers
+        if proposal.cross_util_request:
+            await self._finalize_cross_util_transfers(proposal)
+
     async def _release_budget_on_rejection(self, proposal, reason: str = "Proposal rejected") -> None:
         """
         Release budget from reserved when proposal is rejected/cancelled/failed.
@@ -490,4 +603,112 @@ class CapExProposalWorkflowLifecycleHandler:
                 exc_info=True,
             )
             # Don't re-raise - budget release failure shouldn't fail the workflow
+
+        # Also release cross-util allocations if they exist
+        await self._release_cross_util_allocations(proposal, reason)
+
+    async def _release_cross_util_allocations(self, proposal, reason: str) -> None:
+        """
+        Release budget reserved for cross-util allocations when workflow fails/rejected.
+
+        Args:
+            proposal: CapExProposal entity
+            reason: Reason for release
+        """
+        proposal_id_str = str(proposal.id)
+
+        # Check if proposal has cross-util request
+        if not proposal.cross_util_request:
+            logger.debug(f"Proposal {proposal_id_str} has no cross-util request, skipping allocation release")
+            return
+
+        try:
+            from core_platform.repositories.finance.capex.budget import CrossUtilizationAllocationRepository
+
+            allocation_repo = CrossUtilizationAllocationRepository(self.session)
+
+            # Get all allocations for this cross-util request
+            allocations = await allocation_repo.find_by_request_id(proposal.cross_util_request.id)
+
+            if not allocations:
+                logger.info(f"No cross-util allocations found for proposal {proposal_id_str}")
+                return
+
+            logger.info("=" * 80)
+            logger.info(f"💸 RELEASING CROSS-UTIL ALLOCATIONS - Proposal {proposal_id_str}")
+            logger.info("=" * 80)
+            logger.info(f"  Found {len(allocations)} allocations to release")
+
+            performer = proposal.updated_by or proposal.created_by
+
+            for allocation in allocations:
+                try:
+                    logger.info(
+                        f"  🔓 Releasing allocation: {allocation.id} | "
+                        f"amount={allocation.amount} | donor_budget={allocation.donor_budget_id}"
+                    )
+
+                    await self.budget_mutation_service.release_cross_util_allocation(
+                        allocation_id=allocation.id,
+                        donor_allocation_id=allocation.donor_budget_id,
+                        released_by=performer,
+                        reason=reason
+                    )
+
+                    logger.info(f"  ✅ Allocation {allocation.id} released successfully")
+
+                except Exception as e:
+                    logger.error(
+                        f"  ❌ Failed to release allocation {allocation.id}: {e}",
+                        exc_info=True
+                    )
+                    # Continue with other allocations even if one fails
+
+            logger.info(f"✅ Finished releasing cross-util allocations for proposal {proposal_id_str}")
+
+        except Exception as e:
+            logger.error(
+                f"❌ Error releasing cross-util allocations for proposal {proposal_id_str}: {e}",
+                exc_info=True
+            )
+            # Don't re-raise - release failure shouldn't fail the workflow
+
+    async def _finalize_cross_util_transfers(self, proposal) -> None:
+        """
+        Execute cross-util budget transfers when workflow is approved.
+
+        This converts reserved budget from donors to allocated budget in the receiving project.
+
+        Args:
+            proposal: CapExProposal entity
+        """
+        proposal_id_str = str(proposal.id)
+
+        logger.info("=" * 80)
+        logger.info(f"🔄 FINALIZING CROSS-UTIL TRANSFERS - Proposal {proposal_id_str}")
+        logger.info("=" * 80)
+
+        try:
+            from core_platform.services.finance.capex.budget.cross_utilization_service import (
+                CrossUtilizationService
+            )
+
+            cross_util_service = CrossUtilizationService(self.session)
+
+            # Execute budget transfers (converts reservations → allocations)
+            await cross_util_service.execute_budget_transfers(
+                request_id=proposal.cross_util_request.id,
+                performed_by=proposal.updated_by or proposal.created_by
+            )
+
+            logger.info(
+                f"✅ Cross-util budget transfers executed successfully for proposal {proposal_id_str}"
+            )
+
+        except Exception as e:
+            logger.error(
+                f"❌ Error executing cross-util transfers for proposal {proposal_id_str}: {e}",
+                exc_info=True
+            )
+            # Don't re-raise - transfer failure shouldn't fail the workflow
 

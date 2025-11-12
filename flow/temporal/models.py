@@ -165,7 +165,8 @@ class ApprovalDecision(BaseModel):
     actor_id: Optional[UUID] = None
     comment: Optional[str] = None
     decided_at: Optional[datetime] = None
-    
+    project_selections: Optional[List[Dict[str, Any]]] = None  # For cross-util HOD allocations
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -173,7 +174,10 @@ class ApprovalDecision(BaseModel):
                 "decision": "approved",
                 "actor_id": "user-123",
                 "comment": "Approved for budget allocation",
-                "decided_at": "2025-10-20T12:00:00Z"
+                "decided_at": "2025-10-20T12:00:00Z",
+                "project_selections": [
+                    {"project_id": "abc", "project_name": "Project A", "amount": 50}
+                ]
             }
         }
 
