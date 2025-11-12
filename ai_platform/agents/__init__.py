@@ -1,8 +1,10 @@
 """
-Agent Framework
+Agent support package.
 
-Unified agent framework - all agents share same foundation.
+Exposes shared tooling and registries used by SynteraIQ agents.
 """
 
-__all__ = []
+from .tools.registry import ToolRegistry
+
+__all__ = ["ToolRegistry"]
 

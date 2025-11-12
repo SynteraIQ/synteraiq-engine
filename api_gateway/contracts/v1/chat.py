@@ -47,6 +47,36 @@ class ChatHealthResponse(BaseResponse):
     timestamp: str
 
 
+class ChatToolSchema(BaseModel):
+    """Describes a tool that chat agents can invoke."""
+    name: str
+    description: str
+    required_permissions: List[str] = Field(default_factory=list)
+    input_schema: Dict[str, Any] = Field(default_factory=dict)
+    output_schema: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ListChatToolsResponse(BaseResponse):
+    """Response envelope for available chat tools."""
+    tools: List[ChatToolSchema]
+
+
+class ExecuteChatToolRequest(BaseRequest):
+    """Request payload for executing a chat tool."""
+    payload: Dict[str, Any] = Field(default_factory=dict, description="Tool input payload")
+    playbook_id: Optional[UUID] = Field(default=None, description="Optional playbook context")
+    locale: Optional[str] = Field(default=None, description="Preferred locale for formatting")
+
+
+class ExecuteChatToolResponse(BaseResponse):
+    """Response payload after executing a chat tool."""
+    success: bool = True
+    result: Optional[Dict[str, Any]] = Field(default=None, description="Tool result when successful")
+    error: Optional[str] = Field(default=None, description="Error message if execution failed")
+    code: Optional[str] = Field(default=None, description="Machine-readable error code when failed")
+    details: Optional[Dict[str, Any]] = Field(default=None, description="Additional error details")
+
+
 # ========== Chat Session Management Contracts ==========
 
 class ChatMessageModel(BaseModel):
@@ -57,7 +87,7 @@ class ChatMessageModel(BaseModel):
     content: str
     citation_metadata: Optional[Dict[str, Any]] = None
     created_at: datetime
-    
+
     class Config:
         from_attributes = True
 
@@ -71,7 +101,7 @@ class ChatSessionModel(BaseModel):
     context_metadata: Optional[Dict[str, Any]] = None
     created_at: datetime
     updated_at: datetime
-    
+
     class Config:
         from_attributes = True
 
@@ -79,7 +109,7 @@ class ChatSessionModel(BaseModel):
 class ChatSessionWithMessagesModel(ChatSessionModel):
     """Model for a chat session with its messages"""
     messages: List[ChatMessageModel] = Field(default_factory=list)
-    
+
     class Config:
         from_attributes = True
 

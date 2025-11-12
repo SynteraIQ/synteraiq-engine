@@ -2,7 +2,7 @@
 Clean Architecture Chat Router
 
 Follows clean architecture principles:
-- No Pydantic models in router signatures 
+- No Pydantic models in router signatures
 - Uses validators for input validation
 - Uses services for business logic
 - Uses mappers for response transformation
@@ -11,6 +11,7 @@ Follows clean architecture principles:
 
 import logging
 from typing import Optional, Dict, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Response, Body
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,20 +48,20 @@ async def send_message(
 ) -> Dict[str, Any]:
     """
     Process a chat message and return AI response.
-    
+
     This is a simplified MVP implementation:
     - No conversation history tracking
     - Each message is processed independently
     - Agent type determines the assistant behavior
-    
+
     Args:
         request_data: Chat message request data
         current_user: Authenticated user
         session: Database session
-        
+
     Returns:
         Chat response with AI-generated content
-        
+
     Raises:
         400: If message is invalid
         401: If not authenticated
@@ -73,7 +74,7 @@ async def send_message(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"message": error_msg, "code": "VALIDATION_ERROR"}
         )
-    
+
     try:
         # Additional validation for message content
         message = validated_data["message"].strip()
@@ -82,7 +83,7 @@ async def send_message(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"message": "Message cannot be empty", "code": "EMPTY_MESSAGE"}
             )
-        
+
         # Validate agent type
         agent_type = validated_data.get("agent_type", "general")
         is_valid_agent, agent_error = ChatValidator.validate_agent_type(agent_type)
@@ -91,12 +92,12 @@ async def send_message(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"message": agent_error, "code": "INVALID_AGENT"}
             )
-        
+
         # Get user and account info from CurrentUser object
         user_id = current_user.id
         account_id = current_user.account_id
         workspace_id = current_user.workspace_id
-        
+
         logger.info(
             f"Processing chat message for user: {current_user.email}",
             extra={
@@ -111,7 +112,7 @@ async def send_message(
 
         # Initialize chat service
         chat_service = ChatService(session)
-        
+
         # Process message using service (synchronous for MVP)
         response_data = await chat_service.process_message(
             message=message,
@@ -121,7 +122,7 @@ async def send_message(
             account_id=account_id,
             context=validated_data.get("context", {})
         )
-        
+
         # Audit log chat interaction
         audit_logger.log(
             action=AuditAction.DATA_EXPORT,  # Using generic data action for chat
@@ -140,19 +141,19 @@ async def send_message(
                 "user_email": current_user.email
             }
         )
-        
+
         # Transform to response using mapper
         return ChatMapper.to_message_response_dict(
             response_data=response_data,
             agent_type=agent_type,
             session_id=str(validated_data.get("session_id", ""))
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Chat processing error: {e}", exc_info=True)
-        
+
         # Audit log failed chat interaction
         audit_logger.log(
             action=AuditAction.DATA_EXPORT,  # Using generic data action for chat
@@ -170,11 +171,128 @@ async def send_message(
                 "user_email": current_user.email
             }
         )
-        
+
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"message": f"Failed to process message: {str(e)}", "code": "PROCESSING_ERROR"}
         )
+
+
+@router.get(
+    "/tools",
+    summary="List Accessible Chat Tools",
+    description="Return chat tools the current user can invoke"
+)
+@limiter.limit("60 per minute")
+async def list_chat_tools(
+    playbook_id: Optional[str] = None,
+    locale: Optional[str] = None,
+    request_id: str = Depends(get_request_id),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    logger.info(
+        "Listing accessible chat tools",
+        extra={
+            "user_id": str(current_user.id),
+            "account_id": str(current_user.account_id),
+            "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
+        }
+    )
+
+    playbook_uuid: Optional[UUID] = None
+    if playbook_id:
+        try:
+            playbook_uuid = UUID(playbook_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"message": "Invalid playbook_id", "code": "INVALID_PLAYBOOK_ID"}
+            )
+
+    chat_service = ChatService(
+        session=session,
+        current_user_id=current_user.id,
+        request_id=request_id
+    )
+
+    tools_response = await chat_service.list_accessible_tools(
+        user_id=current_user.id,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        playbook_id=playbook_uuid,
+        locale=locale,
+    )
+
+    return ChatMapper.to_tool_list_response(tools_response.get("tools", []))
+
+
+@router.post(
+    "/tools/{tool_name}",
+    summary="Execute Chat Tool",
+    description="Execute a registered chat tool on behalf of the current user"
+)
+@limiter.limit("30 per minute")
+async def execute_chat_tool(
+    tool_name: str,
+    request_data: Dict[str, Any] = Body(default={}),
+    request_id: str = Depends(get_request_id),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    is_valid, validated_data, error_msg = ChatValidator.validate_tool_execution(request_data or {})
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
+        )
+
+    chat_service = ChatService(
+        session=session,
+        current_user_id=current_user.id,
+        request_id=request_id
+    )
+
+    playbook_id = validated_data.get("playbook_id")
+    locale = validated_data.get("locale")
+    payload = validated_data.get("payload", {})
+
+    logger.info(
+        "Executing chat tool",
+        extra={
+            "tool": tool_name,
+            "user_id": str(current_user.id),
+            "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
+        }
+    )
+
+    result = await chat_service.execute_tool(
+        tool_name=tool_name,
+        payload=payload,
+        user_id=current_user.id,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        playbook_id=playbook_id,
+        locale=locale,
+    )
+
+    if not result.get("success"):
+        error_code = result.get("code", "TOOL_EXECUTION_ERROR")
+        status_map = {
+            "PERMISSION_DENIED": status.HTTP_403_FORBIDDEN,
+            "TOOL_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+            "INVALID_PAYLOAD": status.HTTP_422_UNPROCESSABLE_ENTITY,
+        }
+        raise HTTPException(
+            status_code=status_map.get(error_code, status.HTTP_400_BAD_REQUEST),
+            detail={
+                "message": result.get("error", "Tool execution failed"),
+                "code": error_code,
+                "details": result.get("details", {}),
+            }
+        )
+
+    return ChatMapper.to_tool_execution_response(result)
 
 
 @router.get(
@@ -189,12 +307,12 @@ async def list_agents(
 ) -> Dict[str, Any]:
     """
     Get list of available chat agents.
-    
+
     Returns:
         List of agent configurations
     """
     logger.info(f"Listing agents for user: {current_user.email}")
-    
+
     # Add cache headers for agent config (semi-static data)
     # if response:
         # add_cache_headers(
@@ -202,7 +320,7 @@ async def list_agents(
         #     cache_control=CacheControl.private(300),  # Cache for 5 minutes
         #     etag="chat-agents-v1"
         # )
-    
+
     # Transform to response using mapper
     return ChatMapper.to_agents_response_dict()
 
@@ -218,12 +336,12 @@ async def health_check(
 ) -> Dict[str, Any]:
     """
     Check chat service health.
-    
+
     Returns:
         Service status
     """
     logger.info("Chat health check requested")
-    
+
     # Add cache headers for health check
     # if response:
         # add_cache_headers(
@@ -231,7 +349,7 @@ async def health_check(
         #     cache_control=CacheControl.public(30),  # Cache for 30 seconds
         #     etag=None  # Dynamic health status
         # )
-    
+
     # Transform to response using mapper
     return ChatMapper.to_health_response_dict()
 
@@ -249,24 +367,24 @@ async def get_task_status(
 ) -> Dict[str, Any]:
     """
     Get status of a background chat processing task.
-    
+
     This endpoint supports future background processing capabilities.
     For now, returns a simple status check.
-    
+
     Args:
         task_id: Task identifier
         current_user: Authenticated user
         response: HTTP response object
-        
+
     Returns:
         Task status information
     """
     logger.info(f"Checking task status: {task_id} for user: {current_user.email}")
-    
+
     # For MVP, use simple task status check
     # In production, this would check actual background task status
     task_result = task_manager.get_task_status(task_id) if task_manager else None
-    
+
     if task_result:
         # Cache headers handled by middleware
         # if response and task_result.status in ["completed", "failed"]:
@@ -275,7 +393,7 @@ async def get_task_status(
         #     #     cache_control=CacheControl.private(300),  # Cache completed tasks
         #     #     etag=f"task-{task_id}-{task_result.status}"
         #     # )
-        
+
         return {
             "task_id": task_id,
             "status": task_result.status,
@@ -312,18 +430,18 @@ async def create_chat_session(
 ) -> Dict[str, Any]:
     """
     Create a new chat session.
-    
+
     Args:
         request_data: Session creation data (workspace_id, title, context_metadata)
         current_user: Authenticated user
         session: Database session
-        
+
     Returns:
         Created chat session
     """
     from core_platform.services.chat.chat_session_service import ChatSessionService
     from api_gateway.contracts.v1.chat import ChatSessionModel
-    
+
     try:
         # Validate required fields
         workspace_id = request_data.get("workspace_id")
@@ -332,33 +450,33 @@ async def create_chat_session(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"message": "workspace_id is required", "code": "MISSING_WORKSPACE_ID"}
             )
-        
+
         title = request_data.get("title")
         context_metadata = request_data.get("context_metadata", {})
-        
+
         logger.info(f"Creating chat session for user {current_user.id} in workspace {workspace_id}")
-        
+
         # Create session using service
         chat_service = ChatSessionService(
             session=session,
             current_user_id=current_user.id,
             request_id=request_id
         )
-        
+
         chat_session = await chat_service.create_session(
             user_id=current_user.id,
             workspace_id=workspace_id,
             title=title,
             context_metadata=context_metadata
         )
-        
+
         # Convert to response model
         session_model = ChatSessionModel.from_orm(chat_session)
-        
+
         return {
             "session": session_model.dict()
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -385,19 +503,19 @@ async def list_chat_sessions(
 ) -> Dict[str, Any]:
     """
     List chat sessions for the authenticated user in their current workspace.
-    
+
     Args:
         limit: Maximum results (default: 50, max: 100)
         offset: Result offset for pagination
         current_user: Authenticated user (includes workspace_id from token)
         session: Database session
-        
+
     Returns:
         List of chat sessions for the user in their current workspace
     """
     from core_platform.services.chat.chat_session_service import ChatSessionService
     from api_gateway.contracts.v1.chat import ChatSessionModel
-    
+
     try:
         # Validate limit
         if limit < 1 or limit > 100:
@@ -405,16 +523,16 @@ async def list_chat_sessions(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"message": "Limit must be between 1 and 100", "code": "INVALID_LIMIT"}
             )
-        
+
         logger.info(f"Listing chat sessions for user {current_user.id} in workspace {current_user.workspace_id}")
-        
+
         # Get sessions using service
         chat_service = ChatSessionService(
             session=session,
             current_user_id=current_user.id,
             request_id=request_id
         )
-        
+
         # Use workspace_id from current_user token
         sessions = await chat_service.list_user_sessions(
             user_id=current_user.id,
@@ -422,15 +540,15 @@ async def list_chat_sessions(
             limit=limit,
             offset=offset
         )
-        
+
         # Convert to response models
         session_models = [ChatSessionModel.from_orm(s).dict() for s in sessions]
-        
+
         return {
             "sessions": session_models,
             "total": len(session_models)
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -456,51 +574,51 @@ async def get_chat_session(
 ) -> Dict[str, Any]:
     """
     Get a chat session with its messages.
-    
+
     Args:
         session_id: Chat session ID
         current_user: Authenticated user
         session: Database session
-        
+
     Returns:
         Chat session with messages
     """
     from core_platform.services.chat.chat_session_service import ChatSessionService
     from api_gateway.contracts.v1.chat import ChatSessionWithMessagesModel
     from uuid import UUID
-    
+
     try:
         logger.info(f"Getting chat session {session_id} for user {current_user.id}")
-        
+
         # Get session using service
         chat_service = ChatSessionService(
             session=session,
             current_user_id=current_user.id,
             request_id=request_id
         )
-        
+
         chat_session = await chat_service.get_session_with_messages(UUID(session_id))
-        
+
         if not chat_session:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"message": "Chat session not found", "code": "SESSION_NOT_FOUND"}
             )
-        
+
         # Verify ownership
         if chat_session.user_id != current_user.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={"message": "Not authorized to access this session", "code": "UNAUTHORIZED"}
             )
-        
+
         # Convert to response model
         session_model = ChatSessionWithMessagesModel.from_orm(chat_session)
-        
+
         return {
             "session": session_model.dict()
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -527,20 +645,20 @@ async def update_chat_session_title(
 ) -> Dict[str, Any]:
     """
     Update the title of a chat session.
-    
+
     Args:
         session_id: Chat session ID
         request_data: Update data (title)
         current_user: Authenticated user
         session: Database session
-        
+
     Returns:
         Updated chat session
     """
     from core_platform.services.chat.chat_session_service import ChatSessionService
     from api_gateway.contracts.v1.chat import ChatSessionModel
     from uuid import UUID
-    
+
     try:
         # Validate required fields
         title = request_data.get("title")
@@ -549,35 +667,35 @@ async def update_chat_session_title(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"message": "title is required and cannot be empty", "code": "MISSING_TITLE"}
             )
-        
+
         logger.info(f"Updating title for chat session {session_id}")
-        
+
         # Update session using service
         chat_service = ChatSessionService(
             session=session,
             current_user_id=current_user.id,
             request_id=request_id
         )
-        
+
         updated_session = await chat_service.update_session_title(
             session_id=UUID(session_id),
             title=title.strip(),
             user_id=current_user.id
         )
-        
+
         if not updated_session:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"message": "Chat session not found", "code": "SESSION_NOT_FOUND"}
             )
-        
+
         # Convert to response model
         session_model = ChatSessionModel.from_orm(updated_session)
-        
+
         return {
             "session": session_model.dict()
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -603,44 +721,44 @@ async def delete_chat_session(
 ) -> Dict[str, Any]:
     """
     Delete a chat session and all its messages.
-    
+
     Args:
         session_id: Chat session ID
         current_user: Authenticated user
         session: Database session
-        
+
     Returns:
         Deletion status
     """
     from core_platform.services.chat.chat_session_service import ChatSessionService
     from uuid import UUID
-    
+
     try:
         logger.info(f"Deleting chat session {session_id}")
-        
+
         # Delete session using service
         chat_service = ChatSessionService(
             session=session,
             current_user_id=current_user.id,
             request_id=request_id
         )
-        
+
         deleted = await chat_service.delete_session(
             session_id=UUID(session_id),
             user_id=current_user.id
         )
-        
+
         if not deleted:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"message": "Chat session not found", "code": "SESSION_NOT_FOUND"}
             )
-        
+
         return {
             "success": True,
             "message": "Chat session deleted successfully"
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
