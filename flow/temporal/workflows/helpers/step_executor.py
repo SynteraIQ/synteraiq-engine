@@ -13,10 +13,40 @@ from temporalio.common import RetryPolicy
 
 from flow.core.models import Step
 from flow.temporal.models import WorkflowInput, StepExecutionInput, StepExecutionResult
+from flow.temporal.config import ACTIVITY_TASK_QUEUE
 
 
-# Task queue for activities
-ACTIVITY_TASK_QUEUE = "workflow-execution-queue"
+def _evaluate_condition(condition: str, context: Dict[str, Any]) -> bool:
+    """
+    Evaluate a workflow condition against context data.
+
+    Built-in conditions:
+    - "shortfall_exists": True if shortfall_after_hod > 0
+    - "no_shortfall": True if shortfall_after_hod == 0
+
+    Args:
+        condition: Condition name to evaluate
+        context: Workflow context data
+
+    Returns:
+        True if condition is met, False otherwise
+    """
+    if condition == "shortfall_exists":
+        # Execute step only if shortfall remains after HOD allocation
+        shortfall = context.get("shortfall_after_hod", 0)
+        return shortfall > 0
+
+    elif condition == "no_shortfall":
+        # Execute step only if no shortfall (HOD covered full amount)
+        shortfall = context.get("shortfall_after_hod", 0)
+        return shortfall == 0
+
+    else:
+        # Unknown condition - log warning and default to True (execute)
+        workflow.logger.warning(
+            f"Unknown condition '{condition}', defaulting to execute step"
+        )
+        return True
 
 
 async def execute_regular_step(
@@ -40,6 +70,30 @@ async def execute_regular_step(
     Raises:
         Exception: If step execution fails
     """
+    # Check if step is conditional and should be skipped
+    if step.metadata.get("conditional") and step.metadata.get("when"):
+        condition = step.metadata["when"]
+        should_execute = _evaluate_condition(condition, workflow_state.context)
+
+        if not should_execute:
+            workflow.logger.info(
+                f"⏭️  Skipping step '{step.name}' | "
+                f"condition='{condition}' evaluated to False | "
+                f"step_id={step.id}"
+            )
+            # Return skipped result
+            return StepExecutionResult(
+                step_id=step.id,
+                status="skipped",
+                outputs={"skipped": True, "reason": f"Condition not met: {condition}"}
+            )
+
+        workflow.logger.info(
+            f"✅ Condition met for step '{step.name}' | "
+            f"condition='{condition}' | "
+            f"step_id={step.id}"
+        )
+
     # Log step details for debugging
     workflow.logger.info(
         f"execute_regular_step - Step details",
@@ -124,15 +178,24 @@ async def execute_regular_step(
     )
 
     # Record step completion in database
+    # Only set completed_at for actually completed steps
+    step_status = result.get("status", "completed")
+    is_terminal_status = step_status in ["completed", "approved", "rejected", "failed", "skipped", "cancelled"]
+
+    activity_args = {
+        "workflow_run_id": str(workflow_run_id),
+        "step_id": step.id,
+        "status": step_status,
+        "outputs": result.get("outputs", {})
+    }
+
+    # Only include completed_at for terminal statuses
+    if is_terminal_status:
+        activity_args["completed_at"] = workflow.now().isoformat()
+
     await workflow.execute_activity(
         "record_step_completed",
-        args=[{
-            "workflow_run_id": str(workflow_run_id),
-            "step_id": step.id,
-            "status": result.get("status", "completed"),
-            "outputs": result.get("outputs", {}),
-            "completed_at": workflow.now().isoformat()
-        }],
+        args=[activity_args],
         task_queue=ACTIVITY_TASK_QUEUE,
         start_to_close_timeout=timedelta(seconds=10)
     )

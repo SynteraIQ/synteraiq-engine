@@ -11,9 +11,7 @@ from datetime import datetime, timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 
-
-# Task queue for activities (must match workflow configuration)
-ACTIVITY_TASK_QUEUE = "workflow-execution-queue"
+from flow.temporal.config import ACTIVITY_TASK_QUEUE
 
 
 async def track_workflow_event(

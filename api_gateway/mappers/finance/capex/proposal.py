@@ -224,6 +224,15 @@ class CapExProposalMapper(BaseDisplayMapper):
             opex_display=CapExProposalMapper.format_currency(opex_amount),
             total_cost_display=CapExProposalMapper.format_currency(amount),  # Total cost same as amount for now
 
+            # Budget Allocation (from AOP Project)
+            # Note: Budget values come from DB in rupees, need to convert to Lakhs for display
+            budget_available=enriched_data.get('budget_available'),
+            budget_allocated=enriched_data.get('budget_allocated'),
+            budget_reserved=enriched_data.get('budget_reserved'),
+            budget_available_display=CapExProposalMapper.format_currency(enriched_data.get('budget_available', 0) / 100000) if enriched_data.get('budget_available') is not None else None,
+            budget_allocated_display=CapExProposalMapper.format_currency(enriched_data.get('budget_allocated', 0) / 100000) if enriched_data.get('budget_allocated') is not None else None,
+            budget_reserved_display=CapExProposalMapper.format_currency(enriched_data.get('budget_reserved', 0) / 100000) if enriched_data.get('budget_reserved') is not None else None,
+
             # Workflow Progress
             workflow_run_id=enriched_data.get('workflow_run_id') or (str(proposal.workflow_run_id) if hasattr(proposal, 'workflow_run_id') and proposal.workflow_run_id else None),
             current_step_name=workflow_progress.get('current_step') if workflow_progress else None,

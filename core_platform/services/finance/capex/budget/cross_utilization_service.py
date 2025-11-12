@@ -28,7 +28,7 @@ from core_platform.entities.playbook import Playbook
 from core_platform.repositories.finance import (
     CrossUtilizationRequestRepository,
     CrossUtilizationAllocationRepository,
-    BudgetAllocationRepository
+    BudgetAllocationRepository,
 )
 from core_platform.repositories import PlaybookRepository
 from core_platform.exceptions import (
@@ -56,9 +56,75 @@ class CrossUtilizationService:
         self.budget_repo = BudgetAllocationRepository(session)
         self.playbook_repo = PlaybookRepository(session)
 
-        # Import here to avoid circular dependency
-        from core_platform.services.finance.budget_tracking_service import BudgetTrackingService
-        self.budget_tracking = BudgetTrackingService(session)
+        self._budget_mutation_service = None
+        self._budget_project_port = None
+
+    @property
+    def budget_mutation_service(self):
+        """Lazy-load BudgetMutationService for cross-util operations."""
+        if self._budget_mutation_service is None:
+            from .mutation_service import BudgetMutationService
+            from .project_port_adapter import AOPProjectPortAdapter
+
+            if self._budget_project_port is None:
+                self._budget_project_port = AOPProjectPortAdapter(self.session)
+
+            self._budget_mutation_service = BudgetMutationService(
+                session=self.session,
+                project_service=self._budget_project_port,
+            )
+
+        return self._budget_mutation_service
+
+    async def _ensure_target_department_allocation(
+        self,
+        request: CrossUtilizationRequest,
+        target_department_id: UUID,
+        fiscal_year: int,
+        created_by: UUID,
+    ) -> BudgetAllocation:
+        """Get or create the receiving department allocation for transfers."""
+        filters = {
+            "account_id": request.account_id,
+            "workspace_id": request.workspace_id,
+            "department_id": target_department_id,
+            "fiscal_year": fiscal_year,
+            "is_active": True,
+        }
+
+        allocation = await self.budget_repo.find_one(**filters)
+        if allocation:
+            return allocation
+
+        allocation = await self.budget_repo.create(
+            account_id=request.account_id,
+            workspace_id=request.workspace_id,
+            department_id=target_department_id,
+            fiscal_year=fiscal_year,
+            budget_type="capex",
+            total_budget=Decimal("0"),
+            allocated_amount=Decimal("0"),
+            reserved=Decimal("0"),
+            committed_amount=Decimal("0"),
+            spent_amount=Decimal("0"),
+            currency="INR",
+            entity_type="Department",
+            entity_id=target_department_id,
+            created_by=created_by,
+            updated_by=created_by,
+        )
+
+        logger.info(
+            "Created target budget allocation for cross-util transfer",
+            extra={
+                "request_id": str(request.id),
+                "department_id": str(target_department_id),
+                "fiscal_year": fiscal_year,
+                "allocation_id": str(allocation.id),
+            },
+        )
+
+        return allocation
 
     async def get_request_id_by_triggering_entity(
         self,
@@ -76,7 +142,7 @@ class CrossUtilizationService:
             CrossUtilizationRequest ID or None if not found
         """
         # Delegate to repository
-        return await self._request_repo.get_id_by_triggering_entity(
+        return await self.request_repo.get_id_by_triggering_entity(
             triggering_entity_type=triggering_entity_type,
             triggering_entity_id=triggering_entity_id
         )
@@ -90,10 +156,12 @@ class CrossUtilizationService:
         triggering_entity_id: UUID,
         requesting_entity_type: str,
         requesting_entity_id: UUID,
+        fiscal_year: int,
         request_type: str,
         requested_amount: Decimal,
         justification: str,
-        initiated_by: UUID
+        initiated_by: UUID,
+        requesting_department_id: Optional[UUID] = None
     ) -> CrossUtilizationRequest:
         """
         Create a new cross-utilization request.
@@ -106,33 +174,22 @@ class CrossUtilizationService:
             triggering_entity_id: ID of triggering entity
             requesting_entity_type: Who needs budget (e.g., "Department")
             requesting_entity_id: ID of requesting entity
+            fiscal_year: Fiscal year for budget tracking
             request_type: "internal" or "external"
             requested_amount: Amount requested
             justification: Why budget is needed
             initiated_by: User who created the request
+            requesting_department_id: Optional department context for HOD resolution
 
         Returns:
             Created CrossUtilizationRequest
         """
         # Validate playbook exists
-        playbook = await self.playbook_repo.get_by_id(playbook_id)
+        playbook = await self.playbook_repo.get_by_id(playbook_id, account_id)
         if not playbook:
             raise ResourceNotFoundException(f"Playbook not found: {playbook_id}")
 
-        # Validate cross-utilization is enabled
-        manifest = playbook.manifest or {}
-        cu_config = manifest.get('cross_utilization', {})
-        if not cu_config.get('enabled', False):
-            raise BusinessException(
-                f"Cross-utilization is not enabled for playbook '{playbook.name}'"
-            )
-
-        # Validate request type
-        if request_type == 'internal' and not cu_config.get('allow_internal', True):
-            raise BusinessException("Internal cross-utilization is not allowed")
-
-        if request_type == 'external' and not cu_config.get('allow_external', True):
-            raise BusinessException("External cross-utilization is not allowed")
+        # Cross-utilization manifest checks removed - no longer blocking based on playbook config
 
         # Create request
         request = await self.request_repo.create(
@@ -143,6 +200,8 @@ class CrossUtilizationService:
             triggering_entity_id=triggering_entity_id,
             requesting_entity_type=requesting_entity_type,
             requesting_entity_id=requesting_entity_id,
+            requesting_department_id=requesting_department_id,
+            fiscal_year=fiscal_year,
             type=request_type,
             requested_amount=requested_amount,
             total_allocated=Decimal("0"),
@@ -250,7 +309,7 @@ class CrossUtilizationService:
 
         Orchestrates the budget transfer process:
         1. Get approved allocations
-        2. For each allocation, call BudgetService to transfer
+        2. For each allocation, call BudgetMutationService to transfer
         3. Update allocation and request status
         4. Return transfer summary
 
@@ -265,71 +324,125 @@ class CrossUtilizationService:
             ResourceNotFoundException: If request not found
             BusinessException: If insufficient budget
         """
-        from .capex_budget_service import CapExBudgetService
         from core_platform.exceptions import BusinessException
 
         logger.info(f"Executing budget transfers for request {request_id}")
 
-        # 1. Get request
         request = await self.request_repo.get_by_id(request_id)
         if not request:
             raise ResourceNotFoundException(f"Request not found: {request_id}")
 
-        if not request.requesting_department_id:
-            raise BusinessException("Request must have requesting_department_id")
+        target_department_id = getattr(request, "requesting_department_id", None)
+        if not target_department_id and str(getattr(request, "requesting_entity_type", "")).lower() == "department":
+            target_department_id = request.requesting_entity_id
 
-        # 2. Get all approved allocations
+        if not target_department_id:
+            raise BusinessException("Request must have requesting_department_id or target department context")
+
+        fiscal_year_value = getattr(request, "fiscal_year", None)
+        fiscal_year: Optional[int]
+        if isinstance(fiscal_year_value, int):
+            fiscal_year = fiscal_year_value
+        elif isinstance(fiscal_year_value, str) and fiscal_year_value:
+            try:
+                fiscal_year = int(fiscal_year_value.split("-")[0])
+            except ValueError:
+                fiscal_year = None
+        else:
+            fiscal_year = None
+
+        if fiscal_year is None:
+            fiscal_year = datetime.now().year
+
+        target_allocation = await self._ensure_target_department_allocation(
+            request=request,
+            target_department_id=target_department_id,
+            fiscal_year=fiscal_year,
+            created_by=performed_by,
+        )
+
         allocations = await self.allocation_repo.find_by_request(request_id)
         approved_allocations = [a for a in allocations if a.status == "approved"]
 
         if not approved_allocations:
             raise BusinessException(f"No approved allocations found for request {request_id}")
 
-        # 3. Execute transfers using BudgetService
-        budget_service = CapExBudgetService(self.session)
         total_transferred = Decimal(0)
-        source_projects = []
+        source_projects: List[UUID] = []
+        proposal_id = (
+            request.triggering_entity_id
+            if getattr(request, "triggering_entity_type", None) == "CapExProposal"
+            else None
+        )
 
         for allocation in approved_allocations:
-            if not allocation.source_project_id:
-                logger.warning(f"Allocation {allocation.id} has no source_project_id, skipping")
+            donor_allocation_id = allocation.donor_budget_id
+            if not donor_allocation_id:
+                logger.warning(
+                    "Allocation missing donor budget id; skipping",
+                    extra={"allocation_id": str(allocation.id)},
+                )
                 continue
 
+            source_project_id = getattr(allocation, "source_project_id", None) or getattr(allocation, "donor_project_id", None)
+
             try:
-                # ✅ Delegate budget transfer to BudgetService
-                transfer_result = await budget_service.transfer_budget(
-                    from_project_id=allocation.source_project_id,
-                    to_department_id=request.requesting_department_id,
+                await self.budget_mutation_service.record_transfer(
+                    from_allocation_id=donor_allocation_id,
+                    to_allocation_id=target_allocation.id,
                     amount=allocation.allocated_amount,
-                    allocation_id=allocation.id,
-                    fiscal_year=request.fiscal_year,
-                    performed_by=performed_by
+                    performed_by=performed_by,
+                    proposal_id=proposal_id,
+                    cross_util_request_id=request.id,
+                    reason=f"Cross-utilization transfer for request {request_id}",
                 )
 
-                # Update allocation status
                 allocation.status = "completed"
-                allocation.transferred_at = datetime.now(timezone.utc)
+                allocation.transferred_at = datetime.utcnow()
+                allocation.updated_by = performed_by
                 await self.allocation_repo.update_entity(allocation)
 
-                # Track totals
                 total_transferred += allocation.allocated_amount
-                source_projects.append(allocation.source_project_id)
+                if source_project_id:
+                    source_projects.append(source_project_id)
 
-                logger.info(f"✅ Transferred ₹{allocation.allocated_amount} from project {allocation.source_project_id}")
+                logger.info(
+                    "✅ Budget transferred",
+                    extra={
+                        "allocation_id": str(allocation.id),
+                        "from_allocation": str(donor_allocation_id),
+                        "to_allocation": str(target_allocation.id),
+                        "amount": str(allocation.allocated_amount),
+                    },
+                )
 
-            except Exception as e:
-                logger.error(f"❌ Failed to transfer from {allocation.source_project_id}: {str(e)}")
-                raise BusinessException(f"Budget transfer failed: {str(e)}")
+                await self.budget_mutation_service.release_cross_util_allocation(
+                    allocation_id=allocation.id,
+                    donor_allocation_id=donor_allocation_id,
+                    released_by=performed_by,
+                    reason=f"Cross-utilization transfer completed for request {request_id}",
+                )
+                logger.info("🔓 Released donor reservation after transfer")
 
-        # 4. Update request status
+            except ValidationException as exc:
+                logger.error(
+                    "❌ Validation error during budget transfer",
+                    extra={"allocation_id": str(allocation.id), "error": str(exc)},
+                )
+                raise BusinessException(str(exc)) from exc
+            except Exception as exc:
+                logger.error(
+                    "❌ Failed to transfer budget",
+                    extra={"allocation_id": str(allocation.id), "error": str(exc)},
+                )
+                raise BusinessException(f"Budget transfer failed: {exc}") from exc
+
         request.status = "completed"
-        request.completed_at = datetime.now(timezone.utc)
+        request.completed_at = datetime.utcnow()
         await self.request_repo.update_entity(request)
 
         logger.info(
-            f"🎉 Budget transfer complete | "
-            f"total=₹{total_transferred} | "
-            f"sources={len(source_projects)}"
+            f"🎉 Budget transfer complete | total=₹{total_transferred} | sources={len(source_projects)}"
         )
 
         return {
@@ -337,7 +450,8 @@ class CrossUtilizationService:
             "total_transferred": float(total_transferred),
             "allocations_count": len(approved_allocations),
             "source_projects": [str(p) for p in source_projects],
-            "target_department": str(request.requesting_department_id)
+            "target_department": str(target_department_id),
+            "target_allocation_id": str(target_allocation.id),
         }
 
     async def get_request_with_allocations(
@@ -400,7 +514,13 @@ class CrossUtilizationService:
         allocated_by: UUID
     ) -> Dict[str, Any]:
         """
-        HOD allocates budget from department's AOP projects.
+        HOD allocates budget from department's AOP projects (INTERNAL flow).
+
+        **Department Scoping**: In typical INTERNAL flow, HOD allocates from their own department.
+        However, this method does NOT enforce department restrictions - it's the caller's
+        responsibility to filter projects by department.
+
+        **For SPG allocation from ANY department, use allocate_from_any_department() instead.**
 
         Allows partial or full allocation.
         If total >= requested: allocation_complete = True
@@ -409,7 +529,7 @@ class CrossUtilizationService:
             request_id: CrossUtilizationRequest ID
             account_id: Account ID for validation
             project_allocations: List of {aop_project_id: UUID, allocated_amount: Decimal}
-            allocated_by: User making the allocation
+            allocated_by: User making the allocation (typically HOD)
 
         Returns:
             ServiceResult with total_allocated, allocation_complete, shortfall
@@ -417,6 +537,9 @@ class CrossUtilizationService:
         Raises:
             ResourceNotFoundException: If request not found
             ValidationException: If invalid data
+
+        See Also:
+            allocate_from_any_department() - For SPG allocation across multiple departments
         """
         from uuid import uuid4
         from datetime import datetime
@@ -525,6 +648,8 @@ class CrossUtilizationService:
                 account_id=account_id,
                 request_id=request_id,
                 donor_budget_id=budget_alloc.id,  # Use the budget allocation ID
+                donor_department_id=aop_project.department_id,
+                donor_project_id=aop_project.id,
                 allocated_amount=allocated_amount,
                 status='pending',
                 allocated_by=allocated_by,
@@ -547,53 +672,20 @@ class CrossUtilizationService:
             # Reserve budget in donor's budget allocation
             logger.info(f"    - Reserving budget from donor budget allocation...")
             try:
-                result = await self.budget_tracking.reserve_budget(
-                    budget_allocation_id=budget_alloc.id,
+                await self.budget_mutation_service.reserve_cross_util_allocation(
+                    allocation_id=allocation.id,
+                    donor_allocation_id=budget_alloc.id,
                     amount=allocated_amount,
-                    entity_type='CrossUtilizationAllocation',
-                    entity_id=allocation.id,
                     reserved_by=allocated_by,
                     notes=f"Cross-util allocation for request {request_id}",
-                    expires_in_days=None  # No expiration for cross-util
+                    cross_util_request_id=request_id,
                 )
-                if result.success:
-                    reservation = result.data
-                    logger.info(
-                        f"    ✓ Budget reserved:\n"
-                        f"      Reservation ID: {reservation.id}\n"
-                        f"      Budget now reserved: ₹{budget_alloc.reserved:,.2f}"
-                    )
-                else:
-                    raise BusinessException(result.message)
+                logger.info("    ✓ Budget reserved via BudgetMutationService")
             except Exception as e:
                 logger.error(f"    ❌ Failed to reserve budget: {e}")
                 raise BusinessException(
                     f"Failed to reserve budget from {aop_project.name}: {str(e)}"
                 )
-
-            # Also reserve in aop_project_years (P2 enhancement)
-            logger.info(f"    - Also reserving in AOP project year table...")
-            from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
-
-            aop_year_repo = AOPProjectYearRepository(self.session)
-            aop_year = await aop_year_repo.find_by_project_and_year(
-                project_id=aop_project_id,
-                fiscal_year=fiscal_year
-            )
-
-            if aop_year:
-                logger.info(
-                    f"      Before: reserved=₹{aop_year.reserved_amount:,.2f}, "
-                    f"available=₹{aop_year.available_amount:,.2f}"
-                )
-                aop_year.reserved_amount += allocated_amount
-                self.session.add(aop_year)
-                logger.info(
-                    f"      After: reserved=₹{aop_year.reserved_amount:,.2f}, "
-                    f"available=₹{aop_year.available_amount:,.2f}"
-                )
-            else:
-                logger.warning(f"      ⚠️  No aop_project_year found for project {aop_project.name}, FY {fiscal_year}")
 
         # Update request total
         request.total_allocated = total_allocated
@@ -649,18 +741,50 @@ class CrossUtilizationService:
             f"    - Subsequent Steps Will Be: Renumbered"
         )
 
+        # ========== PHASE 2: Generate Donor HOD Approval Steps ==========
         logger.info(
-            f"\n  ⚠️  NOTE: Phase 1 - Dynamic injection logged but not executed\n"
-            f"    Full injection will be implemented in Phase 2"
+            f"\n┌─────────────────────────────────────────────────────────┐\n"
+            f"│ 🔧 GENERATING DONOR HOD APPROVAL STEPS                  │\n"
+            f"└─────────────────────────────────────────────────────────┘"
         )
 
-        # TODO: Phase 2 - Implement actual injection
-        # 1. Get workflow
-        # 2. Remove placeholder
-        # 3. Create donor HOD steps
-        # 4. Create senior approval steps
-        # 5. Renumber subsequent steps
-        # 6. Activate first donor HOD
+        try:
+            from core_platform.services.finance.capex.workflow.cross_util_workflow_generator import CrossUtilWorkflowGenerator
+
+            workflow_generator = CrossUtilWorkflowGenerator(self.session)
+
+            # Generate donor HOD approval steps based on allocations
+            donor_hod_steps = await workflow_generator.generate_donor_hod_steps(
+                request_id=request_id,
+                account_id=account_id
+            )
+
+            logger.info(
+                f"  ✅ Generated {len(donor_hod_steps)} donor HOD approval steps:\n"
+                + "\n".join([
+                    f"    - {step.get('approver_name', 'TBD')} ({step.get('department_id', 'N/A')}): ₹{step.get('amount', 0):,.2f}"
+                    for step in donor_hod_steps
+                ])
+            )
+
+            # Store donor HOD steps in request context for workflow execution
+            # The Temporal workflow will read these steps and create approval tasks
+            if not request.initiator_hod_context:
+                request.initiator_hod_context = {}
+
+            request.initiator_hod_context['donor_hod_steps'] = donor_hod_steps
+            request.initiator_hod_context['donor_departments_count'] = len(donor_depts)
+            request.initiator_hod_context['total_allocated'] = float(total_allocated)
+
+            logger.info(
+                f"  ✅ Donor HOD steps stored in request context for workflow execution"
+            )
+
+        except Exception as e:
+            logger.error(f"  ❌ Failed to generate donor HOD steps: {e}")
+            # Don't fail the entire allocation if workflow generation fails
+            # The workflow can still continue with default behavior
+            logger.warning(f"  ⚠️  Continuing with allocation despite workflow generation error")
 
         # Calculate allocation completion
         shortfall = max(Decimal("0"), request.requested_amount - total_allocated)
@@ -710,6 +834,317 @@ class CrossUtilizationService:
                 "donor_departments_count": len(donor_depts)
             },
             message=f"Allocated ₹{total_allocated:,.2f} from {len(created_allocations)} projects" +
+                   (f" - Status: {request.status}" if allocation_complete else f" - Shortfall: ₹{shortfall:,.2f}")
+        )
+
+    async def allocate_from_any_department(
+        self,
+        request_id: UUID,
+        account_id: UUID,
+        project_allocations: List[Dict[str, Any]],
+        allocated_by: UUID,
+        allocated_by_role: str = 'spg'
+    ) -> Dict[str, Any]:
+        """
+        SPG allocates budget from projects in ANY department.
+
+        This method enables:
+        1. EXTERNAL cross-utilization (SPG allocates from any dept)
+        2. INTERNAL shortfall allocation (SPG fills gap from other depts)
+
+        Unlike allocate_from_projects (HOD), this has NO department restriction.
+
+        Args:
+            request_id: CrossUtilizationRequest ID
+            account_id: Account ID for validation
+            project_allocations: List of {aop_project_id: UUID, allocated_amount: Decimal}
+            allocated_by: User making the allocation (SPG user)
+            allocated_by_role: Role of allocator (default: 'spg')
+
+        Returns:
+            ServiceResult with total_allocated, allocation_complete, shortfall
+
+        Raises:
+            ResourceNotFoundException: If request not found
+            ValidationException: If invalid data
+            BusinessException: If allocation fails
+        """
+        from uuid import uuid4
+        from datetime import datetime
+
+        logger.info(
+            f"═══════════════════════════════════════════════════════════\n"
+            f"🏦 SPG ALLOCATE FROM ANY DEPARTMENT\n"
+            f"═══════════════════════════════════════════════════════════\n"
+            f"Request ID: {request_id}\n"
+            f"Allocated By: {allocated_by} (Role: {allocated_by_role})\n"
+            f"Allocations Count: {len(project_allocations)}\n"
+            f"═══════════════════════════════════════════════════════════"
+        )
+
+        # Get request
+        request = await self.request_repo.get_by_id(request_id)
+        if not request:
+            raise ResourceNotFoundException(f"Request not found: {request_id}")
+
+        logger.info(
+            f"  Request Info:\n"
+            f"    - Type: {request.type}\n"
+            f"    - Status: {request.status}\n"
+            f"    - Requested: ₹{request.requested_amount:,.2f}\n"
+            f"    - Currently Allocated: ₹{request.total_allocated:,.2f}\n"
+            f"    - Allocator Role: {allocated_by_role.upper()}"
+        )
+
+        # Determine fiscal year
+        fiscal_year = datetime.now().year
+
+        # Validate
+        if not project_allocations or len(project_allocations) == 0:
+            raise ValidationException("At least one allocation is required")
+
+        logger.info(f"  Processing {len(project_allocations)} project allocation(s) (SPG - ANY DEPARTMENT)...")
+
+        # Create allocation records
+        total_allocated = Decimal("0.00")
+        created_allocations = []
+
+        for idx, alloc_data in enumerate(project_allocations, 1):
+            logger.info(f"  [{idx}/{len(project_allocations)}] Processing allocation: {alloc_data}")
+
+            aop_project_id_str = alloc_data.get('aop_project_id')
+            allocated_amount = Decimal(str(alloc_data.get('allocated_amount', 0)))
+
+            if not aop_project_id_str:
+                raise ValidationException("aop_project_id is required")
+
+            if allocated_amount <= 0:
+                raise ValidationException("allocated_amount must be greater than 0")
+
+            # Parse UUID
+            try:
+                aop_project_id = UUID(aop_project_id_str)
+            except (ValueError, AttributeError):
+                raise ValidationException(f"Invalid aop_project_id format: {aop_project_id_str}")
+
+            # Get AOP project (can be from ANY department for SPG)
+            logger.info(f"    - Fetching AOP project: {aop_project_id} (ANY DEPARTMENT)")
+            from core_platform.repositories.finance.capex import AOPProjectRepository
+            aop_repo = AOPProjectRepository(self.session)
+            aop_project = await aop_repo.get_by_id(aop_project_id)
+
+            if not aop_project:
+                raise ResourceNotFoundException(f"AOP Project not found: {aop_project_id}")
+
+            logger.info(
+                f"    - AOP Project: {aop_project.name}\n"
+                f"      Department: {aop_project.department_id}\n"
+                f"      ✓ SPG can allocate from ANY department"
+            )
+
+            # Get budget allocation for this AOP project
+            from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+
+            budget_repo = BudgetAllocationRepository(self.session)
+            allocations, _ = await budget_repo.list_by_filters(
+                account_id=account_id,
+                entity_type='AOPProject',
+                entity_id=aop_project_id,
+                fiscal_year=fiscal_year,
+                budget_type='capex',
+                is_active=True,
+                limit=1,
+                offset=0
+            )
+
+            budget_alloc = allocations[0] if allocations else None
+
+            if not budget_alloc:
+                raise ResourceNotFoundException(
+                    f"Budget allocation not found for project {aop_project.name}.\n"
+                    f"Budget allocations should be created automatically during AOP upload.\n"
+                    f"Please re-upload the AOP or contact support."
+                )
+
+            logger.info(
+                f"    ✓ Found budget allocation:\n"
+                f"      ID: {budget_alloc.id}\n"
+                f"      Total: ₹{budget_alloc.total_budget:,.2f}\n"
+                f"      Available: ₹{budget_alloc.available_budget:,.2f}"
+            )
+
+            # Create allocation (marked with SPG role)
+            logger.info(f"    - Creating CrossUtilizationAllocation (allocated_by_role: {allocated_by_role})...")
+            allocation = CrossUtilizationAllocation(
+                id=uuid4(),
+                account_id=account_id,
+                request_id=request_id,
+                donor_budget_id=budget_alloc.id,
+                donor_department_id=aop_project.department_id,
+                donor_project_id=aop_project.id,
+                allocated_amount=allocated_amount,
+                status='pending',
+                allocated_by=allocated_by,
+                donor_name=aop_project.name,
+                donor_code=aop_project.project_no
+            )
+
+            self.session.add(allocation)
+            created_allocations.append(allocation)
+            total_allocated += allocated_amount
+
+            logger.info(
+                f"    ✓ Allocation created:\n"
+                f"      ID: {allocation.id}\n"
+                f"      From: {aop_project.name} (Dept: {aop_project.department_id})\n"
+                f"      Amount: ₹{allocated_amount:,.2f}\n"
+                f"      Running Total: ₹{total_allocated:,.2f}\n"
+                f"      Allocated By Role: {allocated_by_role.upper()}"
+            )
+
+            # Reserve budget in donor's budget allocation
+            logger.info(f"    - Reserving budget from donor budget allocation...")
+            try:
+                await self.budget_mutation_service.reserve_cross_util_allocation(
+                    allocation_id=allocation.id,
+                    donor_allocation_id=budget_alloc.id,
+                    amount=allocated_amount,
+                    reserved_by=allocated_by,
+                    notes=f"SPG cross-util allocation for request {request_id}",
+                    cross_util_request_id=request_id,
+                )
+                logger.info("    ✓ Budget reserved via BudgetMutationService")
+            except Exception as e:
+                logger.error(f"    ❌ Failed to reserve budget: {e}")
+                raise BusinessException(
+                    f"Failed to reserve budget from {aop_project.name}: {str(e)}"
+                )
+
+        # Update request total
+        previous_allocated = request.total_allocated or Decimal("0")
+        request.total_allocated = previous_allocated + total_allocated
+
+        logger.info(
+            f"\n  📊 SPG Allocation Summary:\n"
+            f"    - Previous Allocation: ₹{previous_allocated:,.2f}\n"
+            f"    - SPG Allocation: ₹{total_allocated:,.2f}\n"
+            f"    - New Total: ₹{request.total_allocated:,.2f}"
+        )
+
+        # Generate donor HOD steps (SPG allocations may span multiple departments)
+        logger.info(
+            f"\n┌─────────────────────────────────────────────────────────┐\n"
+            f"│ 🔧 GENERATING DONOR HOD APPROVAL STEPS (SPG)            │\n"
+            f"└─────────────────────────────────────────────────────────┘"
+        )
+
+        # Group allocations by donor department
+        donor_depts = {}
+        for alloc in created_allocations:
+            dept_id = alloc.donor_department_id
+
+            if dept_id not in donor_depts:
+                donor_depts[dept_id] = {
+                    'department_id': dept_id,
+                    'allocations': [],
+                    'total_amount': Decimal('0')
+                }
+
+            donor_depts[dept_id]['allocations'].append(alloc)
+            donor_depts[dept_id]['total_amount'] += alloc.allocated_amount
+
+        logger.info(
+            f"  📊 Donor Department Analysis:\n"
+            f"    - Unique Departments: {len(donor_depts)}\n"
+            f"    - Total Allocations: {len(created_allocations)}"
+        )
+
+        try:
+            from core_platform.services.finance.capex.workflow.cross_util_workflow_generator import CrossUtilWorkflowGenerator
+
+            workflow_generator = CrossUtilWorkflowGenerator(self.session)
+
+            # Generate donor HOD approval steps based on allocations
+            donor_hod_steps = await workflow_generator.generate_donor_hod_steps(
+                request_id=request_id,
+                account_id=account_id
+            )
+
+            logger.info(
+                f"  ✅ Generated {len(donor_hod_steps)} donor HOD approval steps:\n"
+                + "\n".join([
+                    f"    - {step.get('approver_name', 'TBD')} ({step.get('department_id', 'N/A')}): ₹{step.get('amount', 0):,.2f}"
+                    for step in donor_hod_steps
+                ])
+            )
+
+            # Store donor HOD steps in request context
+            if not request.spg_context:
+                request.spg_context = {}
+
+            request.spg_context['donor_hod_steps'] = donor_hod_steps
+            request.spg_context['donor_departments_count'] = len(donor_depts)
+            request.spg_context['total_allocated'] = float(total_allocated)
+            request.spg_context['allocated_by_role'] = allocated_by_role
+
+            logger.info(
+                f"  ✅ Donor HOD steps stored in SPG context for workflow execution"
+            )
+
+        except Exception as e:
+            logger.error(f"  ❌ Failed to generate donor HOD steps: {e}")
+            logger.warning(f"  ⚠️  Continuing with allocation despite workflow generation error")
+
+        # Calculate allocation completion
+        shortfall = max(Decimal("0"), request.requested_amount - request.total_allocated)
+        allocation_complete = request.total_allocated >= request.requested_amount
+
+        logger.info(
+            f"\n  Allocation Summary:\n"
+            f"    - Requested: ₹{request.requested_amount:,.2f}\n"
+            f"    - Total Allocated: ₹{request.total_allocated:,.2f}\n"
+            f"    - Shortfall: ₹{shortfall:,.2f}\n"
+            f"    - Fully Allocated: {allocation_complete}\n"
+            f"    - Allocations Created (SPG): {len(created_allocations)}\n"
+            f"    - Unique Donor Departments: {len(donor_depts)}"
+        )
+
+        # Update request status based on allocation completion
+        if allocation_complete:
+            logger.info(
+                f"\n┌─────────────────────────────────────────────────────────┐\n"
+                f"│ ✅ FULL ALLOCATION ACHIEVED (SPG)!                      │\n"
+                f"│ Status: allocated (workflow will auto-advance)          │\n"
+                f"└─────────────────────────────────────────────────────────┘"
+            )
+            request.status = 'allocated'
+            logger.info(f"  ✓ Request status updated to 'allocated'")
+        else:
+            logger.info(
+                f"\n  ⚠️  Partial allocation (SPG): ₹{shortfall:,.2f} shortfall remaining\n"
+                f"    Workflow will remain pending for additional allocation"
+            )
+
+        logger.info(
+            f"═══════════════════════════════════════════════════════════\n"
+            f"✅ SPG ALLOCATION COMPLETE\n"
+            f"═══════════════════════════════════════════════════════════"
+        )
+
+        return ServiceResult.success_result(
+            data={
+                "request_id": str(request_id),
+                "total_allocated": float(total_allocated),
+                "cumulative_allocated": float(request.total_allocated),
+                "requested_amount": float(request.requested_amount),
+                "allocations_count": len(created_allocations),
+                "allocation_complete": allocation_complete,
+                "shortfall": float(shortfall),
+                "status": request.status,
+                "donor_departments_count": len(donor_depts),
+                "allocated_by_role": allocated_by_role
+            },
+            message=f"SPG allocated ₹{total_allocated:,.2f} from {len(created_allocations)} projects across {len(donor_depts)} department(s)" +
                    (f" - Status: {request.status}" if allocation_complete else f" - Shortfall: ₹{shortfall:,.2f}")
         )
 
@@ -977,11 +1412,11 @@ class CrossUtilizationService:
         # Release budget reservation
         logger.info(f"  - Releasing budget reservation...")
         try:
-            await self.budget_tracking.release_reservation(
-                entity_type='CrossUtilizationAllocation',
-                entity_id=allocation_id,
+            await self.budget_mutation_service.release_cross_util_allocation(
+                allocation_id=allocation_id,
+                donor_allocation_id=allocation.donor_budget_id,
                 released_by=rejected_by,
-                reason=f"Donor HOD rejected: {reason}"
+                reason=f"Donor HOD rejected: {reason}",
             )
             logger.info(f"    ✓ Budget reservation released")
         except Exception as e:

@@ -33,7 +33,6 @@ async def get_budget_overview(
     cost_center: Optional[str] = Query(None, description="Cost center code", max_length=50),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
-    _: bool = Depends(PermissionChecker("capex.budget.read"))
 ) -> Dict[str, Any]:
     """
     Get comprehensive budget overview with breakdown by status and categories.

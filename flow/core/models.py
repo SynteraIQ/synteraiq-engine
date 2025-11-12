@@ -10,7 +10,7 @@ The models are organized into three main categories:
 3. Runtime Models - Execution tracking (WorkflowRun, StepRun)
 """
 
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Literal, Union
 from uuid import uuid4
@@ -35,6 +35,9 @@ class StepType(str, Enum):
     ACTION = "action"
     START = "start"
     END = "end"
+    TRIGGER = "trigger"
+    AUTOMATION = "automation"
+    CONDITIONAL = "conditional"
 
 
 class ExecutionType(str, Enum):
@@ -222,82 +225,75 @@ class StepGroup:
 class WorkflowDefinition:
     """
     Complete workflow definition.
-    
-    Represents the static structure of a workflow, including all steps and groups.
-    Supports both direct steps (for simple workflows) and step groups (for complex workflows).
+
+    Represents the static structure of a workflow as an ordered list of items.
+    Each item can be either a Step or a StepGroup, preserving execution order.
     """
     name: str
     description: str
     version: str = "1.0.0"
-    steps: List[Step] = field(default_factory=list)  # Direct steps for simple workflows
-    step_groups: List[StepGroup] = field(default_factory=list)  # Groups for complex workflows
-    triggers: List[Dict[str, Any]] = field(default_factory=list)  # Event triggers
-    inputs_schema: Dict[str, Any] = field(default_factory=dict)  # Required inputs
-    outputs_schema: Dict[str, Any] = field(default_factory=dict)  # Expected outputs
-    metadata: Dict[str, Any] = field(default_factory=dict)
-    tags: List[str] = field(default_factory=list)
-    
+    items: List[Union[Step, StepGroup]] = field(default_factory=list)  # Ordered workflow items (steps or groups)
+
     def get_all_steps(self) -> List[Step]:
-        """Get all steps from both direct steps and step groups."""
+        """Get all steps from all items (flattened)."""
         all_steps = []
-        # Add direct steps
-        all_steps.extend(self.steps)
-        # Add steps from groups
-        for group in self.step_groups:
-            all_steps.extend(group.steps)
+        for item in self.items:
+            if isinstance(item, Step):
+                all_steps.append(item)
+            elif isinstance(item, StepGroup):
+                all_steps.extend(item.steps)
         return all_steps
-    
-    def get_step_by_id(self, step_id: str) -> Optional[Step]:
-        """Find a step by its ID."""
-        for step in self.get_all_steps():
-            if step.id == step_id:
-                return step
-        return None
     
     def validate(self) -> List[str]:
         """Validate the workflow definition."""
         errors = []
-        
-        # Check for duplicate step IDs
+
+        # Check for duplicate step IDs across all items
         step_ids = [step.id for step in self.get_all_steps()]
         if len(step_ids) != len(set(step_ids)):
             errors.append("Duplicate step IDs found")
-        
+
         # Check for empty groups
-        for group in self.step_groups:
-            if not group.steps:
-                errors.append(f"Step group '{group.name}' has no steps")
-        
+        for item in self.items:
+            if isinstance(item, StepGroup) and not item.steps:
+                errors.append(f"Step group '{item.name}' has no steps")
+
         return errors
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization."""
+        items_list = []
+        for item in self.items:
+            if isinstance(item, (Step, StepGroup)):
+                items_list.append(item.to_dict())
+
         return {
             "name": self.name,
             "description": self.description,
             "version": self.version,
-            "step_groups": [group.to_dict() for group in self.step_groups],
-            "triggers": self.triggers,
-            "inputs_schema": self.inputs_schema,
-            "outputs_schema": self.outputs_schema,
-            "metadata": self.metadata,
-            "tags": self.tags
+            "items": items_list
         }
-    
+
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'WorkflowDefinition':
         """Create WorkflowDefinition from dictionary."""
-        step_groups = [StepGroup.from_dict(g) for g in data.get('step_groups', [])]
+        items = []
+
+        # Parse items list (can contain Steps or StepGroups)
+        for item_data in data.get('items', []):
+            # Detect if it's a StepGroup or Step based on structure
+            if 'steps' in item_data and isinstance(item_data['steps'], list):
+                # It's a StepGroup (has nested steps)
+                items.append(StepGroup.from_dict(item_data))
+            else:
+                # It's a Step
+                items.append(Step.from_dict(item_data))
+
         return cls(
             name=data['name'],
             description=data.get('description', ''),
             version=data.get('version', '1.0.0'),
-            step_groups=step_groups,
-            triggers=data.get('triggers', []),
-            inputs_schema=data.get('inputs_schema', {}),
-            outputs_schema=data.get('outputs_schema', {}),
-            metadata=data.get('metadata', {}),
-            tags=data.get('tags', [])
+            items=items
         )
 
 
@@ -857,7 +853,7 @@ def create_workflow_run(
         tags=tags or [],
         metadata={
             "description": workflow_def.description,
-            "total_groups": len(workflow_def.step_groups),
+            "total_items": len(workflow_def.items),
             "total_steps": len(workflow_def.get_all_steps())
         }
     )

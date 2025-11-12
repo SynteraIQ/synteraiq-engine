@@ -41,7 +41,7 @@ class WorkflowInput(BaseModel):
         json_schema_extra = {
             "example": {
                 "workflow_run_id": "550e8400-e29b-41d4-a716-446655440000",
-                "workflow_definition": {"name": "CapEx Approval", "step_groups": []},
+                "workflow_definition": {"name": "CapEx Approval", "items": []},
                 "entity_type": "capex_proposal",
                 "entity_id": "650e8400-e29b-41d4-a716-446655440000",
                 "entity_data": {"amount": 50000, "category": "equipment"},
@@ -110,9 +110,10 @@ class StepExecutionInput(BaseModel):
     entity_id: UUID
     workspace_id: Optional[UUID] = None
     account_id: UUID
-    
+
     class Config:
         arbitrary_types_allowed = True
+        from_attributes = True
 
 
 class StepExecutionResult(BaseModel):
@@ -164,7 +165,8 @@ class ApprovalDecision(BaseModel):
     actor_id: Optional[UUID] = None
     comment: Optional[str] = None
     decided_at: Optional[datetime] = None
-    
+    project_selections: Optional[List[Dict[str, Any]]] = None  # For cross-util HOD allocations
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -172,7 +174,10 @@ class ApprovalDecision(BaseModel):
                 "decision": "approved",
                 "actor_id": "user-123",
                 "comment": "Approved for budget allocation",
-                "decided_at": "2025-10-20T12:00:00Z"
+                "decided_at": "2025-10-20T12:00:00Z",
+                "project_selections": [
+                    {"project_id": "abc", "project_name": "Project A", "amount": 50}
+                ]
             }
         }
 

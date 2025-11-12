@@ -24,7 +24,6 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.middleware.rbac_access_middleware import RBACAccessMiddleware
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
-from api_gateway.validators.finance.capex import ProposalValidator
 from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
 from api_gateway.mappers.finance.capex.attachment import AttachmentMapper
 from api_gateway.utils.pagination_helper import build_paginated_response
@@ -65,7 +64,6 @@ async def search_proposals_get(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     # Dependencies
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -161,7 +159,6 @@ async def search_proposals_get(
 async def get_proposal(
     proposal_id: UUID,
     ctx: ResolvedContext = Depends(resolve_context),
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -253,12 +250,26 @@ async def create_proposal(
             status_code=400
         )
 
-    # Validate request data
-    is_valid, validated_data, error_message = ProposalValidator.validate_creation(request_data)
+    # Debug: Log raw request_data BEFORE Pydantic validation
+    logger.info(f"🔍 [API-CREATE] RAW request_data keys: {list(request_data.keys())}")
+    if 'cross_util_initiator_selections' in request_data:
+        logger.info(f"🔍 [API-CREATE] RAW cross_util_initiator_selections: {request_data['cross_util_initiator_selections']}")
+    else:
+        logger.info(f"🔍 [API-CREATE] RAW request_data does NOT contain cross_util_initiator_selections")
 
-    if not is_valid:
+    # Validate request data using Pydantic contract directly
+    try:
+        from api_gateway.contracts.v1.finance.capex.proposal import CreateProposalRequest
+        contract = CreateProposalRequest(**request_data)
+        validated_data = contract.to_service_dict(exclude_unset=False)
+
+        # Debug: Log what to_service_dict() returned
+        logger.info(f"🔍 [API-CREATE] to_service_dict() returned keys: {list(validated_data.keys())}")
+        if 'cross_util_initiator_selections' in validated_data:
+            logger.info(f"🔍 [API-CREATE] cross_util_initiator_selections from to_service_dict: {validated_data['cross_util_initiator_selections']}")
+    except Exception as e:
         handler.error_response(
-            message=error_message,
+            message=f"Validation error: {str(e)}",
             code="VALIDATION_ERROR",
             status_code=400
         )
@@ -284,6 +295,12 @@ async def create_proposal(
     if "total_budget" in validated_data and validated_data["total_budget"] is not None:
         from decimal import Decimal
         validated_data["total_budget"] = Decimal(str(validated_data["total_budget"]))
+
+    # Debug: Log cross_util_initiator_selections at API layer
+    if 'cross_util_initiator_selections' in validated_data:
+        logger.info(f"🔍 [API-CREATE] cross_util_initiator_selections in validated_data: {validated_data['cross_util_initiator_selections']}")
+    else:
+        logger.info(f"🔍 [API-CREATE] cross_util_initiator_selections NOT in validated_data. Keys: {list(validated_data.keys())}")
 
     # Execute proposal creation with service
     service_result = await handler.execute_service(
@@ -385,7 +402,7 @@ async def create_proposal(
         json_content = json.dumps(final_response)
         return Response(
             content=json_content,
-            status_code=201,
+            status_code=200,
             media_type="application/json"
         )
     except TypeError as e:
@@ -401,7 +418,7 @@ async def create_proposal(
         }
         return Response(
             content=json.dumps(fallback_response),
-            status_code=201,
+            status_code=200,
             media_type="application/json"
         )
 
@@ -427,12 +444,14 @@ async def update_proposal(
 
     handler = ServiceHandler(session, current_user)
 
-    # Validate update data
-    is_valid, validated_data, error_msg = ProposalValidator.validate_update(request_body)
-
-    if not is_valid:
+    # Validate update data using Pydantic contract directly
+    try:
+        from api_gateway.contracts.v1.finance.capex.proposal import UpdateProposalRequest
+        contract = UpdateProposalRequest(**request_body)
+        validated_data = contract.to_service_dict(exclude_unset=True)
+    except Exception as e:
         handler.error_response(
-            message=error_msg,
+            message=f"Validation error: {str(e)}",
             code="VALIDATION_ERROR",
             status_code=400
         )
@@ -686,8 +705,7 @@ async def upload_attachment(
 
     return handler.success_response(
         data=service_result.data,
-        message="Attachment uploaded successfully",
-        status_code=201
+        message="Attachment uploaded successfully"
     )
 
 
@@ -721,28 +739,7 @@ async def download_proposal_attachments(
     # Get current user from resolved context
     current_user = ctx.current_user
 
-    # Check permissions
-    from core_platform.services.core.permission_service import PermissionService
-    permission_service = PermissionService(session)
-
-    has_permission = await permission_service.check_permission(
-        user_id=current_user.id,
-        permission_key="proposal.read",
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id
-    )
-
-    if not has_permission.success or not has_permission.data:
-        logger.warning(f"Permission denied for user {current_user.email} to download proposal {proposal_id}")
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "message": "Insufficient permissions",
-                "code": "PERMISSION_DENIED",
-                "required_permissions": ["proposal.read"]
-            }
-        )
-
+    # Authentication only - READ is public to all authenticated users
     handler = ServiceHandler(session, current_user)
 
     logger.info(f"Download request for proposal {proposal_id} by user {current_user.email}")
@@ -855,7 +852,6 @@ async def download_proposal_attachments(
 async def get_proposal_attachments(
     proposal_id: UUID,
     ctx: ResolvedContext = Depends(resolve_context),
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -898,7 +894,6 @@ async def get_proposal_attachments(
 async def get_workflow_status(
     proposal_id: UUID,
     ctx: ResolvedContext = Depends(resolve_context),
-    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

@@ -387,30 +387,40 @@ class WorkflowOrchestrationService:
         self,
         workflow_snapshot: Dict[str, Any]
     ) -> List[Dict[str, Any]]:
-        """Extract the first group of executable steps from the snapshot."""
+        """
+        Extract the first group of executable steps from the snapshot.
+
+        Works with 'items' structure where each item can be:
+        - A Step (direct execution)
+        - A StepGroup (containing nested steps)
+        """
         # Parse the snapshot to get workflow model
         try:
             workflow_model = WorkflowModel.from_dict(workflow_snapshot)
 
-            # Get first step group or direct steps
-            if workflow_model.step_groups:
-                first_group = workflow_model.step_groups[0]
-                return [step.to_dict() for step in first_group.steps]
-            elif workflow_model.steps:
-                # Return first batch of parallel steps or single step
-                first_steps = []
-                for step in workflow_model.steps:
-                    if not hasattr(step, 'depends_on') or not step.depends_on:
-                        first_steps.append(step.to_dict())
-                return first_steps[:1] if not first_steps else first_steps
+            # Get first item (can be Step or StepGroup)
+            if workflow_model.items and len(workflow_model.items) > 0:
+                first_item = workflow_model.items[0]
+
+                # Check if it's a StepGroup (has nested steps)
+                if hasattr(first_item, 'steps') and first_item.steps:
+                    # Return all steps from the first group
+                    return [step.to_dict() for step in first_item.steps]
+                else:
+                    # It's a direct Step
+                    return [first_item.to_dict()]
 
         except Exception:
             # Fallback to direct dictionary parsing
-            if 'step_groups' in workflow_snapshot and workflow_snapshot['step_groups']:
-                first_group = workflow_snapshot['step_groups'][0]
-                return first_group.get('steps', [])
-            elif 'steps' in workflow_snapshot:
-                return workflow_snapshot['steps'][:1]
+            if 'items' in workflow_snapshot and workflow_snapshot['items']:
+                first_item = workflow_snapshot['items'][0]
+
+                # Check if it's a StepGroup (has nested 'steps')
+                if 'steps' in first_item and isinstance(first_item['steps'], list):
+                    return first_item['steps']
+                else:
+                    # It's a direct Step
+                    return [first_item]
 
         return []
 

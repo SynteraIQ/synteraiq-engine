@@ -21,8 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories.finance.capex import CapExProposalRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-from core_platform.repositories.finance.capex.budget import CapExBudgetMovementRepository
-from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
 from core_platform.exceptions import BusinessException
 from core_platform.utils.logging import get_logger
 
@@ -51,8 +49,25 @@ class CapExProposalWorkflowLifecycleHandler:
         self.session = session
         self.proposal_repo = CapExProposalRepository(session)
         self.budget_repo = BudgetAllocationRepository(session)
-        self.aop_year_repo = AOPProjectYearRepository(session)
-        self.budget_movement_repo = CapExBudgetMovementRepository(session)
+        self._budget_mutation_service = None
+        self._budget_project_port = None
+
+    @property
+    def budget_mutation_service(self):
+        """Lazy-load BudgetMutationService for workflow lifecycle events."""
+        if self._budget_mutation_service is None:
+            from ..budget.mutation_service import BudgetMutationService
+            from ..budget.project_port_adapter import AOPProjectPortAdapter
+
+            if self._budget_project_port is None:
+                self._budget_project_port = AOPProjectPortAdapter(self.session)
+
+            self._budget_mutation_service = BudgetMutationService(
+                session=self.session,
+                project_service=self._budget_project_port,
+            )
+
+        return self._budget_mutation_service
 
     async def on_workflow_started(
         self,
@@ -134,39 +149,94 @@ class CapExProposalWorkflowLifecycleHandler:
             workflow_run_id: ID of the workflow run
             final_status: Final workflow status (approved/rejected/cancelled)
         """
+        logger.info(
+            f"🔍 [LIFECYCLE-HANDLER] ═════════════════════════════════════════════════════════════\n"
+            f"🔍 [LIFECYCLE-HANDLER] METHOD ENTRY: on_workflow_completed\n"
+            f"🔍 [LIFECYCLE-HANDLER] ═════════════════════════════════════════════════════════════\n"
+            f"🔍 [LIFECYCLE-HANDLER] Parameters:\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - proposal_id: {proposal_id}\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - workflow_run_id: {workflow_run_id}\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - final_status: '{final_status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER] ═════════════════════════════════════════════════════════════"
+        )
+
         proposal = await self.proposal_repo.get_by_id(proposal_id)
 
         if not proposal:
-            logger.error(f"Proposal {proposal_id} not found on workflow completion")
+            logger.error(
+                f"🔍 [LIFECYCLE-HANDLER] ❌ ERROR: Proposal not found | "
+                f"proposal_id={proposal_id}"
+            )
             return
 
+        logger.info(
+            f"🔍 [LIFECYCLE-HANDLER] ✅ Proposal loaded from database:\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - proposal_no: {proposal.proposal_no}\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - current_status: '{proposal.status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - is_locked: {proposal.is_locked}\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - amount: {proposal.amount} {proposal.currency}"
+        )
+
         # Map workflow status to proposal status
+        # Note: Workflow passes 'completed' when all approvals succeed
+        # We need to map 'completed' → 'approved' for the proposal
         status_map = {
             'approved': 'approved',
+            'completed': 'approved',  # Workflow passes 'completed' when all steps approved
             'rejected': 'rejected',
             'cancelled': 'cancelled'
         }
 
-        new_status = status_map.get(final_status, 'completed')
+        new_status = status_map.get(final_status, final_status)
 
         logger.info(
-            f"Updating proposal {proposal_id} on workflow completion | "
-            f"status: {proposal.status} → {new_status} | "
-            f"workflow_status: {final_status}"
+            f"🔍 [LIFECYCLE-HANDLER] Status mapping: '{final_status}' → '{new_status}'"
         )
 
+        logger.info(
+            f"🔍 [LIFECYCLE-HANDLER] Updating proposal entity:\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - status: '{proposal.status}' → '{new_status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - is_locked: {proposal.is_locked} (unchanged)"
+        )
+
+        # ✅ Only update status, don't touch is_locked property
         proposal.status = new_status
-        proposal.is_locked = False  # Unlock on completion
 
         self.session.add(proposal)
 
+        logger.info(
+            f"🔍 [LIFECYCLE-HANDLER] ✅ Proposal entity updated (pre-commit) | "
+            f"proposal.status='{proposal.status}', is_locked={proposal.is_locked}"
+        )
+
         # Handle budget transitions based on final status
-        if final_status == 'approved':
+        # Check for both 'approved' and 'completed' (workflow sends 'completed')
+        if final_status in ['approved', 'completed']:
+            logger.info(
+                f"🔍 [LIFECYCLE-HANDLER] Triggering budget finalization | "
+                f"proposal_id={proposal_id}, final_status='{final_status}'"
+            )
             # Move budget from reserved → allocated
             await self._finalize_budget_on_approval(proposal)
         elif final_status in ['rejected', 'cancelled']:
+            logger.info(
+                f"🔍 [LIFECYCLE-HANDLER] Triggering budget release | "
+                f"proposal_id={proposal_id}, final_status='{final_status}'"
+            )
             # Release budget from reserved
             await self._release_budget_on_rejection(proposal)
+
+        logger.info(
+            f"🔍 [LIFECYCLE-HANDLER] ═════════════════════════════════════════════════════════════\n"
+            f"🔍 [LIFECYCLE-HANDLER] METHOD EXIT: on_workflow_completed - SUCCESS\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - proposal_id: {proposal_id}\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - final_status: '{final_status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - new_status: '{new_status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - proposal.status: '{proposal.status}'\n"
+            f"🔍 [LIFECYCLE-HANDLER]   - is_locked: {proposal.is_locked}\n"
+            f"🔍 [LIFECYCLE-HANDLER] Note: Changes will be committed by calling activity\n"
+            f"🔍 [LIFECYCLE-HANDLER] ═════════════════════════════════════════════════════════════"
+        )
 
         # Note: Commit is handled by calling activity
 
@@ -221,22 +291,121 @@ class CapExProposalWorkflowLifecycleHandler:
 
         # Note: Commit is handled by calling activity
 
+    async def on_workflow_held(
+        self,
+        proposal_id: UUID,
+        workflow_run_id: UUID,
+        step_id: str,
+        reason: Optional[str] = None
+    ) -> None:
+        """
+        Called when a workflow step is put on hold.
+
+        Updates proposal:
+        - Status: pending_approval → on_hold
+        - Keep locked (prevent editing)
+
+        Args:
+            proposal_id: ID of the proposal
+            workflow_run_id: ID of the workflow run
+            step_id: ID of the step being held
+            reason: Optional reason for hold
+        """
+        proposal = await self.proposal_repo.get_by_id(proposal_id)
+
+        if not proposal:
+            logger.error(f"Proposal {proposal_id} not found on workflow hold")
+            return
+
+        # Only update if currently in pending_approval state (idempotency)
+        if proposal.status != 'pending_approval':
+            logger.warning(
+                f"Proposal {proposal_id} status is '{proposal.status}', expected 'pending_approval'. "
+                f"Skipping hold update (already processed or in wrong state)."
+            )
+            return
+
+        logger.info(
+            f"Updating proposal {proposal_id} on workflow hold | "
+            f"status: {proposal.status} → on_hold | "
+            f"step_id: {step_id} | "
+            f"reason: {reason or 'Not specified'}"
+        )
+
+        # Update proposal state
+        proposal.status = 'on_hold'
+        # Keep is_locked = True (proposal remains locked during hold)
+
+        # Update workflow state metadata
+        proposal.workflow_state = proposal.workflow_state or {}
+        proposal.workflow_state.update({
+            'hold_step_id': step_id,
+            'hold_reason': reason,
+            'held_at': datetime.now(timezone.utc).isoformat()
+        })
+
+        self.session.add(proposal)
+        # Note: Commit is handled by calling activity
+
+    async def on_workflow_released(
+        self,
+        proposal_id: UUID,
+        workflow_run_id: UUID,
+        step_id: str
+    ) -> None:
+        """
+        Called when a workflow step is released from hold.
+
+        Updates proposal:
+        - Status: on_hold → pending_approval
+        - Keep locked (prevent editing)
+
+        Args:
+            proposal_id: ID of the proposal
+            workflow_run_id: ID of the workflow run
+            step_id: ID of the step being released
+        """
+        proposal = await self.proposal_repo.get_by_id(proposal_id)
+
+        if not proposal:
+            logger.error(f"Proposal {proposal_id} not found on workflow release")
+            return
+
+        # Only update if currently on_hold (idempotency)
+        if proposal.status != 'on_hold':
+            logger.warning(
+                f"Proposal {proposal_id} status is '{proposal.status}', expected 'on_hold'. "
+                f"Skipping release update (already processed or in wrong state)."
+            )
+            return
+
+        logger.info(
+            f"Updating proposal {proposal_id} on workflow release | "
+            f"status: {proposal.status} → pending_approval | "
+            f"step_id: {step_id}"
+        )
+
+        # Update proposal state
+        proposal.status = 'pending_approval'
+        # Keep is_locked = True (proposal remains locked after release)
+
+        # Update workflow state metadata
+        proposal.workflow_state = proposal.workflow_state or {}
+        proposal.workflow_state.update({
+            'released_at': datetime.now(timezone.utc).isoformat(),
+            'hold_step_id': None,  # Clear hold metadata
+            'hold_reason': None
+        })
+
+        self.session.add(proposal)
+        # Note: Commit is handled by calling activity
+
     # ========================================
     # Budget Transition Helpers
     # ========================================
 
     def _convert_to_absolute_rupees(self, amount: Decimal, currency: str) -> Decimal:
-        """
-        Convert proposal amount to absolute rupees for budget tables.
-
-        Args:
-            amount: Amount in proposal currency
-            currency: Currency unit (Lacs, Crores, INR, etc.) - case-insensitive
-
-        Returns:
-            Amount in absolute rupees
-        """
-        # Normalize currency (case-insensitive, strip whitespace)
+        """Convert amount in Lacs/Crores to absolute rupees."""
         normalized = currency.strip().upper() if currency else 'INR'
 
         # Check for Lacs/Lakhs variants
@@ -249,321 +418,297 @@ class CapExProposalWorkflowLifecycleHandler:
             # Assume already in absolute rupees (INR, Rupees, etc.)
             return amount
 
+    async def _get_primary_budget_allocation(self, proposal) -> Optional[object]:
+        """Fetch the active budget allocation backing the proposal."""
+        # ✅ Capture proposal.id early to avoid lazy-loading in exception handler
+        proposal_id_str = str(proposal.id)
+
+        if not proposal.department_id:
+            return None
+
+        fiscal_year_value = proposal.fiscal_year
+
+        if isinstance(fiscal_year_value, int):
+            fiscal_year_int = fiscal_year_value
+        else:
+            try:
+                fiscal_year_int = int(str(fiscal_year_value).split('-')[0])
+            except ValueError:
+                logger.warning(
+                    "⚠️ Unable to parse fiscal year for proposal",
+                    extra={"proposal_id": proposal_id_str, "fiscal_year": fiscal_year_value},
+                )
+                return None
+
+        return await self.budget_repo.find_one(
+            account_id=proposal.account_id,
+            workspace_id=proposal.workspace_id,
+            department_id=proposal.department_id,
+            fiscal_year=fiscal_year_int,
+            aop_project_id=proposal.aop_project_id,
+            is_active=True,
+        )
+
     async def _finalize_budget_on_approval(self, proposal) -> None:
         """
         Move budget from reserved → allocated when proposal is approved.
 
-        Budget Lifecycle:
-        - Draft/Pending: reserved_amount (budget is reserved)
-        - Approved: allocated_amount (budget is finalized)
-
-        This method:
-        1. Decreases reserved_amount by proposal.amount
-        2. Increases allocated_amount by proposal.amount
-        3. Creates budget movement audit record
-
-        Args:
-            proposal: CapEx proposal entity (must have category='budgeted')
+        Delegates the mutation to BudgetMutationService so that the same
+        invariants (reservations, movements, AOP updates) are applied as
+        other budget flows.
         """
+        # ✅ Capture proposal.id BEFORE try block to avoid lazy-loading in exception handler
+        proposal_id_str = str(proposal.id)
+
         # Only for budgeted proposals with AOP project
         if proposal.category != 'budgeted' or not proposal.aop_project_id:
             logger.info(
-                f"Proposal {proposal.id} is not budgeted or has no AOP project | "
+                f"Proposal {proposal_id_str} is not budgeted or has no AOP project | "
                 f"category: {proposal.category}, aop_project_id: {proposal.aop_project_id} | "
                 f"Skipping budget finalization"
             )
             return
 
-        logger.info("="*80)
-        logger.info(f"💰 FINALIZING BUDGET ON APPROVAL - Proposal {proposal.id}")
-        logger.info("="*80)
+        logger.info("=" * 80)
+        logger.info(f"💰 FINALIZING BUDGET ON APPROVAL - Proposal {proposal_id_str}")
+        logger.info("=" * 80)
         logger.info(f"  Amount (proposal): ₹{proposal.amount:,.2f} {proposal.currency}")
 
-        # Convert to absolute rupees for budget tables
-        absolute_amount = self._convert_to_absolute_rupees(proposal.amount, proposal.currency)
-        logger.info(f"  Amount (absolute): ₹{absolute_amount:,.2f}")
-
         try:
-            fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+            allocation = await self._get_primary_budget_allocation(proposal)
 
-            # ========== UPDATE 1: budget_allocations table ==========
-            logger.info("")
-            logger.info("🔍 UPDATE 1/2: budget_allocations table...")
-
-            if proposal.department_id:
-                budget_allocation = await self.budget_repo.find_one(
-                    account_id=proposal.account_id,
-                    workspace_id=proposal.workspace_id,
-                    department_id=proposal.department_id,
-                    fiscal_year=fiscal_year_int,
-                    aop_project_id=proposal.aop_project_id,
-                    is_active=True
+            if not allocation:
+                logger.warning(
+                    "⚠️ No budget allocation available for approval finalization",
+                    extra={"proposal_id": proposal_id_str},
                 )
+                return
 
-                if budget_allocation:
-                    logger.info(f"  ✅ Found budget_allocation: {budget_allocation.id}")
-                    logger.info(f"  📊 BEFORE:")
-                    logger.info(f"     Reserved:  ₹{budget_allocation.reserved:,.2f}")
-                    logger.info(f"     Allocated: ₹{budget_allocation.allocated_amount:,.2f}")
-                    logger.info(f"     Available: ₹{budget_allocation.available_budget:,.2f}")
-
-                    # Defensive: Ensure reserved amount is sufficient
-                    if budget_allocation.reserved >= absolute_amount:
-                        budget_allocation.reserved -= absolute_amount
-                        budget_allocation.allocated_amount += absolute_amount
-                        logger.info(f"  ✅ Moved ₹{absolute_amount:,.2f} from reserved → allocated")
-                    else:
-                        logger.warning(
-                            f"  ⚠️ PARTIAL MOVE: Reserved only has ₹{budget_allocation.reserved:,.2f}, "
-                            f"need ₹{absolute_amount:,.2f}"
-                        )
-                        # Move what we can
-                        move_amount = budget_allocation.reserved
-                        budget_allocation.reserved = Decimal('0')
-                        budget_allocation.allocated_amount += move_amount
-                        logger.warning(f"  ⚠️ Moved ₹{move_amount:,.2f} from reserved → allocated (partial)")
-
-                    logger.info(f"  📊 AFTER:")
-                    logger.info(f"     Reserved:  ₹{budget_allocation.reserved:,.2f}")
-                    logger.info(f"     Allocated: ₹{budget_allocation.allocated_amount:,.2f}")
-                    logger.info(f"     Available: ₹{budget_allocation.available_budget:,.2f}")
-                else:
-                    logger.warning("  ⚠️ No budget_allocation found!")
-
-            # ========== UPDATE 2: aop_project_years table ==========
-            logger.info("")
-            logger.info("🔍 UPDATE 2/2: aop_project_years table...")
-
-            project_year = await self.aop_year_repo.find_by_project_and_year(
-                project_id=proposal.aop_project_id,
-                fiscal_year=fiscal_year_int
+            absolute_amount = self._convert_to_absolute_rupees(
+                proposal.amount,
+                proposal.currency,
             )
 
-            if project_year:
-                logger.info(f"  ✅ Found aop_project_year!")
-                logger.info(f"  📊 BEFORE:")
-                logger.info(f"     Reserved:  ₹{project_year.reserved_amount:,.2f}")
-                logger.info(f"     Allocated: ₹{project_year.allocated_amount:,.2f}")
-                logger.info(f"     Available: ₹{project_year.available_amount:,.2f}")
+            logger.info(
+                f"🔍 [BUDGET-FINALIZE] Found allocation | "
+                f"proposal_id={proposal_id_str}, allocation_id={allocation.id}, "
+                f"amount={proposal.amount}, currency={proposal.currency}, "
+                f"absolute_amount={absolute_amount}"
+            )
 
-                # Defensive: Ensure reserved amount is sufficient
-                if project_year.reserved_amount >= absolute_amount:
-                    project_year.reserved_amount -= absolute_amount
-                    project_year.allocated_amount += absolute_amount
-                    logger.info(f"  ✅ Moved ₹{absolute_amount:,.2f} from reserved → allocated")
-                else:
-                    logger.warning(
-                        f"  ⚠️ PARTIAL MOVE: Reserved only has ₹{project_year.reserved_amount:,.2f}, "
-                        f"need ₹{absolute_amount:,.2f}"
-                    )
-                    # Move what we can
-                    move_amount = project_year.reserved_amount
-                    project_year.reserved_amount = Decimal('0')
-                    project_year.allocated_amount += move_amount
-                    logger.warning(f"  ⚠️ Moved ₹{move_amount:,.2f} from reserved → allocated (partial)")
+            performer = (
+                proposal.updated_by
+                or getattr(proposal, "approved_by", None)
+                or proposal.created_by
+            )
 
-                logger.info(f"  📊 AFTER:")
-                logger.info(f"     Reserved:  ₹{project_year.reserved_amount:,.2f}")
-                logger.info(f"     Allocated: ₹{project_year.allocated_amount:,.2f}")
-                logger.info(f"     Available: ₹{project_year.available_amount:,.2f}")
-            else:
-                logger.warning("  ⚠️ No aop_project_year found!")
+            logger.info(
+                f"🔍 [BUDGET-FINALIZE] BEFORE allocate_proposal_budget | "
+                f"proposal_id={proposal_id_str}, allocation_id={allocation.id}, "
+                f"absolute_amount={absolute_amount}, performer={performer}"
+            )
 
-            # ========== CREATE AUDIT TRAIL ==========
-            logger.info("")
-            logger.info("📝 Creating approval audit trail...")
-
-            from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-            from uuid import uuid4
-
-            movement = CapExBudgetMovement(
-                id=uuid4(),
-                account_id=proposal.account_id,
+            await self.budget_mutation_service.allocate_proposal_budget(
                 proposal_id=proposal.id,
-                movement_type='approve',
-                from_entity_type='CapExProposal',
-                from_entity_id=proposal.id,
-                to_entity_type='CapExProposal',
-                to_entity_id=proposal.id,
-                amount=proposal.amount,
-                currency=proposal.currency,
-                fiscal_year=proposal.fiscal_year,
-                performed_by=proposal.updated_by or proposal.created_by,
-                performed_at=datetime.now(),
-                reason=f"Proposal approved - budget finalized from reserved to allocated",
-                context={
-                    "proposal_no": proposal.proposal_no,
-                    "proposal_name": proposal.name,
-                    "category": proposal.category,
-                    "aop_project_id": str(proposal.aop_project_id) if proposal.aop_project_id else None,
-                    "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
-                }
+                allocation_id=allocation.id,
+                allocated_by=performer,
+                notes=f"Proposal {proposal.proposal_no or proposal_id_str} approved",
             )
 
-            self.session.add(movement)
-            logger.info("  ✅ Audit trail created")
+            logger.info(
+                f"🔍 [BUDGET-FINALIZE] AFTER allocate_proposal_budget SUCCESS | "
+                f"proposal_id={proposal_id_str}, allocation_id={allocation.id}"
+            )
 
-            logger.info("="*80)
-            logger.info("✅ Budget finalization completed successfully")
-            logger.info("="*80)
+            logger.info(
+                "✅ Reserved budget converted to allocated",
+                extra={
+                    "proposal_id": proposal_id_str,
+                    "allocation_id": str(allocation.id),
+                    "amount_abs": str(absolute_amount),
+                },
+            )
 
-        except Exception as e:
-            logger.error("="*80)
-            logger.error(f"❌ BUDGET FINALIZATION FAILED")
-            logger.error("="*80)
-            logger.error(f"Error: {str(e)}", exc_info=True)
-            logger.error("="*80)
-            # Don't re-raise - approval should succeed even if budget update fails
-            # The proposal is still approved, budget can be manually corrected
+        except Exception:  # pragma: no cover - defensive logging
+            # ✅ Use captured string to avoid lazy-loading after potential session error
+            logger.error(
+                "❌ Budget finalization failed",
+                extra={"proposal_id": proposal_id_str},
+                exc_info=True,
+            )
+            # Don't re-raise - budget finalization failure shouldn't fail the workflow
+            # The proposal is still approved, just the budget state might be inconsistent
+
+        # If this is a cross-util proposal, also release the original reservation and finalize transfers
+        if proposal.cross_util_request:
+            await self._finalize_cross_util_transfers(proposal)
 
     async def _release_budget_on_rejection(self, proposal, reason: str = "Proposal rejected") -> None:
         """
         Release budget from reserved when proposal is rejected/cancelled/failed.
 
-        Budget Lifecycle:
-        - Draft/Pending: reserved_amount (budget is reserved)
-        - Rejected/Cancelled/Failed: reserved_amount released (budget returned to pool)
-
-        This method:
-        1. Decreases reserved_amount by proposal.amount
-        2. Creates budget movement audit record
-
-        Args:
-            proposal: CapEx proposal entity
-            reason: Reason for budget release (for audit trail)
+        Delegates to BudgetMutationService for consistent handling of
+        reservations, audit movements, and AOP project adjustments.
         """
+        # ✅ Capture proposal.id BEFORE try block to avoid lazy-loading in exception handler
+        proposal_id_str = str(proposal.id)
+
         # Only for budgeted proposals with AOP project
         if proposal.category != 'budgeted' or not proposal.aop_project_id:
             logger.info(
-                f"Proposal {proposal.id} is not budgeted or has no AOP project | "
+                f"Proposal {proposal_id_str} is not budgeted or has no AOP project | "
                 f"category: {proposal.category}, aop_project_id: {proposal.aop_project_id} | "
                 f"Skipping budget release"
             )
             return
 
-        logger.info("="*80)
-        logger.info(f"💸 RELEASING BUDGET ON REJECTION - Proposal {proposal.id}")
-        logger.info("="*80)
+        logger.info("=" * 80)
+        logger.info(f"💸 RELEASING BUDGET ON REJECTION - Proposal {proposal_id_str}")
+        logger.info("=" * 80)
         logger.info(f"  Reason: {reason}")
         logger.info(f"  Amount (proposal): ₹{proposal.amount:,.2f} {proposal.currency}")
 
-        # Convert to absolute rupees for budget tables
-        absolute_amount = self._convert_to_absolute_rupees(proposal.amount, proposal.currency)
-        logger.info(f"  Amount (absolute): ₹{absolute_amount:,.2f}")
+        try:
+            allocation = await self._get_primary_budget_allocation(proposal)
+
+            if not allocation:
+                logger.warning(
+                    "⚠️ No budget allocation available for rejection release",
+                    extra={"proposal_id": proposal_id_str},
+                )
+                return
+
+            performer = proposal.updated_by or proposal.created_by
+
+            await self.budget_mutation_service.release_proposal_budget(
+                proposal_id=proposal.id,
+                allocation_id=allocation.id,
+                released_by=performer,
+                reason=reason,
+            )
+
+            logger.info(
+                "✅ Released reserved budget after rejection",
+                extra={
+                    "proposal_id": proposal_id_str,
+                    "allocation_id": str(allocation.id),
+                },
+            )
+
+        except Exception:  # pragma: no cover - defensive logging
+            # ✅ Use captured string to avoid lazy-loading after potential session error
+            logger.error(
+                "❌ Budget release failed",
+                extra={"proposal_id": proposal_id_str},
+                exc_info=True,
+            )
+            # Don't re-raise - budget release failure shouldn't fail the workflow
+
+        # Also release cross-util allocations if they exist
+        await self._release_cross_util_allocations(proposal, reason)
+
+    async def _release_cross_util_allocations(self, proposal, reason: str) -> None:
+        """
+        Release budget reserved for cross-util allocations when workflow fails/rejected.
+
+        Args:
+            proposal: CapExProposal entity
+            reason: Reason for release
+        """
+        proposal_id_str = str(proposal.id)
+
+        # Check if proposal has cross-util request
+        if not proposal.cross_util_request:
+            logger.debug(f"Proposal {proposal_id_str} has no cross-util request, skipping allocation release")
+            return
 
         try:
-            fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
+            from core_platform.repositories.finance.capex.budget import CrossUtilizationAllocationRepository
 
-            # ========== UPDATE 1: budget_allocations table ==========
-            logger.info("")
-            logger.info("🔍 RELEASE 1/2: budget_allocations table...")
+            allocation_repo = CrossUtilizationAllocationRepository(self.session)
 
-            if proposal.department_id:
-                budget_allocation = await self.budget_repo.find_one(
-                    account_id=proposal.account_id,
-                    workspace_id=proposal.workspace_id,
-                    department_id=proposal.department_id,
-                    fiscal_year=fiscal_year_int,
-                    aop_project_id=proposal.aop_project_id,
-                    is_active=True
-                )
+            # Get all allocations for this cross-util request
+            allocations = await allocation_repo.find_by_request_id(proposal.cross_util_request.id)
 
-                if budget_allocation:
-                    logger.info(f"  ✅ Found budget_allocation: {budget_allocation.id}")
-                    logger.info(f"  📊 BEFORE:")
-                    logger.info(f"     Reserved:  ₹{budget_allocation.reserved:,.2f}")
-                    logger.info(f"     Available: ₹{budget_allocation.available_budget:,.2f}")
+            if not allocations:
+                logger.info(f"No cross-util allocations found for proposal {proposal_id_str}")
+                return
 
-                    # Defensive: Don't go negative
-                    if budget_allocation.reserved >= absolute_amount:
-                        budget_allocation.reserved -= absolute_amount
-                        logger.info(f"  ✅ Released ₹{absolute_amount:,.2f} from reserved")
-                    elif budget_allocation.reserved > 0:
-                        logger.warning(f"  ⚠️ PARTIAL RELEASE: Only ₹{budget_allocation.reserved:,.2f} reserved")
-                        budget_allocation.reserved = Decimal('0')
-                    else:
-                        logger.warning(f"  ⚠️ NO BUDGET TO RELEASE (reserved already ₹0.00)")
+            logger.info("=" * 80)
+            logger.info(f"💸 RELEASING CROSS-UTIL ALLOCATIONS - Proposal {proposal_id_str}")
+            logger.info("=" * 80)
+            logger.info(f"  Found {len(allocations)} allocations to release")
 
-                    logger.info(f"  📊 AFTER:")
-                    logger.info(f"     Reserved:  ₹{budget_allocation.reserved:,.2f}")
-                    logger.info(f"     Available: ₹{budget_allocation.available_budget:,.2f}")
-                else:
-                    logger.warning("  ⚠️ No budget_allocation found!")
+            performer = proposal.updated_by or proposal.created_by
 
-            # ========== UPDATE 2: aop_project_years table ==========
-            logger.info("")
-            logger.info("🔍 RELEASE 2/2: aop_project_years table...")
+            for allocation in allocations:
+                try:
+                    logger.info(
+                        f"  🔓 Releasing allocation: {allocation.id} | "
+                        f"amount={allocation.amount} | donor_budget={allocation.donor_budget_id}"
+                    )
 
-            project_year = await self.aop_year_repo.find_by_project_and_year(
-                project_id=proposal.aop_project_id,
-                fiscal_year=fiscal_year_int
-            )
+                    await self.budget_mutation_service.release_cross_util_allocation(
+                        allocation_id=allocation.id,
+                        donor_allocation_id=allocation.donor_budget_id,
+                        released_by=performer,
+                        reason=reason
+                    )
 
-            if project_year:
-                logger.info(f"  ✅ Found aop_project_year!")
-                logger.info(f"  📊 BEFORE:")
-                logger.info(f"     Reserved:  ₹{project_year.reserved_amount:,.2f}")
-                logger.info(f"     Available: ₹{project_year.available_amount:,.2f}")
+                    logger.info(f"  ✅ Allocation {allocation.id} released successfully")
 
-                # Defensive: Don't go negative
-                if project_year.reserved_amount >= absolute_amount:
-                    project_year.reserved_amount -= absolute_amount
-                    logger.info(f"  ✅ Released ₹{absolute_amount:,.2f} from reserved")
-                elif project_year.reserved_amount > 0:
-                    logger.warning(f"  ⚠️ PARTIAL RELEASE: Only ₹{project_year.reserved_amount:,.2f} reserved")
-                    project_year.reserved_amount = Decimal('0')
-                else:
-                    logger.warning(f"  ⚠️ NO BUDGET TO RELEASE (reserved already ₹0.00)")
+                except Exception as e:
+                    logger.error(
+                        f"  ❌ Failed to release allocation {allocation.id}: {e}",
+                        exc_info=True
+                    )
+                    # Continue with other allocations even if one fails
 
-                logger.info(f"  📊 AFTER:")
-                logger.info(f"     Reserved:  ₹{project_year.reserved_amount:,.2f}")
-                logger.info(f"     Available: ₹{project_year.available_amount:,.2f}")
-            else:
-                logger.warning("  ⚠️ No aop_project_year found!")
-
-            # ========== CREATE AUDIT TRAIL ==========
-            logger.info("")
-            logger.info("📝 Creating rejection audit trail...")
-
-            from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-            from uuid import uuid4
-
-            movement = CapExBudgetMovement(
-                id=uuid4(),
-                account_id=proposal.account_id,
-                proposal_id=proposal.id,
-                movement_type='reject',
-                from_entity_type='CapExProposal',
-                from_entity_id=proposal.id,
-                to_entity_type=None,
-                to_entity_id=None,
-                amount=proposal.amount,
-                currency=proposal.currency,
-                fiscal_year=proposal.fiscal_year,
-                performed_by=proposal.updated_by or proposal.created_by,
-                performed_at=datetime.now(),
-                reason=reason,
-                context={
-                    "proposal_no": proposal.proposal_no,
-                    "proposal_name": proposal.name,
-                    "category": proposal.category,
-                    "aop_project_id": str(proposal.aop_project_id) if proposal.aop_project_id else None,
-                    "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
-                }
-            )
-
-            self.session.add(movement)
-            logger.info("  ✅ Audit trail created")
-
-            logger.info("="*80)
-            logger.info("✅ Budget release completed successfully")
-            logger.info("="*80)
+            logger.info(f"✅ Finished releasing cross-util allocations for proposal {proposal_id_str}")
 
         except Exception as e:
-            logger.error("="*80)
-            logger.error(f"❌ BUDGET RELEASE FAILED")
-            logger.error("="*80)
-            logger.error(f"Error: {str(e)}", exc_info=True)
-            logger.error("="*80)
-            # Don't re-raise - rejection should succeed even if budget update fails
+            logger.error(
+                f"❌ Error releasing cross-util allocations for proposal {proposal_id_str}: {e}",
+                exc_info=True
+            )
+            # Don't re-raise - release failure shouldn't fail the workflow
+
+    async def _finalize_cross_util_transfers(self, proposal) -> None:
+        """
+        Execute cross-util budget transfers when workflow is approved.
+
+        This converts reserved budget from donors to allocated budget in the receiving project.
+
+        Args:
+            proposal: CapExProposal entity
+        """
+        proposal_id_str = str(proposal.id)
+
+        logger.info("=" * 80)
+        logger.info(f"🔄 FINALIZING CROSS-UTIL TRANSFERS - Proposal {proposal_id_str}")
+        logger.info("=" * 80)
+
+        try:
+            from core_platform.services.finance.capex.budget.cross_utilization_service import (
+                CrossUtilizationService
+            )
+
+            cross_util_service = CrossUtilizationService(self.session)
+
+            # Execute budget transfers (converts reservations → allocations)
+            await cross_util_service.execute_budget_transfers(
+                request_id=proposal.cross_util_request.id,
+                performed_by=proposal.updated_by or proposal.created_by
+            )
+
+            logger.info(
+                f"✅ Cross-util budget transfers executed successfully for proposal {proposal_id_str}"
+            )
+
+        except Exception as e:
+            logger.error(
+                f"❌ Error executing cross-util transfers for proposal {proposal_id_str}: {e}",
+                exc_info=True
+            )
+            # Don't re-raise - transfer failure shouldn't fail the workflow
 

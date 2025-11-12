@@ -453,7 +453,7 @@ class WorkflowQueryService(BaseService):
                 if assignment.type == 'user':
                     if str(assignment.user_id) == str(user_id):
                         is_assigned = True
-                        logger.info(
+                        logger.debug(
                             f"✓ USER match: step '{step_run.step_name}' "
                             f"assigned to user {user_id}"
                         )
@@ -461,7 +461,7 @@ class WorkflowQueryService(BaseService):
                 elif assignment.type == 'role':
                     if assignment.role_name in user_role_names:
                         is_assigned = True
-                        logger.info(
+                        logger.debug(
                             f"✓ ROLE match: step '{step_run.step_name}' "
                             f"requires '{assignment.role_name}', user has it"
                         )
@@ -474,7 +474,7 @@ class WorkflowQueryService(BaseService):
                 elif assignment.type == 'business_role':
                     if assignment.role_name in user_business_role_names or assignment.role_code in user_business_role_names:
                         is_assigned = True
-                        logger.info(
+                        logger.debug(
                             f"✓ BUSINESS_ROLE match: step '{step_run.step_name}' "
                             f"requires '{assignment.role_name}' (code: {assignment.role_code}), user has it"
                         )
@@ -614,6 +614,18 @@ class WorkflowQueryService(BaseService):
                         'reject_reason': reject_reason
                     }
 
+            # Get account timezone for datetime formatting
+            account_timezone = None
+            try:
+                from core_platform.repositories.core.account import AccountRepository
+                account_repo = AccountRepository(self.session)
+                account = await account_repo.get_by_id(account_id)  # Use account_id parameter
+                if account and account.timezone:
+                    account_timezone = account.timezone
+                    logger.debug(f"Using account timezone: {account_timezone}")
+            except Exception as e:
+                logger.warning(f"Failed to load account timezone: {e}")
+
             # Convert entities to dicts for serialization using mappers
             workflow_run_dict = WorkflowRunMapper.to_dict(workflow_run)
 
@@ -631,7 +643,8 @@ class WorkflowQueryService(BaseService):
                     step,
                     users_map=users_map,
                     current_user_id=str(current_user_id) if current_user_id else None,
-                    precomputed_permissions=permissions  # ✅ Pass pre-computed permissions
+                    precomputed_permissions=permissions,  # ✅ Pass pre-computed permissions
+                    account_timezone=account_timezone  # ✅ Pass account timezone for datetime formatting
                 )
                 steps_dicts.append(step_dict)
 

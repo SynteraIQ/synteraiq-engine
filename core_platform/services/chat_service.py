@@ -233,13 +233,20 @@ class ChatService(BaseService):
         )
 
         # Return format expected by the router
+        base_metadata = response.metadata if isinstance(response.metadata, dict) else {}
+        response_metadata = dict(base_metadata)
+        dynamic_components = response_metadata.pop("dynamic_components", [])
+
+        response_metadata.update({
+            "suggestions": response.suggestions,
+            "actions": response.actions,
+            "agent_type": agent_type
+        })
+
         return {
             "content": response.message,
-            "metadata": {
-                "suggestions": response.suggestions,
-                "actions": response.actions,
-                "agent_type": agent_type
-            }
+            "metadata": response_metadata,
+            "dynamic_components": dynamic_components
         }
 
     async def get_suggestions(
@@ -577,21 +584,7 @@ class ChatService(BaseService):
 
         message_lower = message.lower()
 
-        if any(word in message_lower for word in ["capex", "proposal", "capital"]):
-            return ChatResponse(
-                message="I can help you with CapEx proposals. You can create new proposals, check approval status, or review spending thresholds. What specifically would you like to know?",
-                suggestions=[
-                    "Create a new CapEx proposal",
-                    "Check my proposal status",
-                    "View approval thresholds"
-                ],
-                actions=[
-                    {"type": "navigate", "target": "/capex/proposals"},
-                    {"type": "create", "entity": "capex_proposal"}
-                ]
-            )
-
-        elif any(word in message_lower for word in ["workflow", "approval", "pending"]):
+        if any(word in message_lower for word in ["workflow", "pending"]):
             return ChatResponse(
                 message="I can help you with workflow management and approvals. You can check workflow status, approve pending items, or get help with stuck workflows.",
                 suggestions=[

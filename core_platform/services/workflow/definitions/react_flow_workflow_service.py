@@ -148,7 +148,7 @@ class ReactFlowWorkflowService:
                     "workflow_id": str(created_workflow.id),
                     "workflow_flavor": "visual",
                     "node_count": workflow_entity.settings["node_count"],
-                    "step_groups": len(executable_definition["step_groups"])
+                    "total_items": len(executable_definition.get("items", []))
                 }
             )
 
@@ -430,7 +430,7 @@ class ReactFlowWorkflowService:
                 data={
                     "is_valid": True,
                     "summary": summary,
-                    "step_groups": len(workflow_def_model.step_groups),
+                    "total_items": len(workflow_def_model.items),
                     "total_steps": len(workflow_def_model.get_all_steps())
                 },
                 metadata=summary

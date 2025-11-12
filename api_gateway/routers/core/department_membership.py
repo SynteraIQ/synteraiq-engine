@@ -135,7 +135,6 @@ async def get_department_members(
     include_user_details: bool = Query(default=False, description="Include user details"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("department.member.read"))
 ) -> DepartmentMembershipListResponse:
     """Get all members of a department"""
     try:
@@ -221,7 +220,6 @@ async def get_user_departments(
     include_department_details: bool = Query(default=False, description="Include department details"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("user.department.read"))
 ) -> DepartmentMembershipListResponse:
     """Get all departments a user belongs to"""
     try:
@@ -378,7 +376,6 @@ async def check_user_department_membership(
     active_only: bool = Query(default=True, description="Only check active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("department.member.read"))
 ) -> Dict[str, Any]:
     """Check if a user is a member of a department"""
     try:
@@ -420,7 +417,6 @@ async def get_department_member_count(
     active_only: bool = Query(default=True, description="Only count active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("department.member.read"))
 ) -> Dict[str, int]:
     """Get the number of members in a department"""
     try:
@@ -450,7 +446,6 @@ async def get_user_department_count(
     active_only: bool = Query(default=True, description="Only count active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("user.department.read"))
 ) -> Dict[str, int]:
     """Get the number of departments a user belongs to"""
     try:

@@ -52,8 +52,7 @@ async def list_projects(
     # Sorting
     sort_by: Optional[str] = Query("created_at", description="Sort field"),
     sort_order: Optional[str] = Query("desc", description="Sort order: asc, desc"),
-    # Permissions
-    _: bool = Depends(PermissionChecker("capex.aop.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -148,8 +147,7 @@ async def get_project_insights(
     department: Optional[str] = Query(None, description="Filter by department"),
     status: Optional[str] = Query(None, description="Filter by status"),
     fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
-    # Permissions
-    _: bool = Depends(PermissionChecker("capex.aop.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -212,7 +210,7 @@ async def get_project_details(
     project_id: UUID,
     include_budget_summary: bool = Query(True, description="Include budget summary"),
     include_linked_proposals: bool = Query(True, description="Include linked proposals"),
-    _: bool = Depends(PermissionChecker("capex.aop.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -272,7 +270,7 @@ async def upload_aop_file(
     file: UploadFile = File(..., description="AOP Excel file"),
     fiscal_year: Optional[int] = Form(None, description="Fiscal year override"),
     version_note: Optional[str] = Form(None, description="Version notes"),
-    _: bool = Depends(PermissionChecker("capex.aop.upload")),
+    _: bool = Depends(PermissionChecker("capex.project.create")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -372,8 +370,7 @@ async def list_upload_history(
     # Sorting (for search endpoint)
     sort_by: Optional[str] = Query("uploaded_at", description="Sort field"),
     sort_order: Optional[str] = Query("desc", description="Sort order"),
-    # Permissions
-    _: bool = Depends(PermissionChecker("capex.aop.read")),
+    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:

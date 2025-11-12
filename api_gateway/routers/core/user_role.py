@@ -301,8 +301,7 @@ async def get_user_roles(
     workspace_id: Optional[UUID] = Query(None, description="Filter by workspace"),
     include_inherited: bool = Query(True, description="Include inherited roles"),
     session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("user.read"))
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
     Get all roles assigned to a user.
@@ -357,8 +356,7 @@ async def get_role_users(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(50, ge=1, le=100, description="Items per page"),
     session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("role.read"))
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
     Get all users assigned to a role.

@@ -140,13 +140,13 @@ __all__ = [
 async def _handle_entity_workflow_lifecycle_event(...):
     """Route to entity-specific handlers."""
 
-    if workflow_run.entity_type == 'CapExProposal':
+    if workflow_run.entity_type == 'capex_proposal':
         from core_platform.services.finance.capex.proposal import CapExProposalWorkflowLifecycleHandler
         handler = CapExProposalWorkflowLifecycleHandler(session)
         # ... existing code
 
     # NEW: Add these 4 lines ✅
-    elif workflow_run.entity_type == 'PurchaseOrder':
+    elif workflow_run.entity_type == 'purchase_order':
         from core_platform.services.procurement import PurchaseOrderWorkflowLifecycleHandler
         handler = PurchaseOrderWorkflowLifecycleHandler(session)
         # Same event routing as CapEx (copy-paste 20 lines above)

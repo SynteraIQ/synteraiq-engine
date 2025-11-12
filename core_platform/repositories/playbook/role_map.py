@@ -241,6 +241,55 @@ class RoleMapRepository(BaseRepository[RoleMap]):
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
+    async def find_members_with_business_role_in_department(
+        self,
+        business_role_id: UUID,
+        department_id: UUID,
+        account_id: UUID
+    ) -> List[RoleMap]:
+        """
+        Find users who are department members AND have the specified business role.
+
+        This enables inference: "Department members with HOD role are HODs for that department"
+
+        Returns RoleMaps for users who:
+        1. Have the business role assigned (in any context)
+        2. Are active members of the specified department
+        3. RoleMap department_id matches OR is NULL (global role)
+
+        Args:
+            business_role_id: BusinessRole ID (e.g., HOD)
+            department_id: Department UUID to check membership in
+            account_id: Account UUID for scoping
+
+        Returns:
+            List of RoleMaps matching the criteria
+        """
+        from core_platform.entities.core.memberships import DepartmentMembership
+
+        # Join RoleMap with DepartmentMembership to find users who have the role AND are department members
+        stmt = (
+            select(RoleMap)
+            .join(DepartmentMembership, RoleMap.user_id == DepartmentMembership.user_id)
+            .where(
+                and_(
+                    RoleMap.business_role_id == business_role_id,
+                    RoleMap.account_id == account_id,
+                    DepartmentMembership.department_id == department_id,
+                    DepartmentMembership.status == 'active',
+                    or_(
+                        RoleMap.department_id == department_id,  # Explicit department assignment
+                        RoleMap.department_id.is_(None)          # Global role assignment
+                    )
+                )
+            )
+        )
+        stmt = self._apply_soft_delete_filter(stmt)
+        stmt = stmt.order_by(RoleMap.is_primary.desc())
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
     async def find_by_role_and_workspace(
         self,
         business_role_id: UUID,

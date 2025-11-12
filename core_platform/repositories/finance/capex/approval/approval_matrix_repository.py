@@ -80,7 +80,12 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         logger = logging.getLogger(__name__)
 
         for matrix in matrices:
-            logger.info(f"Checking matrix '{matrix.name}': conditions={matrix.conditions}, proposal={proposal_conditions}")
+            logger.info(
+                f"📋 Evaluating Matrix: {matrix.name} | "
+                f"priority={matrix.priority} | "
+                f"matrix_conditions={matrix.conditions} | "
+                f"proposal_values={proposal_conditions}"
+            )
             if self._matches_conditions(matrix.conditions, proposal_conditions):
                 logger.info(f"✅ Matrix '{matrix.name}' MATCHED!")
                 return matrix
@@ -142,8 +147,11 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
                     return False
                 logger.info(f"  ✅ amount {proposal_amount} <= amount_max {expected_value}")
             # Handle exact match conditions
+            # IMPORTANT: Only check if matrix specifies this condition
+            # If matrix doesn't have cross_util_type, it matches both regular AND cross-util proposals
             else:
                 proposal_value = proposal_conditions.get(key)
+                # If matrix specifies a condition, proposal must match it
                 if proposal_value != expected_value:
                     logger.info(f"  ❌ {key}: {proposal_value} != {expected_value}")
                     return False

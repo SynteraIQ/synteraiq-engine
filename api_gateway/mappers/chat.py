@@ -31,6 +31,18 @@ class ChatMapper:
         Returns:
             Dictionary formatted for API response
         """
+        metadata = response_data.get("metadata", {}) or {}
+        if isinstance(metadata, dict):
+            metadata = dict(metadata)
+        else:
+            metadata = {}
+
+        dynamic_components = response_data.get("dynamic_components")
+        if not isinstance(dynamic_components, list):
+            dynamic_components = metadata.pop("dynamic_components", [])
+        else:
+            metadata.pop("dynamic_components", None)
+
         return {
             "success": True,
             "response": {
@@ -38,7 +50,8 @@ class ChatMapper:
                 "text": response_data.get("content", ""),
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "agent": agent_type,
-                "metadata": response_data.get("metadata", {})
+                "metadata": metadata,
+                "dynamic_components": dynamic_components
             },
             "session_id": session_id
         }

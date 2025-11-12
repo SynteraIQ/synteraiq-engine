@@ -13,10 +13,7 @@ from temporalio import workflow
 
 from flow.core.models import Step
 from flow.temporal.models import ApprovalDecision
-
-
-# Task queue for activities
-ACTIVITY_TASK_QUEUE = "workflow-execution-queue"
+from flow.temporal.config import ACTIVITY_TASK_QUEUE
 
 
 async def wait_for_approval_decision(
@@ -86,6 +83,11 @@ async def wait_for_approval_decision(
                 "decided_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at)
             })
 
+            # Store project selections if provided (for cross-util HOD allocations)
+            if decision.project_selections:
+                workflow_state.outputs[step.id]["project_selections"] = decision.project_selections
+                workflow.logger.info(f"💰 Project selections received: {len(decision.project_selections)} projects")
+
             workflow.logger.info(f"Approval decision received: {decision.decision}")
 
             # Handle hold first - it may change the decision
@@ -104,15 +106,13 @@ async def wait_for_approval_decision(
                     status="on_hold"
                 )
 
-                # Update entity status to "on_hold"
+                # Update entity status (proposal) to on_hold via lifecycle handler
                 await workflow.execute_activity(
-                    "update_entity_status_activity",
+                    "record_workflow_held",
                     args=[{
-                        "entity_type": workflow_state.context.get("entity_type"),
-                        "entity_id": str(workflow_state.context.get("entity_id")),
-                        "final_status": "on_hold",
-                        "decided_by": str(decision.actor_id),
-                        "comment": decision.comment
+                        "workflow_run_id": str(workflow_run_id),
+                        "step_id": step.id,
+                        "reason": decision.comment
                     }],
                     task_queue=ACTIVITY_TASK_QUEUE,
                     start_to_close_timeout=timedelta(seconds=30)
@@ -143,15 +143,12 @@ async def wait_for_approval_decision(
                         status="waiting"
                     )
 
-                    # Update entity status back to "pending_approval"
+                    # Update entity status (proposal) back to pending_approval via lifecycle handler
                     await workflow.execute_activity(
-                        "update_entity_status_activity",
+                        "record_workflow_released",
                         args=[{
-                            "entity_type": workflow_state.context.get("entity_type"),
-                            "entity_id": str(workflow_state.context.get("entity_id")),
-                            "final_status": "pending_approval",
-                            "decided_by": str(new_decision.actor_id),
-                            "comment": new_decision.comment
+                            "workflow_run_id": str(workflow_run_id),
+                            "step_id": step.id
                         }],
                         task_queue=ACTIVITY_TASK_QUEUE,
                         start_to_close_timeout=timedelta(seconds=30)
@@ -183,47 +180,69 @@ async def wait_for_approval_decision(
         workflow.logger.info(f"🔍 [APPROVAL-HANDLER] Processing decision: '{decision.decision}' for step {step.id}")
 
         if decision.decision == "approved":
-            workflow.logger.info(f"✅ [APPROVAL-HANDLER] Executing post-approval business logic for step {step.id}")
+            workflow.logger.info(f"✅ [APPROVAL-HANDLER] Approval received for step {step.id}")
 
-            # Call activity to handle entity-specific approval logic
-            await workflow.execute_activity(
-                "handle_approval_decision_activity",
-                args=[{
-                    "entity_type": workflow_state.context.get("entity_type"),
-                    "entity_id": workflow_state.context.get("entity_id"),
-                    "decided_by": str(decision.actor_id),
-                    "decision": "approved",
-                    "comment": decision.comment,
-                    "action": step.inputs.get("action", "approval"),
-                    "step_id": step.id,
-                    "business_role_code": step.inputs.get("business_role_code")
-                }],
-                task_queue=ACTIVITY_TASK_QUEUE,
-                start_to_close_timeout=timedelta(seconds=60)
+            # Save HOD project selections if provided (cross-util flow)
+            if decision.project_selections and len(decision.project_selections) > 0:
+                workflow.logger.info(
+                    f"💰 Saving HOD allocations | "
+                    f"step={step.id} | "
+                    f"projects={len(decision.project_selections)} | "
+                    f"total_amount={sum(s.get('amount', 0) for s in decision.project_selections)}"
+                )
+
+                try:
+                    # Call activity to save allocations and calculate shortfall
+                    allocation_result = await workflow.execute_activity(
+                        "save_hod_cross_util_allocations",
+                        args=[{
+                            "step_id": step.id,
+                            "workflow_run_id": str(workflow_run_id),
+                            "project_selections": decision.project_selections,
+                            "allocated_by": str(decision.actor_id),
+                            "context": workflow_state.context
+                        }],
+                        task_queue=ACTIVITY_TASK_QUEUE,
+                        start_to_close_timeout=timedelta(seconds=60)
+                    )
+
+                    # Update workflow context with shortfall info for SPG condition evaluation
+                    if allocation_result:
+                        workflow_state.context["shortfall_after_hod"] = allocation_result.get("remaining_shortfall", 0)
+                        workflow_state.context["hod_allocated_amount"] = allocation_result.get("total_allocated", 0)
+
+                        workflow.logger.info(
+                            f"📊 HOD Allocation Summary | "
+                            f"allocated={allocation_result.get('total_allocated', 0)} | "
+                            f"remaining_shortfall={allocation_result.get('remaining_shortfall', 0)}"
+                        )
+                except Exception as e:
+                    workflow.logger.error(f"❌ Failed to save HOD allocations: {e}")
+                    # Continue with approval even if allocation save fails (can be retried)
+
+            # Update step status to approved in database
+            workflow.logger.info(
+                f"🔍 [APPROVAL-HANDLER] BEFORE step status update | "
+                f"step_id={step.id}, status='approved', decided_at={decision.decided_at}"
+            )
+            await update_step_status_func(
+                step_id=step.id,
+                status="approved",
+                completed_at=decision.decided_at
+            )
+            workflow.logger.info(
+                f"🔍 [APPROVAL-HANDLER] AFTER step status update | "
+                f"step_id={step.id}, status='approved' - UPDATE COMPLETED"
             )
 
-            workflow.logger.info(f"✅ Post-approval business logic completed for step {step.id}")
+            # Note: Entity-specific business logic (budget allocation, etc.)
+            # is handled by the lifecycle handler (on_workflow_completed) after ALL steps complete
 
         elif decision.decision == "rejected":
-            workflow.logger.info(f"❌ [APPROVAL-HANDLER] Executing rejection business logic for step {step.id}")
-
-            # Call activity to handle entity-specific rejection logic
-            await workflow.execute_activity(
-                "handle_rejection_decision_activity",
-                args=[{
-                    "entity_type": workflow_state.context.get("entity_type"),
-                    "entity_id": workflow_state.context.get("entity_id"),
-                    "decided_by": str(decision.actor_id),
-                    "decision": "rejected",
-                    "reason": decision.comment or "No reason provided",
-                    "step_id": step.id,
-                    "business_role_code": step.inputs.get("business_role_code")
-                }],
-                task_queue=ACTIVITY_TASK_QUEUE,
-                start_to_close_timeout=timedelta(seconds=60)
-            )
-
-            workflow.logger.info(f"❌ [APPROVAL-HANDLER] Rejection business logic completed for step {step.id}")
+            workflow.logger.info(f"❌ [APPROVAL-HANDLER] Rejection received for step {step.id}")
+            # Note: No business logic executed here!
+            # All entity-specific business logic (budget release, status updates, etc.)
+            # is handled by the lifecycle handler (on_workflow_completed) when workflow fails
 
             # Update step status to rejected
             await update_step_status_func(

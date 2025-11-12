@@ -74,7 +74,6 @@ async def create_department(
 @router.get("/{department_id}", summary="Get department by ID")
 async def get_department(
     department_id: UUID,
-    _: bool = Depends(PermissionChecker("department.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -190,7 +189,6 @@ async def search_departments(
     is_active: Optional[bool] = Query(None, description="Filter by active status"),
     parent_id: Optional[UUID] = Query(None, description="Filter by parent department"),
     manager_id: Optional[UUID] = Query(None, description="Filter by manager"),
-    _: bool = Depends(PermissionChecker("department.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -253,7 +251,6 @@ async def search_departments(
 
 @router.get("/hierarchy", summary="Get department hierarchy")
 async def get_department_hierarchy(
-    _: bool = Depends(PermissionChecker("department.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -286,7 +283,6 @@ async def get_department_hierarchy(
 @router.get("/by-code/{code}", summary="Get department by code")
 async def get_department_by_code(
     code: str,
-    _: bool = Depends(PermissionChecker("department.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:

@@ -128,7 +128,6 @@ async def get_account_members(
     active_only: bool = Query(default=True, description="Only return active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("account.member.read"))
 ) -> AccountMembershipListResponse:
     """Get all members of an account"""
     try:
@@ -214,7 +213,6 @@ async def get_user_accounts(
     active_only: bool = Query(default=True, description="Only return active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("user.account.read"))
 ) -> AccountMembershipListResponse:
     """Get all accounts a user belongs to"""
     try:
@@ -329,7 +327,6 @@ async def check_user_account_membership(
     active_only: bool = Query(default=True, description="Only check active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("account.member.read"))
 ) -> Dict[str, Any]:
     """Check if a user is a member of an account"""
     try:
@@ -371,7 +368,6 @@ async def get_account_member_count(
     active_only: bool = Query(default=True, description="Only count active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("account.member.read"))
 ) -> Dict[str, int]:
     """Get the number of members in an account"""
     try:
@@ -401,7 +397,6 @@ async def get_user_account_count(
     active_only: bool = Query(default=True, description="Only count active memberships"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("user.account.read"))
 ) -> Dict[str, int]:
     """Get the number of accounts a user belongs to"""
     try:

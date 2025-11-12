@@ -30,12 +30,14 @@ class StepRunMapper(BaseDisplayMapper):
         current_user_id: Optional[str] = None,
         current_user_platform_roles: Optional[set] = None,
         current_user_business_roles: Optional[set] = None,
-        precomputed_permissions: Optional[Dict[str, bool]] = None
+        precomputed_permissions: Optional[Dict[str, bool]] = None,
+        account_timezone: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Convert StepRun entity to dict with display fields.
 
         ✅ NOW USES PRE-COMPUTED PERMISSIONS from WorkflowPermissionResolver
+        ✅ Supports timezone-aware datetime formatting
 
         Args:
             step_run: StepRun entity
@@ -44,6 +46,7 @@ class StepRunMapper(BaseDisplayMapper):
             current_user_platform_roles: Deprecated - kept for backward compatibility
             current_user_business_roles: Deprecated - kept for backward compatibility
             precomputed_permissions: Pre-computed permissions from WorkflowPermissionResolver
+            account_timezone: Account timezone for datetime formatting (e.g., 'Asia/Kolkata')
 
         Returns:
             Dict with all fields including _display variants, flattened assignment info, and permissions
@@ -92,6 +95,9 @@ class StepRunMapper(BaseDisplayMapper):
         can_reject = precomputed_permissions.get('can_reject', False)
         can_delegate = precomputed_permissions.get('can_delegate', False)
         can_comment = precomputed_permissions.get('can_comment', True)
+
+        # Note: Metadata is available at context.config.data.metadata
+        # Frontend should read directly from that path for complete data
 
         # Format status for display
         status_display_map = {
@@ -152,8 +158,8 @@ class StepRunMapper(BaseDisplayMapper):
             'submitted_by_id': submitted_by_id,
             'submitted_by_name': submitted_by_name,
             'submitted_at': submitted_at.isoformat() if submitted_at else None,
-            'submitted_at_display': cls.format_display_date(submitted_at, format_style="us") if submitted_at else None,
-            'submitted_at_relative': cls.format_relative_time(submitted_at) if submitted_at else None,
+            'submitted_at_display': cls.format_display_date(submitted_at, format_style="us", account_timezone=account_timezone) if submitted_at else None,
+            'submitted_at_relative': cls.format_relative_time(submitted_at, account_timezone=account_timezone) if submitted_at else None,
 
             # Actor
             'actor_id': str(step_run.actor_id) if hasattr(step_run, 'actor_id') and step_run.actor_id else None,
@@ -179,15 +185,15 @@ class StepRunMapper(BaseDisplayMapper):
             # Assigned On - when step became available (for pending: created_at, for started: started_at)
             'assigned_on': (step_run.started_at if hasattr(step_run, 'started_at') and step_run.started_at else step_run.created_at).isoformat() if step_run.created_at else None,
 
-            # Timestamps - Display formatted (using cls to access inherited methods)
-            'started_at_display': cls.format_display_date(step_run.started_at, format_style="us") if hasattr(step_run, 'started_at') and step_run.started_at else None,
-            'started_at_relative': cls.format_relative_time(step_run.started_at) if hasattr(step_run, 'started_at') and step_run.started_at else None,
-            'completed_at_display': cls.format_display_date(step_run.completed_at, format_style="us") if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
-            'completed_at_relative': cls.format_relative_time(step_run.completed_at) if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
-            'created_at_display': cls.format_display_date(step_run.created_at, format_style="us") if step_run.created_at else None,
-            'updated_at_display': cls.format_display_date(step_run.updated_at, format_style="us") if step_run.updated_at else None,
-            'assigned_on_display': cls.format_display_date((step_run.started_at if hasattr(step_run, 'started_at') and step_run.started_at else step_run.created_at), format_style="us") if step_run.created_at else None,
-            'assigned_on_relative': cls.format_relative_time((step_run.started_at if hasattr(step_run, 'started_at') and step_run.started_at else step_run.created_at)) if step_run.created_at else None,
+            # Timestamps - Display formatted (using cls to access inherited methods with timezone)
+            'started_at_display': cls.format_display_date(step_run.started_at, format_style="us", account_timezone=account_timezone) if hasattr(step_run, 'started_at') and step_run.started_at else None,
+            'started_at_relative': cls.format_relative_time(step_run.started_at, account_timezone=account_timezone) if hasattr(step_run, 'started_at') and step_run.started_at else None,
+            'completed_at_display': cls.format_display_date(step_run.completed_at, format_style="us", account_timezone=account_timezone) if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
+            'completed_at_relative': cls.format_relative_time(step_run.completed_at, account_timezone=account_timezone) if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
+            'created_at_display': cls.format_display_date(step_run.created_at, format_style="us", account_timezone=account_timezone) if step_run.created_at else None,
+            'updated_at_display': cls.format_display_date(step_run.updated_at, format_style="us", account_timezone=account_timezone) if step_run.updated_at else None,
+            'assigned_on_display': cls.format_display_date((step_run.started_at if hasattr(step_run, 'started_at') and step_run.started_at else step_run.created_at), format_style="us", account_timezone=account_timezone) if step_run.created_at else None,
+            'assigned_on_relative': cls.format_relative_time((step_run.started_at if hasattr(step_run, 'started_at') and step_run.started_at else step_run.created_at), account_timezone=account_timezone) if step_run.created_at else None,
 
             # Permissions (computed based on current user and step assignment)
             'can_approve': can_approve,

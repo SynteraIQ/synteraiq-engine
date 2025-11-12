@@ -52,7 +52,7 @@ class WorkflowResponse(BaseResponse):
     workflow_flavor: str = Field(..., description="How workflow was created (visual/code/template)")
     is_active: bool = Field(..., description="Whether workflow is active")
     node_count: int = Field(0, description="Number of nodes in workflow")
-    step_groups: int = Field(0, description="Number of step groups")
+    total_items: int = Field(0, description="Number of workflow items (Steps or StepGroups)")
     created_at: Optional[datetime] = Field(None, description="Creation timestamp")
     updated_at: Optional[datetime] = Field(None, description="Last update timestamp")
 
@@ -76,7 +76,7 @@ class ValidationResultResponse(BaseResponse):
     summary: Optional[Dict[str, Any]] = Field(None, description="Workflow summary")
     node_count: int = Field(0, description="Number of nodes")
     edge_count: int = Field(0, description="Number of edges")
-    step_groups: int = Field(0, description="Number of step groups")
+    total_items: int = Field(0, description="Number of workflow items (Steps or StepGroups)")
     total_steps: int = Field(0, description="Total number of steps")
 
 

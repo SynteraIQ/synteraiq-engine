@@ -31,7 +31,7 @@ Creating Steps (Resolution Service):
 
 Reading Steps (Submission Service):
     # Read from DB (already dicts)
-    workflow_steps = workflow_def.definition['step_groups'][0]['steps']
+    workflow_steps = workflow_def.definition['items'][0]['steps']  # Assuming first item is a StepGroup
 
     # Use dicts directly (NO parse_step_config)
     for step in workflow_steps:
@@ -227,10 +227,10 @@ def validate_workflow_definition(definition: dict) -> List[BaseStepConfig]:
     """
     Validate entire workflow definition.
 
-    Extracts steps from step_groups and validates each one.
+    Extracts steps from items (Steps or StepGroups) and validates each one.
 
     Args:
-        definition: Workflow definition dict with step_groups
+        definition: Workflow definition dict with items
 
     Returns:
         List of all validated, typed step configs
@@ -238,17 +238,21 @@ def validate_workflow_definition(definition: dict) -> List[BaseStepConfig]:
     Raises:
         ValueError: If workflow structure or any step is invalid
     """
-    if 'step_groups' not in definition:
-        raise ValueError("Workflow definition missing 'step_groups'")
+    if 'items' not in definition:
+        raise ValueError("Workflow definition missing 'items'")
 
     all_steps = []
 
-    for group_idx, group in enumerate(definition['step_groups']):
-        if 'steps' not in group:
-            raise ValueError(f"Step group {group_idx} missing 'steps'")
-
-        group_steps = validate_workflow_steps(group['steps'])
-        all_steps.extend(group_steps)
+    for item_idx, item in enumerate(definition['items']):
+        # Check if item is a StepGroup (has nested 'steps')
+        if 'steps' in item and isinstance(item['steps'], list):
+            # It's a StepGroup
+            group_steps = validate_workflow_steps(item['steps'])
+            all_steps.extend(group_steps)
+        else:
+            # It's a direct Step
+            step_config = validate_workflow_steps([item])
+            all_steps.extend(step_config)
 
     return all_steps
 

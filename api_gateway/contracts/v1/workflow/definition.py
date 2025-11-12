@@ -84,10 +84,14 @@ class WorkflowDefinitionData(BaseModel):
 
     This is the core structure that defines how a workflow executes.
     All steps are validated using Pydantic models from the domain layer.
+
+    Uses the unified 'items' format where each item can be:
+    - A StepGroup (containing multiple steps)
+    - A direct StepConfig (single step)
     """
-    step_groups: List[StepGroup] = Field(
+    items: List[Union[StepGroup, StepConfig]] = Field(
         ...,
-        description="Ordered list of step groups",
+        description="Ordered list of workflow items (StepGroups or direct Steps)",
         min_length=1
     )
 

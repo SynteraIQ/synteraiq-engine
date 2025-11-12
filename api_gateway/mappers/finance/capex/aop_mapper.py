@@ -224,12 +224,51 @@ class AOPMapper(BaseDisplayMapper):
         raw_total_planned = 0.0
         raw_total_approved = 0.0
         raw_total_actuals = 0.0
+        raw_total_allocated = 0.0  # Budget allocated to proposals
+        raw_total_reserved = 0.0   # Budget reserved by proposals
+        raw_total_available = 0.0  # Available budget for new proposals
+
+        # Debug: Check if years are loaded
+        has_years_attr = hasattr(project, 'years')
+        years_value = getattr(project, 'years', None) if has_years_attr else None
+        years_count = len(years_value) if years_value else 0
+
+        logger.info(
+            f"📊 Project '{project.name}' budget mapping:\n"
+            f"  has_years_attr: {has_years_attr}\n"
+            f"  years_value: {years_value is not None}\n"
+            f"  years_count: {years_count}"
+        )
 
         if hasattr(project, 'years') and project.years:
             for year in project.years:
-                raw_total_planned += float(year.planned or 0)
+                year_planned = float(year.planned or 0)
+                year_allocated = float(year.allocated_amount or 0)
+                year_reserved = float(year.reserved_amount or 0)
+                year_actuals = float(year.actuals_till_date or 0)
+                year_available = float(year.available_amount)
+
+                # Debug: Check if reserved is being subtracted
+                calculated_available = year_planned - year_allocated - year_reserved - year_actuals
+
+                logger.info(
+                    f"  FY{year.fiscal_year}: planned={year_planned:,.0f}, "
+                    f"allocated={year_allocated:,.0f}, reserved={year_reserved:,.0f}, "
+                    f"available={year_available:,.0f}, actuals={year_actuals:,.0f}"
+                )
+                logger.info(
+                    f"  FY{year.fiscal_year} VERIFICATION: "
+                    f"calculated={calculated_available:,.0f}, "
+                    f"from_property={year_available:,.0f}, "
+                    f"match={abs(calculated_available - year_available) < 0.01}"
+                )
+
+                raw_total_planned += year_planned
                 raw_total_approved += float(year.approved or 0)
-                raw_total_actuals += float(year.actuals_till_date or 0)
+                raw_total_actuals += year_actuals
+                raw_total_allocated += year_allocated
+                raw_total_reserved += year_reserved
+                raw_total_available += year_available
             raw_total_budget = raw_total_planned  # Total budget = planned
 
         # Calculate raw balance
@@ -255,10 +294,28 @@ class AOPMapper(BaseDisplayMapper):
         project_dict['total_approved'] = raw_total_approved
         project_dict['total_actuals'] = raw_total_actuals
         project_dict['balance'] = raw_balance
+        project_dict['total_allocated'] = raw_total_allocated
+        project_dict['total_reserved'] = raw_total_reserved
+        project_dict['total_available'] = raw_total_available
 
         # Create display strings with automatic L/Cr formatting
         project_dict['total_budget_display'] = cls.format_currency(raw_total_budget, currency)
         project_dict['total_actuals_display'] = cls.format_currency(raw_total_actuals, currency)
+        project_dict['total_allocated_display'] = cls.format_currency(raw_total_allocated, currency)
+        project_dict['total_reserved_display'] = cls.format_currency(raw_total_reserved, currency)
+        project_dict['total_available_display'] = cls.format_currency(raw_total_available, currency)
+
+        logger.info(
+            f"  RAW VALUES: total_available={raw_total_available:,.0f}, "
+            f"total_allocated={raw_total_allocated:,.0f}, "
+            f"total_reserved={raw_total_reserved:,.0f}"
+        )
+        logger.info(
+            f"  DISPLAY VALUES: allocated={project_dict['total_allocated_display']}, "
+            f"reserved={project_dict['total_reserved_display']}, "
+            f"available={project_dict['total_available_display']}, "
+            f"budget={project_dict['total_budget_display']}"
+        )
 
         return AOPProjectResponse.model_validate(project_dict)
 
@@ -347,11 +404,16 @@ class AOPMapper(BaseDisplayMapper):
         sign = "-" if amount < 0 else ""
 
         if abs_amount >= 10000000:  # 1 Crore or more
-            formatted = f"{abs_amount / 10000000:.1f} Cr".rstrip('0').rstrip('.')
+            # No rounding - show exact value with up to 4 decimals, strip trailing zeros BEFORE adding unit
+            value = f"{abs_amount / 10000000:.4f}".rstrip('0').rstrip('.')
+            formatted = f"{value} Cr"
         elif abs_amount >= 100000:  # 1 Lac or more
-            formatted = f"{abs_amount / 100000:.1f} L".rstrip('0').rstrip('.')
+            # No rounding - show exact value with up to 4 decimals, strip trailing zeros BEFORE adding unit
+            value = f"{abs_amount / 100000:.4f}".rstrip('0').rstrip('.')
+            formatted = f"{value} L"
         elif abs_amount >= 1000:  # 1 Thousand or more
-            formatted = f"{abs_amount / 1000:.1f}K".rstrip('0').rstrip('.')
+            value = f"{abs_amount / 1000:.2f}".rstrip('0').rstrip('.')
+            formatted = f"{value}K"
         else:
             formatted = f"{abs_amount:,.0f}"
 
@@ -591,8 +653,8 @@ class AOPMapper(BaseDisplayMapper):
             formatted_project['allocated_budget_display'] = cls.format_currency(
                 project.get('allocated_budget', 0.0), currency
             )
-            formatted_project['spent_budget_display'] = cls.format_currency(
-                project.get('spent_budget', 0.0), currency
+            formatted_project['reserved_budget_display'] = cls.format_currency(
+                project.get('reserved_budget', 0.0), currency
             )
 
             formatted_projects.append(formatted_project)

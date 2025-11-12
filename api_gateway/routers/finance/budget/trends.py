@@ -25,7 +25,6 @@ async def get_budget_trends(
     end_date: Optional[date] = Query(None, description="End date for trends"),
     department: Optional[str] = Query(None, description="Filter by department"),
     budget_type: Optional[str] = Query(None, description="capex | opex | all"),
-    _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:

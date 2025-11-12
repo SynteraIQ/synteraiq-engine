@@ -41,7 +41,6 @@ router = APIRouter(
 )
 async def get_agent_types(
     domain: Optional[str] = Query(None, description="Filter by domain (e.g., 'finance', 'hr')"),
-    _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -95,7 +94,6 @@ async def get_agent_types(
 )
 async def validate_workflow(
     request_data: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -167,7 +165,6 @@ async def validate_workflow(
     description="Returns the latest active workflow of the specified type with React Flow JSON"
 )
 async def get_latest_workflow_by_type(
-    # _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     workflow_type: str = Query(..., description="Workflow type")
@@ -236,7 +233,6 @@ async def get_latest_workflow_by_type(
 )
 async def get_workflow_by_id(
     workflow_id: UUID,
-    _: bool = Depends(PermissionChecker("workflow.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

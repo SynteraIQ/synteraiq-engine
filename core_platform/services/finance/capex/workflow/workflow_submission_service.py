@@ -357,7 +357,7 @@ class WorkflowSubmissionService(BaseService):
             if not temporal_available:
                 raise BusinessException(
                     message="Workflow orchestration service is currently unavailable. Please try again later.",
-                    error_code="TEMPORAL_UNAVAILABLE"
+                    code="TEMPORAL_UNAVAILABLE"
                 )
             logger.info(f"✅ Temporal service is available")
 
@@ -642,18 +642,21 @@ class WorkflowSubmissionService(BaseService):
         logger.info(f"Processing workflow steps...")
 
         # Get steps from workflow definition
-        # Handle both flat 'steps' and nested 'step_groups' structures
+        # Extract steps from 'items' (can contain Steps or StepGroups)
         workflow_steps = []
         if isinstance(workflow_def.definition, dict):
-            # Try flat structure first
-            workflow_steps = workflow_def.definition.get('steps', [])
+            items = workflow_def.definition.get('items', [])
 
-            # If no flat steps, check for step_groups (CapExWorkflowResolutionService format)
-            if not workflow_steps and 'step_groups' in workflow_def.definition:
-                for group in workflow_def.definition['step_groups']:
-                    if 'steps' in group:
-                        workflow_steps.extend(group['steps'])
-                logger.info(f"  Extracted {len(workflow_steps)} steps from step_groups")
+            for item in items:
+                # Check if item is a StepGroup (has nested 'steps')
+                if 'steps' in item and isinstance(item['steps'], list):
+                    workflow_steps.extend(item['steps'])
+                else:
+                    # It's a direct Step
+                    workflow_steps.append(item)
+
+            if workflow_steps:
+                logger.info(f"  Extracted {len(workflow_steps)} steps from items")
 
         # If no pre-defined steps, check for approval_matrix in definition
         if not workflow_steps and isinstance(workflow_def.definition, dict):
@@ -1228,37 +1231,43 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"📸 Entity snapshot prepared: {len(entity_data)} fields")
 
             # Convert database WorkflowDefinition to flow.core.models.WorkflowDefinition
-            # Note: workflow_def.definition should contain the step_groups structure
-            step_groups = workflow_def.definition.get('step_groups', []) if isinstance(workflow_def.definition, dict) else []
-            logger.info(f"📝 Workflow has {len(step_groups)} step group(s)")
+            # Parse the complete workflow definition dict using Pydantic
+            workflow_dict = workflow_def.definition if isinstance(workflow_def.definition, dict) else {}
 
-            # Fix step data for Temporal validation
-            for group in step_groups:
-                for step in group.get('steps', []):
-                    # Fix 1: Add agent_type if missing
-                    if 'agent_type' not in step:
-                        if step.get('type') == 'trigger':
-                            step['agent_type'] = 'trigger_agent'
-                        elif step.get('type') == 'approval':
-                            step['agent_type'] = 'approval_agent'
-                        else:
-                            step['agent_type'] = 'generic_agent'
+            # Add top-level metadata fields
+            workflow_dict['name'] = workflow_def.name
+            workflow_dict['description'] = workflow_def.description or ""
+            workflow_dict['version'] = str(workflow_def.version)
 
-                    # Fix 2: Map 'trigger' type to valid StepType enum value
-                    if step.get('type') == 'trigger':
-                        step['type'] = 'start'  # Map trigger to 'start' type
+            # Parse using from_dict to convert dictionary to dataclass
+            flow_workflow_def = FlowWorkflowDefinition.from_dict(workflow_dict)
 
-            flow_workflow_def = FlowWorkflowDefinition(
-                name=workflow_def.name,
-                description=workflow_def.description or "",
-                version=str(workflow_def.version),  # Fix 3: Convert version to string
-                step_groups=step_groups
+            logger.info(
+                f"✅ Flow workflow definition created: {flow_workflow_def.name}\n"
+                f"   - Workflow items: {len(flow_workflow_def.items)}"
             )
-            logger.info(f"✅ Flow workflow definition created: {flow_workflow_def.name}")
 
             # Workflow ID format
             temporal_workflow_id = f"capex-{proposal.proposal_no}-{workflow_run.id}"
             logger.info(f"🆔 Temporal Workflow ID: {temporal_workflow_id}")
+
+            # Build workflow context
+            workflow_context = {
+                "run_number": workflow_run.run_number,
+                "submission_notes": workflow_run.context.get('submission_notes') if workflow_run.context else None
+            }
+
+            # Add cross-util data if present (needed for HOD allocation activity)
+            if proposal.cross_util_request:
+                workflow_context["cross_util_request_id"] = str(proposal.cross_util_request.id)
+                workflow_context["cross_util_type"] = proposal.cross_util_type
+                workflow_context["cross_util_department_id"] = str(proposal.cross_util_request.requesting_department_id) if proposal.cross_util_request.requesting_department_id else None
+                workflow_context["cross_util_fiscal_year"] = proposal.cross_util_request.fiscal_year
+                workflow_context["cross_util_requested_amount"] = float(proposal.cross_util_request.requested_amount)
+                logger.info(
+                    f"📊 Cross-util context added: request_id={proposal.cross_util_request.id}, "
+                    f"type={proposal.cross_util_type}, amount={proposal.cross_util_request.requested_amount}"
+                )
 
             # Create WorkflowInput object
             workflow_input = WorkflowInput(
@@ -1270,10 +1279,7 @@ class WorkflowSubmissionService(BaseService):
                 workspace_id=proposal.workspace_id,
                 account_id=proposal.account_id,
                 started_by=proposal.created_by or workflow_run.started_by,
-                context={
-                    "run_number": workflow_run.run_number,
-                    "submission_notes": workflow_run.context.get('submission_notes') if workflow_run.context else None
-                }
+                context=workflow_context
             )
             logger.info(
                 f"📦 WorkflowInput created:\n"
@@ -1328,7 +1334,7 @@ class WorkflowSubmissionService(BaseService):
             )
             raise BusinessException(
                 message="Workflow orchestration system not configured properly",
-                error_code="WORKFLOW_SYSTEM_NOT_CONFIGURED",
+                code="WORKFLOW_SYSTEM_NOT_CONFIGURED",
                 details={"reason": str(e)}
             )
         except RuntimeError as e:
@@ -1353,7 +1359,7 @@ class WorkflowSubmissionService(BaseService):
             )
             raise BusinessException(
                 message="Workflow orchestration service unavailable",
-                error_code="WORKFLOW_SERVICE_UNAVAILABLE",
+                code="WORKFLOW_SERVICE_UNAVAILABLE",
                 details={"reason": str(e)}
             )
         except Exception as e:
@@ -1373,6 +1379,6 @@ class WorkflowSubmissionService(BaseService):
             )
             raise BusinessException(
                 message="Failed to start approval workflow",
-                error_code="WORKFLOW_START_FAILED",
+                code="WORKFLOW_START_FAILED",
                 details={"reason": str(e)}
             )
