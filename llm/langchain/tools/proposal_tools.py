@@ -235,7 +235,7 @@ class ListAOPProjectsTool(BaseTool):
             return error_msg
 
 class ListProposalsInput(BaseModel):
-    workspace_id: str = Field(description="Workspace ID to list proposals for")
+    workspace_id: Optional[str] = Field(default=None, description="Workspace ID to list proposals for (auto-determined if not provided)")
     account_id: str = Field(description="Account ID for multi-tenant isolation")
     status: Optional[str] = Field(default=None, description="Filter by proposal status (draft, pending_approval, approved, rejected, on_hold, cancelled, withdrawn)")
     priority: Optional[str] = Field(default=None, description="Filter by priority (low, medium, high, critical)")
@@ -258,7 +258,7 @@ class ListProposalsTool(BaseTool):
         """List proposals synchronously"""
         return "Use async version for actual data"
 
-    async def _arun(self, workspace_id: str, account_id: str, status: Optional[str] = None, priority: Optional[str] = None, include_unbudgeted_only: Optional[bool] = False) -> Union[str, Dict[str, Any]]:
+    async def _arun(self, account_id: str, status: Optional[str] = None, workspace_id: Optional[str] = None, priority: Optional[str] = None, include_unbudgeted_only: Optional[bool] = False) -> Union[str, Dict[str, Any]]:
         """List all CapEx proposals in a workspace"""
         try:
             # Fix common status confusion: "pending" should be "pending_approval"
