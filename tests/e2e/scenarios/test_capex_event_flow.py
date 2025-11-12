@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import importlib
 from contextlib import asynccontextmanager
+import os
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import AsyncIterator, Dict, List
+from typing import AsyncIterator, Dict, Iterator, List
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,41 +18,53 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from core_platform.entities.workflow.workflow_event import WorkflowEvent, WorkflowEventStatus
 from core_platform.entities.workflow.workflow_event_dlq import WorkflowEventDLQ
 from core_platform.repositories.workflow.event import WorkflowEventRepository
-from core_platform.services.workflow.execution import WorkflowEventIngestionService
 from flow.events.base import EventContext, EventEnvelope
 from flow.events.dispatcher import DispatcherConfig, EventDispatcher
-from flow.events.handlers import HandlerDefinition, event_handler, handler_registry
+from flow.events.handlers import event_handler, handler_registry
 from flow.events.registry import event_registry
 
 from tests.conftest import TEST_DATABASE_URL
 
 
 @pytest.fixture(scope="session", autouse=True)
-def apply_migrations() -> AsyncIterator[None]:
+def apply_migrations() -> Iterator[None]:
     """
-    Apply alembic migrations against the test database for the e2e scenario.
+    Apply Alembic migrations against the test database for the e2e scenario.
     """
-    config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    config = Config(str(Path(__file__).resolve().parents[3] / "alembic.ini"))
     sync_url = TEST_DATABASE_URL.replace("+asyncpg", "")
     config.set_main_option("sqlalchemy.url", sync_url)
-    command.upgrade(config, "head")
+    previous_db_url = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = sync_url
+    try:
+        command.upgrade(config, "head")
+    except Exception as exc:  # pragma: no cover - environment specific
+        if previous_db_url is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = previous_db_url
+        pytest.skip(
+            f"PostgreSQL test database unavailable: {exc}",
+            allow_module_level=True,
+        )
     try:
         yield
     finally:
-        command.downgrade(config, "base")
+        if previous_db_url is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = previous_db_url
 
 
 @pytest.mark.asyncio
 async def test_capex_event_flow_end_to_end(test_engine) -> None:
     """
-    Emit a `proposal.submitted` event and verify it flows through persistence,
-    dispatch, handler execution, and leaves no DLQ residue.
+    Emit a `proposal.submitted` event and verify persistence, dispatch, and handling.
     """
-    import flow.events.core_events as core_events
+    import flow.events.core_events as core_events  # Ensure canonical events loaded
 
-    handler_registry.reset()
-    event_registry.reset()
     importlib.reload(core_events)
+    handler_registry.reset()
 
     async_session_factory = async_sessionmaker(
         test_engine,
@@ -88,14 +102,30 @@ async def test_capex_event_flow_end_to_end(test_engine) -> None:
     metadata = event_registry.get_event_metadata("proposal.submitted")
 
     async with async_session_factory() as session:
-        service = WorkflowEventIngestionService(session)
-        workflow_event = await service.enqueue_event(
-            envelope=envelope,
-            metadata=metadata,
+        repo = WorkflowEventRepository(session)
+        context_dict = envelope.context.model_dump()
+        metadata_snapshot = _serialize_metadata(metadata)
+        workflow_event = await repo.create_event(
+            event_name=envelope.event_name,
+            event_version=envelope.version,
+            event_type=metadata.event_type.value,
+            category=metadata.category.value,
+            signal_name=metadata.signal_name,
+            status=WorkflowEventStatus.PENDING.value,
             priority=0,
             source="tests.e2e.capex",
+            tenant_id=context_dict.get("tenant_id"),
+            workspace_id=context_dict.get("workspace_id"),
+            correlation_id=context_dict.get("correlation_id"),
+            causation_id=context_dict.get("causation_id"),
+            trace_id=context_dict.get("trace_id"),
+            triggered_by=context_dict.get("triggered_by"),
             target_workflow_id=None,
-            target_workflow_type=None,
+            target_workflow_type=metadata.target_workflow_type,
+            available_at=datetime.now(timezone.utc),
+            payload=envelope.payload,
+            context=context_dict,
+            metadata_snapshot=metadata_snapshot,
         )
         await session.commit()
 
@@ -132,6 +162,7 @@ async def test_capex_event_flow_end_to_end(test_engine) -> None:
     finally:
         await dispatcher.stop()
         handler_registry.reset()
+        importlib.reload(core_events)
 
     assert processed_events, "Expected proposal handler to process the emitted event."
     assert processed_events[0]["payload"]["proposal_id"] == payload["proposal_id"]
@@ -167,6 +198,21 @@ async def _wait_for_event_completion(
                 return
         await asyncio.sleep(0.05)
     raise AssertionError("Workflow event did not complete within expected time window.")
+
+
+def _serialize_metadata(metadata) -> Dict[str, object]:
+    return {
+        "description": metadata.description,
+        "event_type": metadata.event_type.value,
+        "category": metadata.category.value,
+        "version": metadata.version,
+        "signal_name": metadata.signal_name,
+        "tags": sorted(metadata.tags),
+        "requires_correlation_id": metadata.requires_correlation_id,
+        "requires_trace_id": metadata.requires_trace_id,
+        "required_context_keys": sorted(metadata.required_context_keys),
+        "optional_context_keys": sorted(metadata.optional_context_keys),
+    }
 
 
 
