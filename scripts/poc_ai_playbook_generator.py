@@ -11,6 +11,7 @@ This POC shows:
 4. Time savings: 10 minutes vs 2 weeks of manual coding
 """
 
+import asyncio
 import json
 import os
 import sys
@@ -21,8 +22,9 @@ from pathlib import Path
 # Add parent directory to path to import modules
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from llm.client import EnhancedLLMClient
-from llm.base import LLMRequest, LLMMessage
+from ai_platform.llm_gateway import create_llm_client
+from ai_platform.llm_gateway.client import LLMExecutorRequest, LLMClient
+from ai_platform.llm_gateway.parser import OutputFormat
 
 
 class AIPlaybookGenerator:
@@ -30,7 +32,7 @@ class AIPlaybookGenerator:
     AI-powered playbook/workflow generator
 
     Generates complete workflow configurations from natural language descriptions
-    using Large Language Models (GPT-4).
+    using Large Language Models.
     """
 
     def __init__(self, openai_api_key: Optional[str] = None):
@@ -45,11 +47,13 @@ class AIPlaybookGenerator:
                 "or pass openai_api_key parameter"
             )
 
-        # Initialize LLM client with OpenAI
-        self.llm_client = EnhancedLLMClient({
-            "openai_api_key": api_key,
-            "default_provider": "openai"
-        })
+        # Initialize LLM client with OpenAI via the gateway
+        self.llm_client: LLMClient = create_llm_client(
+            enable_routing=False,
+            enable_cache=False,
+            openai_api_key=api_key,
+            openai_config={"default_model": os.getenv("OPENAI_MODEL", "gpt-4o-mini")},
+        )
 
         print("✅ AI Playbook Generator initialized")
 
@@ -59,17 +63,7 @@ class AIPlaybookGenerator:
         domain: str = "finance",
         reference_example: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
-        """
-        Generate workflow schema from natural language description
-
-        Args:
-            description: Natural language workflow requirement
-            domain: Business domain (finance, operations, procurement, etc.)
-            reference_example: Optional reference workflow for few-shot learning
-
-        Returns:
-            Complete workflow schema (compatible with WorkflowTemplate.template_schema)
-        """
+        """Generate workflow schema from natural language description"""
 
         print(f"\n🤖 Generating workflow schema for domain: {domain}")
         print(f"📝 Description: {description[:100]}...")
@@ -78,33 +72,25 @@ class AIPlaybookGenerator:
         prompt = self._build_generation_prompt(description, domain, reference_example)
 
         # Call LLM
-        print("🔄 Calling AI (GPT-4)...")
+        print("🔄 Calling AI...")
         start_time = datetime.now()
 
-        request = LLMRequest(
-            messages=[
-                LLMMessage(role="system", content="You are an expert workflow architect and automation engineer."),
-                LLMMessage(role="user", content=prompt)
-            ],
-            temperature=0.3,  # Lower for more consistent/predictable output
-            max_tokens=4000,
-            response_format={"type": "json_object"}  # Force JSON output
-        )
-
-        response = self.llm_client.execute(request)
+        llm_result = asyncio.run(self._execute_llm(prompt))
 
         elapsed_time = (datetime.now() - start_time).total_seconds()
         print(f"✅ AI generated schema in {elapsed_time:.2f} seconds")
 
-        # Parse JSON response
-        workflow_schema = json.loads(response.content)
+        response_text = llm_result.get("content") or "{}"
+        workflow_schema = json.loads(response_text)
 
         # Add metadata
-        workflow_schema["metadata"] = workflow_schema.get("metadata", {})
-        workflow_schema["metadata"]["generated_by"] = "ai_playbook_generator"
-        workflow_schema["metadata"]["generated_at"] = datetime.utcnow().isoformat()
-        workflow_schema["metadata"]["generation_time_seconds"] = elapsed_time
-        workflow_schema["metadata"]["domain"] = domain
+        workflow_schema.setdefault("metadata", {})
+        workflow_schema["metadata"].update({
+            "generated_by": "ai_playbook_generator",
+            "generated_at": datetime.utcnow().isoformat(),
+            "generation_time_seconds": elapsed_time,
+            "domain": domain,
+        })
 
         return workflow_schema
 
@@ -139,7 +125,7 @@ The workflow schema MUST follow this structure (similar to our existing workflow
       "type": "approval|system|notification|decision|integration",
       "agent_type": "approval|system|...",
       "description": "What this step does",
-      "inputs": {{}},
+      "inputs": {{}} ,
       "timeout_seconds": 172800,
       "retries": 0,
       "rules": [
@@ -202,44 +188,31 @@ The workflow schema MUST follow this structure (similar to our existing workflow
     }}
   }},
 
-  "metadata": {{
-    "category": "{domain}",
-    "organization": "GMR"
-  }},
-
-  "tags": ["tag1", "tag2"]
+  "metadata": {{}}
 }}
 
-REQUIREMENTS:
-1. Generate ALL necessary steps for the complete workflow
-2. Include conditional rules (skip steps based on conditions)
-3. Use appropriate step types (approval, system, notification, etc.)
-4. Define clear inputs and outputs
-5. Add realistic timeout values
-6. Include step groups for logical organization
-7. Define triggers that make sense for the use case
-8. Add helpful descriptions
-
+Generate valid JSON that conforms exactly to this structure and reflects the requirement above.
 """
 
-        # Add reference example if provided (few-shot learning)
         if reference:
-            prompt += f"""
-
-REFERENCE EXAMPLE (for learning the pattern):
-{json.dumps(reference, indent=2)}
-
-Your generated workflow should follow similar patterns but be customized for the new requirement.
-
-"""
-
-        prompt += """
-Generate the complete workflow schema as JSON. Be thorough and think about all the steps needed for this business process.
-
-Output ONLY valid JSON, no explanations or markdown.
-"""
+            prompt += "\nREFERENCE EXAMPLE:\n"
+            prompt += json.dumps(reference, indent=2)
 
         return prompt
+
+    async def _execute_llm(self, prompt: str) -> Dict[str, Any]:
+        """Execute LLM call via the gateway."""
+        request = LLMExecutorRequest(
+            task_type="generation",
+            prompt=prompt,
+            output_format=OutputFormat.JSON,
+            cache_enabled=False,
+            context={
+                "max_tokens": 4000,
+                "temperature": 0.3,
+            },
+        )
+        return await self.llm_client.execute(request)
 
 
 def demo_simple_workflow():

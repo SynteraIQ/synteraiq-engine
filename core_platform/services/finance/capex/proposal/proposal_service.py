@@ -1803,9 +1803,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         logger.info(f"📤 Submitting proposal {proposal_id} for approval workflow")
 
         try:
-            # Get proposal
-            proposal = await self._proposal_repo.get_by_id(proposal_id)
-            if not proposal:
+        # Get proposal
+        proposal = await self._proposal_repo.get_by_id(proposal_id)
+        if not proposal:
                 return ServiceResult.error_result(
                     message=f"Proposal {proposal_id} not found",
                     errors=["PROPOSAL_NOT_FOUND"]
@@ -1831,7 +1831,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             return ServiceResult.success_result(
                 message="Proposal submitted successfully",
                 data={
-            "proposal_id": str(proposal_id),
+                "proposal_id": str(proposal_id),
                     "workflow_run_id": result.data.get("workflow_run_id"),
                     "cross_util_request_id": result.data.get("cross_util_request_id"),
                     "status": "submitted",
@@ -1892,7 +1892,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             try:
                 fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
                 budget_allocation = await self._budget_repo.find_one(
-                    account_id=proposal.account_id,
+            account_id=proposal.account_id,
                     aop_project_id=proposal.aop_project_id,
                     fiscal_year=fiscal_year_int,
                     is_active=True
@@ -1909,7 +1909,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     before_allocated = after_allocated  # No change for draft
                     before_available = after_available + proposal.amount
 
-                    logger.info(
+        logger.info(
                         f"  📊 Budget state: "
                         f"reserved {before_reserved} → {after_reserved}, "
                         f"allocated {before_allocated} → {after_allocated}, "
@@ -1920,7 +1920,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         movement = CapExBudgetMovement(
             id=uuid4(),
-            account_id=proposal.account_id,
+                    account_id=proposal.account_id,
             proposal_id=proposal.id,
             movement_type='create',
             from_entity_type=None,
@@ -2003,7 +2003,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     before_allocated = after_allocated - amount_diff
                     before_available = after_available + amount_diff
 
-                    logger.info(
+            logger.info(
                         f"  📊 Audit state: "
                         f"allocated {before_allocated} → {after_allocated}, "
                         f"available {before_available} → {after_available}"
@@ -2012,7 +2012,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 logger.warning(f"Could not capture budget state for audit: {e}")
 
         movement = CapExBudgetMovement(
-            id=uuid4(),
+                id=uuid4(),
             account_id=proposal.account_id,
             proposal_id=proposal.id,
             movement_type='adjust',  # ✅ Using allowed type
@@ -2089,7 +2089,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     before_allocated = after_allocated + proposal.amount
                     before_available = after_available - proposal.amount
 
-                    logger.info(
+            logger.info(
                         f"  📊 Audit state: "
                         f"allocated {before_allocated} → {after_allocated}, "
                         f"available {before_available} → {after_available}"

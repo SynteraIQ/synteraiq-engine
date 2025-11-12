@@ -10,8 +10,11 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
 from ai_platform.llm_gateway.parser.base import OutputFormat
-from llm.prompts.finops.capex_prompts import CapExExtractor
-from llm.prompts.finops.extraction_prompts import InvoiceExtractor, DocumentExtractor
+from ai_platform.llm_gateway.prompts.finops_adapter import (
+    CapExExtractor,
+    InvoiceExtractor,
+    DocumentExtractor,
+)
 
 from ai_platform.autofill.ports import (
     AutofillAgentPort,

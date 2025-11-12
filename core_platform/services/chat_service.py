@@ -5,6 +5,7 @@ Production-ready service for handling chat interactions with AI assistants.
 Provides context-aware responses for business workflows and data queries.
 """
 
+import json
 import logging
 from typing import Any, Dict, List, Optional, Type
 from datetime import datetime, timezone
@@ -15,9 +16,23 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger
-from llm.langchain import LangChainAgent
+from ai_platform.llm_gateway import create_llm_client
+from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
 
 logger = get_logger(__name__)
+
+_chat_llm_client_cache: Optional[LLMClient] = None
+
+
+def _get_default_chat_llm_client() -> LLMClient:
+    global _chat_llm_client_cache
+    if _chat_llm_client_cache is None:
+        _chat_llm_client_cache = create_llm_client(
+            enable_routing=True,
+            enable_cache=True,
+            openai_config={"default_model": "gpt-4o-mini"}
+        )
+    return _chat_llm_client_cache
 
 
 class ChatMessage:
@@ -62,13 +77,13 @@ class ChatService(BaseService):
     - Audit logging
     """
 
-    def __init__(self, session: AsyncSession, current_user_id: Optional[UUID] = None, request_id: Optional[str] = None):
+    def __init__(self, session: AsyncSession, current_user_id: Optional[UUID] = None, request_id: Optional[str] = None, llm_client: Optional[LLMClient] = None):
         super().__init__(session, current_user_id, request_id)
         self.session = session
         self.current_user_id = current_user_id
         self.request_id = request_id
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
-        self.langchain_agent = LangChainAgent(session)
+        self._llm_client = llm_client
 
         # Add ChatSessionService for database persistence
         from core_platform.services.chat.chat_session_service import ChatSessionService
@@ -77,6 +92,11 @@ class ChatService(BaseService):
             current_user_id=current_user_id,
             request_id=request_id
         )
+
+    def _get_llm_client(self) -> LLMClient:
+        if self._llm_client is None:
+            self._llm_client = _get_default_chat_llm_client()
+        return self._llm_client
 
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -288,72 +308,90 @@ class ChatService(BaseService):
         message: str,
         context: Dict[str, Any]
     ) -> ChatResponse:
-        """Process message using actual LLM"""
+        """Process message using the shared LLM gateway client."""
 
-        # Log that we're using LangChain agent
         self.logger.debug(
-            "🤖 CHAT: Using LangChain agent for response",
+            "🤖 CHAT: Using LLM gateway for response",
             extra={
                 "message_length": len(message),
                 "user_id": context.get("user_id"),
                 "llm_used": True,
-                "response_type": "langchain_agent"
+                "response_type": "llm_gateway"
+            }
+        )
+
+        conversation_id = f"chat_{context.get('user_id')}_{context.get('workspace_id')}"
+        chat_history = await self._get_chat_history(conversation_id)
+
+        history_lines: List[str] = []
+        for entry in chat_history[-10:]:
+            role = "User" if entry.get("role") == "human" else "Assistant"
+            content = entry.get("content", "").strip()
+            if content:
+                history_lines.append(f"{role}: {content}")
+        history_text = "\n".join(history_lines) if history_lines else "(No prior conversation.)"
+
+        try:
+            context_snapshot = json.dumps(context, default=str, indent=2)
+        except TypeError:
+            serializable_context = {k: str(v) for k, v in context.items()}
+            context_snapshot = json.dumps(serializable_context, indent=2)
+
+        prompt = (
+            "You are SynteraIQ's virtual assistant. Provide concise, actionable answers grounded in "
+            "enterprise workflow and CapEx knowledge. Cite system capabilities when relevant.\n\n"
+            f"Context:\n{context_snapshot}\n\n"
+            f"Conversation History:\n{history_text}\n\n"
+            f"User: {message}\nAssistant:"
+        )
+
+        llm_request = LLMExecutorRequest(
+            task_type="conversation",
+            prompt=prompt,
+            conversation_id=conversation_id,
+            user_id=str(context.get("user_id")) if context.get("user_id") else None,
+            cache_enabled=False,
+            context={
+                "max_tokens": 900,
+                "temperature": 0.3
             }
         )
 
         try:
-            # Build conversation context for memory
-            conversation_id = f"chat_{context.get('user_id')}_{context.get('workspace_id')}"
-
-            # Get chat history for conversation continuity
-            chat_history = await self._get_chat_history(conversation_id)
-
-            # Add chat history to context
-            enhanced_context = {
-                **context,
-                "chat_history": chat_history,
-                "conversation_id": conversation_id
-            }
-
-            self.logger.info(f"💬 CHAT: Using conversation_id: {conversation_id}")
-            self.logger.info(f"📋 CHAT: Chat history has {len(chat_history)} messages")
-
-            # Use LangChain agent with enhanced context
-            result = await self.langchain_agent.process_message(message, enhanced_context)
-
-            if result.get("fallback", False):
-                # Fall back to rule -based if agent fails
-                self.logger.info("LangChain agent failed, falling back to rule-based")
-                return await self._process_rule_based(message, context)
-
-            # Save the interaction to maintain conversation history
-            await self._save_chat_interaction(conversation_id, message, result["output"])
-
-            # Generate suggestions
-            suggestions = await self._generate_llm_suggestions(message, context)
-
-            # Log the output being returned
-            output_message = result["output"]
-            self.logger.info(f"📤 CHAT: Returning LLM response, length: {len(output_message)}")
-            self.logger.debug(f"📤 CHAT: First 500 chars of response: {output_message[:500]}...")
-
-            return ChatResponse(
-                message=output_message,
-                suggestions=suggestions,
-                actions=[],
-                metadata={
-                    "llm_used": True,
-                    "model": "langchain_agent",
-                    "tools_used": result.get("tools_used", []),
-                    "response_type": "langchain_agent",
-                    "conversation_id": conversation_id
-                }
-            )
-
-        except Exception as e:
-            # Fall back to rule-based if LangChain fails
-            self.logger.error(f"LangChain unavailable, falling back to rule-based: {e}")
+            llm_result = await self._get_llm_client().execute(llm_request)
+        except Exception as exc:
+            self.logger.error(f"LLM gateway execution failed: {exc}", exc_info=True)
             return await self._process_rule_based(message, context)
+
+        if not llm_result.get("success"):
+            error_message = llm_result.get("error", "Unknown LLM gateway error")
+            self.logger.error(f"LLM gateway returned error: {error_message}")
+            return await self._process_rule_based(message, context)
+
+        output_message = (llm_result.get("content") or "").strip()
+        if not output_message:
+            self.logger.warning("LLM gateway returned empty response; falling back to rule-based answer")
+            return await self._process_rule_based(message, context)
+
+        await self._save_chat_interaction(conversation_id, message, output_message)
+
+        suggestions = await self._generate_llm_suggestions(message, context)
+
+        metadata = {
+            "llm_used": True,
+            "model": llm_result.get("model"),
+            "provider": llm_result.get("provider"),
+            "tokens": llm_result.get("tokens", {}),
+            "response_type": "llm_gateway",
+            "conversation_id": conversation_id
+        }
+
+        return ChatResponse(
+            message=output_message,
+            suggestions=suggestions,
+            actions=[],
+            metadata=metadata
+        )
 
     async def _process_rule_based(
         self,
