@@ -1587,9 +1587,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         logger.info(f"📤 Submitting proposal {proposal_id} for approval workflow")
 
         try:
-        # Get proposal
-        proposal = await self._proposal_repo.get_by_id(proposal_id)
-        if not proposal:
+            # Get proposal
+            proposal = await self._proposal_repo.get_by_id(proposal_id)
+            if not proposal:
                 return ServiceResult.error_result(
                     message=f"Proposal {proposal_id} not found",
                     errors=["PROPOSAL_NOT_FOUND"]
@@ -1615,7 +1615,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             return ServiceResult.success_result(
                 message="Proposal submitted successfully",
                 data={
-                "proposal_id": str(proposal_id),
+                    "proposal_id": str(proposal_id),
                     "workflow_run_id": result.data.get("workflow_run_id"),
                     "cross_util_request_id": result.data.get("cross_util_request_id"),
                     "status": "submitted",
