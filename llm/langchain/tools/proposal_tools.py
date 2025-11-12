@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from core_platform.utils.logging import get_logger
 from core_platform.dynamic_components import build_dynamic_component
 from ..utils import LocaleAwareFormatter
+from .proposal_models import ProposalCategory, ProposalInitialData
 
 
 def format_currency_amount(amount: float, currency: str = None) -> str:
@@ -1307,8 +1308,11 @@ Please try searching with a different proposal name or check the list above."""
         return status_map.get(status.lower(), 'Status-specific next steps to be determined')
 
 class CreateProposalInput(BaseModel):
-    """No input parameters needed - just triggers the proposal creation form"""
-    pass
+    """Input for creating a new proposal"""
+    initial_data: Optional[ProposalInitialData] = Field(
+        default=None,
+        description="Optional pre-filled proposal data"
+    )
 
 class CreateProposalTool(BaseTool):
     name: str = "create_proposal"
@@ -1325,17 +1329,26 @@ class CreateProposalTool(BaseTool):
         """Create proposal synchronously"""
         return "Use async version for actual data"
 
-    async def _arun(self) -> Dict[str, Any]:
+    async def _arun(self, initial_data: Optional[ProposalInitialData] = None) -> Dict[str, Any]:
         """Show proposal creation form"""
         try:
             if self.logger:
-                self.logger.info("Showing proposal creation form")
+                self.logger.info(f"Showing proposal creation form with initial_data: {initial_data}")
+
+            # Convert Pydantic model to dict if provided, excluding None values
+            initial_data_dict = None
+            if initial_data:
+                initial_data_dict = initial_data.model_dump(exclude_none=True)
+
+            # Build the form component with optional pre-filled data
+            form_component = build_dynamic_component(
+                component_type="form-proposal",
+                initial_values=initial_data_dict
+            ) if initial_data_dict else build_dynamic_component(component_type="form-proposal")
 
             return {
                 "message": "Here's the form to create a new proposal",
-                "dynamic_components": [
-                    build_dynamic_component(component_type="form-proposal")
-                ]
+                "dynamic_components": [form_component]
             }
 
         except Exception as e:
@@ -1347,8 +1360,12 @@ class CreateProposalTool(BaseTool):
 class EditProposalInput(BaseModel):
     """Input for editing an existing proposal"""
     proposal_name: str = Field(description="Name or title of the proposal to edit")
-    workspace_id: str = Field(description="Workspace ID for multi-tenant isolation")
+    workspace_id: Optional[str] = Field(default=None, description="Workspace ID for multi-tenant isolation (auto-determined if not provided)")
     account_id: str = Field(description="Account ID for multi-tenant isolation")
+    initial_data: Optional[ProposalInitialData] = Field(
+        default=None,
+        description="Optional pre-filled data to override existing values"
+    )
 
 class EditProposalTool(BaseTool):
     name: str = "edit_proposal"
@@ -1363,15 +1380,15 @@ class EditProposalTool(BaseTool):
         self.proposal_service = proposal_service
         self.logger = get_logger(__name__)
 
-    def _run(self, proposal_name: str, workspace_id: str, account_id: str) -> str:
+    def _run(self, proposal_name: str, workspace_id: Optional[str] = None, account_id: str = None, initial_data: Optional[ProposalInitialData] = None) -> str:
         """Edit proposal synchronously"""
         return "Use async version for actual data"
 
-    async def _arun(self, proposal_name: str, workspace_id: str, account_id: str) -> Union[str, Dict[str, Any]]:
+    async def _arun(self, proposal_name: str, workspace_id: Optional[str] = None, account_id: str = None, initial_data: Optional[ProposalInitialData] = None) -> Union[str, Dict[str, Any]]:
         """Show proposal edit form with pre-filled data"""
         try:
             if self.logger:
-                self.logger.info(f"Showing edit form for proposal: {proposal_name} in workspace: {workspace_id}")
+                self.logger.info(f"Showing edit form for proposal: {proposal_name} in workspace: {workspace_id} with initial_data: {initial_data}")
 
             if self.proposal_service:
                 # First, get all proposals to find the matching one
@@ -1408,14 +1425,24 @@ class EditProposalTool(BaseTool):
                         title = getattr(proposal_entity, 'name', 'Unknown')
 
                         if proposal_id:
+                            # Convert Pydantic model to dict if provided, excluding None values
+                            initial_data_dict = None
+                            if initial_data:
+                                initial_data_dict = initial_data.model_dump(exclude_none=True)
+
+                            # Build form component with proposal_id and optional initial_data
+                            form_component = build_dynamic_component(
+                                component_type="form-proposal",
+                                proposal_id=str(proposal_id),
+                                initial_values=initial_data_dict
+                            ) if initial_data_dict else build_dynamic_component(
+                                component_type="form-proposal",
+                                proposal_id=str(proposal_id)
+                            )
+
                             return {
                                 "message": f"Here's the form to edit '{title}'",
-                                "dynamic_components": [
-                                    build_dynamic_component(
-                                        component_type="form-proposal",
-                                        proposal_id=str(proposal_id)
-                                    )
-                                ]
+                                "dynamic_components": [form_component]
                             }
                         else:
                             return f"Error: Could not find ID for proposal '{title}'"
