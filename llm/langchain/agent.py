@@ -196,6 +196,26 @@ class LangChainAgent:
     • "What is the budget available for proposal X" → use `get_proposal_details` with focus='budget'
     • "What are the project timelines" → use `get_proposal_details` with focus='timeline'
 
+    🔍 FOR APPROVAL STEPS & ACTIONS (use `get_approval_steps`):
+    • "I want to approve a proposal" → use `get_approval_steps` to show approval actions
+    • "approve proposal X" → use `get_approval_steps`
+    • "approve X" → use `get_approval_steps`
+    • "reject proposal X" → use `get_approval_steps`
+    • "I want to see approval actions for proposal X" → use `get_approval_steps`
+    • "I want to see the approval details for proposal X" → use `get_approval_steps`
+    • "Show me approval steps for proposal X" → use `get_approval_steps`
+    • "I want to see the proposal steps" → use `get_approval_steps`
+    • "Show me proposal workflow for X" → use `get_approval_steps`
+    • "What are the approval steps for proposal X" → use `get_approval_steps`
+    • "View approval workflow for proposal X" → use `get_approval_steps`
+    • "how do I approve proposal X" → use `get_approval_steps`
+
+    NOTE: The `get_approval_steps` tool shows:
+    - Approval workflow steps and status
+    - Proposal workflow progress
+    - Available approval actions (approve, reject, hold, etc.)
+    - Interactive approval interface
+
     🔍 FOR CREATING PROPOSALS (use `create_proposal`):
     • "Create a new proposal" → use `create_proposal`
     • "I want to submit a proposal" → use `create_proposal`
@@ -216,9 +236,10 @@ class LangChainAgent:
     3. `list_proposals` - List proposals by status (USE THIS for "my proposals", "pending proposals", etc.)
     4. `list_approvals` - List approval requests that need action (USE THIS for "approvals I need to handle")
     5. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
-    6. `list_proposals_by_project` - Proposals associated with specific AOP projects
-    7. `create_proposal` - Create a new CapEx proposal with interactive form (USE THIS when user wants to create/start a new proposal)
-    8. `edit_proposal` - Edit an existing CapEx proposal with pre-filled form (USE THIS when user wants to edit/modify/update a proposal)
+    6. `get_approval_steps` - Show approval workflow steps, proposal steps, and approval actions (USE THIS for "approve proposal", "see approval actions", "approval details")
+    7. `list_proposals_by_project` - Proposals associated with specific AOP projects
+    8. `create_proposal` - Create a new CapEx proposal (USE THIS when user wants to create/start a new proposal)
+    9. `edit_proposal` - Edit an existing CapEx proposal (USE THIS when user wants to edit/modify/update a proposal)
 
     🎯 KEY DISTINCTION:
     • "My pending proposals" = proposals I created that are pending → use `list_proposals`
@@ -285,6 +306,24 @@ class LangChainAgent:
     • "What are the project timelines" → use `get_proposal_details` with focus='timeline'
     • "Who submitted approval X?" → use `get_proposal_details` with focus='submitter'
 
+    🔍 FOR APPROVAL STEPS & ACTIONS (use `get_approval_steps`):
+    • "I want to approve a proposal" → use `get_approval_steps` to show approval actions
+    • "I want to see approval actions for proposal X" → use `get_approval_steps`
+    • "I want to see the approval details for proposal X" → use `get_approval_steps`
+    • "Show me approval steps for proposal X" → use `get_approval_steps`
+    • "I want to see the proposal steps" → use `get_approval_steps`
+    • "Show me proposal workflow for X" → use `get_approval_steps`
+    • "What are the approval steps for proposal X" → use `get_approval_steps`
+    • "View approval workflow for proposal X" → use `get_approval_steps`
+    • "How do I approve this proposal?" → use `get_approval_steps`
+    • "Show me how to reject proposal X" → use `get_approval_steps`
+
+    NOTE: The `get_approval_steps` tool shows:
+    - Approval workflow steps and status
+    - Proposal workflow progress
+    - Available approval actions (approve, reject, hold, etc.)
+    - Interactive approval interface
+
     🔍 FOR STATUS TRACKING:
     • "Show approved proposals today" → use `list_approvals` with status='approved' and date filters
     • "List rejected approvals" → use `list_approvals` with status='rejected'
@@ -313,14 +352,16 @@ class LangChainAgent:
     3. `list_proposals` - List proposals by status (USE THIS for "my proposals", "pending proposals", etc.)
     4. `list_approvals` - List approval requests that need action (USE THIS for "approvals I need to handle")
     5. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
-    6. `list_proposals_by_project` - Proposals associated with specific AOP projects
-    7. `create_proposal` - Create a new CapEx proposal with interactive form (USE THIS when user wants to create/start a new proposal)
-    8. `edit_proposal` - Edit an existing CapEx proposal with pre-filled form (USE THIS when user wants to edit/modify/update a proposal)
+    6. `get_approval_steps` - Show approval workflow steps, proposal steps, and approval actions (USE THIS for "approve proposal", "see approval actions", "approval workflow")
+    7. `list_proposals_by_project` - Proposals associated with specific AOP projects
+    8. `create_proposal` - Create a new CapEx proposal with interactive form (USE THIS when user wants to create/start a new proposal)
+    9. `edit_proposal` - Edit an existing CapEx proposal with pre-filled form (USE THIS when user wants to edit/modify/update a proposal)
 
     🎯 KEY DISTINCTION:
     • "My pending proposals" = proposals I created that are pending → use `list_proposals`
     • "Pending approvals" = approval requests I need to handle → use `list_approvals`
     • "Approval details" = specific approval information → use `get_proposal_details`
+    • "Approval actions/workflow" = approval steps and actions → use `get_approval_steps`
 
     🎯 VALID PROPOSAL STATUSES:
     • draft, pending_approval, approved, rejected, on_hold, cancelled, withdrawn

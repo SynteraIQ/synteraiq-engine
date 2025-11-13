@@ -1188,6 +1188,65 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         # Use repository method for data access
         return await self._proposal_repo.find_by_workflow_run_id(workflow_run_id)
 
+    async def get_matching_proposal_by_name(
+        self,
+        proposal_name: str,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None
+    ) -> Optional[CapExProposal]:
+        """
+        Find a proposal by name using case-insensitive matching.
+
+        Uses the list_proposals method to retrieve all proposals and finds
+        the first one matching the given name (case-insensitive substring match).
+
+        Args:
+            proposal_name: Name or partial name to search for (case-insensitive)
+            account_id: Account ID to filter proposals
+            workspace_id: Optional workspace ID to filter proposals
+
+        Returns:
+            CapExProposal entity if found, None otherwise
+        """
+        try:
+            logger.info(f"Searching for proposal with name: {proposal_name} in workspace: {workspace_id}")
+
+            # Get all proposals using list_proposals
+            proposals_result = await self.list_proposals(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                limit=100  # Match the limit used in GetProposalDetailsTool
+            )
+
+            if not proposals_result.success:
+                logger.error(f"Error fetching proposals: {proposals_result.message}")
+                return None
+
+            proposals = proposals_result.data.get('items', []) if proposals_result.data else []
+
+            # Find proposal by name (case-insensitive bidirectional substring search)
+            matching_proposals = []
+            for p in proposals:
+                # Handle nested proposal structure - proposals come from enriched data
+                proposal_entity = p.get('proposal')
+                if proposal_entity:
+                    title = getattr(proposal_entity, 'name', '').lower()
+                    # Bidirectional match: search term in title OR title in search term
+                    if proposal_name.lower() in title or title in proposal_name.lower():
+                        matching_proposals.append(proposal_entity)
+
+            if matching_proposals:
+                # Return the first match (most relevant based on list order)
+                logger.info(f"Found {len(matching_proposals)} matching proposal(s), returning first match")
+                return matching_proposals[0]
+
+            logger.info(f"No proposals found matching name: {proposal_name}")
+            return None
+
+        except Exception as e:
+            logger.error(f"Error searching for proposal by name: {e}", exc_info=True)
+            return None
+
     @log_timing("list_proposals")
     async def list_proposals(
         self,

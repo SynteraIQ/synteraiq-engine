@@ -89,7 +89,7 @@ def get_currency_context(proposals: list) -> dict:
     }
 
 
-def build_proposals_table(proposals: List[Dict[str, Any]]) -> Dict[str, Any]:
+def build_proposals_table(proposals: List[Dict[str, Any]], actions: List[str] = None) -> Dict[str, Any]:
     """
     Build proposals table with properly serialized data.
 
@@ -108,6 +108,7 @@ def build_proposals_table(proposals: List[Dict[str, Any]]) -> Dict[str, Any]:
     return build_dynamic_component(
         component_type="proposals-table",
         data=serialized_proposals,
+        actions=actions
     )
 
 
@@ -795,6 +796,11 @@ class GetProposalDetailsInput(BaseModel):
     account_id: str = Field(description="Account ID for multi-tenant isolation")
     focus: Optional[str] = Field(default=None, description="Focus area: 'business_case', 'key_features', 'budget', 'timeline', or 'all'")
 
+class GetApprovalStepsInput(BaseModel):
+    proposal_name: str = Field(description="Name or title of the proposal to get approval workflow steps for")
+    workspace_id: Optional[str] = Field(default=None, description="Workspace ID for multi-tenant isolation")
+    account_id: str = Field(description="Account ID for multi-tenant isolation")
+
 class GetProposalDetailsTool(BaseTool):
     name: str = "get_proposal_details"
     description: str = "Get detailed information about a specific proposal. Can focus on business case, key features, budget analysis, timeline, or comprehensive details"
@@ -1307,6 +1313,79 @@ Please try searching with a different proposal name or check the list above."""
 
         return status_map.get(status.lower(), 'Status-specific next steps to be determined')
 
+class GetApprovalStepsTool(BaseTool):
+    name: str = "get_approval_steps"
+    description: str = "Show approval workflow and approval actions for a proposal. Use when user wants to approve, reject, or see approval steps/actions for a specific proposal. Handles queries like 'approve proposal X', 'reject proposal Y', 'show approval steps for Z'."
+    args_schema: Type[BaseModel] = GetApprovalStepsInput
+
+    logger: Any = Field(default=None, exclude=True)
+    proposal_service: Any = Field(default=None, exclude=True)
+
+    def __init__(self, proposal_service=None, **kwargs):
+        super().__init__(**kwargs)
+        self.proposal_service = proposal_service
+        self.logger = get_logger(__name__)
+
+    def _run(self, proposal_name: str, workspace_id: Optional[str] = None, account_id: str = None) -> str:
+        """Get approval steps synchronously"""
+        return "Use async version for actual data"
+
+    async def _arun(self, proposal_name: str, workspace_id: Optional[str] = None, account_id: str = None) -> Union[str, Dict[str, Any]]:
+        """Get approval workflow steps for a specific proposal"""
+        try:
+            if self.logger:
+                self.logger.info(f"Getting approval steps for proposal: {proposal_name} in workspace: {workspace_id}")
+
+        
+            # Use proposal service to find matching proposal by name
+            proposal_entity = await self.proposal_service.get_matching_proposal_by_name(
+                proposal_name=proposal_name,
+                account_id=account_id,
+                workspace_id=workspace_id
+            )
+
+            if proposal_entity:
+                title = getattr(proposal_entity, 'name', 'Unknown')
+                proposal_id = getattr(proposal_entity, 'id', None)
+
+                # Return the proposal with dynamic component
+                return {
+                    "message": f"Approval workflow steps for proposal '{title}'",
+                    "dynamic_components": [
+                        build_dynamic_component(
+                            component_type="approval-workflow-steps",
+                            proposal_id=str(proposal_id)
+                        )
+                    ]
+                }
+            else:
+                # Proposal not found - show available proposals in a table
+                proposals_result = await self.proposal_service.list_proposals(
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    status='pending_approval',  # Show proposals awaiting approval
+                    limit=50
+                )
+
+                if proposals_result.success:
+                    proposals = proposals_result.data.get('items', []) if proposals_result.data else []
+
+                    if proposals:
+                        return {
+                            "message": f"❌ Proposal '{proposal_name}' not found. Here are available proposals awaiting approval: [DO NOT LIST THE PROPOSALS, THERE WILL BE A TABLE BELOW THIS MESSAGE]",
+                            "dynamic_components": [
+                                build_proposals_table(proposals, actions=['approve'])
+                            ]
+                        }
+
+                return f"❌ Proposal '{proposal_name}' not found and no proposals are available for approval."
+
+        except Exception as e:
+            error_msg = f"Error getting approval steps for '{proposal_name}': {str(e)}"
+            if self.logger:
+                self.logger.error(error_msg)
+            return error_msg
+
 class CreateProposalInput(BaseModel):
     """Input for creating a new proposal"""
     initial_data: Optional[ProposalInitialData] = Field(
@@ -1524,6 +1603,10 @@ class ProposalTools:
         """Get the edit proposal tool instance"""
         return EditProposalTool(proposal_service=self.proposal_service)
 
+    def get_approval_steps_tool(self) -> GetApprovalStepsTool:
+        """Get the approval steps tool instance"""
+        return GetApprovalStepsTool(proposal_service=self.proposal_service)
+
     def get_all_tools(self) -> list:
         """Get all proposal tools"""
         return [
@@ -1534,5 +1617,6 @@ class ProposalTools:
             self.get_proposal_details_tool(),
             self.get_list_proposals_by_project_tool(),
             self.get_create_proposal_tool(),
-            self.get_edit_proposal_tool()
+            self.get_edit_proposal_tool(),
+            self.get_approval_steps_tool()
         ]

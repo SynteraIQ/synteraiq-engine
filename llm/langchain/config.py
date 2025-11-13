@@ -24,7 +24,7 @@ class LangChainConfig:
         return ChatOpenAI(
             api_key=api_key,
             model="gpt-4-turbo-preview",
-            temperature=0.7,
+            temperature=0.1,
             max_tokens=1000,
             **kwargs
         )
@@ -38,7 +38,7 @@ class LangChainConfig:
         return ChatAnthropic(
             api_key=api_key,
             model="claude-3-sonnet-20240229",
-            temperature=0.7,
+            temperature=0.1,
             max_tokens=1000,
             **kwargs
         )
