@@ -89,7 +89,7 @@ def get_currency_context(proposals: list) -> dict:
     }
 
 
-def build_proposals_table(proposals: List[Dict[str, Any]], actions: List[str] = None) -> Dict[str, Any]:
+def build_proposals_table(proposals: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Build proposals table with properly serialized data.
 
@@ -108,7 +108,7 @@ def build_proposals_table(proposals: List[Dict[str, Any]], actions: List[str] = 
     return build_dynamic_component(
         component_type="proposals-table",
         data=serialized_proposals,
-        actions=actions
+        actions=['approval', 'details']
     )
 
 
@@ -1255,7 +1255,7 @@ class GetApprovalStepsTool(BaseTool):
                         return {
                             "message": f"❌ Proposal '{proposal_name}' not found. Here are available proposals awaiting approval: [DO NOT LIST THE PROPOSALS, THERE WILL BE A TABLE BELOW THIS MESSAGE]",
                             "dynamic_components": [
-                                build_proposals_table(proposals, actions=['approve'])
+                                build_proposals_table(proposals)
                             ]
                         }
 
