@@ -10,7 +10,7 @@
   - Defines `ToolInput`, `ToolOutput`, `ToolContext`, `ToolExecutionError`, and `BaseTool` ABC.
   - `ToolContext` locks in `user_id`, `account_id`, `workspace_id`, optional `playbook_id`, `request_id`, `locale`.
 - `ai_platform/agents/tools/budget.py`
-  - `GetBudgetSummaryTool` wraps `CapExBudgetService.list_budget_allocations`.
+  - `GetBudgetSummaryTool` wraps `BudgetQueryService.list_budget_allocations`.
   - Validates fiscal year plus optional department, budget type, pagination.
 - `ai_platform/agents/tools/proposals.py`
   - `ListProposalsTool` and `GetProposalDetailTool` wrap `CapExProposalService` queries.

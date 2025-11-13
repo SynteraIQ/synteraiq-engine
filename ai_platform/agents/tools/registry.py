@@ -11,7 +11,7 @@ from typing import Any, Dict, List
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.core.permission_service import PermissionService
-from core_platform.services.finance.capex import CapExBudgetService, CapExProposalService
+from core_platform.services.finance.capex import BudgetQueryService, CapExProposalService
 from .base import BaseTool, ToolContext, ToolExecutionError
 from .budget import GetBudgetSummaryTool
 from .proposals import GetProposalDetailTool, ListProposalsTool
@@ -41,7 +41,7 @@ class ToolRegistry:
         self._permission_service = PermissionService(session)
 
         proposal_service = CapExProposalService(session)
-        budget_service = CapExBudgetService(session)
+        budget_service = BudgetQueryService(session)
 
         self._tools: Dict[str, ToolDescriptor] = {
             ListProposalsTool.name: ToolDescriptor(

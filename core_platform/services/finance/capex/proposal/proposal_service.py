@@ -1665,7 +1665,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             try:
                 fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
                 budget_allocation = await self._budget_repo.find_one(
-            account_id=proposal.account_id,
+                    account_id=proposal.account_id,
                     aop_project_id=proposal.aop_project_id,
                     fiscal_year=fiscal_year_int,
                     is_active=True
@@ -1682,18 +1682,18 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     before_allocated = after_allocated  # No change for draft
                     before_available = after_available + proposal.amount
 
-        logger.info(
-                        f"  📊 Budget state: "
-                        f"reserved {before_reserved} → {after_reserved}, "
-                        f"allocated {before_allocated} → {after_allocated}, "
-                        f"available {before_available} → {after_available}"
-                    )
+                logger.info(
+                    f"  📊 Budget state: "
+                    f"reserved {before_reserved} → {after_reserved}, "
+                    f"allocated {before_allocated} → {after_allocated}, "
+                    f"available {before_available} → {after_available}"
+                )
             except Exception as e:
                 logger.warning(f"Could not capture budget state for audit: {e}")
 
         movement = CapExBudgetMovement(
             id=uuid4(),
-                    account_id=proposal.account_id,
+            account_id=proposal.account_id,
             proposal_id=proposal.id,
             movement_type='create',
             from_entity_type=None,
@@ -1776,16 +1776,16 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     before_allocated = after_allocated - amount_diff
                     before_available = after_available + amount_diff
 
-            logger.info(
-                        f"  📊 Audit state: "
-                        f"allocated {before_allocated} → {after_allocated}, "
-                        f"available {before_available} → {after_available}"
-                    )
+                logger.info(
+                    f"  📊 Audit state: "
+                    f"allocated {before_allocated} → {after_allocated}, "
+                    f"available {before_available} → {after_available}"
+                )
             except Exception as e:
                 logger.warning(f"Could not capture budget state for audit: {e}")
 
         movement = CapExBudgetMovement(
-                id=uuid4(),
+            id=uuid4(),
             account_id=proposal.account_id,
             proposal_id=proposal.id,
             movement_type='adjust',  # ✅ Using allowed type
@@ -1862,11 +1862,11 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     before_allocated = after_allocated + proposal.amount
                     before_available = after_available - proposal.amount
 
-            logger.info(
-                        f"  📊 Audit state: "
-                        f"allocated {before_allocated} → {after_allocated}, "
-                        f"available {before_available} → {after_available}"
-                    )
+                logger.info(
+                            f"  📊 Audit state: "
+                            f"allocated {before_allocated} → {after_allocated}, "
+                            f"available {before_available} → {after_available}"
+                        )
             except Exception as e:
                 logger.warning(f"Could not capture budget state for audit: {e}")
 

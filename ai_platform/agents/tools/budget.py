@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from core_platform.services.finance.capex import CapExBudgetService
+from core_platform.services.finance.capex import BudgetQueryService
 from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
 
 
@@ -35,7 +35,7 @@ class GetBudgetSummaryTool(BaseTool):
     input_model = GetBudgetSummaryInput
     output_model = GetBudgetSummaryOutput
 
-    def __init__(self, budget_service: CapExBudgetService):
+    def __init__(self, budget_service: BudgetQueryService):
         self._budget_service = budget_service
 
     async def run(self, payload: GetBudgetSummaryInput, context: ToolContext) -> GetBudgetSummaryOutput:

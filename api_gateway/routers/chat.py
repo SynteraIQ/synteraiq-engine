@@ -185,6 +185,7 @@ async def send_message(
 )
 @limiter.limit("60 per minute")
 async def list_chat_tools(
+    request: Request,
     playbook_id: Optional[str] = None,
     locale: Optional[str] = None,
     request_id: str = Depends(get_request_id),
@@ -234,6 +235,7 @@ async def list_chat_tools(
 )
 @limiter.limit("30 per minute")
 async def execute_chat_tool(
+    request: Request,
     tool_name: str,
     request_data: Dict[str, Any] = Body(default={}),
     request_id: str = Depends(get_request_id),
