@@ -11,10 +11,10 @@
   - `ToolContext` locks in `user_id`, `account_id`, `workspace_id`, optional `playbook_id`, `request_id`, `locale`.
 - `ai_platform/agents/tools/budget.py`
   - `GetBudgetSummaryTool` wraps `BudgetQueryService.list_budget_allocations`.
-  - Validates fiscal year plus optional department, budget type, pagination.
+  - Currently relies on session context only (read access is universal in the API layer).
 - `ai_platform/agents/tools/proposals.py`
   - `ListProposalsTool` and `GetProposalDetailTool` wrap `CapExProposalService` queries.
-  - Enforces `proposal.read` permission through the registry.
+  - Read access is universal (mirrors API behavior, no additional permission required).
 - `ai_platform/agents/tools/registry.py`
   - Lazily constructs tool instances, enforces permissions via `PermissionService`, exposes `list_accessible_tools`, `describe_tool`, `execute`.
   - Returns JSON-schema metadata for prompt construction and UI hints.

@@ -39,7 +39,7 @@ class ListProposalsTool(BaseTool):
 
     name = "list_proposals"
     description = "List CapEx proposals for the current workspace with status and priority filters."
-    required_permissions = ("proposal.read",)
+    required_permissions: tuple[str, ...] = ()
     input_model = ListProposalsInput
     output_model = ListProposalsOutput
 
@@ -77,7 +77,7 @@ class GetProposalDetailTool(BaseTool):
 
     name = "get_proposal_detail"
     description = "Retrieve detailed information about a CapEx proposal."
-    required_permissions = ("proposal.read",)
+    required_permissions: tuple[str, ...] = ()
     input_model = GetProposalDetailInput
     output_model = GetProposalDetailOutput
 

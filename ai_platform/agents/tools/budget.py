@@ -31,7 +31,7 @@ class GetBudgetSummaryTool(BaseTool):
 
     name = "get_budget_summary"
     description = "Fetch CapEx budget allocations and summary for the selected fiscal year."
-    required_permissions = ("budget.read",)
+    required_permissions: tuple[str, ...] = ()
     input_model = GetBudgetSummaryInput
     output_model = GetBudgetSummaryOutput
 

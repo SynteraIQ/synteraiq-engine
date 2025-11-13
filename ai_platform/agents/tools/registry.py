@@ -137,6 +137,30 @@ class ToolRegistry:
 
     async def _authorize(self, descriptor: ToolDescriptor, context: ToolContext) -> None:
         """Ensure the caller has the required permissions for the tool."""
+        if not descriptor.required_permissions:
+            return
+
+        user_permissions_result = await self._permission_service.get_user_permissions(
+            user_id=context.user_id,
+            account_id=context.account_id,
+            workspace_id=context.workspace_id,
+        )
+
+        if user_permissions_result.success:
+            permission_set = set(user_permissions_result.data or [])
+            if any(admin_perm in permission_set for admin_perm in ("system.admin", "*.admin")):
+                return
+        else:
+            logger.warning(
+                "Failed to resolve user permissions before tool authorization",
+                extra={
+                    "tool": descriptor.name,
+                    "user_id": str(context.user_id),
+                    "account_id": str(context.account_id),
+                    "workspace_id": str(context.workspace_id) if context.workspace_id else None,
+                },
+            )
+
         for permission in descriptor.required_permissions:
             permission_result = await self._permission_service.check_permission(
                 user_id=context.user_id,
