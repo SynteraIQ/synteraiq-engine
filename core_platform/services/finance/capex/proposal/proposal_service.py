@@ -15,7 +15,6 @@ from core_platform.entities.finance.capex import AOPProject
 from core_platform.entities.core.workspace import Workspace
 from core_platform.entities.core.user import User
 from core_platform.entities.core.department import Department
-from core_platform.entities.finance.budget_allocation import BudgetAllocation
 
 from core_platform.repositories.finance.capex import CapExProposalRepository, AOPProjectRepository
 from core_platform.repositories.finance.capex.aop import AOPProjectYearRepository
@@ -113,6 +112,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         self._workflow_submission_service = None
         self._budget_mutation_service = None
         self._budget_project_port = None
+        self._budget_service = None
 
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -149,6 +149,15 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             )
 
         return self._workflow_submission_service
+
+    @property
+    def budget_service(self):
+        """Lazy-load BudgetService for clean architecture access to budget data."""
+        if self._budget_service is None:
+            from core_platform.services.finance.budget.budget_service import BudgetService
+            self._budget_service = BudgetService(self.session)
+
+        return self._budget_service
 
     @property
     def budget_mutation_service(self):
@@ -288,34 +297,31 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 proposal.currency or "Lacs",
             )
 
-            filter_kwargs = {
-                "account_id": proposal.account_id,
-                "fiscal_year": fiscal_year_int,
-                "is_active": True,
-            }
+            # Use BudgetService to get budget allocation (clean architecture)
+            allocation_result = await self.budget_service.get_budget_allocation(
+                account_id=proposal.account_id,
+                workspace_id=proposal.workspace_id,
+                department_id=proposal.department_id,
+                fiscal_year=fiscal_year_int,
+                aop_project_id=proposal.aop_project_id,
+            )
 
-            if proposal.workspace_id is not None:
-                filter_kwargs["workspace_id"] = proposal.workspace_id
-            if proposal.department_id:
-                filter_kwargs["department_id"] = proposal.department_id
-            if proposal.aop_project_id:
-                filter_kwargs["aop_project_id"] = proposal.aop_project_id
-
-            allocation = await self._budget_repo.find_one(**filter_kwargs)
-
-            if not allocation:
+            if not allocation_result.success:
                 logger.warning(
                     "⚠️ No budget allocation found for proposal draft reservation",
                     extra={
                         "proposal_id": str(proposal.id),
-                        "filters": {k: str(v) for k, v in filter_kwargs.items()},
+                        "error": allocation_result.message,
                     },
                 )
                 return
 
+            allocation_data = allocation_result.data
+            allocation_id = UUID(allocation_data["id"])
+
             await self.budget_mutation_service.reserve_proposal_budget(
                 proposal_id=proposal.id,
-                allocation_id=allocation.id,
+                allocation_id=allocation_id,
                 amount=amount_abs,
                 reserved_by=reserved_by,
                 notes=(
@@ -327,7 +333,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 "✅ Budget reserved via BudgetMutationService",
                 extra={
                     "proposal_id": str(proposal.id),
-                    "allocation_id": str(allocation.id),
+                    "allocation_id": str(allocation_id),
                     "amount_abs": str(amount_abs),
                 },
             )
@@ -2030,28 +2036,25 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             except Exception as e:
                 logger.warning(f"Audit trail creation failed (deletion still succeeded): {e}")
 
-            # Soft delete by setting status to cancelled
-            proposal.status = "cancelled"
-            proposal.updated_by = deleted_by
-            proposal.updated_at = datetime.utcnow()
+            # Actually delete the proposal from database (soft delete via deleted_at timestamp)
+            # Note: This properly deletes the record, not just changing status
+            # Only draft/returned proposals can be deleted, so this is safe
+            await self._proposal_repo.delete(proposal_id)
 
-            # Add deletion metadata
-            if not proposal.workflow_state:
-                proposal.workflow_state = {}
-            proposal.workflow_state.update({
-                "deleted_by": str(deleted_by),
-                "deleted_at": datetime.utcnow().isoformat(),
-                "deletion_reason": "User initiated deletion"
-            })
-
-            # FastAPI will commit at end of request
+            logger.info(
+                f"✅ Proposal {proposal_id} deleted successfully",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "proposal_no": proposal.proposal_no,
+                    "deleted_by": str(deleted_by)
+                }
+            )
 
             return ServiceResult.success_result(
                 message="Proposal deleted successfully",
                 data={
                     "proposal_id": str(proposal_id),
-                    "account_id": str(proposal.account_id),
-                    "status": "cancelled",
+                    "deleted": True,
                     "deleted_at": datetime.utcnow().isoformat(),
                     "deleted_by": str(deleted_by)
                 }

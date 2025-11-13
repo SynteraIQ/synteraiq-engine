@@ -555,6 +555,7 @@ async def delete_proposal(
             )
 
     return handler.success_response(
+        data={"deleted": True},
         message="Proposal deleted successfully"
     )
 
