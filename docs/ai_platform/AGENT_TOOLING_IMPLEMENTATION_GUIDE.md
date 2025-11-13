@@ -11,75 +11,31 @@
   - `ToolContext` locks in `user_id`, `account_id`, `workspace_id`, optional `playbook_id`, `request_id`, `locale`.
 - `ai_platform/agents/tools/budget.py`
   - `GetBudgetSummaryTool` wraps `BudgetQueryService.list_budget_allocations`.
-  - Currently relies on session context only (read access is universal in the API layer).
+  - `GetProjectBudgetTool` performs fuzzy project matching and surfaces year-by-year allocations.
+  - `GetDepartmentBudgetTool` aggregates project budgets for a department across fiscal years.
+  - `ListWorkspaceProjectsTool` lists projects in scope with budget context for prompting.
+  - `GetWorkspaceBudgetSummaryTool` rolls up totals using `AOPProjectService.get_insights`.
+  - `GetAOPUploadHistoryTool` surfaces `AOPUploadService.search_upload_history` records with human-readable summaries.
+  - Read access is universal in line with current API behavior; write/mutate tooling will add permission checks later.
+- `ai_platform/agents/tools/budget_movements.py`
+  - `ListBudgetMovementsTool` wraps `BudgetQueryService.list_budget_movements` for transfer history.
 - `ai_platform/agents/tools/proposals.py`
   - `ListProposalsTool` and `GetProposalDetailTool` wrap `CapExProposalService` queries.
   - Read access is universal (mirrors API behavior, no additional permission required).
+- `ai_platform/agents/tools/approvals.py`
+  - `ListApprovalsTool` wraps `ApprovalQueryService.list_approvals_for_user` with status / ownership filters.
+- `ai_platform/agents/tools/aop_projects.py`
+  - `ListAOPProjectsTool` wraps `AOPProjectService.list_projects` for project lookups.
+- `ai_platform/agents/tools/approval_matrix.py`
+  - `ListApprovalMatricesTool` wraps `ApprovalMatrixService.list_matrices`.
 - `ai_platform/agents/tools/registry.py`
   - Lazily constructs tool instances, enforces permissions via `PermissionService`, exposes `list_accessible_tools`, `describe_tool`, `execute`.
   - Returns JSON-schema metadata for prompt construction and UI hints.
+- `ai_platform/agents/tools/utils.py`
+  - Shared helpers for INR formatting, phrase extraction, and converting ORM entities into lightweight dicts for tool responses.
 - `core_platform/services/chat_service.py`
   - Lazy `ToolRegistry` accessor, context builder, accessible tool discovery, tool-aware prompt formatting.
-  - `execute_tool` and `list_accessible_tools` methods provide a single entry point for routers or orchestration layers.
+  - Delegates domain-specific automation to playbook agents via `PlaybookAgentRegistry`.
 
 ## API Surface Changes
 - `GET /chat/tools`
-  - Lists accessible tools for the current user/workspace.
-  - Query params: optional `playbook_id`, `locale`.
-  - Response: `count` + tool metadata (name, description, required permissions, input/output JSON schema).
-- `POST /chat/tools/{tool_name}`
-  - Executes a tool through `ChatService.execute_tool`.
-  - Body contract (`ExecuteChatToolRequest`): `payload`, optional `playbook_id`, optional `locale`.
-  - Error handling:
-    - `403` for permission denials (`PERMISSION_DENIED`).
-    - `404` for missing tools (`TOOL_NOT_FOUND`).
-    - `422` for payload validation errors (`INVALID_PAYLOAD`).
-    - `400` fallback for other execution errors.
-
-## Data Contracts
-- `ChatToolSchema`, `ListChatToolsResponse`
-  - Describe tool metadata exposed to clients (names, permissions, JSON schema).
-- `ExecuteChatToolRequest`, `ExecuteChatToolResponse`
-  - Normalize tool execution requests/responses.
-- Validators (`ChatValidator`):
-  - `validate_tool_execution` ensures incoming payload matches `ExecuteChatToolRequest`.
-
-## Prompt Integration
-- `ChatService._format_tool_instructions` attaches tool catalog to conversation prompts.
-- LLM receives JSON schema alongside descriptions to inform structured tool-calling in future iterations.
-
-## Testing Expectations
-- **Unit Tests**
-  - Tool classes: validate service interactions, error propagation, permission list.
-  - ToolRegistry: `execute`, `list_accessible_tools` scenarios (success, permission denied, unknown tool, validation failure).
-- **API Integration Tests**
-  - `GET /chat/tools`: success, invalid playbook ID, permission denied (mock registry), empty catalog.
-  - `POST /chat/tools/{tool}`: success path, permission failure, invalid payload, missing tool, unexpected runtime error.
-- **ChatService Tests**
-  - Context builder exposes `tool_catalog` when tools available.
-  - Prompt includes tool instructions.
-  - `execute_tool` returns structured error codes.
-
-## Operational Notes
-- Permission enforcement done centrally through `PermissionService.check_permission`; tools remain read-only for now.
-- `ToolRegistry` instantiates services per-request using the session injected into `ChatService` (AsyncSession requirement).
-- Logging: tool listing and execution emit user/workspace metadata + tool name for audit trails.
-
-## Follow-Up Work
-1. Extend tool catalog:
-   - Approvals (pending, approve/deny actions with additional safeguards).
-   - Workflow insights (approval steps, status timelines).
-2. Implement caching strategy for accessible tools if permission checks become hot paths.
-3. Surface tool catalog in the UI and ensure frontend uses JSON schema for payload builders.
-4. Evaluate structured tool-calling (OpenAI-style `tool_calls`) once LLM gateway JSON schema support stabilizes.
-
-## Handoff Checklist for New Contributors
-- Read `docs/ai_platform/AGENT_TOOLING_DESIGN.md` for vision/context.
-- Familiarize with tool interfaces (`ai_platform/agents/tools/base.py`).
-- For new tools:
-  1. Implement `ToolInput`/`ToolOutput` models and `BaseTool` subclass.
-  2. Register in `ToolRegistry` with required permissions.
-  3. Add unit tests and extend API docs/test coverage as needed.
-- Coordinate with frontend/API consumers for schema updates and sample payloads.
-
-This guide should equip new developers to extend the agent tooling layer safely, add new tools, and maintain API integrations confidently.

@@ -75,3 +75,16 @@ class BaseTool(ABC):
     @abstractmethod
     async def run(self, payload: InputT, context: ToolContext) -> OutputT:
         """Execute the tool and return structured output."""
+
+    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+        """
+        Optionally map a free-form message to a tool payload.
+
+        Returns a dictionary payload when the message should invoke this tool,
+        otherwise None.
+        """
+        return None
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        """Optionally format the tool result into a user-facing string."""
+        return None

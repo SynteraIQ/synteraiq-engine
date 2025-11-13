@@ -4,11 +4,22 @@ Budget-related agent tools.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Sequence
 from uuid import UUID
 
 from core_platform.services.finance.capex import BudgetQueryService
+from core_platform.services.finance.capex.aop.aop_project_service import AOPProjectService
+from core_platform.services.finance.capex.aop.aop_upload_service import AOPUploadService
+
 from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
+from .utils import (
+    extract_first_fiscal_year,
+    extract_phrase_after,
+    format_inr,
+    project_to_summary,
+    summarize_upload_history,
+)
 
 
 class GetBudgetSummaryInput(ToolInput):
@@ -52,7 +63,7 @@ class GetBudgetSummaryTool(BaseTool):
             raise ToolExecutionError(
                 result.message,
                 code="BUDGET_SERVICE_ERROR",
-                details={"errors": result.errors, "status": result.status.value},
+                details={"errors": result.errors, "status": getattr(result.status, "value", None)},
             )
 
         data = result.data or {}
@@ -66,3 +77,539 @@ class GetBudgetSummaryTool(BaseTool):
             total_count=total_count,
             metadata=result.metadata or {},
         )
+
+    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+        lower = message.lower()
+        if "budget summary" not in lower and "budget allocation" not in lower:
+            return None
+
+        fiscal_year = extract_first_fiscal_year(lower)
+        if fiscal_year is None:
+            fiscal_year = datetime.utcnow().year
+
+        return {"fiscal_year": fiscal_year}
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        summary = result.get("summary") if isinstance(result, dict) else None
+        if not summary:
+            return "I couldn't gather the budget summary for that request."
+
+        total_budget = summary.get("total_budget_display") or format_inr(summary.get("total_budget"))
+        total_allocated = summary.get("total_allocated_display") or format_inr(summary.get("total_allocated"))
+        total_reserved = summary.get("total_reserved_display") or format_inr(summary.get("total_reserved"))
+        total_available = summary.get("total_available_display") or format_inr(summary.get("total_available"))
+        total_count = result.get("total_count", 0)
+
+        lines = [
+            "Here is the CapEx budget summary:",
+            f"• Total budget: {total_budget}",
+            f"• Allocated: {total_allocated}",
+            f"• Reserved: {total_reserved}",
+            f"• Available: {total_available}",
+            f"• Allocations reviewed: {total_count}",
+        ]
+        return "\n".join(lines)
+
+
+class GetProjectBudgetInput(ToolInput):
+    project_name: str
+    status: Optional[str] = None
+    fiscal_year: Optional[int] = None
+    workspace_id: Optional[UUID] = None
+    limit: int = 50
+
+
+class GetProjectBudgetOutput(ToolOutput):
+    primary_project: Optional[Dict[str, Any]]
+    candidates: List[Dict[str, Any]]
+    total_matches: int
+    query: str
+    metadata: Dict[str, Any] = {}
+
+
+class GetProjectBudgetTool(BaseTool):
+    """Return budget details for a specific AOP project."""
+
+    name = "get_project_budget"
+    description = "Look up budget, spend, and remaining amounts for an AOP project."
+    required_permissions: Sequence[str] = ()
+    input_model = GetProjectBudgetInput
+    output_model = GetProjectBudgetOutput
+
+    def __init__(self, aop_service: AOPProjectService):
+        self._aop_service = aop_service
+
+    async def run(self, payload: GetProjectBudgetInput, context: ToolContext) -> GetProjectBudgetOutput:
+        workspace_scope = payload.workspace_id or context.workspace_id
+        result = await self._aop_service.list_projects(
+            account_id=context.account_id,
+            workspace_id=workspace_scope,
+            search=payload.project_name,
+            status=payload.status,
+            fiscal_year=payload.fiscal_year,
+            limit=payload.limit,
+            offset=0,
+        )
+
+        if not result.success:
+            raise ToolExecutionError(
+                result.message,
+                code="AOP_SERVICE_ERROR",
+                details={"errors": result.errors},
+            )
+
+        projects = result.data.get("items", []) if result.data else []
+        query_lower = payload.project_name.lower()
+
+        def matches(project: Any) -> bool:
+            name = getattr(project, "name", "") or ""
+            project_no = getattr(project, "project_no", "") or ""
+            return query_lower in name.lower() or query_lower in project_no.lower()
+
+        matched_projects = [project_to_summary(p) for p in projects if matches(p)]
+        primary_project = matched_projects[0] if matched_projects else (project_to_summary(projects[0]) if projects else None)
+
+        return GetProjectBudgetOutput(
+            primary_project=primary_project,
+            candidates=matched_projects[:10],
+            total_matches=len(matched_projects) if matched_projects else len(projects),
+            query=payload.project_name,
+            metadata=result.metadata or {},
+        )
+
+    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+        lower = message.lower()
+        if "project budget" not in lower and not ("budget" in lower and "project" in lower):
+            return None
+
+        name = extract_phrase_after(
+            message,
+            "project",
+            stop_words={"budget", "summary", "status", "pending", "for", "details"},
+        )
+        if not name:
+            name = extract_phrase_after(message, "for", stop_words={"budget", "summary"})
+        if not name:
+            return None
+
+        payload: Dict[str, Any] = {"project_name": name}
+        fiscal_year = extract_first_fiscal_year(lower)
+        if fiscal_year:
+            payload["fiscal_year"] = fiscal_year
+        return payload
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        project = result.get("primary_project") if isinstance(result, dict) else None
+        if not project:
+            return "I couldn't find a project that matches that name. Please try another identifier."
+
+        lines = [
+            f"Project {project.get('project_no') or ''} – {project.get('name')}",
+            f"Status: {project.get('status') or 'Unknown'}",
+            f"Department: {project.get('department_name') or 'Unknown'}",
+            f"Total budget: {project.get('total_budget_display')}",
+            f"Spent so far: {project.get('total_actuals_display')}",
+            f"Available: {project.get('total_available_display')}",
+        ]
+
+        allocations = project.get("year_allocations") or []
+        if allocations:
+            lines.append("")
+            lines.append("Year allocations:")
+            for allocation in allocations[:5]:
+                fy = allocation.get("fiscal_year")
+                lines.append(
+                    f"• FY{fy}: Planned {allocation.get('planned_display')} | "
+                    f"Approved {allocation.get('approved_display')} | "
+                    f"Available {allocation.get('available_display')}"
+                )
+            if len(allocations) > 5:
+                lines.append(f"...and {len(allocations) - 5} more years.")
+
+        total_matches = result.get("total_matches", 0)
+        if total_matches > 1:
+            lines.append("")
+            lines.append(f"⚠️ Found {total_matches} matching projects. You might refine the project name or number.")
+
+        return "\n".join(lines)
+
+
+class GetDepartmentBudgetInput(ToolInput):
+    department_name: str
+    workspace_id: Optional[UUID] = None
+    fiscal_year: Optional[int] = None
+    limit: int = 200
+
+
+class GetDepartmentBudgetOutput(ToolOutput):
+    department_name: str
+    projects: List[Dict[str, Any]]
+    totals: Dict[str, Any]
+    total_projects: int
+    metadata: Dict[str, Any] = {}
+
+
+class GetDepartmentBudgetTool(BaseTool):
+    """Aggregate project budgets for a given department."""
+
+    name = "get_department_budget"
+    description = "Summarize CapEx budgets for all AOP projects within a department."
+    required_permissions: Sequence[str] = ()
+    input_model = GetDepartmentBudgetInput
+    output_model = GetDepartmentBudgetOutput
+
+    def __init__(self, aop_service: AOPProjectService):
+        self._aop_service = aop_service
+
+    async def run(self, payload: GetDepartmentBudgetInput, context: ToolContext) -> GetDepartmentBudgetOutput:
+        workspace_scope = payload.workspace_id or context.workspace_id
+        result = await self._aop_service.list_projects(
+            account_id=context.account_id,
+            workspace_id=workspace_scope,
+            fiscal_year=payload.fiscal_year,
+            limit=payload.limit,
+            offset=0,
+        )
+
+        if not result.success:
+            raise ToolExecutionError(
+                result.message,
+                code="AOP_SERVICE_ERROR",
+                details={"errors": result.errors},
+            )
+
+        projects = result.data.get("items", []) if result.data else []
+        dept_lower = payload.department_name.lower()
+
+        summaries = []
+        for project in projects:
+            department = getattr(getattr(project, "department_entity", None), "name", "") or ""
+            if dept_lower in department.lower():
+                summaries.append(project_to_summary(project))
+
+        total_budget = sum(p.get("total_budget", 0.0) for p in summaries)
+        total_actuals = sum(p.get("total_actuals", 0.0) for p in summaries)
+        total_available = total_budget - total_actuals
+
+        totals = {
+            "total_budget": total_budget,
+            "total_actuals": total_actuals,
+            "total_available": total_available,
+            "total_budget_display": format_inr(total_budget),
+            "total_actuals_display": format_inr(total_actuals),
+            "total_available_display": format_inr(total_available),
+        }
+
+        return GetDepartmentBudgetOutput(
+            department_name=payload.department_name,
+            projects=summaries,
+            totals=totals,
+            total_projects=len(summaries),
+            metadata=result.metadata or {},
+        )
+
+    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+        lower = message.lower()
+        if "department budget" not in lower and not ("budget" in lower and "department" in lower):
+            return None
+
+        department = extract_phrase_after(
+            message,
+            "department",
+            stop_words={"budget", "summary", "status", "for", "details"},
+        )
+        if not department:
+            return None
+
+        payload: Dict[str, Any] = {"department_name": department}
+        fiscal_year = extract_first_fiscal_year(lower)
+        if fiscal_year:
+            payload["fiscal_year"] = fiscal_year
+        return payload
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        totals = result.get("totals") if isinstance(result, dict) else None
+        projects = result.get("projects") if isinstance(result, dict) else None
+        if totals is None or projects is None:
+            return "I couldn't calculate the department budget summary."
+
+        lines = [
+            f"Department budget summary for {result.get('department_name')}:",
+            f"• Total budget: {totals.get('total_budget_display')}",
+            f"• Spent to date: {totals.get('total_actuals_display')}",
+            f"• Remaining: {totals.get('total_available_display')}",
+            "",
+        ]
+
+        if not projects:
+            lines.append("No projects were found for that department.")
+            return "\n".join(lines)
+
+        lines.append("Key projects:")
+        for project in projects[:10]:
+            lines.append(
+                f"• {project.get('project_no')} – {project.get('name')} "
+                f"(Budget {project.get('total_budget_display')}, "
+                f"Available {project.get('total_available_display')})"
+            )
+        if len(projects) > 10:
+            lines.append(f"...and {len(projects) - 10} more projects.")
+
+        return "\n".join(lines)
+
+
+class ListWorkspaceProjectsInput(ToolInput):
+    workspace_id: Optional[UUID] = None
+    status: Optional[str] = None
+    department_id: Optional[UUID] = None
+    fiscal_year: Optional[int] = None
+    search_term: Optional[str] = None
+    limit: int = 50
+    offset: int = 0
+
+
+class ListWorkspaceProjectsOutput(ToolOutput):
+    projects: List[Dict[str, Any]]
+    total: int
+    metadata: Dict[str, Any] = {}
+
+
+class ListWorkspaceProjectsTool(BaseTool):
+    """List CapEx projects within a workspace with budget context."""
+
+    name = "list_workspace_projects"
+    description = "List all AOP projects in a workspace with their budget overview."
+    required_permissions: Sequence[str] = ()
+    input_model = ListWorkspaceProjectsInput
+    output_model = ListWorkspaceProjectsOutput
+
+    def __init__(self, aop_service: AOPProjectService):
+        self._aop_service = aop_service
+
+    async def run(self, payload: ListWorkspaceProjectsInput, context: ToolContext) -> ListWorkspaceProjectsOutput:
+        workspace_scope = payload.workspace_id or context.workspace_id
+        result = await self._aop_service.list_projects(
+            account_id=context.account_id,
+            workspace_id=workspace_scope,
+            status=payload.status,
+            department_id=payload.department_id,
+            fiscal_year=payload.fiscal_year,
+            search=payload.search_term,
+            limit=payload.limit,
+            offset=payload.offset,
+        )
+
+        if not result.success:
+            raise ToolExecutionError(
+                result.message,
+                code="AOP_SERVICE_ERROR",
+                details={"errors": result.errors},
+            )
+
+        projects = result.data.get("items", []) if result.data else []
+        serialized = [project_to_summary(project) for project in projects]
+
+        return ListWorkspaceProjectsOutput(
+            projects=serialized,
+            total=result.data.get("total", len(serialized)) if result.data else len(serialized),
+            metadata=result.metadata or {},
+        )
+
+    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+        lower = message.lower()
+        keywords = ("list projects", "workspace projects", "project list")
+        if not any(keyword in lower for keyword in keywords):
+            return None
+
+        payload: Dict[str, Any] = {}
+        fiscal_year = extract_first_fiscal_year(lower)
+        if fiscal_year:
+            payload["fiscal_year"] = fiscal_year
+        return payload
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        projects = result.get("projects") if isinstance(result, dict) else None
+        if not projects:
+            return "I couldn't find any projects for that workspace."
+
+        lines = [f"Found {result.get('total', len(projects))} projects:", ""]
+        for project in projects[:10]:
+            lines.append(
+                f"• {project.get('project_no')} – {project.get('name')} "
+                f"(Budget {project.get('total_budget_display')}, "
+                f"Available {project.get('total_available_display')})"
+            )
+        if len(projects) > 10:
+            lines.append(f"...and {len(projects) - 10} more projects.")
+
+        return "\n".join(lines)
+
+
+class GetWorkspaceBudgetSummaryInput(ToolInput):
+    workspace_id: Optional[UUID] = None
+    department_filter: Optional[str] = None
+    status_filter: Optional[str] = None
+    fiscal_year_filter: Optional[int] = None
+
+
+class GetWorkspaceBudgetSummaryOutput(ToolOutput):
+    summary: Dict[str, Any]
+    metadata: Dict[str, Any] = {}
+
+
+class GetWorkspaceBudgetSummaryTool(BaseTool):
+    """Aggregate workspace-level budget insights across projects."""
+
+    name = "get_workspace_budget_summary"
+    description = "Provide total budget, spend, and balance for the workspace along with status breakdowns."
+    required_permissions: Sequence[str] = ()
+    input_model = GetWorkspaceBudgetSummaryInput
+    output_model = GetWorkspaceBudgetSummaryOutput
+
+    def __init__(self, aop_service: AOPProjectService):
+        self._aop_service = aop_service
+
+    async def run(self, payload: GetWorkspaceBudgetSummaryInput, context: ToolContext) -> GetWorkspaceBudgetSummaryOutput:
+        workspace_scope = payload.workspace_id or context.workspace_id
+        result = await self._aop_service.get_insights(
+            account_id=context.account_id,
+            workspace_id=workspace_scope,
+            department_filter=payload.department_filter,
+            status_filter=payload.status_filter,
+            fiscal_year_filter=payload.fiscal_year_filter,
+        )
+
+        if not result.success:
+            raise ToolExecutionError(
+                result.message,
+                code="AOP_SERVICE_ERROR",
+                details={"errors": result.errors},
+            )
+
+        return GetWorkspaceBudgetSummaryOutput(
+            summary=result.data or {},
+            metadata=result.metadata or {},
+        )
+
+    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+        lower = message.lower()
+        if "workspace budget" not in lower and "overall budget" not in lower:
+            return None
+
+        payload: Dict[str, Any] = {}
+        fiscal_year = extract_first_fiscal_year(lower)
+        if fiscal_year:
+            payload["fiscal_year_filter"] = fiscal_year
+        return payload
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        summary = result.get("summary") if isinstance(result, dict) else None
+        if not summary:
+            return "I couldn't calculate the workspace budget summary."
+
+        budget = format_inr(summary.get("total_budget"))
+        actuals = format_inr(summary.get("total_actuals"))
+        balance = format_inr(summary.get("total_balance"))
+        total_projects = summary.get("total_projects", 0)
+
+        lines = [
+            "Workspace budget overview:",
+            f"• Total budget: {budget}",
+            f"• Actual spend: {actuals}",
+            f"• Remaining budget: {balance}",
+            f"• Projects in scope: {total_projects}",
+        ]
+
+        status_breakdown = summary.get("status_breakdown") or {}
+        if status_breakdown:
+            lines.append("")
+            lines.append("Status breakdown:")
+            for status, stats in status_breakdown.items():
+                status_budget = format_inr(stats.get("budget"))
+                lines.append(f"• {status.title()}: {stats.get('count', 0)} projects, {status_budget}")
+
+        return "\n".join(lines)
+
+
+class GetAOPUploadHistoryInput(ToolInput):
+    workspace_id: Optional[UUID] = None
+    fiscal_year: Optional[int] = None
+    status: Optional[str] = None
+    search_term: Optional[str] = None
+    sort_by: str = "uploaded_at"
+    sort_order: str = "desc"
+    page: int = 1
+    page_size: int = 20
+
+
+class GetAOPUploadHistoryOutput(ToolOutput):
+    history: List[Dict[str, Any]]
+    total_count: int
+    pagination: Dict[str, Any]
+    metadata: Dict[str, Any] = {}
+
+
+class GetAOPUploadHistoryTool(BaseTool):
+    """Return the upload history for AOP budget files."""
+
+    name = "get_aop_upload_history"
+    description = "List recent AOP budget upload files with status, uploader, and record counts."
+    required_permissions: Sequence[str] = ()
+    input_model = GetAOPUploadHistoryInput
+    output_model = GetAOPUploadHistoryOutput
+
+    def __init__(self, upload_service: AOPUploadService):
+        self._upload_service = upload_service
+
+    async def run(self, payload: GetAOPUploadHistoryInput, context: ToolContext) -> GetAOPUploadHistoryOutput:
+        workspace_scope = payload.workspace_id or context.workspace_id
+        result = await self._upload_service.search_upload_history(
+            account_id=context.account_id,
+            workspace_id=workspace_scope,
+            fiscal_year=payload.fiscal_year,
+            status=payload.status,
+            search_term=payload.search_term,
+            sort_by=payload.sort_by,
+            sort_order=payload.sort_order,
+            page=payload.page,
+            page_size=payload.page_size,
+        )
+
+        if not result.success:
+            raise ToolExecutionError(
+                result.message,
+                code="AOP_UPLOAD_HISTORY_ERROR",
+                details={"errors": result.errors},
+            )
+
+        data = result.data or {}
+        pagination = data.get("pagination", {})
+
+        return GetAOPUploadHistoryOutput(
+            history=data.get("items", []),
+            total_count=data.get("total_count", 0),
+            pagination=pagination,
+            metadata=result.metadata or {},
+        )
+
+    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+        lower = message.lower()
+        keywords = ("upload history", "aop upload", "budget upload", "upload log")
+        if not any(keyword in lower for keyword in keywords):
+            return None
+
+        payload: Dict[str, Any] = {}
+        fiscal_year = extract_first_fiscal_year(lower)
+        if fiscal_year:
+            payload["fiscal_year"] = fiscal_year
+        if "failed" in lower:
+            payload["status"] = "failed"
+        elif "successful" in lower or "completed" in lower:
+            payload["status"] = "success"
+        return payload
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        history = result.get("history") if isinstance(result, dict) else None
+        if history is None:
+            return "I couldn't retrieve the AOP upload history."
+        return summarize_upload_history(history)

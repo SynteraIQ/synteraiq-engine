@@ -14,6 +14,10 @@ from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutp
 class ListProposalsInput(ToolInput):
     status: Optional[str] = None
     priority: Optional[str] = None
+    category: Optional[str] = None
+    department_id: Optional[UUID] = None
+    search_term: Optional[str] = None
+    created_by_me: bool = False
     limit: int = 50
     offset: int = 0
 
@@ -43,6 +47,23 @@ class ListProposalsTool(BaseTool):
     input_model = ListProposalsInput
     output_model = ListProposalsOutput
 
+    _STATUS_KEYWORDS = {
+        "pending proposals": "pending_approval",
+        "pending approval": "pending_approval",
+        "pending": "pending_approval",
+        "waiting for approval": "pending_approval",
+        "on hold": "on_hold",
+        "approved": "approved",
+        "rejected": "rejected",
+        "draft": "draft",
+    }
+
+    _PRIORITY_KEYWORDS = {
+        "high priority": "high",
+        "medium priority": "medium",
+        "low priority": "low",
+    }
+
     def __init__(self, proposal_service: CapExProposalService):
         self._proposal_service = proposal_service
 
@@ -52,6 +73,10 @@ class ListProposalsTool(BaseTool):
             workspace_id=context.workspace_id,
             status=payload.status,
             priority=payload.priority,
+            category=payload.category,
+            department_id=payload.department_id,
+            search_term=payload.search_term,
+            created_by=context.user_id if payload.created_by_me else None,
             limit=payload.limit,
             offset=payload.offset,
         )
@@ -70,6 +95,67 @@ class ListProposalsTool(BaseTool):
             workspace=data.get("workspace"),
             metadata=result.metadata or {},
         )
+
+    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+        lower_message = message.lower()
+        payload: Dict[str, Any] = {}
+
+        for phrase, status in self._STATUS_KEYWORDS.items():
+            if phrase in lower_message:
+                payload["status"] = status
+                break
+
+        for phrase, priority in self._PRIORITY_KEYWORDS.items():
+            if phrase in lower_message:
+                payload["priority"] = priority
+                break
+
+        if "my proposals" in lower_message or "proposals i created" in lower_message:
+            payload["created_by_me"] = True
+
+        if "search" in lower_message and "proposal" in lower_message:
+            # crude extraction: everything after 'for'
+            if "for " in lower_message:
+                term = lower_message.split("for ", 1)[1].strip()
+                if term:
+                    payload["search_term"] = term
+        elif "proposal" in lower_message or "project" in lower_message:
+            tokens = lower_message.split()
+            for i, token in enumerate(tokens):
+                if token in {"proposal", "project"} and i + 1 < len(tokens):
+                    payload["search_term"] = tokens[i + 1]
+                    break
+
+        if "list proposals" in lower_message or "proposals" in lower_message:
+            return payload
+
+        return None
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        items = result.get("items") if isinstance(result, dict) else None
+        if not items:
+            return "I couldn't find any proposals matching that filter."
+
+        total = result.get("total", len(items))
+        lines = [
+            f"Found {total} proposal{'s' if total != 1 else ''}:",
+            "",
+        ]
+        for proposal in items[:10]:
+            number = proposal.get("proposal_no") or proposal.get("id", "N/A")
+            title = proposal.get("name", "Unnamed")
+            status = proposal.get("status", "unknown").replace("_", " ")
+            priority = proposal.get("priority")
+            if priority:
+                lines.append(f"• {number} – {title} (status: {status}, priority: {priority})")
+            else:
+                lines.append(f"• {number} – {title} (status: {status})")
+
+        if total > 10:
+            lines.append("")
+            lines.append(f"…and {total - 10} more")
+
+        return "\n".join(lines)
 
 
 class GetProposalDetailTool(BaseTool):

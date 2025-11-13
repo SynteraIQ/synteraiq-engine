@@ -4,7 +4,8 @@ Agent support package.
 Exposes shared tooling and registries used by SynteraIQ agents.
 """
 
-from .tools.registry import ToolRegistry
+from .playbook_agent import PlaybookAgentRegistry
+from .playbooks import CapExPlaybookAgent
 
-__all__ = ["ToolRegistry"]
+__all__ = ["PlaybookAgentRegistry", "CapExPlaybookAgent"]
 

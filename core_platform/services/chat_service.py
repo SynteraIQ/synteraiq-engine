@@ -17,6 +17,8 @@ from core_platform.services.interfaces.service_protocols import ServiceResult, S
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger
 from ai_platform.agents.tools import ToolContext, ToolExecutionError, ToolRegistry
+from ai_platform.agents.playbook_agent import PlaybookAgentRegistry
+from ai_platform.agents.playbooks import CapExPlaybookAgent
 from ai_platform.llm_gateway import create_llm_client
 from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
 
@@ -85,6 +87,7 @@ class ChatService(BaseService):
         self.request_id = request_id
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
         self._llm_client = llm_client
+        self._playbook_agents: Optional[PlaybookAgentRegistry] = None
         self._tool_registry: Optional[ToolRegistry] = None
 
         # Add ChatSessionService for database persistence
@@ -104,6 +107,13 @@ class ChatService(BaseService):
         if self._tool_registry is None:
             self._tool_registry = ToolRegistry(self.session)
         return self._tool_registry
+
+    def _get_playbook_agents(self) -> PlaybookAgentRegistry:
+        if self._playbook_agents is None:
+            registry = PlaybookAgentRegistry(self._get_tool_registry())
+            registry.register(CapExPlaybookAgent(self._get_tool_registry()))
+            self._playbook_agents = registry
+        return self._playbook_agents
 
     def _build_tool_context(
         self,
@@ -471,6 +481,40 @@ class ChatService(BaseService):
         )
         return {"tools": tools}
 
+    async def _auto_execute_tool_from_intent(
+        self,
+        message: str,
+        context: Dict[str, Any],
+        agent,
+    ) -> Optional[ChatResponse]:
+        parsed_user = _parse_uuid(context.get("user_id")) or self.current_user_id
+        parsed_account = _parse_uuid(context.get("account_id"))
+        parsed_workspace = _parse_uuid(context.get("workspace_id"))
+
+        if not parsed_user or not parsed_account:
+            return None
+
+        agent_result = await agent.maybe_handle(
+            message,
+            user_id=parsed_user,
+            account_id=parsed_account,
+            workspace_id=parsed_workspace,
+            playbook_id=_parse_uuid(context.get("playbook_id")),
+            locale=context.get("locale"),
+            request_id=self.request_id,
+        )
+        if agent_result:
+            return ChatResponse(
+                message=agent_result.message,
+                metadata=agent_result.metadata or {},
+            )
+        return None
+
+    def _resolve_playbook_agent(self, context: Dict[str, Any]):
+        playbook_id = context.get("playbook_id")
+        agent_registry = self._get_playbook_agents()
+        return agent_registry.get(playbook_id)
+
     async def _process_with_llm(
         self,
         message: str,
@@ -510,8 +554,10 @@ class ChatService(BaseService):
         prompt_parts = [
             "You are SynteraIQ's virtual assistant. Provide concise, actionable answers grounded in "
             "enterprise workflow and CapEx knowledge. Cite system capabilities when relevant.",
-            f"Context:\n{context_snapshot}",
         ]
+
+        playbook_agent = self._resolve_playbook_agent(context)
+        prompt_parts.extend(playbook_agent.get_system_prompt())
 
         if tool_section:
             prompt_parts.append(f"Available Tools:\n{tool_section}")
@@ -520,6 +566,12 @@ class ChatService(BaseService):
         prompt_parts.append(f"User: {message}\nAssistant:")
 
         prompt = "\n\n".join(prompt_parts)
+
+        auto_tool_response = await self._auto_execute_tool_from_intent(
+            message, context, playbook_agent
+        )
+        if auto_tool_response:
+            return auto_tool_response
 
         llm_request = LLMExecutorRequest(
             task_type="conversation",
@@ -1115,3 +1167,85 @@ class ChatService(BaseService):
 
         except Exception as e:
             self.logger.error(f"Error saving chat interaction for {conversation_id}: {e}")
+
+
+def _auto_execute_tool_from_intent(message: str, context: Dict[str, Any]) -> Optional[ChatResponse]:
+    """
+    Attempts to automatically execute a tool based on the user's message intent.
+    This is a simplified example; in a real system, you'd use a more sophisticated
+    intent recognition model and tool registry metadata.
+    """
+    tool_registry = ToolRegistry(context["session"]) # Assuming session is available in context
+
+    # Example: If the message contains "pending approval", try to list proposals
+    if _contains_pending_phrase(message):
+        try:
+            tool_context = ToolContext(
+                user_id=context["user_id"],
+                account_id=context["account_id"],
+                workspace_id=context["workspace_id"],
+                playbook_id=context.get("playbook_id"),
+                request_id=context["request_id"],
+                locale=context.get("locale"),
+            )
+            result = tool_registry.execute("list_proposals", {"status": "pending_approval"}, tool_context)
+            if result.get("success") and result.get("result"):
+                proposals = result["result"].get("items", [])
+                if proposals:
+                    summary_lines = [
+                        "Here are the pending proposals I found:",
+                        ""
+                    ]
+                    for proposal in proposals[:10]:
+                        summary_lines.append(
+                            f"• {proposal.get('proposal_no', 'N/A')} – {proposal.get('name', 'Unnamed')}"
+                        )
+                    return ChatResponse(
+                        message="\n".join(summary_lines),
+                        metadata={
+                            "tool": "list_proposals",
+                            "auto_generated": True,
+                        },
+                    )
+        except ToolExecutionError as exc:
+            self.logger.warning(
+                "Tool execution failed during auto-intent",
+                extra={
+                    "tool": "list_proposals",
+                    "code": exc.code,
+                    "details": exc.details,
+                    "user_id": str(context.get("user_id")),
+                    "workspace_id": str(context.get("workspace_id")) if context.get("workspace_id") else None,
+                },
+            )
+        except Exception as exc:  # pragma: no cover - unexpected failure path
+            self.logger.exception(
+                "Unexpected error during auto-intent tool execution",
+                extra={
+                    "tool": "list_proposals",
+                    "user_id": str(context.get("user_id")),
+                    "workspace_id": str(context.get("workspace_id")) if context.get("workspace_id") else None,
+                },
+            )
+
+    return None
+
+
+def _contains_pending_phrase(text: str) -> bool:
+    lower_text = text.lower()
+    return any(phrase in lower_text for phrase in [
+        "pending proposal",
+        "pending approval",
+        "pending proposals",
+        "waiting for approval",
+        "on hold proposals",
+    ])
+
+
+def _parse_uuid(value: Optional[str]) -> Optional[UUID]:
+    if not value:
+        return None
+    try:
+        return UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return None

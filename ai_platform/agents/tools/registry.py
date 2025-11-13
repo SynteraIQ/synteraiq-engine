@@ -6,15 +6,33 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.core.permission_service import PermissionService
 from core_platform.services.finance.capex import BudgetQueryService, CapExProposalService
+from core_platform.services.finance.capex.approval.approval_query_service import ApprovalQueryService
+from core_platform.services.finance.capex.approval.approval_matrix_service import ApprovalMatrixService
+from core_platform.services.finance.capex.aop.aop_project_service import AOPProjectService
+from core_platform.services.finance.capex.aop.aop_upload_service import AOPUploadService
+from core_platform.repositories.finance.capex import ApprovalMatrixRepository
+from core_platform.repositories.core.business_role import BusinessRoleRepository
 from .base import BaseTool, ToolContext, ToolExecutionError
-from .budget import GetBudgetSummaryTool
+from .budget import (
+    GetAOPUploadHistoryTool,
+    GetBudgetSummaryTool,
+    GetDepartmentBudgetTool,
+    GetProjectBudgetTool,
+    GetWorkspaceBudgetSummaryTool,
+    ListWorkspaceProjectsTool,
+)
+from .budget_movements import ListBudgetMovementsTool
 from .proposals import GetProposalDetailTool, ListProposalsTool
+from .approvals import ListApprovalsTool
+from .aop_projects import ListAOPProjectsTool
+from .approval_matrix import ListApprovalMatricesTool
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +60,13 @@ class ToolRegistry:
 
         proposal_service = CapExProposalService(session)
         budget_service = BudgetQueryService(session)
+        approval_service = ApprovalQueryService(session)
+        matrix_service = ApprovalMatrixService(
+            matrix_repo=ApprovalMatrixRepository(session),
+            business_role_repo=BusinessRoleRepository(session),
+        )
+        aop_service = AOPProjectService(session)
+        upload_service = AOPUploadService(session)
 
         self._tools: Dict[str, ToolDescriptor] = {
             ListProposalsTool.name: ToolDescriptor(
@@ -61,6 +86,60 @@ class ToolRegistry:
                 description=GetBudgetSummaryTool.description,
                 required_permissions=tuple(GetBudgetSummaryTool.required_permissions),
                 instance=GetBudgetSummaryTool(budget_service),
+            ),
+            GetProjectBudgetTool.name: ToolDescriptor(
+                name=GetProjectBudgetTool.name,
+                description=GetProjectBudgetTool.description,
+                required_permissions=tuple(GetProjectBudgetTool.required_permissions),
+                instance=GetProjectBudgetTool(aop_service),
+            ),
+            GetDepartmentBudgetTool.name: ToolDescriptor(
+                name=GetDepartmentBudgetTool.name,
+                description=GetDepartmentBudgetTool.description,
+                required_permissions=tuple(GetDepartmentBudgetTool.required_permissions),
+                instance=GetDepartmentBudgetTool(aop_service),
+            ),
+            ListWorkspaceProjectsTool.name: ToolDescriptor(
+                name=ListWorkspaceProjectsTool.name,
+                description=ListWorkspaceProjectsTool.description,
+                required_permissions=tuple(ListWorkspaceProjectsTool.required_permissions),
+                instance=ListWorkspaceProjectsTool(aop_service),
+            ),
+            GetWorkspaceBudgetSummaryTool.name: ToolDescriptor(
+                name=GetWorkspaceBudgetSummaryTool.name,
+                description=GetWorkspaceBudgetSummaryTool.description,
+                required_permissions=tuple(GetWorkspaceBudgetSummaryTool.required_permissions),
+                instance=GetWorkspaceBudgetSummaryTool(aop_service),
+            ),
+            GetAOPUploadHistoryTool.name: ToolDescriptor(
+                name=GetAOPUploadHistoryTool.name,
+                description=GetAOPUploadHistoryTool.description,
+                required_permissions=tuple(GetAOPUploadHistoryTool.required_permissions),
+                instance=GetAOPUploadHistoryTool(upload_service),
+            ),
+            ListBudgetMovementsTool.name: ToolDescriptor(
+                name=ListBudgetMovementsTool.name,
+                description=ListBudgetMovementsTool.description,
+                required_permissions=tuple(ListBudgetMovementsTool.required_permissions),
+                instance=ListBudgetMovementsTool(budget_service),
+            ),
+            ListApprovalsTool.name: ToolDescriptor(
+                name=ListApprovalsTool.name,
+                description=ListApprovalsTool.description,
+                required_permissions=tuple(ListApprovalsTool.required_permissions),
+                instance=ListApprovalsTool(approval_service),
+            ),
+            ListApprovalMatricesTool.name: ToolDescriptor(
+                name=ListApprovalMatricesTool.name,
+                description=ListApprovalMatricesTool.description,
+                required_permissions=tuple(ListApprovalMatricesTool.required_permissions),
+                instance=ListApprovalMatricesTool(matrix_service),
+            ),
+            ListAOPProjectsTool.name: ToolDescriptor(
+                name=ListAOPProjectsTool.name,
+                description=ListAOPProjectsTool.description,
+                required_permissions=tuple(ListAOPProjectsTool.required_permissions),
+                instance=ListAOPProjectsTool(aop_service),
             ),
         }
 
@@ -136,6 +215,12 @@ class ToolRegistry:
 
         return result.model_dump()
 
+    def get_tool_instance(self, name: str) -> BaseTool:
+        descriptor = self._tools.get(name)
+        if not descriptor:
+            raise ToolExecutionError(f"Unknown tool '{name}'", code="TOOL_NOT_FOUND")
+        return descriptor.instance
+
     async def _authorize(self, descriptor: ToolDescriptor, context: ToolContext) -> None:
         """Ensure the caller has the required permissions for the tool."""
         if not descriptor.required_permissions:
@@ -178,3 +263,33 @@ class ToolRegistry:
                         "tool": descriptor.name,
                     },
                 )
+
+    async def list_accessible_tool_instances(self, context: ToolContext) -> List[BaseTool]:
+        accessible: List[BaseTool] = []
+        for descriptor in self._tools.values():
+            try:
+                if descriptor.required_permissions:
+                    await self._authorize(descriptor, context)
+                accessible.append(descriptor.instance)
+            except ToolExecutionError:
+                continue
+        return accessible
+
+    def build_tool_context(
+        self,
+        *,
+        user_id: UUID,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        playbook_id: Optional[UUID] = None,
+        locale: Optional[str] = None,
+        request_id: Optional[str] = None,
+    ) -> ToolContext:
+        return ToolContext(
+            user_id=user_id,
+            account_id=account_id,
+            workspace_id=workspace_id,
+            playbook_id=playbook_id,
+            locale=locale,
+            request_id=request_id,
+        )
