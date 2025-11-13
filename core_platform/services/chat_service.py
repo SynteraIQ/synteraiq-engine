@@ -341,7 +341,7 @@ class ChatService(BaseService):
 
         try:
             from core_platform.repositories.core.user import UserRepository
-            from core_platform.repositories.rbac.user_role import UserRoleRepository
+            from core_platform.repositories.core.user_role import UserRoleRepository
 
             user_repo = UserRepository(self.session)
             user_role_repo = UserRoleRepository(self.session)
