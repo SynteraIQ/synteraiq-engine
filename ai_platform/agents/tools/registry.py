@@ -114,7 +114,8 @@ class ToolRegistry:
         if not descriptor:
             raise ToolExecutionError(f"Unknown tool '{tool_name}'", code="TOOL_NOT_FOUND")
 
-        await self._authorize(descriptor, context)
+        if descriptor.required_permissions:
+            await self._authorize(descriptor, context)
 
         try:
             parsed_payload = descriptor.instance.input_model.model_validate(payload)
