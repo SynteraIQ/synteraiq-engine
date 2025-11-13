@@ -399,125 +399,6 @@ class ListProposalsTool(BaseTool):
                 self.logger.error(error_msg)
             return error_msg
 
-class ListApprovalsInput(BaseModel):
-    workspace_id: str = Field(description="Workspace ID to list approvals for")
-    account_id: str = Field(description="Account ID for multi-tenant isolation")
-    status: Optional[str] = Field(default=None, description="Filter by approval status (pending, approved, rejected)")
-    user_id: Optional[str] = Field(default=None, description="Filter by specific approver user ID")
-    priority: Optional[str] = Field(default=None, description="Filter by proposal priority (high, medium, low)")
-
-class ListApprovalsTool(BaseTool):
-    name: str = "list_approvals"
-    description: str = "List approval requests for proposals in a workspace. Can filter by status, specific user, and priority"
-    args_schema: Type[BaseModel] = ListApprovalsInput
-
-    logger: Any = Field(default=None, exclude=True)
-    approval_service: Any = Field(default=None, exclude=True)
-
-    def __init__(self, approval_service=None, **kwargs):
-        super().__init__(**kwargs)
-        self.approval_service = approval_service
-        self.logger = get_logger(__name__)
-
-    def _run(self, workspace_id: str, account_id: str, status: Optional[str] = None, user_id: Optional[str] = None, priority: Optional[str] = None) -> str:
-        """List approvals synchronously"""
-        return "Use async version for actual data"
-
-    async def _arun(self, workspace_id: str, account_id: str, status: Optional[str] = None, user_id: Optional[str] = None, priority: Optional[str] = None) -> str:
-        """List all approval requests in a workspace"""
-        try:
-            if self.logger:
-                self.logger.info(f"Listing approvals for workspace: {workspace_id}, status: {status}, user_id: {user_id}, priority: {priority}")
-
-            if self.approval_service:
-                # Use provided user_id or fallback to account_id
-                effective_user_id = user_id or account_id
-
-                approvals_result = await self.approval_service.list_user_approvals(
-                    user_id=effective_user_id,
-                    account_id=account_id,
-                    workspace_id=workspace_id,
-                    status=status,
-                    limit=50
-                )
-
-                # Check if the result is successful and extract data
-                if not approvals_result.success:
-                    return f"Error fetching approvals: {approvals_result.message}"
-
-                approvals = approvals_result.data.get('approvals', []) if approvals_result.data else []
-
-                # Filter by priority if specified
-                if priority and approvals:
-                    filtered_approvals = []
-                    for a in approvals:
-                        # Priority is at the top level in approval data, not nested in 'proposal'
-                        approval_priority = a.get('priority', '').lower() if a.get('priority') else ''
-                        if priority.lower() in approval_priority:
-                            filtered_approvals.append(a)
-                    approvals = filtered_approvals
-
-                if approvals:
-                    # Group approvals by status
-                    status_approvals = {}
-                    for a in approvals:
-                        status = a.get('status') or 'unknown'
-                        if status not in status_approvals:
-                            status_approvals[status] = []
-                        status_approvals[status].append(a)
-
-                    # Calculate totals
-                    total_approvals = len(approvals)
-                    pending_approvals = len([a for a in approvals if a.get('status') == 'pending'])
-
-                    # Create approval list
-                    approval_list = []
-                    for status, status_app_list in sorted(status_approvals.items()):
-                        approval_list.append(f"\n🔍 {status.upper()} Approvals ({len(status_app_list)}):")
-
-                        for a in sorted(status_app_list, key=lambda x: x.get('created_at', ''), reverse=True):
-                            created_date = a.get('created_at', 'Unknown')
-                            formatter = LocaleAwareFormatter()
-
-                            if isinstance(created_date, str) and created_date != 'Unknown':
-                                # Try to format the date if it's a string
-                                try:
-                                    from datetime import datetime
-                                    dt = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
-                                    created_date = formatter.format_date(dt)
-                                except:
-                                    pass
-                            proposal_name = a.get('proposal_name', 'Unknown Proposal')
-
-                            approval_list.append(
-                                f"  • {proposal_name} (Approval ID: {a.get('id', 'Unknown')})"
-                                f"\n    Requested: {created_date} | Requester: {a.get('requester_name', 'Unknown')}"
-                                f"\n    Amount: {a.get('amount_display', '₹0.0L')} | Priority: {a.get('priority_display', 'Unknown')}"
-                            )
-
-                    approval_summary = "\n".join(approval_list)
-
-                    return f"""🔍 Approval Requests - Workspace {workspace_id}
-
-📋 Total Approvals: {total_approvals}
-⏳ Pending Approvals: {pending_approvals}
-📊 Status Breakdown: {len(status_approvals)} different statuses
-
-{approval_summary}
-
----
-💡 Use this information to track approval progress and understand workflow bottlenecks."""
-                else:
-                    return f"No approval requests found in workspace {workspace_id}"
-
-            return "Mock: 2 approval requests found (1 pending, 1 approved)"
-
-        except Exception as e:
-            error_msg = f"Error listing approvals: {str(e)}"
-            if self.logger:
-                self.logger.error(error_msg)
-            return error_msg
-
 class ListProposalsByProjectInput(BaseModel):
     project_name: str = Field(description="Name or ID of the AOP project to filter proposals")
     workspace_id: str = Field(description="Workspace ID to search in")
@@ -1635,10 +1516,6 @@ class ProposalTools:
         """Get the list proposals tool instance"""
         return ListProposalsTool(proposal_service=self.proposal_service)
 
-    def get_list_approvals_tool(self) -> ListApprovalsTool:
-        """Get the list approvals tool instance"""
-        return ListApprovalsTool(approval_service=self.approval_service)
-
     def get_proposal_context_tool(self) -> GetProposalContextTool:
         """Get the proposal context tool instance"""
         return GetProposalContextTool(
@@ -1679,7 +1556,6 @@ class ProposalTools:
         return [
             self.get_list_aop_projects_tool(),
             self.get_list_proposals_tool(),
-            self.get_list_approvals_tool(),
             self.get_proposal_context_tool(),
             self.get_proposal_details_tool(),
             self.get_list_proposals_by_project_tool(),

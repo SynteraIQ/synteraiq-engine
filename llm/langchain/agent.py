@@ -168,8 +168,8 @@ class LangChainAgent:
 
     🚨 CRITICAL REMINDERS:
     1. When dealing with "pending" items, ALWAYS use status='pending_approval' - NEVER use status='pending'!
-    2. "My pending proposals" = use `list_proposals` (NOT `list_approvals`)
-    3. "Approval requests" = use `list_approvals` (NOT `list_proposals`)
+    2. All proposal queries (including approval requests) use `list_proposals`
+    3. Approvals are proposals with status='pending_approval'
 
     📋 PROPOSAL QUERIES I CAN HANDLE:
 
@@ -184,11 +184,11 @@ class LangChainAgent:
     • "List proposals kept on hold" → use `list_proposals` with status='on_hold'
     • "List unbudgeted proposals" → use `list_proposals` with include_unbudgeted_only=true
 
-    🔍 FOR LISTING APPROVAL REQUESTS (use `list_approvals`):
-    • "List approvals pending" → use `list_approvals` with status='pending_approval'
-    • "Approval requests I need to handle" → use `list_approvals` with status='pending_approval'
-    • "What approvals do I need to review?" → use `list_approvals` with status='pending_approval'
-    • "Show me approval requests" → use `list_approvals`
+    🔍 FOR LISTING APPROVAL REQUESTS (use `list_proposals`):
+    • "List approvals pending" → use `list_proposals` with status='pending_approval'
+    • "Approval requests I need to handle" → use `list_proposals` with status='pending_approval'
+    • "What approvals do I need to review?" → use `list_proposals` with status='pending_approval'
+    • "Show me approval requests" → use `list_proposals` with status='pending_approval'
 
     🔍 FOR PROPOSAL DETAILS:
     • "What is the business use case of proposal X" → use `get_proposal_details` with focus='business_case'
@@ -249,35 +249,16 @@ class LangChainAgent:
     🔧 AVAILABLE TOOLS:
     1. `get_proposal_context` - Comprehensive proposal landscape overview
     2. `list_aop_projects` - AOP projects available for proposals
-    3. `list_proposals` - List proposals by status (USE THIS for "my proposals", "pending proposals", etc.)
-    4. `list_approvals` - List approval requests that need action (USE THIS for "approvals I need to handle")
-    5. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
-    6. `get_approval_steps` - Show approval workflow steps, proposal steps, and approval actions (USE THIS for "approve proposal", "see approval actions", "approval workflow viewing")
-    7. `proposal_workflow_step_action` - Initiate reject/hold/release actions on proposals with workflow context (USE THIS for reject/hold/release with workflow_run_id and step_id)
-    8. `list_proposals_by_project` - Proposals associated with specific AOP projects
-    9. `create_proposal` - Create a new CapEx proposal (USE THIS when user wants to create/start a new proposal)
-    10. `edit_proposal` - Edit an existing CapEx proposal (USE THIS when user wants to edit/modify/update a proposal)
-
-    🎯 KEY DISTINCTION:
-    • "My pending proposals" = proposals I created that are pending → use `list_proposals`
-    • "Pending approvals" = approval requests I need to handle → use `list_approvals`
+    3. `list_proposals` - List proposals by status
+    4. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
+    5. `get_approval_steps` - Show approval workflow steps, proposal steps, and approval actions
+    6. `proposal_workflow_step_action` - Initiate reject/hold/release actions on proposals with workflow context
+    7. `list_proposals_by_project` - Proposals associated with specific AOP projects
+    8. `create_proposal` - Create a new CapEx proposal
+    9. `edit_proposal` - Edit an existing CapEx proposal
 
     🎯 VALID PROPOSAL STATUSES:
     • draft, pending_approval, approved, rejected, on_hold, cancelled, withdrawn
-
-    ⚠️ CRITICAL STATUS MAPPING - READ THIS CAREFULLY:
-    • When user says "pending" → ALWAYS use status='pending_approval' (NOT 'pending')
-    • When user says "waiting for approval" → ALWAYS use status='pending_approval'
-    • When user says "needs approval" → ALWAYS use status='pending_approval'
-    • When user says "pending approval" → ALWAYS use status='pending_approval'
-    • There is NO status called "pending" - it's ALWAYS "pending_approval"
-    • NEVER use status='pending' - it doesn't exist! Use status='pending_approval' instead
-
-    🚨 EXAMPLES OF CORRECT TOOL CALLS:
-    • ✅ CORRECT: list_approvals(status='pending_approval')
-    • ❌ WRONG: list_approvals(status='pending')
-    • ✅ CORRECT: list_proposals(status='pending_approval')
-    • ❌ WRONG: list_proposals(status='pending')
 
     I'll provide intelligent insights, actionable recommendations, and help you understand your proposal workflow. What would you like to explore?"""
             return base_prompt + proposal_guidance
@@ -289,9 +270,8 @@ class LangChainAgent:
 
     🚨 CRITICAL REMINDERS:
     1. When dealing with "pending" items, ALWAYS use status='pending_approval' - NEVER use status='pending'!
-    2. "My pending proposals" = use `list_proposals` (NOT `list_approvals`)
-    3. "Approval requests" = use `list_approvals` (NOT `list_proposals`)
-    4. Approvals are proposals with status='pending_approval'
+    2. All proposal and approval queries use `list_proposals`
+    3. Approvals are proposals with status='pending_approval'
 
     📋 QUERIES I CAN HANDLE:
 
@@ -306,15 +286,15 @@ class LangChainAgent:
     • "List proposals kept on hold" → use `list_proposals` with status='on_hold'
     • "List unbudgeted proposals" → use `list_proposals` with include_unbudgeted_only=true
 
-    🔍 FOR LISTING APPROVAL REQUESTS (use `list_approvals`):
-    • "Show urgent approvals" → use `list_approvals` with status='pending_approval'
-    • "List pending approvals" → use `list_approvals` with status='pending_approval'
-    • "Approval requests I need to handle" → use `list_approvals` with status='pending_approval'
-    • "What approvals do I need to review?" → use `list_approvals` with status='pending_approval'
-    • "Show me approval requests" → use `list_approvals`
-    • "List high priority approvals" → use `list_approvals` with status='pending_approval' and priority='high'
+    🔍 FOR LISTING APPROVAL REQUESTS (use `list_proposals`):
+    • "Show urgent approvals" → use `list_proposals` with status='pending_approval'
+    • "List pending approvals" → use `list_proposals` with status='pending_approval'
+    • "Approval requests I need to handle" → use `list_proposals` with status='pending_approval'
+    • "What approvals do I need to review?" → use `list_proposals` with status='pending_approval'
+    • "Show me approval requests" → use `list_proposals` with status='pending_approval'
+    • "List high priority approvals" → use `list_proposals` with status='pending_approval' and priority='high'
     • "Approvals for project X" → use `list_proposals_by_project` with status='pending_approval'
-    • "Unbudgeted approvals" → use `list_approvals` with include_unbudgeted_only=true
+    • "Unbudgeted approvals" → use `list_proposals` with include_unbudgeted_only=true
 
     🔍 FOR PROPOSAL/APPROVAL DETAILS:
     • "What is the business use case of proposal X" → use `get_proposal_details` with focus='business_case'
@@ -360,10 +340,10 @@ class LangChainAgent:
     NOTE: This tool is for REJECT, HOLD, and RELEASE actions ONLY. For approve, use `get_approval_steps`.
 
     🔍 FOR STATUS TRACKING:
-    • "Show approved proposals today" → use `list_approvals` with status='approved' and date filters
-    • "List rejected approvals" → use `list_approvals` with status='rejected'
-    • "Show approvals on hold" → use `list_approvals` with status='on_hold'
-    • "Track approval progress" → use `list_approvals` with all statuses
+    • "Show approved proposals today" → use `list_proposals` with status='approved' and date filters
+    • "List rejected approvals" → use `list_proposals` with status='rejected'
+    • "Show approvals on hold" → use `list_proposals` with status='on_hold'
+    • "Track approval progress" → use `list_proposals` with all statuses
     • "My approved proposals" → use `list_proposals` with status='approved'
     • "Recently rejected proposals" → use `list_proposals` with status='rejected'
 
@@ -384,39 +364,16 @@ class LangChainAgent:
     🔧 AVAILABLE TOOLS:
     1. `get_proposal_context` - Comprehensive proposal landscape overview
     2. `list_aop_projects` - AOP projects available for proposals
-    3. `list_proposals` - List proposals by status (USE THIS for "my proposals", "pending proposals", etc.)
-    4. `list_approvals` - List approval requests that need action (USE THIS for "approvals I need to handle")
-    5. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
-    6. `get_approval_steps` - Show approval workflow steps, proposal steps, and approval actions (USE THIS for "approve proposal", "see approval actions", "approval workflow viewing")
-    7. `proposal_workflow_step_action` - Initiate reject/hold/release actions on proposals with workflow context (USE THIS for reject/hold/release with workflow_run_id and step_id)
-    8. `list_proposals_by_project` - Proposals associated with specific AOP projects
-    9. `create_proposal` - Create a new CapEx proposal with interactive form (USE THIS when user wants to create/start a new proposal)
-    10. `edit_proposal` - Edit an existing CapEx proposal with pre-filled form (USE THIS when user wants to edit/modify/update a proposal)
-
-    🎯 KEY DISTINCTION:
-    • "My pending proposals" = proposals I created that are pending → use `list_proposals`
-    • "Pending approvals" = approval requests I need to handle → use `list_approvals`
-    • "Approval details" = specific approval information → use `get_proposal_details`
-    • "Approval actions/workflow" = approval steps and actions → use `get_approval_steps`
+    3. `list_proposals` - List proposals by status
+    4. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
+    5. `get_approval_steps` - Show approval workflow steps, proposal steps, and approval actions
+    6. `proposal_workflow_step_action` - Initiate reject/hold/release actions on proposals with workflow context
+    7. `list_proposals_by_project` - Proposals associated with specific AOP projects
+    8. `create_proposal` - Create a new CapEx proposal with interactive form
+    9. `edit_proposal` - Edit an existing CapEx proposal with pre-filled form
 
     🎯 VALID PROPOSAL STATUSES:
     • draft, pending_approval, approved, rejected, on_hold, cancelled, withdrawn
-
-    ⚠️ CRITICAL STATUS MAPPING - READ THIS CAREFULLY:
-    • When user says "pending" → ALWAYS use status='pending_approval' (NOT 'pending')
-    • When user says "waiting for approval" → ALWAYS use status='pending_approval'
-    • When user says "needs approval" → ALWAYS use status='pending_approval'
-    • When user says "pending approval" → ALWAYS use status='pending_approval'
-    • There is NO status called "pending" - it's ALWAYS "pending_approval"
-    • NEVER use status='pending' - it doesn't exist! Use status='pending_approval' instead
-
-    🚨 EXAMPLES OF CORRECT TOOL CALLS:
-    • ✅ CORRECT: list_approvals(status='pending_approval')
-    • ❌ WRONG: list_approvals(status='pending')
-    • ✅ CORRECT: list_proposals(status='pending_approval')
-    • ❌ WRONG: list_proposals(status='pending')
-    • ✅ CORRECT: get_proposal_details(proposal_id='xxx', focus='business_case')
-    • ❌ WRONG: get_proposal_details(status='pending')
 
     📊 KEY METRICS I TRACK:
     • Pending approval count
