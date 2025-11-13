@@ -738,6 +738,98 @@ class BudgetService:
         except Exception as e:
             return ServiceResult.error_result(f"Failed to check budget availability: {str(e)}")
 
+    async def get_budget_allocation(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
+        aop_project_id: Optional[UUID] = None,
+        category: Optional[str] = None,
+        budget_type: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get budget allocation matching the given filters.
+
+        Handles duplicate allocations gracefully by returning the first match.
+        This is the proper way to access budget allocations instead of direct repository queries.
+
+        Args:
+            account_id: Account ID (required)
+            workspace_id: Workspace ID (optional)
+            department_id: Department ID (optional)
+            fiscal_year: Fiscal year (optional)
+            aop_project_id: AOP Project ID (optional)
+            category: Budget category (optional)
+            budget_type: Budget type like 'capex', 'opex' (optional)
+
+        Returns:
+            ServiceResult with budget allocation data or error
+        """
+        try:
+            # Build filter kwargs
+            filter_kwargs = {"account_id": account_id, "is_active": True}
+
+            if workspace_id is not None:
+                filter_kwargs["workspace_id"] = workspace_id
+            if department_id is not None:
+                filter_kwargs["department_id"] = department_id
+            if fiscal_year is not None:
+                filter_kwargs["fiscal_year"] = fiscal_year
+            if aop_project_id is not None:
+                filter_kwargs["aop_project_id"] = aop_project_id
+            if category is not None:
+                filter_kwargs["category"] = category
+            if budget_type is not None:
+                filter_kwargs["budget_type"] = budget_type
+
+            # Try to find single allocation
+            try:
+                allocation = await self._budget_repo.find_one(**filter_kwargs)
+            except Exception as exc:
+                logger.warning(
+                    f"⚠️ Multiple budget allocations found, using first one. Error: {exc}",
+                    extra={"filters": {k: str(v) for k, v in filter_kwargs.items()}}
+                )
+                # If multiple found, query directly to get the first one
+                stmt = select(BudgetAllocation).filter_by(**filter_kwargs).limit(1)
+                result = await self._budget_repo.session.execute(stmt)
+                allocation = result.scalar_one_or_none()
+
+            if not allocation:
+                return ServiceResult.not_found_result(
+                    message="Budget allocation not found",
+                    data={"filters": {k: str(v) for k, v in filter_kwargs.items()}}
+                )
+
+            # Return allocation data
+            return ServiceResult.success_result(
+                message="Budget allocation retrieved successfully",
+                data={
+                    "id": str(allocation.id),
+                    "account_id": str(allocation.account_id),
+                    "workspace_id": str(allocation.workspace_id) if allocation.workspace_id else None,
+                    "department_id": str(allocation.department_id) if allocation.department_id else None,
+                    "fiscal_year": allocation.fiscal_year,
+                    "category": allocation.category,
+                    "budget_type": allocation.budget_type,
+                    "total_budget": float(allocation.total_budget),
+                    "allocated_amount": float(allocation.allocated_amount or 0),
+                    "committed_amount": float(allocation.committed_amount or 0),
+                    "spent_amount": float(allocation.spent_amount or 0),
+                    "available_budget": float(allocation.available_budget),
+                    "is_locked": allocation.is_locked,
+                    "aop_project_id": str(allocation.aop_project_id) if allocation.aop_project_id else None
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to get budget allocation: {str(e)}", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to get budget allocation: {str(e)}",
+                errors=["UNEXPECTED_ERROR", str(e)]
+            )
+
     async def allocate_budget(
         self,
         account_id: UUID,
