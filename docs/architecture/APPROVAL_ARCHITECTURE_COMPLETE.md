@@ -71,7 +71,7 @@ Responsibilities:
 Location: core_platform/services/finance/capex/approval/approval_query_service.py
 
 Methods:
-  - list_approvals_for_user() → Batch fetch + enrich
+  - list_proposals() → Batch fetch + enrich (use status='pending_approval' for approvals)
   - get_approval_detail() → Complete context in 1 call
 
 Architecture:

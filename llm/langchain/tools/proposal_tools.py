@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from core_platform.utils.logging import get_logger
 from core_platform.dynamic_components import build_dynamic_component
 from ..utils import LocaleAwareFormatter
-from .proposal_models import ProposalCategory, ProposalInitialData
+from .proposal_models import ProposalCategory, ProposalInitialData, ProposalWorkflowStepActionInput
 
 
 def format_currency_amount(amount: float, currency: str = None) -> str:
@@ -108,6 +108,7 @@ def build_proposals_table(proposals: List[Dict[str, Any]]) -> Dict[str, Any]:
     return build_dynamic_component(
         component_type="proposals-table",
         data=serialized_proposals,
+        actions=['approval', 'details']
     )
 
 
@@ -398,125 +399,6 @@ class ListProposalsTool(BaseTool):
                 self.logger.error(error_msg)
             return error_msg
 
-class ListApprovalsInput(BaseModel):
-    workspace_id: str = Field(description="Workspace ID to list approvals for")
-    account_id: str = Field(description="Account ID for multi-tenant isolation")
-    status: Optional[str] = Field(default=None, description="Filter by approval status (pending, approved, rejected)")
-    user_id: Optional[str] = Field(default=None, description="Filter by specific approver user ID")
-    priority: Optional[str] = Field(default=None, description="Filter by proposal priority (high, medium, low)")
-
-class ListApprovalsTool(BaseTool):
-    name: str = "list_approvals"
-    description: str = "List approval requests for proposals in a workspace. Can filter by status, specific user, and priority"
-    args_schema: Type[BaseModel] = ListApprovalsInput
-
-    logger: Any = Field(default=None, exclude=True)
-    approval_service: Any = Field(default=None, exclude=True)
-
-    def __init__(self, approval_service=None, **kwargs):
-        super().__init__(**kwargs)
-        self.approval_service = approval_service
-        self.logger = get_logger(__name__)
-
-    def _run(self, workspace_id: str, account_id: str, status: Optional[str] = None, user_id: Optional[str] = None, priority: Optional[str] = None) -> str:
-        """List approvals synchronously"""
-        return "Use async version for actual data"
-
-    async def _arun(self, workspace_id: str, account_id: str, status: Optional[str] = None, user_id: Optional[str] = None, priority: Optional[str] = None) -> str:
-        """List all approval requests in a workspace"""
-        try:
-            if self.logger:
-                self.logger.info(f"Listing approvals for workspace: {workspace_id}, status: {status}, user_id: {user_id}, priority: {priority}")
-
-            if self.approval_service:
-                # Use provided user_id or fallback to account_id
-                effective_user_id = user_id or account_id
-
-                approvals_result = await self.approval_service.list_user_approvals(
-                    user_id=effective_user_id,
-                    account_id=account_id,
-                    workspace_id=workspace_id,
-                    status=status,
-                    limit=50
-                )
-
-                # Check if the result is successful and extract data
-                if not approvals_result.success:
-                    return f"Error fetching approvals: {approvals_result.message}"
-
-                approvals = approvals_result.data.get('approvals', []) if approvals_result.data else []
-
-                # Filter by priority if specified
-                if priority and approvals:
-                    filtered_approvals = []
-                    for a in approvals:
-                        # Priority is at the top level in approval data, not nested in 'proposal'
-                        approval_priority = a.get('priority', '').lower() if a.get('priority') else ''
-                        if priority.lower() in approval_priority:
-                            filtered_approvals.append(a)
-                    approvals = filtered_approvals
-
-                if approvals:
-                    # Group approvals by status
-                    status_approvals = {}
-                    for a in approvals:
-                        status = a.get('status') or 'unknown'
-                        if status not in status_approvals:
-                            status_approvals[status] = []
-                        status_approvals[status].append(a)
-
-                    # Calculate totals
-                    total_approvals = len(approvals)
-                    pending_approvals = len([a for a in approvals if a.get('status') == 'pending'])
-
-                    # Create approval list
-                    approval_list = []
-                    for status, status_app_list in sorted(status_approvals.items()):
-                        approval_list.append(f"\n🔍 {status.upper()} Approvals ({len(status_app_list)}):")
-
-                        for a in sorted(status_app_list, key=lambda x: x.get('created_at', ''), reverse=True):
-                            created_date = a.get('created_at', 'Unknown')
-                            formatter = LocaleAwareFormatter()
-
-                            if isinstance(created_date, str) and created_date != 'Unknown':
-                                # Try to format the date if it's a string
-                                try:
-                                    from datetime import datetime
-                                    dt = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
-                                    created_date = formatter.format_date(dt)
-                                except:
-                                    pass
-                            proposal_name = a.get('proposal_name', 'Unknown Proposal')
-
-                            approval_list.append(
-                                f"  • {proposal_name} (Approval ID: {a.get('id', 'Unknown')})"
-                                f"\n    Requested: {created_date} | Requester: {a.get('requester_name', 'Unknown')}"
-                                f"\n    Amount: {a.get('amount_display', '₹0.0L')} | Priority: {a.get('priority_display', 'Unknown')}"
-                            )
-
-                    approval_summary = "\n".join(approval_list)
-
-                    return f"""🔍 Approval Requests - Workspace {workspace_id}
-
-📋 Total Approvals: {total_approvals}
-⏳ Pending Approvals: {pending_approvals}
-📊 Status Breakdown: {len(status_approvals)} different statuses
-
-{approval_summary}
-
----
-💡 Use this information to track approval progress and understand workflow bottlenecks."""
-                else:
-                    return f"No approval requests found in workspace {workspace_id}"
-
-            return "Mock: 2 approval requests found (1 pending, 1 approved)"
-
-        except Exception as e:
-            error_msg = f"Error listing approvals: {str(e)}"
-            if self.logger:
-                self.logger.error(error_msg)
-            return error_msg
-
 class ListProposalsByProjectInput(BaseModel):
     project_name: str = Field(description="Name or ID of the AOP project to filter proposals")
     workspace_id: str = Field(description="Workspace ID to search in")
@@ -794,6 +676,11 @@ class GetProposalDetailsInput(BaseModel):
     workspace_id: str = Field(description="Workspace ID for multi-tenant isolation")
     account_id: str = Field(description="Account ID for multi-tenant isolation")
     focus: Optional[str] = Field(default=None, description="Focus area: 'business_case', 'key_features', 'budget', 'timeline', or 'all'")
+
+class GetApprovalStepsInput(BaseModel):
+    proposal_name: str = Field(description="Name or title of the proposal to get approval workflow steps for")
+    workspace_id: Optional[str] = Field(default=None, description="Workspace ID for multi-tenant isolation")
+    account_id: str = Field(description="Account ID for multi-tenant isolation")
 
 class GetProposalDetailsTool(BaseTool):
     name: str = "get_proposal_details"
@@ -1307,6 +1194,79 @@ Please try searching with a different proposal name or check the list above."""
 
         return status_map.get(status.lower(), 'Status-specific next steps to be determined')
 
+class GetApprovalStepsTool(BaseTool):
+    name: str = "get_approval_steps"
+    description: str = "Show approval workflow and approval actions for a proposal. Use when user wants to approve, reject, or see approval steps/actions for a specific proposal. Handles queries like 'approve proposal X', 'reject proposal Y', 'show approval steps for Z'."
+    args_schema: Type[BaseModel] = GetApprovalStepsInput
+
+    logger: Any = Field(default=None, exclude=True)
+    proposal_service: Any = Field(default=None, exclude=True)
+
+    def __init__(self, proposal_service=None, **kwargs):
+        super().__init__(**kwargs)
+        self.proposal_service = proposal_service
+        self.logger = get_logger(__name__)
+
+    def _run(self, proposal_name: str, workspace_id: Optional[str] = None, account_id: str = None) -> str:
+        """Get approval steps synchronously"""
+        return "Use async version for actual data"
+
+    async def _arun(self, proposal_name: str, workspace_id: Optional[str] = None, account_id: str = None) -> Union[str, Dict[str, Any]]:
+        """Get approval workflow steps for a specific proposal"""
+        try:
+            if self.logger:
+                self.logger.info(f"Getting approval steps for proposal: {proposal_name} in workspace: {workspace_id}")
+
+        
+            # Use proposal service to find matching proposal by name
+            proposal_entity = await self.proposal_service.get_matching_proposal_by_name(
+                proposal_name=proposal_name,
+                account_id=account_id,
+                workspace_id=workspace_id
+            )
+
+            if proposal_entity:
+                title = getattr(proposal_entity, 'name', 'Unknown')
+                proposal_id = getattr(proposal_entity, 'id', None)
+
+                # Return the proposal with dynamic component
+                return {
+                    "message": f"Approval workflow steps for proposal '{title}'",
+                    "dynamic_components": [
+                        build_dynamic_component(
+                            component_type="approval-workflow-steps",
+                            proposal_id=str(proposal_id)
+                        )
+                    ]
+                }
+            else:
+                # Proposal not found - show available proposals in a table
+                proposals_result = await self.proposal_service.list_proposals(
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    status='pending_approval',  # Show proposals awaiting approval
+                    limit=50
+                )
+
+                if proposals_result.success:
+                    proposals = proposals_result.data.get('items', []) if proposals_result.data else []
+
+                    if proposals:
+                        return {
+                            "message": f"❌ Proposal '{proposal_name}' not found. Here are available proposals awaiting approval: [DO NOT LIST THE PROPOSALS, THERE WILL BE A TABLE BELOW THIS MESSAGE]",
+                            "dynamic_components": [
+                                build_proposals_table(proposals)
+                            ]
+                        }
+
+                return f"❌ Proposal '{proposal_name}' not found and no proposals are available for approval."
+
+        except Exception as e:
+            error_msg = f"Error getting approval steps for '{proposal_name}': {str(e)}"
+            if self.logger:
+                self.logger.error(error_msg)
+            return error_msg
+
 class CreateProposalInput(BaseModel):
     """Input for creating a new proposal"""
     initial_data: Optional[ProposalInitialData] = Field(
@@ -1477,6 +1437,69 @@ Please try searching with a different proposal name or check the list above."""
                 self.logger.error(error_msg)
             return error_msg
 
+
+class ProposalWorkflowStepActionTool(BaseTool):
+    """Tool to initiate workflow step actions (reject/hold/release) on proposals"""
+    name: str = "proposal_workflow_step_action"
+    description: str = """
+    Initiate a workflow step action (reject/hold/release) on a proposal.
+    Returns a form for the user to provide a reason/comment for their decision.
+    Use this when the user wants to reject, hold, or release a proposal approval.
+    """
+    args_schema: Type[BaseModel] = ProposalWorkflowStepActionInput
+
+    logger: Any = Field(default=None, exclude=True)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.logger = get_logger(__name__)
+
+    def _run(self, **kwargs) -> str:
+        """Synchronous fallback"""
+        return "Use async version (_arun) for actual data"
+
+    async def _arun(
+        self,
+        workflow_run_id: str,
+        step_id: str,
+        proposal_name: str,
+        proposal_id: str,
+        action: str,
+        workspace_id: Optional[str] = None,
+        account_id: str = None,
+    ) -> Union[str, Dict[str, Any]]:
+        """Initiate workflow step action and return approval form"""
+        try:
+            if self.logger:
+                self.logger.info(
+                    f"Initiating {action} action for proposal '{proposal_name}' "
+                    f"(workflow_run_id: {workflow_run_id}, step_id: {step_id})"
+                )
+
+            # Convert action to lowercase for consistency
+            action_lower = action.lower() if isinstance(action, str) else action.value
+
+            # Build and return dynamic component
+            return {
+                "message": f"Please provide details for {action_lower}ing the proposal '{proposal_name}'",
+                "dynamic_components": [
+                    build_dynamic_component(
+                        component_type="form-approval-reason",
+                        action=action_lower,
+                        proposal_id=proposal_id,
+                        workflow_run_id=workflow_run_id,
+                        step_id=step_id
+                    )
+                ]
+            }
+
+        except Exception as e:
+            error_msg = f"Error initiating workflow step action: {str(e)}"
+            if self.logger:
+                self.logger.error(error_msg, exc_info=True)
+            return error_msg
+
+
 class ProposalTools:
     """Collection of proposal-related tools"""
 
@@ -1492,10 +1515,6 @@ class ProposalTools:
     def get_list_proposals_tool(self) -> ListProposalsTool:
         """Get the list proposals tool instance"""
         return ListProposalsTool(proposal_service=self.proposal_service)
-
-    def get_list_approvals_tool(self) -> ListApprovalsTool:
-        """Get the list approvals tool instance"""
-        return ListApprovalsTool(approval_service=self.approval_service)
 
     def get_proposal_context_tool(self) -> GetProposalContextTool:
         """Get the proposal context tool instance"""
@@ -1524,15 +1543,24 @@ class ProposalTools:
         """Get the edit proposal tool instance"""
         return EditProposalTool(proposal_service=self.proposal_service)
 
+    def get_approval_steps_tool(self) -> GetApprovalStepsTool:
+        """Get the approval steps tool instance"""
+        return GetApprovalStepsTool(proposal_service=self.proposal_service)
+
+    def get_proposal_workflow_step_action_tool(self) -> ProposalWorkflowStepActionTool:
+        """Get the proposal workflow step action tool instance"""
+        return ProposalWorkflowStepActionTool()
+
     def get_all_tools(self) -> list:
         """Get all proposal tools"""
         return [
             self.get_list_aop_projects_tool(),
             self.get_list_proposals_tool(),
-            self.get_list_approvals_tool(),
             self.get_proposal_context_tool(),
             self.get_proposal_details_tool(),
             self.get_list_proposals_by_project_tool(),
             self.get_create_proposal_tool(),
-            self.get_edit_proposal_tool()
+            self.get_edit_proposal_tool(),
+            self.get_approval_steps_tool(),
+            self.get_proposal_workflow_step_action_tool()
         ]
