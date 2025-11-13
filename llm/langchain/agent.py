@@ -196,11 +196,10 @@ class LangChainAgent:
     • "What is the budget available for proposal X" → use `get_proposal_details` with focus='budget'
     • "What are the project timelines" → use `get_proposal_details` with focus='timeline'
 
-    🔍 FOR APPROVAL STEPS & ACTIONS (use `get_approval_steps`):
-    • "I want to approve a proposal" → use `get_approval_steps` to show approval actions
+    🔍 FOR APPROVAL STEPS & WORKFLOW VIEWING (use `get_approval_steps`):
+    • "I want to approve a proposal" → use `get_approval_steps` for approval actions
     • "approve proposal X" → use `get_approval_steps`
     • "approve X" → use `get_approval_steps`
-    • "reject proposal X" → use `get_approval_steps`
     • "I want to see approval actions for proposal X" → use `get_approval_steps`
     • "I want to see the approval details for proposal X" → use `get_approval_steps`
     • "Show me approval steps for proposal X" → use `get_approval_steps`
@@ -210,11 +209,28 @@ class LangChainAgent:
     • "View approval workflow for proposal X" → use `get_approval_steps`
     • "how do I approve proposal X" → use `get_approval_steps`
 
-    NOTE: The `get_approval_steps` tool shows:
-    - Approval workflow steps and status
-    - Proposal workflow progress
-    - Available approval actions (approve, reject, hold, etc.)
-    - Interactive approval interface
+    NOTE: The `get_approval_steps` tool is for APPROVE actions and viewing workflow progress ONLY.
+    - Approval workflow steps and status visualization
+    - Proposal workflow progress tracking
+    - Interactive approval interface for APPROVE actions
+    - For reject/hold/release actions, use `proposal_workflow_step_action` instead
+
+    🔍 FOR WORKFLOW STEP ACTIONS - REJECT/HOLD/RELEASE (use `proposal_workflow_step_action`):
+    • "reject approval X with workflow run id ... and step id ..." → use `proposal_workflow_step_action`
+    • "hold approval X with workflow run id ... and step id ..." → use `proposal_workflow_step_action`
+    • "release approval X with workflow run id ... and step id ..." → use `proposal_workflow_step_action`
+    • User provides proposal_id, workflow_run_id, and step_id → use `proposal_workflow_step_action`
+
+    REQUIRED INPUTS for `proposal_workflow_step_action`:
+    - proposal_name (string)
+    - proposal_id (UUID)
+    - workflow_run_id (UUID)
+    - step_id (UUID)
+    - action (must be: 'reject', 'hold', or 'release')
+
+    Returns a form for user to provide reason/comment for their decision.
+
+    NOTE: This tool is for REJECT, HOLD, and RELEASE actions ONLY. For approve, use `get_approval_steps`.
 
     🔍 FOR CREATING PROPOSALS (use `create_proposal`):
     • "Create a new proposal" → use `create_proposal`
@@ -236,10 +252,11 @@ class LangChainAgent:
     3. `list_proposals` - List proposals by status (USE THIS for "my proposals", "pending proposals", etc.)
     4. `list_approvals` - List approval requests that need action (USE THIS for "approvals I need to handle")
     5. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
-    6. `get_approval_steps` - Show approval workflow steps, proposal steps, and approval actions (USE THIS for "approve proposal", "see approval actions", "approval details")
-    7. `list_proposals_by_project` - Proposals associated with specific AOP projects
-    8. `create_proposal` - Create a new CapEx proposal (USE THIS when user wants to create/start a new proposal)
-    9. `edit_proposal` - Edit an existing CapEx proposal (USE THIS when user wants to edit/modify/update a proposal)
+    6. `get_approval_steps` - Show approval workflow steps, proposal steps, and approval actions (USE THIS for "approve proposal", "see approval actions", "approval workflow viewing")
+    7. `proposal_workflow_step_action` - Initiate reject/hold/release actions on proposals with workflow context (USE THIS for reject/hold/release with workflow_run_id and step_id)
+    8. `list_proposals_by_project` - Proposals associated with specific AOP projects
+    9. `create_proposal` - Create a new CapEx proposal (USE THIS when user wants to create/start a new proposal)
+    10. `edit_proposal` - Edit an existing CapEx proposal (USE THIS when user wants to edit/modify/update a proposal)
 
     🎯 KEY DISTINCTION:
     • "My pending proposals" = proposals I created that are pending → use `list_proposals`
@@ -306,8 +323,9 @@ class LangChainAgent:
     • "What are the project timelines" → use `get_proposal_details` with focus='timeline'
     • "Who submitted approval X?" → use `get_proposal_details` with focus='submitter'
 
-    🔍 FOR APPROVAL STEPS & ACTIONS (use `get_approval_steps`):
-    • "I want to approve a proposal" → use `get_approval_steps` to show approval actions
+    🔍 FOR APPROVAL STEPS & WORKFLOW VIEWING (use `get_approval_steps`):
+    • "I want to approve a proposal" → use `get_approval_steps` for approval actions
+    • "approve proposal X" → use `get_approval_steps`
     • "I want to see approval actions for proposal X" → use `get_approval_steps`
     • "I want to see the approval details for proposal X" → use `get_approval_steps`
     • "Show me approval steps for proposal X" → use `get_approval_steps`
@@ -316,13 +334,30 @@ class LangChainAgent:
     • "What are the approval steps for proposal X" → use `get_approval_steps`
     • "View approval workflow for proposal X" → use `get_approval_steps`
     • "How do I approve this proposal?" → use `get_approval_steps`
-    • "Show me how to reject proposal X" → use `get_approval_steps`
 
-    NOTE: The `get_approval_steps` tool shows:
-    - Approval workflow steps and status
-    - Proposal workflow progress
-    - Available approval actions (approve, reject, hold, etc.)
-    - Interactive approval interface
+    NOTE: The `get_approval_steps` tool is for APPROVE actions and viewing workflow progress ONLY.
+    - Approval workflow steps and status visualization
+    - Proposal workflow progress tracking
+    - Interactive approval interface for APPROVE actions
+    - For reject/hold/release actions, use `proposal_workflow_step_action` instead
+
+    🔍 FOR WORKFLOW STEP ACTIONS - REJECT/HOLD/RELEASE (use `proposal_workflow_step_action`):
+    • "reject approval X with workflow run id ... and step id ..." → use `proposal_workflow_step_action`
+    • "hold approval X with workflow run id ... and step id ..." → use `proposal_workflow_step_action`
+    • "release approval X with workflow run id ... and step id ..." → use `proposal_workflow_step_action`
+    • "reject proposal X with proposal id ... workflow run id ... and step id ..." → use `proposal_workflow_step_action`
+    • User provides proposal_id, workflow_run_id, and step_id → use `proposal_workflow_step_action`
+
+    REQUIRED INPUTS for `proposal_workflow_step_action`:
+    - proposal_name (string)
+    - proposal_id (UUID)
+    - workflow_run_id (UUID)
+    - step_id (UUID)
+    - action (must be: 'reject', 'hold', or 'release')
+
+    Returns a form for user to provide reason/comment for their decision.
+
+    NOTE: This tool is for REJECT, HOLD, and RELEASE actions ONLY. For approve, use `get_approval_steps`.
 
     🔍 FOR STATUS TRACKING:
     • "Show approved proposals today" → use `list_approvals` with status='approved' and date filters
@@ -352,10 +387,11 @@ class LangChainAgent:
     3. `list_proposals` - List proposals by status (USE THIS for "my proposals", "pending proposals", etc.)
     4. `list_approvals` - List approval requests that need action (USE THIS for "approvals I need to handle")
     5. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
-    6. `get_approval_steps` - Show approval workflow steps, proposal steps, and approval actions (USE THIS for "approve proposal", "see approval actions", "approval workflow")
-    7. `list_proposals_by_project` - Proposals associated with specific AOP projects
-    8. `create_proposal` - Create a new CapEx proposal with interactive form (USE THIS when user wants to create/start a new proposal)
-    9. `edit_proposal` - Edit an existing CapEx proposal with pre-filled form (USE THIS when user wants to edit/modify/update a proposal)
+    6. `get_approval_steps` - Show approval workflow steps, proposal steps, and approval actions (USE THIS for "approve proposal", "see approval actions", "approval workflow viewing")
+    7. `proposal_workflow_step_action` - Initiate reject/hold/release actions on proposals with workflow context (USE THIS for reject/hold/release with workflow_run_id and step_id)
+    8. `list_proposals_by_project` - Proposals associated with specific AOP projects
+    9. `create_proposal` - Create a new CapEx proposal with interactive form (USE THIS when user wants to create/start a new proposal)
+    10. `edit_proposal` - Edit an existing CapEx proposal with pre-filled form (USE THIS when user wants to edit/modify/update a proposal)
 
     🎯 KEY DISTINCTION:
     • "My pending proposals" = proposals I created that are pending → use `list_proposals`

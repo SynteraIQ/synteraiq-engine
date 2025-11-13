@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from core_platform.utils.logging import get_logger
 from core_platform.dynamic_components import build_dynamic_component
 from ..utils import LocaleAwareFormatter
-from .proposal_models import ProposalCategory, ProposalInitialData
+from .proposal_models import ProposalCategory, ProposalInitialData, ProposalWorkflowStepActionInput
 
 
 def format_currency_amount(amount: float, currency: str = None) -> str:
@@ -1556,6 +1556,69 @@ Please try searching with a different proposal name or check the list above."""
                 self.logger.error(error_msg)
             return error_msg
 
+
+class ProposalWorkflowStepActionTool(BaseTool):
+    """Tool to initiate workflow step actions (reject/hold/release) on proposals"""
+    name: str = "proposal_workflow_step_action"
+    description: str = """
+    Initiate a workflow step action (reject/hold/release) on a proposal.
+    Returns a form for the user to provide a reason/comment for their decision.
+    Use this when the user wants to reject, hold, or release a proposal approval.
+    """
+    args_schema: Type[BaseModel] = ProposalWorkflowStepActionInput
+
+    logger: Any = Field(default=None, exclude=True)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.logger = get_logger(__name__)
+
+    def _run(self, **kwargs) -> str:
+        """Synchronous fallback"""
+        return "Use async version (_arun) for actual data"
+
+    async def _arun(
+        self,
+        workflow_run_id: str,
+        step_id: str,
+        proposal_name: str,
+        proposal_id: str,
+        action: str,
+        workspace_id: Optional[str] = None,
+        account_id: str = None,
+    ) -> Union[str, Dict[str, Any]]:
+        """Initiate workflow step action and return approval form"""
+        try:
+            if self.logger:
+                self.logger.info(
+                    f"Initiating {action} action for proposal '{proposal_name}' "
+                    f"(workflow_run_id: {workflow_run_id}, step_id: {step_id})"
+                )
+
+            # Convert action to lowercase for consistency
+            action_lower = action.lower() if isinstance(action, str) else action.value
+
+            # Build and return dynamic component
+            return {
+                "message": f"Please provide details for {action_lower}ing the proposal '{proposal_name}'",
+                "dynamic_components": [
+                    build_dynamic_component(
+                        component_type="form-approval-reason",
+                        action=action_lower,
+                        proposal_id=proposal_id,
+                        workflow_run_id=workflow_run_id,
+                        step_id=step_id
+                    )
+                ]
+            }
+
+        except Exception as e:
+            error_msg = f"Error initiating workflow step action: {str(e)}"
+            if self.logger:
+                self.logger.error(error_msg, exc_info=True)
+            return error_msg
+
+
 class ProposalTools:
     """Collection of proposal-related tools"""
 
@@ -1607,6 +1670,10 @@ class ProposalTools:
         """Get the approval steps tool instance"""
         return GetApprovalStepsTool(proposal_service=self.proposal_service)
 
+    def get_proposal_workflow_step_action_tool(self) -> ProposalWorkflowStepActionTool:
+        """Get the proposal workflow step action tool instance"""
+        return ProposalWorkflowStepActionTool()
+
     def get_all_tools(self) -> list:
         """Get all proposal tools"""
         return [
@@ -1618,5 +1685,6 @@ class ProposalTools:
             self.get_list_proposals_by_project_tool(),
             self.get_create_proposal_tool(),
             self.get_edit_proposal_tool(),
-            self.get_approval_steps_tool()
+            self.get_approval_steps_tool(),
+            self.get_proposal_workflow_step_action_tool()
         ]
