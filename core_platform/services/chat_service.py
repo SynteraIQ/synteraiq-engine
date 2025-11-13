@@ -357,7 +357,12 @@ class ChatService(BaseService):
 
             # Get user roles
             user_roles = await user_role_repo.get_user_roles(user_id)
-            role_names = [ur.role.name for ur in user_roles if ur.role]
+            role_names: List[str] = []
+            for role_entry in user_roles:
+                if hasattr(role_entry, "role") and role_entry.role:
+                    role_names.append(role_entry.role.name)
+                elif hasattr(role_entry, "name"):
+                    role_names.append(role_entry.name)
 
             return {
                 "user_name": f"{user.first_name} {user.last_name}".strip() if user.first_name else user.email,
