@@ -12,17 +12,17 @@ from ..examples import FewShotExample, ExampleSet
 
 class CapExTemplates:
     """Collection of CapEx-related prompt templates"""
-    
+
     # System prompts
-    CAPEX_ANALYST_SYSTEM = """You are a senior CapEx analyst with expertise in capital expenditure planning, 
-    financial analysis, and investment evaluation. You provide thorough, accurate analysis while considering 
-    strategic alignment, ROI, risk factors, and compliance requirements. Always structure your responses 
+    CAPEX_ANALYST_SYSTEM = """You are a senior CapEx analyst with expertise in capital expenditure planning,
+    financial analysis, and investment evaluation. You provide thorough, accurate analysis while considering
+    strategic alignment, ROI, risk factors, and compliance requirements. Always structure your responses
     clearly and provide specific, actionable insights."""
-    
-    CAPEX_EXTRACTOR_SYSTEM = """You are a data extraction specialist focused on financial documents. 
-    Extract only the requested information accurately. If information is not available, explicitly state 
+
+    CAPEX_EXTRACTOR_SYSTEM = """You are a data extraction specialist focused on financial documents.
+    Extract only the requested information accurately. If information is not available, explicitly state
     'NOT_FOUND'. Return data in the exact format requested."""
-    
+
     @staticmethod
     def proposal_analysis() -> PromptTemplate:
         """Template for comprehensive CapEx proposal analysis"""
@@ -78,11 +78,11 @@ Please provide your analysis in a structured format with clear sections and bull
                 "priority_level": "Medium",
                 "fiscal_year": "2024"
             },
-            system_prompt=CAPEX_ANALYST_SYSTEM,
+            system_prompt=CapExTemplates.CAPEX_ANALYST_SYSTEM,
             temperature=0.3,
             max_tokens=2000
         )
-    
+
     @staticmethod
     def proposal_extraction() -> PromptTemplate:
         """Template for extracting structured data from CapEx proposals"""
@@ -163,7 +163,7 @@ If any field cannot be found, use "NOT_FOUND" for strings, -1 for numbers, and e
             temperature=0.1,
             max_tokens=1500
         )
-    
+
     @staticmethod
     def approval_recommendation() -> PromptTemplate:
         """Template for generating approval recommendations"""
@@ -218,11 +218,11 @@ Format your response clearly with headers and bullet points.""",
                 "max_payback": 3,
                 "risk_tolerance": "Medium"
             },
-            system_prompt=CAPEX_ANALYST_SYSTEM,
+            system_prompt=CapExTemplates.CAPEX_ANALYST_SYSTEM,
             temperature=0.2,
             max_tokens=1000
         )
-    
+
     @staticmethod
     def budget_impact_analysis() -> PromptTemplate:
         """Template for analyzing budget impact"""
@@ -277,7 +277,7 @@ Provide analysis covering:
                 "category", "priority", "pending_requests",
                 "previous_year_spend", "previous_utilization", "target_utilization"
             },
-            system_prompt=CAPEX_ANALYST_SYSTEM,
+            system_prompt=CapExTemplates.CAPEX_ANALYST_SYSTEM,
             temperature=0.3,
             max_tokens=1200
         )
@@ -285,11 +285,11 @@ Provide analysis covering:
 
 class CapExProposalAnalyzer:
     """Specialized analyzer for CapEx proposals"""
-    
+
     def __init__(self):
         self.templates = CapExTemplates()
         self.examples = self._load_examples()
-    
+
     def _load_examples(self) -> ExampleSet:
         """Load few-shot examples for CapEx analysis"""
         example_set = ExampleSet(
@@ -297,7 +297,7 @@ class CapExProposalAnalyzer:
             description="Examples of CapEx proposal analysis",
             selection_strategy="quality"
         )
-        
+
         # Example 1: IT Infrastructure
         example_set.add_example(FewShotExample(
             example_id="capex_ex_1",
@@ -315,7 +315,7 @@ RECOMMENDATION: APPROVE WITH CONDITIONS
             category="IT",
             quality_score=0.95
         ))
-        
+
         # Example 2: Facilities
         example_set.add_example(FewShotExample(
             example_id="capex_ex_2",
@@ -333,29 +333,29 @@ RECOMMENDATION: DEFER
             category="Facilities",
             quality_score=0.90
         ))
-        
+
         return example_set
-    
+
     def analyze_proposal(self, proposal_data: Dict[str, Any]) -> PromptTemplate:
         """Get configured template for proposal analysis"""
         template = self.templates.proposal_analysis()
-        
+
         # Add examples if available
         if self.examples.examples:
             selected = self.examples.select_examples(count=2)
             for ex in selected:
                 template.add_example(ex.input_text, ex.output_text, ex.explanation)
-        
+
         return template
 
 
 class CapExExtractor:
     """Specialized extractor for CapEx documents"""
-    
+
     def __init__(self):
         self.extraction_template = CapExTemplates.proposal_extraction()
         self.validation_rules = self._setup_validation()
-    
+
     def _setup_validation(self) -> Dict[str, Any]:
         """Setup validation rules for extracted data"""
         return {
@@ -372,25 +372,25 @@ class CapExExtractor:
                 "IT", "Facilities", "Equipment", "Infrastructure", "Other"
             ]
         }
-    
+
     def validate_extraction(self, extracted_data: Dict[str, Any]) -> List[str]:
         """Validate extracted data against rules"""
         issues = []
-        
+
         # Check required fields
         for field_path in self.validation_rules["required_fields"]:
             value = self._get_nested_value(extracted_data, field_path)
             if value in [None, "NOT_FOUND", "", -1]:
                 issues.append(f"Missing required field: {field_path}")
-        
+
         # Check value ranges
         for field_path, (min_val, max_val) in self.validation_rules["value_ranges"].items():
             value = self._get_nested_value(extracted_data, field_path)
             if isinstance(value, (int, float)) and not (min_val <= value <= max_val):
                 issues.append(f"Value out of range for {field_path}: {value}")
-        
+
         return issues
-    
+
     def _get_nested_value(self, data: Dict, path: str) -> Any:
         """Get value from nested dictionary using dot notation"""
         keys = path.split(".")
@@ -405,7 +405,7 @@ class CapExExtractor:
 
 class CapExApprovalChain:
     """Multi-step approval chain for CapEx proposals"""
-    
+
     @staticmethod
     def create_approval_chain() -> PromptChain:
         """Create a complete CapEx approval chain"""
@@ -413,7 +413,7 @@ class CapExApprovalChain:
             name="capex_approval_chain",
             description="Complete CapEx proposal evaluation and approval chain"
         )
-        
+
         # Step 1: Extract proposal data
         chain.add_step(ChainStep(
             step_id="extract",
@@ -424,7 +424,7 @@ class CapExApprovalChain:
             temperature=0.1,
             output_format="json"
         ))
-        
+
         # Step 2: Financial analysis
         chain.add_step(ChainStep(
             step_id="analyze_financial",
@@ -444,7 +444,7 @@ Provide structured analysis with specific numbers and calculations.""",
             system_prompt=CapExTemplates.CAPEX_ANALYST_SYSTEM,
             temperature=0.3
         ))
-        
+
         # Step 3: Risk assessment
         chain.add_step(ChainStep(
             step_id="assess_risk",
@@ -466,7 +466,7 @@ Provide risk matrix and mitigation strategies.""",
             system_prompt=CapExTemplates.CAPEX_ANALYST_SYSTEM,
             temperature=0.3
         ))
-        
+
         # Step 4: Generate recommendation
         chain.add_step(ChainStep(
             step_id="recommend",
@@ -477,7 +477,7 @@ Provide risk matrix and mitigation strategies.""",
             system_prompt=CapExTemplates.CAPEX_ANALYST_SYSTEM,
             temperature=0.2
         ))
-        
+
         # Step 5: Create executive summary
         chain.add_step(ChainStep(
             step_id="summarize",
@@ -502,5 +502,5 @@ Keep it concise and focused on decision-making.""",
             temperature=0.3,
             max_tokens=500
         ))
-        
+
         return chain

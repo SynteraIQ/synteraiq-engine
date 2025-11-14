@@ -13,21 +13,21 @@ from datetime import datetime, timezone
 
 class ChatMapper:
     """Maps chat service results to response dictionaries"""
-    
+
     @staticmethod
     def to_message_response_dict(
-        response_data: Dict[str, Any], 
-        agent_type: str = "general", 
+        response_data: Dict[str, Any],
+        agent_type: str = "general",
         session_id: str = None
     ) -> Dict[str, Any]:
         """
         Transform chat service response to message response dictionary.
-        
+
         Args:
             response_data: Response data from chat service
             agent_type: Type[Any]of agent used
             session_id: Session ID if provided
-            
+
         Returns:
             Dictionary formatted for API response
         """
@@ -55,12 +55,12 @@ class ChatMapper:
             },
             "session_id": session_id
         }
-    
+
     @staticmethod
     def to_agents_response_dict() -> Dict[str, Any]:
         """
         Transform available agents to response dictionary.
-        
+
         Returns:
             Dictionary with available agents
         """
@@ -98,12 +98,12 @@ class ChatMapper:
                 }
             ]
         }
-    
+
     @staticmethod
     def to_health_response_dict() -> Dict[str, Any]:
         """
         Transform health check to response dictionary.
-        
+
         Returns:
             Dictionary with health status
         """
@@ -112,16 +112,40 @@ class ChatMapper:
             "service": "chat",
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
-    
+
+    @staticmethod
+    def to_tool_list_response(tools: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Transform tool metadata into response dictionary."""
+        return {
+            "tools": tools,
+            "count": len(tools)
+        }
+
+    @staticmethod
+    def to_tool_execution_response(result: Dict[str, Any]) -> Dict[str, Any]:
+        """Transform tool execution result into response dictionary."""
+        if result.get("success"):
+            return {
+                "success": True,
+                "result": result.get("result", {}),
+            }
+
+        return {
+            "success": False,
+            "error": result.get("error", "Tool execution failed"),
+            "code": result.get("code", "TOOL_EXECUTION_ERROR"),
+            "details": result.get("details", {}),
+        }
+
     @staticmethod
     def to_error_response_dict(error_message: str, error_code: str = "PROCESSING_ERROR") -> Dict[str, Any]:
         """
         Transform error to response dictionary.
-        
+
         Args:
             error_message: Error message
             error_code: Error code
-            
+
         Returns:
             Dictionary with error information
         """

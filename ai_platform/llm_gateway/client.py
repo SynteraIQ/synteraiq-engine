@@ -1,5 +1,5 @@
 """
-Enhanced LLM Client with Streaming and Improved Features
+SynteraIQ LLM gateway client
 """
 
 import hashlib
@@ -10,18 +10,14 @@ from typing import Dict, Any, Optional, List, Union, Tuple
 from dataclasses import dataclass
 from enum import Enum
 
-from .base import (
-    BaseLLMProvider,
-    LLMRequest,
-    LLMResponse,
-    LLMMessage,
-    ModelSize,
-    LLMError,
-)
+from .provider_base import BaseLLMProvider
+from .types import LLMRequest, LLMResponse, LLMMessage, ModelSize
+from .errors import LLMError
 from .providers.claude import ClaudeProvider
 from .providers.openai import OpenAIProvider
+from .providers.bedrock import BedrockProvider
 from .router import IntelligentRouter, RoutingCriteria, TaskType as RouterTaskType
-from .prompts import FinOpsPrompts, PromptChain, FinOpsChains
+from .prompts import PromptRegistry, DefaultPromptRegistry, ChainRegistry, EmptyChainRegistry
 from .memory import MemoryManager, MessageRole
 from .metrics import CostTracker, PerformanceMonitor
 from .parser import OutputParser, OutputFormat
@@ -60,17 +56,25 @@ class LLMExecutorRequest:
     compliance_hint: Optional[str] = None  # For compliance routing
 
 
-class EnhancedLLMClient:
+class LLMClient:
     """
-    Enhanced LLM Client with intelligent routing and advanced features
+    LLM client with intelligent routing, memory, and caching support
     """
     
-    def __init__(self, config: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self,
+        config: Optional[Dict[str, Any]] = None,
+        *,
+        prompt_registry: Optional[PromptRegistry] = None,
+        chain_registry: Optional[ChainRegistry] = None,
+    ):
         """
-        Initialize enhanced LLM client
+        Initialize LLM client
         
         Args:
             config: Configuration dictionary
+            prompt_registry: Registry providing prompt templates and defaults
+            chain_registry: Registry providing multi-step prompt chains
         """
         self.config = config or {}
         self.providers: Dict[str, BaseLLMProvider] = {}
@@ -80,6 +84,8 @@ class EnhancedLLMClient:
         self.performance_monitor = PerformanceMonitor()
         self.output_parser = OutputParser()
         self._cache: Dict[str, Any] = {}
+        self.prompt_registry: PromptRegistry = prompt_registry or DefaultPromptRegistry()
+        self.chain_registry: ChainRegistry = chain_registry or EmptyChainRegistry()
         self._setup_providers()
     
     def _get_or_create_memory(self, conversation_id: str) -> MemoryManager:
@@ -105,10 +111,27 @@ class EnhancedLLMClient:
             openai_config = self.config.get("openai_config", {})
             self.providers["openai"] = OpenAIProvider(openai_key, openai_config)
             logger.info("Initialized OpenAI provider")
-        
+
+        # Setup Bedrock if configured
+        bedrock_cfg = dict(self.config.get("bedrock_config", {}))
+        region = bedrock_cfg.get("region") or os.getenv("BEDROCK_REGION") or os.getenv("AWS_REGION")
+        if region:
+            bedrock_cfg.setdefault("region", region)
+        for env_key, cfg_key in (
+            ("AWS_ACCESS_KEY_ID", "aws_access_key_id"),
+            ("AWS_SECRET_ACCESS_KEY", "aws_secret_access_key"),
+            ("AWS_SESSION_TOKEN", "aws_session_token"),
+        ):
+            value = bedrock_cfg.get(cfg_key) or os.getenv(env_key)
+            if value:
+                bedrock_cfg[cfg_key] = value
+        if bedrock_cfg.get("region"):
+            self.providers["bedrock"] = BedrockProvider(config=bedrock_cfg)
+            logger.info("Initialized Bedrock provider")
+
         if not self.providers:
-            raise ValueError("No LLM providers configured. Set CLAUDE_API_KEY or OPENAI_API_KEY")
-        
+            raise ValueError("No LLM providers configured. Set CLAUDE_API_KEY, OPENAI_API_KEY, or Bedrock credentials")
+
         # Initialize router with all providers
         self.router = IntelligentRouter(
             self.providers,
@@ -390,52 +413,24 @@ class EnhancedLLMClient:
         return hashlib.sha256(payload_str.encode()).hexdigest()
     
     def _build_from_template(self, template_name: str, variables: Dict[str, Any]) -> str:
-        """Build prompt from template"""
-        # This would use the actual template system
-        template = FinOpsPrompts.get_template(template_name)
+        """Build prompt from the configured prompt registry."""
+        try:
+            template = self.prompt_registry.get_template(template_name)
+        except KeyError as exc:
+            raise ValueError(f"Unknown prompt template '{template_name}'") from exc
         return template.format(**variables)
     
     def _get_system_prompt(self, task_type: str) -> Optional[str]:
-        """Get system prompt for task type"""
-        prompts = {
-            "extraction": "You are a data extraction specialist. Extract information accurately and concisely.",
-            "analysis": "You are an expert analyst. Provide thorough analysis with supporting evidence.",
-            "generation": "You are a creative content generator. Produce high-quality, relevant content.",
-            "classification": "You are a classification expert. Categorize items accurately.",
-            "summarization": "You are a summarization specialist. Create concise, informative summaries.",
-            "validation": "You are a validation expert. Verify data accuracy and consistency.",
-            "reasoning": "You are a reasoning specialist. Use step-by-step logic to solve problems.",
-            "conversation": "You are a helpful assistant. Engage in natural, informative conversation.",
-        }
-        return prompts.get(task_type.lower())
+        """Get system prompt for a task type from the prompt registry."""
+        return self.prompt_registry.get_system_prompt(task_type)
     
     def _get_temperature(self, task_type: str) -> float:
-        """Get temperature for task type"""
-        temperatures = {
-            "extraction": 0.1,
-            "classification": 0.1,
-            "validation": 0.1,
-            "analysis": 0.3,
-            "summarization": 0.3,
-            "reasoning": 0.5,
-            "generation": 0.7,
-            "conversation": 0.7,
-        }
-        return temperatures.get(task_type.lower(), 0.5)
+        """Get temperature for task type from the prompt registry."""
+        return self.prompt_registry.get_temperature(task_type)
     
     def _get_max_tokens(self, task_type: str) -> int:
-        """Get max tokens for task type"""
-        max_tokens = {
-            "extraction": 2000,  # Increased for JSON extraction
-            "classification": 50,
-            "validation": 200,
-            "summarization": 500,
-            "conversation": 500,
-            "analysis": 1000,
-            "generation": 1000,
-            "reasoning": 1500,
-        }
-        return max_tokens.get(task_type.lower(), 500)
+        """Get max tokens for task type from the prompt registry."""
+        return self.prompt_registry.get_max_tokens(task_type)
     
     async def execute_chain(
         self,
@@ -444,13 +439,10 @@ class EnhancedLLMClient:
         user_id: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         """Execute a prompt chain"""
-        # Get the chain
-        if chain_name == "capex_approval":
-            chain = FinOpsChains.capex_approval_chain()
-        elif chain_name == "budget_planning":
-            chain = FinOpsChains.budget_planning_chain()
-        else:
-            raise ValueError(f"Unknown chain: {chain_name}")
+        try:
+            chain = self.chain_registry.get_chain(chain_name)
+        except KeyError as exc:
+            raise ValueError(f"Unknown chain: {chain_name}") from exc
         
         results = []
         variables = dict(initial_vars)
@@ -517,26 +509,19 @@ class EnhancedLLMClient:
         if self.router:
             await self.router.stop()
 
-
-# Backwards compatible LLMClient
-class LLMClient(EnhancedLLMClient):
-    """Backwards compatible LLM client"""
-    
     async def complete(
         self,
         prompt: str,
         model_size: Optional[ModelSize] = None,
         **kwargs
     ) -> LLMResponse:
-        """Legacy complete method"""
+        """Compatibility helper for historical complete() calls."""
         request = LLMExecutorRequest(
             task_type="generation",
             prompt=prompt,
             cache_enabled=kwargs.get("cache", True)
         )
-        
         result = await self.execute(request)
-        
         return LLMResponse(
             content=result.get("content", ""),
             model=result.get("model", "unknown"),
@@ -549,7 +534,7 @@ class LLMClient(EnhancedLLMClient):
             metadata={"cached": result.get("cached", False)},
             cost_usd=result.get("cost", 0.0)
         )
-    
+
     async def extract(
         self,
         text: str,
@@ -557,20 +542,16 @@ class LLMClient(EnhancedLLMClient):
         examples: Optional[List[Dict[str, str]]] = None,
         model_size: ModelSize = ModelSize.SMALL
     ) -> Tuple[Optional[str], float]:
-        """Legacy extract method"""
+        """Compatibility helper for historical extract() calls."""
         prompt = f"Extract {field} from: {text}"
-        
         request = LLMExecutorRequest(
             task_type="extraction",
             prompt=prompt,
             output_format=OutputFormat.TEXT
         )
-        
         result = await self.execute(request)
-        
         if result.get("success") and result.get("content"):
             return result["content"].strip(), 0.85
-        
         return None, 0.0
 
 
@@ -578,8 +559,11 @@ def create_llm_client(
     enable_routing: bool = True,
     enable_cache: bool = True,
     preset: Optional[str] = None,
+    *,
+    prompt_registry: Optional[PromptRegistry] = None,
+    chain_registry: Optional[ChainRegistry] = None,
     **config
-) -> EnhancedLLMClient:
+) -> LLMClient:
     """
     Factory function to create LLM client
     
@@ -610,4 +594,4 @@ def create_llm_client(
     if not enable_cache:
         config["cache_size"] = 0
     
-    return EnhancedLLMClient(config)
+    return LLMClient(config)

@@ -7,15 +7,9 @@ import time
 from typing import Dict, Any, Optional, List, Union
 import json
 
-from ..base import (
-    BaseLLMProvider,
-    LLMRequest,
-    LLMResponse,
-    ModelCapability,
-    ModelSize,
-    ProviderError,
-    RateLimitError,
-)
+from ..provider_base import BaseLLMProvider
+from ..types import LLMRequest, LLMResponse, ModelCapability, ModelSize
+from ..errors import ProviderError, RateLimitError
 
 
 class OpenAIProvider(BaseLLMProvider):
