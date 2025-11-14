@@ -3,10 +3,13 @@ Approval Matrix Entity
 
 Simplified approval system - stores everything in one table with JSON.
 
-Example:
+IMPORTANT: All amounts are stored in the account's default currency unit (NOT absolute rupees).
+The currency unit is determined by account settings (typically Lacs, Crores, etc.).
+
+Example (for account with currency unit = Lacs):
     {
         "name": "5-10L Budgeted",
-        "conditions": {"amount_min": 500001, "amount_max": 1000000},
+        "conditions": {"amount_min": 5, "amount_max": 10},  // In account currency unit (5-10 Lacs)
         "approval_levels": [
             {"level": 1, "business_role_code": "GM", "sla_hours": 24},
             {"level": 2, "business_role_code": "VP", "sla_hours": 48}
@@ -33,16 +36,24 @@ class ApprovalConditions(TypedDict, total=False):
     Only fields present are checked - flexible matching.
 
     Common fields:
-    - amount_min, amount_max: Amount range matching
+    - amount_min, amount_max: Amount range matching (in account's default currency unit, NOT absolute rupees)
     - is_budgeted: Budgeted vs unbudgeted proposals
     - category: Proposal category filter
     - department_id: Department filter
     - priority: Priority filter
     - workflow_type: Type of workflow ("cross_utilization" or "proposal")
+
+    IMPORTANT: All amounts are stored in the account's default currency unit for consistency.
+    The currency unit is determined by account settings (typically Lacs, Crores, etc.).
+
+    Examples (for account with currency unit = Lacs):
+    - 5 Lacs = 5.0 (NOT 500000)
+    - 10 Lacs = 10.0 (NOT 1000000)
+    - 1 Crore = 100.0 Lacs (NOT 10000000)
     """
-    # Amount Matching
-    amount_min: float  # Minimum amount threshold
-    amount_max: Optional[float]  # Maximum amount (null = unlimited)
+    # Amount Matching (in account's currency unit)
+    amount_min: float  # Minimum amount threshold in account currency unit
+    amount_max: Optional[float]  # Maximum amount in account currency unit (null = unlimited)
 
     # Proposal Filters
     is_budgeted: bool  # Is proposal budgeted?
@@ -103,8 +114,8 @@ class ApprovalLevel(TypedDict, total=False):
 
     # Cross-Utilization Support (Legacy)
     applies_to: Literal["both", "proposal_only", "cross_util_only"]
-    cross_util_min_amount: Optional[float]
-    cross_util_max_amount: Optional[float]
+    cross_util_min_amount: Optional[float]  # In account currency unit (NOT absolute rupees)
+    cross_util_max_amount: Optional[float]  # In account currency unit (NOT absolute rupees)
 
 
 class ApprovalMatrix(BaseEntity, StandardEntityMixin):
@@ -113,9 +124,12 @@ class ApprovalMatrix(BaseEntity, StandardEntityMixin):
 
     Everything stored as JSON for simplicity - no separate tables needed.
 
-    Example:
+    IMPORTANT: All amounts in conditions are stored in the account's default currency unit (NOT absolute rupees).
+    The currency unit is determined by account settings.
+
+    Example (for account with currency unit = Lacs):
         Matrix "5-10L Budgeted":
-        - conditions: {amount_min: 500001, amount_max: 1000000, is_budgeted: true}
+        - conditions: {amount_min: 5, amount_max: 10, is_budgeted: true}  // In account currency unit
         - approval_levels: [{level: 1, role: "GM"}, {level: 2, role: "VP"}]
     """
 
@@ -155,7 +169,7 @@ class ApprovalMatrix(BaseEntity, StandardEntityMixin):
     conditions: Mapped[Dict[str, Any]] = mapped_column(
         JSONB,
         nullable=False,
-        comment="Condition matching rules (see ApprovalConditions TypedDict for structure)"
+        comment="Condition matching rules - amounts in account currency unit (see ApprovalConditions TypedDict)"
     )
 
     # ========== Approval Sequence (JSON) ==========

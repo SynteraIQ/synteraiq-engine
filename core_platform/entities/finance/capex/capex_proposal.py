@@ -159,13 +159,13 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     budget_shortfall = Column(
         DECIMAL(15, 2),
         nullable=True,
-        comment="Budget shortfall amount for cross-utilization (in proposal currency units)"
+        comment="Budget shortfall amount for cross-utilization (in account's default currency unit)"
     )
 
     cross_util_initiator_selections = Column(
         JSONB,
         nullable=True,
-        comment="Initiator's project selections for internal cross-util (JSON array)"
+        comment="Initiator's project selections for internal cross-util (JSON array with amounts in account currency unit)"
     )
 
     # Playbook reference (which playbook's workflow/rules to use)

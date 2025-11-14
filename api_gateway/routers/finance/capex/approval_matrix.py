@@ -51,11 +51,11 @@ async def create_matrix(
 
     Requires: capex.approval_matrix.create permission
 
-    Example:
+    Example (amounts in account's default currency unit, e.g., Lacs):
     ```json
     {
       "name": "5-10L Budgeted",
-      "conditions": {"amount_min": 500001, "amount_max": 1000000},
+      "conditions": {"amount_min": 5, "amount_max": 10},
       "approval_levels": [
         {"level": 1, "business_role_code": "GM", "sla_hours": 24},
         {"level": 2, "business_role_code": "VP", "sla_hours": 48}

@@ -23,8 +23,14 @@ class BudgetMutationPort(ABC):
         amount: Decimal,
         reserved_by: UUID,
         notes: Optional[str] = None,
+        check_availability: bool = True,
     ) -> None:
-        """Reserve budget for a draft/pending proposal."""
+        """Reserve budget for a draft/pending proposal.
+
+        Args:
+            check_availability: If True, validates sufficient budget before reserving.
+                              If False, allows over-reservation (for cross-util proposals).
+        """
 
     @abstractmethod
     async def adjust_reserved_proposal_budget(
@@ -35,8 +41,14 @@ class BudgetMutationPort(ABC):
         new_amount: Decimal,
         adjusted_by: UUID,
         notes: Optional[str] = None,
+        check_availability: bool = True,
     ) -> None:
-        """Adjust reservation when proposal amount changes."""
+        """Adjust reservation when proposal amount changes.
+
+        Args:
+            check_availability: If True, validates sufficient budget before adjusting.
+                              If False, allows over-reservation (for cross-util proposals).
+        """
 
     @abstractmethod
     async def release_proposal_budget(

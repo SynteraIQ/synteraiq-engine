@@ -484,16 +484,10 @@ class CapExProposalWorkflowLifecycleHandler:
                 )
                 return
 
-            absolute_amount = self._convert_to_absolute_rupees(
-                proposal.amount,
-                proposal.currency,
-            )
-
             logger.info(
                 f"🔍 [BUDGET-FINALIZE] Found allocation | "
                 f"proposal_id={proposal_id_str}, allocation_id={allocation.id}, "
-                f"amount={proposal.amount}, currency={proposal.currency}, "
-                f"absolute_amount={absolute_amount}"
+                f"amount={proposal.amount} {proposal.currency or 'Lacs'}"
             )
 
             performer = (
@@ -505,7 +499,7 @@ class CapExProposalWorkflowLifecycleHandler:
             logger.info(
                 f"🔍 [BUDGET-FINALIZE] BEFORE allocate_proposal_budget | "
                 f"proposal_id={proposal_id_str}, allocation_id={allocation.id}, "
-                f"absolute_amount={absolute_amount}, performer={performer}"
+                f"amount={proposal.amount} {proposal.currency or 'Lacs'}, performer={performer}"
             )
 
             await self.budget_mutation_service.allocate_proposal_budget(
@@ -525,7 +519,8 @@ class CapExProposalWorkflowLifecycleHandler:
                 extra={
                     "proposal_id": proposal_id_str,
                     "allocation_id": str(allocation.id),
-                    "amount_abs": str(absolute_amount),
+                    "amount": str(proposal.amount),
+                    "currency": proposal.currency or "Lacs",
                 },
             )
 

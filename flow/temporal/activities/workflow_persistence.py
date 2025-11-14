@@ -1608,11 +1608,12 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
                 allocation = CrossUtilizationAllocation(
                     id=uuid4(),
                     request_id=cross_util_request_id,
-                    source_project_id=project_id,
+                    donor_project_id=project_id,  # Fixed: was source_project_id
                     donor_budget_id=budget_allocation.id,  # Store budget allocation ID
-                    amount=Decimal(str(selection["amount"])),
+                    donor_department_id=budget_allocation.department_id,  # Required field
+                    allocated_amount=Decimal(str(selection["amount"])),  # Fixed: was amount
                     allocated_by=allocated_by,
-                    allocation_type="hod",  # Source: HOD allocation
+                    allocated_by_role="hod",  # Fixed: was allocation_type
                     status="pending",  # Will be approved when workflow completes
                     created_at=datetime.now(timezone.utc)
                 )
@@ -1631,14 +1632,14 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
             for allocation in allocations_created:
                 logger.info(
                     f"  🔒 Reserving budget: allocation_id={allocation.id} | "
-                    f"donor_budget_id={allocation.donor_budget_id} | amount={allocation.amount}"
+                    f"donor_budget_id={allocation.donor_budget_id} | amount={allocation.allocated_amount}"
                 )
 
                 try:
                     await budget_mutation_service.reserve_cross_util_allocation(
                         allocation_id=allocation.id,
                         donor_allocation_id=allocation.donor_budget_id,
-                        amount=allocation.amount,
+                        amount=allocation.allocated_amount,  # Fixed: was allocation.amount
                         reserved_by=allocated_by,
                         notes=f"HOD allocation for cross-util request {cross_util_request_id}",
                         cross_util_request_id=cross_util_request_id

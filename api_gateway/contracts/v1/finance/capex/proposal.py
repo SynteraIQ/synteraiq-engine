@@ -110,17 +110,17 @@ class CreateProposalRequest(BaseRequest):
         - Ignored if department_id is provided"""
     )
 
-    # Budget Amount (single currency - MVP approach)
+    # Budget Amount (in account's default currency unit)
     amount: Decimal = Field(
         ...,
         gt=0,
-        description="Budget Requested amount (in Lacs by default)",
-        example=500000.00
+        description="Budget requested amount in account's default currency unit (e.g., if currency='Lacs', amount=50 means 50 Lacs)",
+        example=50.0
     )
 
     currency: Optional[str] = Field(
         "Lacs",
-        description="Currency unit for the amount (Lacs, CR, USD, INR, etc.)",
+        description="Currency unit for the amount (Lacs, CR, etc.) - determines the multiplier for absolute value",
         example="Lacs"
     )
 
@@ -345,11 +345,12 @@ class CreateProposalRequest(BaseRequest):
                 "justification": "Current capacity at 85%, need to expand before reaching limit",
                 "category": "budgeted",
                 "aop_project_id": "550e8400-e29b-41d4-a716-446655440000",
-                "amount": 500000.00,
+                "amount": 50.0,
+                "currency": "Lacs",
                 "priority": "high",
                 "cost_breakdown": {
-                    "capex": {"FY26": 400000},
-                    "opex": {"FY26": 100000}
+                    "capex": {"FY26": 40.0},
+                    "opex": {"FY26": 10.0}
                 }
             }
         }

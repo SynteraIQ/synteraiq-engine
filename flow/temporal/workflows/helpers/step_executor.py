@@ -33,13 +33,17 @@ def _evaluate_condition(condition: str, context: Dict[str, Any]) -> bool:
     """
     if condition == "shortfall_exists":
         # Execute step only if shortfall remains after HOD allocation
+        # Use tolerance to handle floating point precision issues
         shortfall = context.get("shortfall_after_hod", 0)
-        return shortfall > 0
+        TOLERANCE = 0.01  # 1 paisa tolerance for floating point comparison
+        return shortfall > TOLERANCE
 
     elif condition == "no_shortfall":
         # Execute step only if no shortfall (HOD covered full amount)
+        # Use tolerance to handle floating point precision issues
         shortfall = context.get("shortfall_after_hod", 0)
-        return shortfall == 0
+        TOLERANCE = 0.01  # 1 paisa tolerance for floating point comparison
+        return abs(shortfall) <= TOLERANCE
 
     else:
         # Unknown condition - log warning and default to True (execute)

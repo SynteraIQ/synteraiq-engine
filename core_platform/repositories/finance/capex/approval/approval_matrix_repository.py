@@ -105,12 +105,16 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         Only checks conditions defined in matrix.
         All matrix conditions must match.
 
+        IMPORTANT: All amounts are in account's default currency unit (NOT absolute rupees).
+        Both matrix_conditions and proposal_conditions use the same currency unit.
+        The currency unit is determined by account settings (typically Lacs, Crores, etc.).
+
         OPTIMIZATION: Checks most discriminating condition (is_budgeted) FIRST
         to fail fast and avoid unnecessary amount range checks.
 
         Args:
-            matrix_conditions: Conditions from ApprovalMatrix
-            proposal_conditions: Attributes from proposal
+            matrix_conditions: Conditions from ApprovalMatrix (amounts in account currency unit)
+            proposal_conditions: Attributes from proposal (amounts in account currency unit)
 
         Returns:
             True if all conditions match
@@ -133,7 +137,7 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
             if key == "is_budgeted":
                 continue
 
-            # Handle range conditions
+            # Handle range conditions (amounts in account currency unit)
             if key == "amount_min":
                 proposal_amount = proposal_conditions.get("amount", 0)
                 if proposal_amount < expected_value:
