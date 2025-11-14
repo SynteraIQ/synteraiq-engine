@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -207,17 +208,52 @@ class ToolRegistry:
         except Exception as exc:
             raise ToolExecutionError("Invalid tool payload", code="INVALID_PAYLOAD", details={"error": str(exc)}) from exc
 
+        start_time = datetime.utcnow()
         try:
             result = await descriptor.instance.run(parsed_payload, context)
-        except ToolExecutionError:
+        except ToolExecutionError as exc:
+            logger.warning(
+                "Tool execution failed",
+                extra={
+                    "tool": descriptor.name,
+                    "user_id": str(context.user_id),
+                    "account_id": str(context.account_id),
+                    "workspace_id": str(context.workspace_id) if context.workspace_id else None,
+                    "request_id": context.request_id,
+                    "code": exc.code,
+                },
+            )
             raise
         except Exception as exc:  # pragma: no cover
-            logger.exception("Tool '%s' failed to execute", descriptor.name)
+            logger.exception(
+                "Tool '%s' raised unexpected error",
+                descriptor.name,
+                extra={
+                    "tool": descriptor.name,
+                    "user_id": str(context.user_id),
+                    "account_id": str(context.account_id),
+                    "workspace_id": str(context.workspace_id) if context.workspace_id else None,
+                    "request_id": context.request_id,
+                },
+            )
             raise ToolExecutionError(
                 f"Tool '{descriptor.name}' failed to execute",
                 code="TOOL_RUNTIME_ERROR",
                 details={"error": str(exc)},
             ) from exc
+        finally:
+            duration_ms = int((datetime.utcnow() - start_time).total_seconds() * 1000)
+            logger.info(
+                "Tool execution finished",
+                extra={
+                    "tool": descriptor.name,
+                    "user_id": str(context.user_id),
+                    "account_id": str(context.account_id),
+                    "workspace_id": str(context.workspace_id) if context.workspace_id else None,
+                    "request_id": context.request_id,
+                    "duration_ms": duration_ms,
+                },
+            )
 
         return result.model_dump()
 
