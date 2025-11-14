@@ -124,7 +124,7 @@ class WorkflowPermissionResolver:
             logger.debug(f"  ✅ User {user_id} is eligible")
             return True, "User is authorized to act on this step"
         else:
-            logger.warning(f"  ❌ User {user_id} not in eligible list")
+            logger.debug(f"  ❌ User {user_id} not in eligible list")
             if resolution_method == "business_role":
                 return False, f"You do not have the required business role: {assignment.role_name}"
             elif resolution_method == "role":
