@@ -129,7 +129,14 @@ class AuthMapper:
             "last_name": current_user.last_name,
             "account_id": str(current_user.account_id) if current_user.account_id else None,
             "current_workspace_id": str(current_user.workspace_id) if hasattr(current_user, 'workspace_id') else None,
-            "default_workspace_id": str(current_user.default_workspace_id) if hasattr(current_user, 'default_workspace_id') else None
+            "default_workspace_id": str(current_user.default_workspace_id) if hasattr(current_user, 'default_workspace_id') else None,
+            # Account settings for UI formatting
+            "account_settings": {
+                "currency": current_user.account_currency,
+                "currency_symbol": current_user.currency_symbol,
+                "timezone": current_user.account_timezone,
+                "locale": current_user.locale,
+            }
         }
 
     @staticmethod
