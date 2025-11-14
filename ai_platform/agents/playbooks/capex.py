@@ -21,6 +21,7 @@ class CapExPlaybookAgent(PlaybookAgent):
             "• Use `list_proposals` for pending, approved, rejected, or draft proposal queries.",
             "• Use `list_approvals` for approvals assigned to the user or overall approval backlog.",
             "• Use `list_aop_projects` for AOP project lookups and filtering by fiscal year or department.",
+            "• Use `get_aop_project_status_summary` when the user wants an overall project status summary or health check.",
             "• Use `list_workspace_projects` for quick project rosters with budget context.",
             "• Use `get_project_budget` to dive into the budget breakdown for a specific project.",
             "• Use `get_department_budget` when the user asks about department-level allocations.",

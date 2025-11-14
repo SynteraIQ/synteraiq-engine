@@ -494,6 +494,16 @@ class ChatService(BaseService):
         if not parsed_user or not parsed_account:
             return None
 
+        self.logger.debug(
+            "CHAT: Attempting playbook agent intent handling",
+            extra={
+                "user_id": str(parsed_user),
+                "account_id": str(parsed_account),
+                "workspace_id": str(parsed_workspace) if parsed_workspace else None,
+                "playbook_id": context.get("playbook_id"),
+            },
+        )
+
         agent_result = await agent.maybe_handle(
             message,
             user_id=parsed_user,
@@ -503,6 +513,27 @@ class ChatService(BaseService):
             locale=context.get("locale"),
             request_id=self.request_id,
         )
+        if agent_result:
+            self.logger.info(
+                "🛠️ CHAT: Playbook agent matched intent and executed a tool",
+                extra={
+                    "user_id": str(parsed_user),
+                    "account_id": str(parsed_account),
+                    "workspace_id": str(parsed_workspace) if parsed_workspace else None,
+                    "playbook_id": context.get("playbook_id"),
+                    "auto_tool": agent_result.metadata.get("tools") if agent_result.metadata else None,
+                }
+            )
+        else:
+            self.logger.debug(
+                "CHAT: Playbook agent did not handle the message; continuing",
+                extra={
+                    "user_id": str(parsed_user),
+                    "account_id": str(parsed_account),
+                    "workspace_id": str(parsed_workspace) if parsed_workspace else None,
+                    "playbook_id": context.get("playbook_id"),
+                }
+            )
         if agent_result:
             return ChatResponse(
                 message=agent_result.message,
@@ -523,12 +554,11 @@ class ChatService(BaseService):
         """Process message using the shared LLM gateway client."""
 
         self.logger.debug(
-            "🤖 CHAT: Using LLM gateway for response",
+            "🔎 CHAT: Evaluating playbook agent before invoking LLM",
             extra={
-                "message_length": len(message),
                 "user_id": context.get("user_id"),
-                "llm_used": True,
-                "response_type": "llm_gateway"
+                "workspace_id": context.get("workspace_id"),
+                "playbook_id": context.get("playbook_id"),
             }
         )
 
@@ -571,7 +601,27 @@ class ChatService(BaseService):
             message, context, playbook_agent
         )
         if auto_tool_response:
+            self.logger.info(
+                "✅ CHAT: Playbook agent satisfied the request via tool, skipping LLM",
+                extra={
+                    "user_id": context.get("user_id"),
+                    "workspace_id": context.get("workspace_id"),
+                    "playbook_id": context.get("playbook_id"),
+                }
+            )
             return auto_tool_response
+
+        self.logger.info(
+            "🤖 CHAT: Falling back to LLM gateway",
+            extra={
+                "message_length": len(message),
+                "user_id": context.get("user_id"),
+                "workspace_id": context.get("workspace_id"),
+                "playbook_id": context.get("playbook_id"),
+                "llm_used": True,
+                "response_type": "llm_gateway"
+            }
+        )
 
         llm_request = LLMExecutorRequest(
             task_type="conversation",

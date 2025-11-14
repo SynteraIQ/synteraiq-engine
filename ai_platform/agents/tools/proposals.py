@@ -8,6 +8,9 @@ from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from core_platform.services.finance.capex import CapExProposalService
+from core_platform.dynamic_components import build_dynamic_component
+from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
+from pydantic import Field
 from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
 
 
@@ -26,7 +29,8 @@ class ListProposalsOutput(ToolOutput):
     items: List[Dict[str, Any]]
     total: int
     workspace: Optional[Dict[str, Any]] = None
-    metadata: Dict[str, Any] = {}
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class GetProposalDetailInput(ToolInput):
@@ -89,11 +93,23 @@ class ListProposalsTool(BaseTool):
             )
 
         data = result.data or {}
+        raw_items = data.get("items", [])
+        serialized_items = CapExProposalMapper.transform_entities_to_response_list(raw_items)
+        dynamic_components: List[Dict[str, Any]] = []
+        if serialized_items:
+            dynamic_components.append(
+                build_dynamic_component(
+                    component_type="proposals-table",
+                    data=serialized_items,
+                )
+            )
+
         return ListProposalsOutput(
-            items=data.get("items", []),
-            total=data.get("total", 0),
+            items=serialized_items,
+            total=data.get("total", len(serialized_items)),
             workspace=data.get("workspace"),
             metadata=result.metadata or {},
+            dynamic_components=dynamic_components,
         )
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:

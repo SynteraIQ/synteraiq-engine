@@ -31,7 +31,7 @@ from .budget import (
 from .budget_movements import ListBudgetMovementsTool
 from .proposals import GetProposalDetailTool, ListProposalsTool
 from .approvals import ListApprovalsTool
-from .aop_projects import ListAOPProjectsTool
+from .aop_projects import ListAOPProjectsTool, GetAOPProjectStatusSummaryTool
 from .approval_matrix import ListApprovalMatricesTool
 
 logger = logging.getLogger(__name__)
@@ -134,6 +134,12 @@ class ToolRegistry:
                 description=ListApprovalMatricesTool.description,
                 required_permissions=tuple(ListApprovalMatricesTool.required_permissions),
                 instance=ListApprovalMatricesTool(matrix_service),
+            ),
+            GetAOPProjectStatusSummaryTool.name: ToolDescriptor(
+                name=GetAOPProjectStatusSummaryTool.name,
+                description=GetAOPProjectStatusSummaryTool.description,
+                required_permissions=tuple(GetAOPProjectStatusSummaryTool.required_permissions),
+                instance=GetAOPProjectStatusSummaryTool(aop_service),
             ),
             ListAOPProjectsTool.name: ToolDescriptor(
                 name=ListAOPProjectsTool.name,

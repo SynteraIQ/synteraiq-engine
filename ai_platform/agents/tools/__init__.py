@@ -16,7 +16,7 @@ from .budget import (
 from .budget_movements import ListBudgetMovementsTool
 from .approvals import ListApprovalsTool
 from .approval_matrix import ListApprovalMatricesTool
-from .aop_projects import ListAOPProjectsTool
+from .aop_projects import ListAOPProjectsTool, GetAOPProjectStatusSummaryTool
 
 __all__ = [
     "BaseTool",
@@ -35,4 +35,5 @@ __all__ = [
     "ListApprovalsTool",
     "ListApprovalMatricesTool",
     "ListAOPProjectsTool",
+    "GetAOPProjectStatusSummaryTool",
 ]
