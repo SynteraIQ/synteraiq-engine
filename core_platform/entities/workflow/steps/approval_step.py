@@ -29,6 +29,12 @@ class ApprovalStepConfig(BaseStepConfig):
     # Step type (fixed)
     type: Literal["approval"] = "approval"
 
+    # Agent type (approval steps use approval_agent)
+    agent_type: str = Field(
+        default="approval_agent",
+        description="Agent type for approval steps"
+    )
+
     # Approval level (for ordering)
     level: int = Field(
         description="Approval level (1, 2, 3, ...)"

@@ -32,6 +32,12 @@ class BaseStepConfig(BaseModel, ABC):
     name: str = Field(description="Human-readable step name")
     type: str = Field(description="Step type (trigger, approval, automation, etc.)")
 
+    # ========== Agent Configuration ==========
+    agent_type: Optional[str] = Field(
+        default=None,
+        description="Agent type to execute this step (defaults per step type if not specified)"
+    )
+
     # ========== Assignment (Polymorphic - Clean!) ==========
     assignment: Assignment = Field(
         discriminator='type',

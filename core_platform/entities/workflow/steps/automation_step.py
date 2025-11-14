@@ -23,6 +23,12 @@ class AutomationStepConfig(BaseStepConfig):
     # Step type (fixed)
     type: Literal["automation"] = "automation"
 
+    # Agent type (automation steps use entity_agent)
+    agent_type: str = Field(
+        default="entity_agent",
+        description="Agent type for automation steps"
+    )
+
     # Assignment (always none - system executed)
     assigned_to_type: Literal[AssignmentType.NONE] = AssignmentType.NONE
 
