@@ -260,7 +260,7 @@ async def allocate_from_projects(
 
     return handler.success_response(
         data=result_data,
-        message=f"Allocated ₹{total_allocated:,.2f} from {count} project(s)"
+        message=f"Allocated {current_user.currency_symbol}{total_allocated:,.2f} from {count} project(s)"
     )
 
 
@@ -311,7 +311,7 @@ async def allocate_budgets(
 
     return handler.success_response(
         data=response.model_dump(mode='json'),
-        message=f"Allocated ₹{request_entity.total_allocated:,.0f} from {len(allocations_data)} sources"
+        message=f"Allocated {current_user.currency_symbol}{request_entity.total_allocated:,.0f} from {len(allocations_data)} sources"
     )
 
 
@@ -777,7 +777,7 @@ async def reserve_budget_endpoint(
             "status": reservation_entity.status,
             "reserved_at": reservation_entity.reserved_at.isoformat() if reservation_entity.reserved_at else None,
         },
-        message=f"Reserved ₹{amount:,.2f} successfully",
+        message=f"Reserved {current_user.currency_symbol}{amount:,.2f} successfully",
     )
 
 
@@ -847,7 +847,7 @@ async def release_budget_endpoint(
 
     return handler.success_response(
         data={"released_amount": released_amount},
-        message=f"Released ₹{released_amount:,.2f} successfully",
+        message=f"Released {current_user.currency_symbol}{released_amount:,.2f} successfully",
     )
 
 
@@ -911,7 +911,7 @@ async def transfer_budget_endpoint(
             "to_budget_id": str(to_budget_id),
             "amount": float(amount),
         },
-        message=f"Transferred ₹{amount:,.2f} successfully",
+        message=f"Transferred {current_user.currency_symbol}{amount:,.2f} successfully",
     )
 
 

@@ -25,6 +25,12 @@ class ConditionalStepConfig(BaseStepConfig):
     # Step type (fixed)
     type: Literal["conditional"] = "conditional"
 
+    # Agent type (conditional steps use workflow_agent)
+    agent_type: str = Field(
+        default="workflow_agent",
+        description="Agent type for conditional steps"
+    )
+
     # Assignment (none - system evaluated)
     assigned_to_type: Literal[AssignmentType.NONE] = AssignmentType.NONE
 

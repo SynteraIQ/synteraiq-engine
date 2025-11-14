@@ -304,7 +304,7 @@ async def get_projects_with_available_budget(
         f"Fetching projects with available budget\n"
         f"  Fiscal Year: {fiscal_year}\n"
         f"  Department: {department_id or 'All'}\n"
-        f"  Min Available: ₹{min_available}"
+        f"  Min Available: {current_user.currency_symbol}{min_available}"
     )
 
     from core_platform.services.finance.capex import AOPProjectService

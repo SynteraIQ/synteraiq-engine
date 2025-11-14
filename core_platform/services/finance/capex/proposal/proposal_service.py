@@ -215,6 +215,32 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
     # Budget Allocation Methods
     # ========================================
 
+    def _convert_from_absolute_rupees(self, amount_abs: Decimal, currency: str) -> Decimal:
+        """
+        Convert absolute rupees to display currency unit.
+
+        Reverse of _convert_to_absolute_rupees.
+
+        Args:
+            amount_abs: Amount in absolute rupees
+            currency: Target unit (Lacs, L, Cr, Crores, INR, etc.) - case-insensitive
+
+        Returns:
+            Amount in target currency unit
+        """
+        # Normalize currency (case-insensitive, strip whitespace)
+        normalized = currency.strip().upper() if currency else 'INR'
+
+        # Check for Lacs/Lakhs variants
+        if normalized in ['LACS', 'L', 'LAC', 'LAKHS', 'LAKH']:
+            return amount_abs / Decimal('100000')  # 1 Lakh = 1,00,000
+        # Check for Crores variants
+        elif normalized in ['CR', 'CRORES', 'CRORE']:
+            return amount_abs / Decimal('10000000')  # 1 Crore = 1,00,00,000
+        else:
+            # Default: assume already in rupees (INR, Rupees, etc.)
+            return amount_abs
+
     def _convert_to_absolute_rupees(self, amount: Decimal, currency: str) -> Decimal:
         """
         Convert amount to absolute rupees based on currency unit.
@@ -292,10 +318,11 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 )
                 return
 
-            amount_abs = self._convert_to_absolute_rupees(
-                proposal.amount,
-                proposal.currency or "Lacs",
-            )
+            # NO conversion to absolute rupees - work directly in account currency unit
+            proposal_amount = proposal.amount  # Already in account currency unit
+
+            # Check if this is a cross-util proposal
+            is_cross_util = proposal.cross_util_type and proposal.cross_util_type != 'none'
 
             # Use BudgetService to get budget allocation (clean architecture)
             allocation_result = await self.budget_service.get_budget_allocation(
@@ -307,26 +334,71 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             )
 
             if not allocation_result.success:
-                logger.warning(
-                    "⚠️ No budget allocation found for proposal draft reservation",
-                    extra={
-                        "proposal_id": str(proposal.id),
-                        "error": allocation_result.message,
-                    },
-                )
-                return
+                # For cross-util proposals, try to get allocation without amount check
+                if is_cross_util:
+                    logger.info(
+                        "🔄 Cross-util proposal: Attempting to reserve available budget (partial reservation allowed)",
+                        extra={
+                            "proposal_id": str(proposal.id),
+                            "full_amount_needed": str(proposal_amount),
+                            "currency": proposal.currency or "Lacs",
+                        },
+                    )
+                    # Try to get allocation without sufficient budget check
+                    allocation_result = await self.budget_service.get_budget_allocation(
+                        account_id=proposal.account_id,
+                        workspace_id=proposal.workspace_id,
+                        department_id=proposal.department_id,
+                        fiscal_year=fiscal_year_int,
+                        aop_project_id=proposal.aop_project_id,
+                        check_availability=False,  # Don't fail on insufficient budget
+                    )
+
+                if not allocation_result.success:
+                    logger.warning(
+                        "⚠️ No budget allocation found for proposal draft reservation",
+                        extra={
+                            "proposal_id": str(proposal.id),
+                            "is_cross_util": is_cross_util,
+                            "error": allocation_result.message,
+                        },
+                    )
+                    return
 
             allocation_data = allocation_result.data
             allocation_id = UUID(allocation_data["id"])
 
+            # For cross-util, calculate shortfall directly in account currency unit
+            if is_cross_util:
+                available_budget = Decimal(str(allocation_data.get("available_budget", 0)))
+                if available_budget < proposal_amount:
+                    # Calculate shortfall directly in account currency unit (NO conversion)
+                    shortfall = proposal_amount - available_budget
+
+                    # Save shortfall to proposal
+                    proposal.budget_shortfall = shortfall
+
+                    logger.info(
+                        "💰 Cross-util FULL amount reservation (shortfall will be covered by donors)",
+                        extra={
+                            "proposal_id": str(proposal.id),
+                            "full_amount": str(proposal_amount),
+                            "available_in_dept": str(available_budget),
+                            "shortfall": str(shortfall),
+                            "currency": proposal.currency or "Lacs",
+                            "shortfall_note": "Shortfall will be covered via donor projects in cross-utilization workflow"
+                        },
+                    )
+
+            # Reserve FULL amount for cross-util (to track complete commitment)
             await self.budget_mutation_service.reserve_proposal_budget(
                 proposal_id=proposal.id,
                 allocation_id=allocation_id,
-                amount=amount_abs,
+                amount=proposal_amount,  # In account currency unit
                 reserved_by=reserved_by,
-                notes=(
-                    f"Proposal {proposal.proposal_no or proposal.id} created as draft"
-                ),
+                notes=f"Proposal {proposal.proposal_no or proposal.id} created as draft"
+                    + (" (cross-util: includes shortfall to be covered by donors)" if is_cross_util else ""),
+                check_availability=not is_cross_util,  # Skip availability check for cross-util to allow over-reservation
             )
 
             logger.info(
@@ -334,7 +406,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 extra={
                     "proposal_id": str(proposal.id),
                     "allocation_id": str(allocation_id),
-                    "amount_abs": str(amount_abs),
+                    "amount": str(proposal_amount),
+                    "currency": proposal.currency or "Lacs",
                 },
             )
 
@@ -371,21 +444,16 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             )
             return
 
-        old_amount_abs = self._convert_to_absolute_rupees(
-            old_amount,
-            proposal.currency,
-        )
-        new_amount_abs = self._convert_to_absolute_rupees(
-            new_amount,
-            proposal.currency,
-        )
-        amount_diff = new_amount_abs - old_amount_abs
+        # Work directly in account currency unit - NO conversion to absolute rupees
+        amount_diff = new_amount - old_amount
 
         if amount_diff == 0:
             logger.info("  No budget adjustment required (amount unchanged)")
             return
 
-        logger.info(f"  Difference (absolute): ₹{amount_diff:,.2f}")
+        logger.info(
+            f"  Difference: {amount_diff:,.2f} {proposal.currency or 'Lacs'}"
+        )
         logger.info("")
 
         try:
@@ -417,8 +485,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             await self.budget_mutation_service.adjust_reserved_proposal_budget(
                 proposal_id=proposal.id,
                 allocation_id=allocation.id,
-                old_amount=old_amount_abs,
-                new_amount=new_amount_abs,
+                old_amount=old_amount,  # In account currency unit
+                new_amount=new_amount,  # In account currency unit
                 adjusted_by=updated_by,
                 notes=(
                     f"Proposal {proposal.proposal_no or proposal.id} amount updated"
@@ -1023,13 +1091,18 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         filtered_additional = {k: v for k, v in additional_data.items()
                              if k not in explicit_fields}
 
-        # Debug: Log if cross_util_initiator_selections is present
+        # Store cross_util_initiator_selections directly (frontend already sends in account currency unit)
+        # All monetary values (amount, budget_shortfall, initiator_selections.amount) are in same unit
         cross_util_selections = None
         if 'cross_util_initiator_selections' in filtered_additional:
-            cross_util_selections = filtered_additional['cross_util_initiator_selections']
+            # Frontend sends amounts in account's default currency unit (e.g., Lacs)
+            # Store directly without conversion
+            raw_selections = filtered_additional['cross_util_initiator_selections']
+            cross_util_selections = raw_selections
+
             count = len(cross_util_selections) if cross_util_selections else 0
             self.logger.info(
-                f"🔍 [PROPOSAL-CREATE] cross_util_initiator_selections found in filtered_additional: "
+                f"🔍 [PROPOSAL-CREATE] cross_util_initiator_selections received in {currency}: "
                 f"{count} selections - {cross_util_selections}"
             )
         else:

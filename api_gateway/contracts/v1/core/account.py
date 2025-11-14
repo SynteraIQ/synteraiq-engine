@@ -90,6 +90,11 @@ class UpdateAccountRequest(BaseRequest):
     description: Optional[str] = Field(None, max_length=500)
     settings: Optional[AccountSettings] = Field(None, description="Updated account settings")
 
+    # Regional settings (direct update)
+    currency: Optional[str] = Field(None, description="Currency code (INR, USD, EUR, GBP)")
+    timezone: Optional[str] = Field(None, description="Timezone (e.g., Asia/Kolkata, America/New_York)")
+    language: Optional[str] = Field(None, description="Language locale (e.g., en-IN, en-US)")
+
 
 # ==================== Account Signup Contracts ====================
 

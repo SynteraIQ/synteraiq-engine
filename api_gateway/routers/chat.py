@@ -160,11 +160,25 @@ async def send_message(
         )
 
         # Transform to response using mapper
-        return ChatMapper.to_message_response_dict(
+        mapped_response = ChatMapper.to_message_response_dict(
             response_data=response_data,
             agent_type=agent_type,
             session_id=str(validated_data.get("session_id", ""))
         )
+
+        logger.info(
+            f"🚀 API_ROUTER: Returning final response to client",
+            extra={
+                "mapped_response_keys": list(mapped_response.keys()),
+                "has_response_key": "response" in mapped_response,
+                "response_has_dynamic_components": "dynamic_components" in mapped_response.get("response", {}),
+                "final_dynamic_components": mapped_response.get("response", {}).get("dynamic_components"),
+                "final_dynamic_components_count": len(mapped_response.get("response", {}).get("dynamic_components", [])),
+                "request_id": request_id,
+            }
+        )
+
+        return mapped_response
 
     except HTTPException:
         raise

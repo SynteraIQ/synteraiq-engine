@@ -532,12 +532,21 @@ async def direct_password_reset(
                 "login_required": True
             }
         else:
+            # Provide meaningful error message
+            error_message = result["message"]
+            if "User not found" in error_message or "not found" in error_message.lower():
+                error_message = (
+                    f"User with email '{email}' not found. "
+                    "Please check the email address or contact your administrator to create an account."
+                )
+
             # TODO: AuditLog failed attempt
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
-                    "message": result["message"],
-                    "code": "RESET_FAILED"
+                    "message": error_message,
+                    "code": "RESET_FAILED",
+                    "email": email
                 }
             )
 

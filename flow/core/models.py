@@ -156,11 +156,25 @@ class Step:
     def from_dict(cls, data: Dict[str, Any]) -> 'Step':
         """Create Step from dictionary."""
         rules = [StepRule.from_dict(r) for r in data.get('rules', [])]
+
+        # Get agent_type with fallback inference from step type
+        agent_type = data.get('agent_type') or data.get('uses')
+        if not agent_type:
+            # Infer agent_type from step type if not provided
+            step_type = data.get('type', '')
+            agent_type_map = {
+                'trigger': 'entity_agent',
+                'approval': 'approval_agent',
+                'automation': 'entity_agent',
+                'conditional': 'workflow_agent',
+            }
+            agent_type = agent_type_map.get(step_type, 'entity_agent')
+
         return cls(
             id=data['id'],
             name=data['name'],
             type=StepType(data['type']) if 'type' in data else StepType.AI_TASK,
-            agent_type=data.get('agent_type', data.get('uses', '')),
+            agent_type=agent_type,
             inputs=data.get('inputs', {}),
             outputs_schema=data.get('outputs_schema', {}),
             timeout_seconds=data.get('timeout_seconds', 300),

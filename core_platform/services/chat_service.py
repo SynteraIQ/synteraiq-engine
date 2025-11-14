@@ -87,12 +87,14 @@ class ChatResponse:
         message: str,
         suggestions: Optional[List[str]] = None,
         actions: Optional[List[Dict[str, Any]]] = None,
-        metadata: Optional[Dict[str, Any]] = None
+        metadata: Optional[Dict[str, Any]] = None,
+        dynamic_components: Optional[List[Dict[str, Any]]] = None
     ):
         self.message = message
         self.suggestions = suggestions or []
         self.actions = actions or []
         self.metadata = metadata or {}
+        self.dynamic_components = dynamic_components or []
 
 
 class ChatService(BaseService):
@@ -292,7 +294,18 @@ class ChatService(BaseService):
         # Return format expected by the router
         base_metadata = response.metadata if isinstance(response.metadata, dict) else {}
         response_metadata = dict(base_metadata)
-        dynamic_components = response_metadata.pop("dynamic_components", [])
+
+        # CRITICAL: dynamic_components is an attribute of ChatResponse, NOT in metadata
+        dynamic_components = response.dynamic_components or []
+
+        logger.info(
+            f"📊 CHAT_SERVICE: Preparing response dictionary"
+        )
+        
+        logger.info(
+            f"response_dynamic_components: {response.dynamic_components if response.dynamic_components else None}",
+            f"dynamic_components_count: {len(response.dynamic_components)}"
+        )
 
         response_metadata.update({
             "suggestions": response.suggestions,
@@ -300,11 +313,22 @@ class ChatService(BaseService):
             "agent_type": agent_type
         })
 
-        return {
+        result_dict = {
             "content": response.message,
             "metadata": response_metadata,
             "dynamic_components": dynamic_components
         }
+
+        logger.info(
+            f"✅ CHAT_SERVICE: Returning response dictionary",
+            extra={
+                "result_has_dynamic_components": "dynamic_components" in result_dict,
+                "dynamic_components_in_result": result_dict.get("dynamic_components"),
+                "dynamic_components_count": len(result_dict.get("dynamic_components", [])),
+            }
+        )
+
+        return result_dict
 
     async def get_suggestions(
         self,
@@ -609,6 +633,16 @@ class ChatService(BaseService):
                     "request_id": self.request_id,
                 }
             )
+            self.logger.info(
+                "✅ CHAT_SERVICE: Playbook agent returned result",
+                extra={
+                    "has_message": bool(agent_result.message),
+                    "has_metadata": bool(agent_result.metadata),
+                    "has_dynamic_components": bool(agent_result.dynamic_components),
+                    "dynamic_components": agent_result.dynamic_components,
+                    "dynamic_components_count": len(agent_result.dynamic_components) if agent_result.dynamic_components else 0,
+                }
+            )
         else:
             self.logger.debug(
                 "CHAT: Playbook agent did not handle the message; continuing",
@@ -621,9 +655,17 @@ class ChatService(BaseService):
                 }
             )
         if agent_result:
+            self.logger.info(
+                "🎨 CHAT_SERVICE: Creating ChatResponse from agent_result",
+                extra={
+                    "agent_result_dynamic_components": agent_result.dynamic_components,
+                    "dynamic_components_count": len(agent_result.dynamic_components) if agent_result.dynamic_components else 0,
+                }
+            )
             return ChatResponse(
                 message=agent_result.message,
                 metadata=agent_result.metadata or {},
+                dynamic_components=agent_result.dynamic_components or [],
             )
         return None
 

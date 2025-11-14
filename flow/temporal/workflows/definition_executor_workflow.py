@@ -863,7 +863,8 @@ class DefinitionExecutorWorkflow:
             decision=decision.get("decision", "approved"),
             actor_id=UUID(decision.get("user_id")) if decision.get("user_id") else None,
             comment=decision.get("comment"),
-            decided_at=decision.get("timestamp", current_time)
+            decided_at=decision.get("timestamp", current_time),
+            project_selections=decision.get("project_selections")  # Required for donor budget reservation
         )
 
         workflow.logger.info(f"✓ Created ApprovalDecision object: {approval_decision}")
@@ -922,7 +923,8 @@ class DefinitionExecutorWorkflow:
             decision="approved",  # Editing and submitting means approval
             actor_id=UUID(decision.get("user_id")) if decision.get("user_id") else None,
             comment=decision.get("comment"),
-            decided_at=decision.get("timestamp", current_time)
+            decided_at=decision.get("timestamp", current_time),
+            project_selections=decision.get("selected_sources", [])  # Pass selected projects for donor budget reservation
         )
 
         # Store selected sources in outputs for next steps to use

@@ -79,6 +79,20 @@ class ListApprovalsTool(BaseTool):
         lower_message = message.lower()
         payload: Dict[str, Any] = {}
 
+        # Ignore approval workflow/steps queries so other tools can handle them
+        if "approval step" in lower_message or "workflow" in lower_message:
+            return None
+
+        trigger_keywords = (
+            "list approvals",
+            "show approvals",
+            "my approvals",
+            "assigned to me",
+            "pending approvals",
+            "approval queue",
+            "awaiting approvals",
+        )
+
         for phrase, status in self._STATUS_KEYWORDS.items():
             if phrase in lower_message:
                 payload["status"] = status
@@ -95,7 +109,7 @@ class ListApprovalsTool(BaseTool):
                     payload["search_term"] = candidate
                     break
 
-        if "approval" in lower_message:
+        if any(keyword in lower_message for keyword in trigger_keywords):
             return payload
 
         return None

@@ -32,6 +32,12 @@ class TriggerStepConfig(BaseStepConfig):
     # Step type (fixed)
     type: Literal["trigger"] = "trigger"
 
+    # Agent type (trigger steps use entity_agent)
+    agent_type: str = Field(
+        default="entity_agent",
+        description="Agent type for trigger steps"
+    )
+
     # Note: assignment field comes from BaseStepConfig
     # It will be set to UserAssignment with initiator_id in __init__
 

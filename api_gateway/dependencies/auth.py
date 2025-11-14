@@ -27,9 +27,15 @@ class CurrentUser(BaseModel):
     last_name: str
     account_id: UUID  # Required - every user must belong to an account
     workspace_id: Optional[UUID] = None  # Optional - account admins may not have workspace membership
-    role: Optional[str]  # Primary role
+    role: Optional[str] = None  # Primary role
     roles: List[str] = []  # All roles assigned to the user
     permissions: List[str] = []  # Aggregated permissions from all roles
+
+    # Account settings for formatting (currency, timezone, locale)
+    account_currency: str = "INR"  # From Account.currency
+    currency_symbol: str = "₹"  # From currency constants
+    account_timezone: str = "Asia/Kolkata"  # From Account.timezone
+    locale: str = "en-IN"  # From Account.language
 
     @field_validator('workspace_id', mode='before')
     @classmethod
@@ -133,6 +139,33 @@ async def get_current_user(
                 logger.error(f"Failed to get workspace for user {user_id}: {str(e)}")
                 workspace_id = None
 
+        # Fetch account settings for currency/timezone/locale
+        account_currency = "INR"
+        currency_symbol = "₹"
+        account_timezone = "Asia/Kolkata"
+        locale = "en-IN"
+
+        try:
+            # Get account entity to fetch settings
+            account_stmt = select(Account).where(Account.id == account_id)
+            account_result = await session.execute(account_stmt)
+            account = account_result.scalar_one_or_none()
+
+            if account:
+                # Get currency config from constants module
+                from core_platform.constants import get_currency_symbol, get_currency_locale
+
+                account_currency = account.currency or "INR"
+                currency_symbol = get_currency_symbol(account_currency)
+                account_timezone = account.timezone or "Asia/Kolkata"
+                locale = account.language or get_currency_locale(account_currency)
+
+        except Exception as e:
+            # If account settings fetch fails, continue with defaults
+            from core_platform.utils.logging import get_logger
+            logger = get_logger(__name__)
+            logger.warning(f"Failed to fetch account settings for account {account_id}: {str(e)}. Using defaults.")
+
         # Convert payload dict to CurrentUser object
         return CurrentUser(
             id=user_id,
@@ -144,7 +177,12 @@ async def get_current_user(
             workspace_id=workspace_id,
             role=payload.get("role"),
             roles=payload.get("roles", []),
-            permissions=payload.get("permissions", [])
+            permissions=payload.get("permissions", []),
+            # Account settings
+            account_currency=account_currency,
+            currency_symbol=currency_symbol,
+            account_timezone=account_timezone,
+            locale=locale
         )
 
     except Exception as e:
@@ -247,6 +285,33 @@ async def get_current_user_for_download(
                 # If workspace lookup fails, continue without workspace_id
                 workspace_id = None
 
+        # Fetch account settings for currency/timezone/locale
+        account_currency = "INR"
+        currency_symbol = "₹"
+        account_timezone = "Asia/Kolkata"
+        locale = "en-IN"
+
+        try:
+            # Get account entity to fetch settings
+            account_stmt = select(Account).where(Account.id == account_id)
+            account_result = await session.execute(account_stmt)
+            account = account_result.scalar_one_or_none()
+
+            if account:
+                # Get currency config from constants module
+                from core_platform.constants import get_currency_symbol, get_currency_locale
+
+                account_currency = account.currency or "INR"
+                currency_symbol = get_currency_symbol(account_currency)
+                account_timezone = account.timezone or "Asia/Kolkata"
+                locale = account.language or get_currency_locale(account_currency)
+
+        except Exception as e:
+            # If account settings fetch fails, continue with defaults
+            from core_platform.utils.logging import get_logger
+            logger = get_logger(__name__)
+            logger.warning(f"Failed to fetch account settings for account {account_id}: {str(e)}. Using defaults.")
+
         # Convert payload dict to CurrentUser object
         return CurrentUser(
             id=user_id,
@@ -258,7 +323,12 @@ async def get_current_user_for_download(
             workspace_id=workspace_id,
             role=payload.get("role"),
             roles=payload.get("roles", []),
-            permissions=payload.get("permissions", [])
+            permissions=payload.get("permissions", []),
+            # Account settings
+            account_currency=account_currency,
+            currency_symbol=currency_symbol,
+            account_timezone=account_timezone,
+            locale=locale
         )
 
     except HTTPException:
@@ -353,7 +423,8 @@ async def get_current_user_with_db(
             if membership:
                 account_id = membership.account_id
 
-        # Verify account exists
+        # Verify account exists and fetch account settings
+        account = None
         if account_id:
             stmt = select(Account).where(Account.id == account_id)
             result = await session.execute(stmt)
@@ -389,6 +460,21 @@ async def get_current_user_with_db(
                 # If workspace lookup fails, continue without workspace_id
                 workspace_id = None
 
+        # Extract account settings for currency/timezone/locale
+        account_currency = "INR"
+        currency_symbol = "₹"
+        account_timezone = "Asia/Kolkata"
+        locale = "en-IN"
+
+        if account:
+            # Get currency config from constants module
+            from core_platform.constants import get_currency_symbol, get_currency_locale
+
+            account_currency = account.currency or "INR"
+            currency_symbol = get_currency_symbol(account_currency)
+            account_timezone = account.timezone or "Asia/Kolkata"
+            locale = account.language or get_currency_locale(account_currency)
+
         return CurrentUser(
             id=user.id,
             email=user.email,
@@ -399,7 +485,12 @@ async def get_current_user_with_db(
             workspace_id=workspace_id,
             role=payload.get("role", "User"),
             roles=payload.get("roles", ["User"]),
-            permissions=payload.get("permissions", [])
+            permissions=payload.get("permissions", []),
+            # Account settings
+            account_currency=account_currency,
+            currency_symbol=currency_symbol,
+            account_timezone=account_timezone,
+            locale=locale
         )
 
     except HTTPException:

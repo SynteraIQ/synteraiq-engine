@@ -79,36 +79,37 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
         doc="DEPRECATED: Use entity_type='AOPProject' and entity_id instead"
     )
 
-    # Budget Amounts (in smallest currency unit to avoid float precision issues)
+    # Budget Amounts (in account's default currency unit - NOT absolute rupees)
+    # Uses Decimal for precision, stored in account currency (e.g., Lacs, Crores)
     total_budget: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
         nullable=False,
         default=Decimal("0.00"),
-        comment="Total budget allocated from AOP or other source"
+        comment="Total budget allocated from AOP or other source (in account currency unit)"
     )
     allocated_amount: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
         default=Decimal("0.00"),
-        comment="Amount confirmed allocated (approved proposals)"
+        comment="Amount confirmed allocated (approved proposals) in account currency unit"
     )
     reserved: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
         default=Decimal("0.00"),
         nullable=False,
-        comment="Amount reserved by pending proposals/cross-util requests"
+        comment="Amount reserved by pending proposals/cross-util requests in account currency unit"
     )
     committed_amount: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
         default=Decimal("0.00"),
-        comment="Amount committed (contracts signed)"
+        comment="Amount committed (contracts signed) in account currency unit"
     )
     spent_amount: Mapped[Decimal] = mapped_column(
         Numeric(20, 2),
         default=Decimal("0.00"),
-        comment="Amount actually spent"
+        comment="Amount actually spent in account currency unit"
     )
 
-    # Currency
+    # Currency (account's default currency unit, e.g., "Lacs", "Crores", "INR")
     currency: Mapped[str] = mapped_column(String(3), default="INR")
 
     # Status and Control

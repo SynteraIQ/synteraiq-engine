@@ -132,8 +132,8 @@ class CapExWorkflowResolutionService:
             f"cross_util_type={proposal.cross_util_type}"
         )
 
-        # Step 1: Check budget availability FIRST (if budgeted)
-        # This determines if we need cross-util and the shortfall amount
+        # Step 1: Use proposal's stored cross-util settings
+        # The shortfall and initiator selections were already calculated and saved during proposal creation
         needs_cross_util = False
         budget_shortfall = Decimal('0')
 
@@ -141,31 +141,22 @@ class CapExWorkflowResolutionService:
             # Check if cross-utilization is explicitly set
             if proposal.cross_util_type and proposal.cross_util_type != 'none':
                 needs_cross_util = True
+
+                # Use proposal's stored budget_shortfall (calculated during proposal creation)
+                # This ensures consistency - no recalculation
+                budget_shortfall = proposal.budget_shortfall or Decimal('0')
+
                 logger.info(
-                    f"🔄 Cross-utilization detected | "
+                    f"🔄 Cross-utilization detected (using stored values) | "
                     f"type={proposal.cross_util_type} | "
-                    f"aop_project={proposal.aop_project_id}"
+                    f"shortfall={budget_shortfall} {proposal.currency} | "
+                    f"aop_project={proposal.aop_project_id} | "
+                    f"initiator_selections={'present' if proposal.cross_util_initiator_selections else 'none'}"
                 )
-
-            # Check budget availability
-            budget_status = await self._check_budget_availability(proposal)
-            if budget_status['shortfall'] > 0:
-                needs_cross_util = True
-                budget_shortfall = budget_status['shortfall']
-
-                # Store shortfall in proposal for audit/tracking
-                from core_platform.repositories.finance.capex import CapExProposalRepository
-                proposal_repo = CapExProposalRepository(self.session)
-                await proposal_repo.update_proposal(
-                    proposal_id=proposal.id,
-                    update_data={'budget_shortfall': budget_shortfall}
-                )
-                logger.info(f"Saved budget shortfall to proposal: {budget_shortfall}")
 
                 logger.info(
-                    f"💰 Budget Check Results | "
+                    f"💰 Using Stored Budget Values | "
                     f"proposal={proposal.id} | "
-                    f"available={budget_status['available']} {proposal.currency} | "
                     f"required={proposal.amount} {proposal.currency} | "
                     f"shortfall={budget_shortfall} {proposal.currency} | "
                     f"needs_cross_util={needs_cross_util} | "
@@ -353,9 +344,12 @@ class CapExWorkflowResolutionService:
         """
         Find the highest-priority matrix that matches proposal conditions.
 
+        IMPORTANT: All amounts are in account's default currency unit (NOT absolute rupees).
+        Direct comparison without conversion.
+
         Conditions checked:
-        - amount_min <= proposal.amount (converted to absolute rupees)
-        - amount_max >= proposal.amount (converted to absolute rupees)
+        - amount_min <= proposal.amount (in account currency unit)
+        - amount_max >= proposal.amount (in account currency unit)
         - is_budgeted matches (if set)
         - workflow_type: "cross_utilization" (if is_cross_util=True)
         - Other custom conditions in matrix.conditions JSON
@@ -363,7 +357,7 @@ class CapExWorkflowResolutionService:
         Args:
             proposal: The proposal to match
             override_amount: Optional amount to use instead of proposal.amount
-                           (used for cross-util shortfall matching)
+                           (used for cross-util shortfall matching, in account currency unit)
             is_cross_util: If True, match cross-util approval matrices
                           (with workflow_type="cross_utilization")
 
@@ -371,24 +365,22 @@ class CapExWorkflowResolutionService:
             Matching ApprovalMatrix or None if no match
         """
         # Build proposal conditions dict
-        # IMPORTANT: Convert amount to absolute rupees for comparison with matrix
-        # Proposal stores in display units (Lacs/Crores), matrix stores in rupees
+        # IMPORTANT: Approval matrices store amounts in account's default currency unit (NOT absolute rupees)
+        # Both proposal and matrix use the same currency unit - no conversion needed
 
         # Use override amount if provided (for cross-util shortfall)
         # Otherwise use proposal amount
         amount_to_match = override_amount if override_amount is not None else proposal.amount
-        amount_in_rupees = self._convert_to_absolute_rupees(amount_to_match, proposal.currency)
 
         logger.info(
-            f"🔢 Amount Conversion for Matrix Matching | "
-            f"original={amount_to_match} {proposal.currency} | "
-            f"converted={amount_in_rupees:,.0f} INR (absolute rupees) | "
+            f"🔢 Amount for Matrix Matching | "
+            f"amount={amount_to_match} {proposal.currency or 'Lacs'} | "
             f"is_cross_util={is_cross_util} | "
             f"is_override={'Yes' if override_amount is not None else 'No'}"
         )
 
         proposal_conditions = {
-            "amount": float(amount_in_rupees),  # Absolute rupees for matrix comparison
+            "amount": float(amount_to_match),  # In account currency unit (same as matrix storage)
             "is_budgeted": (proposal.category == 'budgeted'),
         }
 
@@ -682,8 +674,11 @@ class CapExWorkflowResolutionService:
                 step['metadata']['is_cross_util_step'] = True
                 step['metadata']['cross_util_type'] = proposal.cross_util_type
                 step['metadata']['cross_util_request_id'] = str(cross_util_request_id) if cross_util_request_id else None
-                step['metadata']['shortfall_amount'] = float(budget_shortfall)
-                step['metadata']['required_amount'] = float(proposal.amount)
+
+                # Send shortfall and required amount in the same units as stored (Lacs)
+                # Use proposal's stored values (calculated during proposal creation)
+                step['metadata']['shortfall_amount'] = budget_shortfall  # Already from proposal.budget_shortfall
+                step['metadata']['required_amount'] = proposal.amount
 
                 # Debug: Check if can_edit_allocations exists
                 logger.info(f"🔍 Step '{step.get('name')}': can_edit_allocations={step.get('can_edit_allocations')}, step_keys={list(step.keys())}")

@@ -53,6 +53,7 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         amount: Decimal,
         reserved_by: UUID,
         notes: Optional[str] = None,
+        check_availability: bool = True,
     ) -> None:
         """Reserve budget for a draft/pending proposal."""
         if amount <= 0:
@@ -62,10 +63,12 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         if not allocation:
             raise ResourceNotFoundException(f"Budget allocation {allocation_id} not found")
 
-        if allocation.available_budget < amount:
-            raise ValidationException(
-                f"Insufficient budget. Available: {allocation.available_budget}, required: {amount}"
-            )
+        # Only check availability if requested (skip for cross-util over-reservation)
+        if check_availability:
+            if allocation.available_budget < amount:
+                raise ValidationException(
+                    f"Insufficient budget. Available: {allocation.available_budget}, required: {amount}"
+                )
 
         reservation = BudgetReservation(
             budget_allocation_id=allocation_id,
@@ -105,6 +108,10 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
+        # TODO: [TECHNICAL DEBT] Remove this AOP update when refactoring to single source of truth
+        # See docs/architecture/BUDGET_TRACKING_REFACTORING.md
+        # Currently updates both budget_allocations (source of truth) and aop_project_years (reporting layer)
+        # This creates dual tracking issues. Target: Make aop_project_years a computed/derived view.
         # Update project year reserved amount
         if allocation.aop_project_id:
             await self.project_service.adjust_reserved_amount(
@@ -128,6 +135,7 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         new_amount: Decimal,
         adjusted_by: UUID,
         notes: Optional[str] = None,
+        check_availability: bool = True,
     ) -> None:
         delta = new_amount - old_amount
         if delta == 0:
@@ -140,10 +148,13 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         updated_reserved = allocation.reserved + delta
         if updated_reserved < 0:
             raise ValidationException("Reserved amount would become negative after adjustment")
-        if delta > 0 and allocation.available_budget < delta:
-            raise ValidationException(
-                f"Insufficient budget. Available: {allocation.available_budget}, required: {delta}"
-            )
+
+        # Only check availability if requested (skip for cross-util over-reservation)
+        if check_availability:
+            if delta > 0 and allocation.available_budget < delta:
+                raise ValidationException(
+                    f"Insufficient budget. Available: {allocation.available_budget}, required: {delta}"
+                )
 
         before_reserved = allocation.reserved
         before_available = allocation.available_budget
@@ -172,6 +183,8 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
+        # TODO: [TECHNICAL DEBT] Remove this AOP update when refactoring to single source of truth
+        # See docs/architecture/BUDGET_TRACKING_REFACTORING.md
         if allocation.aop_project_id:
             await self.project_service.adjust_reserved_amount(
                 allocation.aop_project_id,
@@ -306,6 +319,9 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
+        # TODO: [TECHNICAL DEBT] Remove these AOP updates when refactoring to single source of truth
+        # See docs/architecture/BUDGET_TRACKING_REFACTORING.md
+        # This converts reserved→allocated in both tables (dual update)
         if allocation.aop_project_id:
             await self.project_service.adjust_reserved_amount(
                 allocation.aop_project_id,
@@ -409,6 +425,9 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         self.session.add(donor_movement)
         self.session.add(recipient_movement)
 
+        # TODO: [TECHNICAL DEBT] Remove these AOP updates when refactoring to single source of truth
+        # See docs/architecture/BUDGET_TRACKING_REFACTORING.md
+        # This transfers allocated amounts between projects in both tables (dual update)
         if donor.aop_project_id:
             await self.project_service.adjust_allocated_amount(
                 donor.aop_project_id,
