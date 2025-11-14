@@ -103,6 +103,9 @@ UNIT_MULTIPLIERS: Dict[str, float] = {
     "lakhs": 100_000.0,
 }
 
+UUID_REGEX = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+UUID_VALUE_PATTERN = re.compile(UUID_REGEX)
+
 
 def _extract_text_value(message: str, keyword_patterns: Sequence[str]) -> Optional[str]:
     """Capture quoted or delimited text after specific keywords."""
@@ -156,6 +159,43 @@ def _extract_date(message: str, keywords: Sequence[str]) -> Optional[str]:
         if match:
             return match.group(0)
     return None
+
+
+def _extract_uuid_with_labels(message: str, labels: Sequence[str]) -> Optional[str]:
+    """Extract UUID-like values following specific labels."""
+    for label in labels:
+        pattern = re.compile(
+            rf"(?:{label})(?:\s+id)?\s*(?:is|=|:|#)?\s*(?P<uuid>{UUID_REGEX})",
+            re.IGNORECASE,
+        )
+        match = pattern.search(message)
+        if match:
+            return match.group("uuid")
+    generic_match = UUID_VALUE_PATTERN.search(message)
+    if generic_match:
+        return generic_match.group(0)
+    return None
+
+
+def _extract_proposal_name_from_action(message: str) -> Optional[str]:
+    """Extract proposal name from action phrases like 'reject approval Foo'."""
+    pattern = re.compile(
+        r"(?:reject|hold|release)\s+(?:approval\s+)?(?P<name>[^,;.]+)",
+        re.IGNORECASE,
+    )
+    match = pattern.search(message)
+    if not match:
+        return None
+
+    candidate = match.group("name").strip()
+    candidate = re.split(r"(?:\bwith\b|\band\b|\bfor\b|,)", candidate, maxsplit=1)[0].strip()
+    candidate = candidate.strip(" \"'“”‘’:-")
+
+    lower_candidate = candidate.lower()
+    if lower_candidate.startswith("proposal id") or UUID_VALUE_PATTERN.fullmatch(candidate):
+        return None
+
+    return candidate or None
 
 
 def _validate_initial_data(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -459,6 +499,15 @@ class GetApprovalStepsTool(BaseTool):
         """Match approval-related intents."""
         lower_message = message.lower()
         approval_keywords = ("approve", "approvals", "approval", "reject", "workflow", "steps", "sign off", "sign-off")
+
+        contains_action_uuid_context = bool(UUID_VALUE_PATTERN.search(message)) and any(
+            keyword in lower_message for keyword in ("reject", "hold", "release")
+        )
+        includes_workflow_ids = any(
+            phrase in lower_message for phrase in ("workflow run id", "workflow_run_id", "step id", "step_id")
+        )
+        if contains_action_uuid_context or includes_workflow_ids:
+            return None
 
         if not any(keyword in lower_message for keyword in approval_keywords):
             return None
@@ -890,6 +939,21 @@ class ProposalWorkflowStepActionTool(BaseTool):
     input_model = ProposalWorkflowStepActionToolInput
     output_model = ProposalWorkflowStepActionToolOutput
 
+    _ACTION_KEYWORDS: Dict[str, WorkflowStepAction] = {
+        "reject": WorkflowStepAction.REJECT,
+        "decline": WorkflowStepAction.REJECT,
+        "turn down": WorkflowStepAction.REJECT,
+        "hold": WorkflowStepAction.HOLD,
+        "pause": WorkflowStepAction.HOLD,
+        "release": WorkflowStepAction.RELEASE,
+        "resume": WorkflowStepAction.RELEASE,
+    }
+
+    _PROPOSAL_NAME_KEYWORDS: Sequence[str] = (
+        r"proposal(?:\s+(?:named|called|titled))?",
+        r"project(?:\s+(?:named|called|titled))?",
+    )
+
     async def run(
         self,
         payload: ProposalWorkflowStepActionToolInput,
@@ -930,22 +994,96 @@ class ProposalWorkflowStepActionTool(BaseTool):
             )
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match workflow action intents."""
+        """Match workflow action intents by extracting available parameters."""
         lower_message = message.lower()
+        action: Optional[WorkflowStepAction] = None
 
-        # This tool is typically called programmatically with specific parameters
-        # rather than through natural language, so intent matching is minimal
-        action_keywords = {
-            "reject": "reject",
-            "hold": "hold",
-            "release": "release"
-        }
+        for keyword, action_value in self._ACTION_KEYWORDS.items():
+            if keyword in lower_message:
+                action = action_value
+                break
 
-        for keyword, action in action_keywords.items():
-            if keyword in lower_message and "proposal" in lower_message:
-                # This would require extracting workflow_run_id, step_id, etc.
-                # which isn't feasible from natural language alone
-                # Return None to indicate this tool should be called programmatically
-                return None
+        if not action or "proposal" not in lower_message:
+            return None
 
-        return None
+        payload: Dict[str, Any] = {"action": action.value}
+
+        workflow_run_id = _extract_uuid_with_labels(
+            message,
+            ("workflow run", "workflow_run", "workflow_run_id"),
+        )
+        if workflow_run_id:
+            payload["workflow_run_id"] = workflow_run_id
+
+        step_id = _extract_uuid_with_labels(
+            message,
+            ("step", "step_id", "workflow step"),
+        )
+        if step_id:
+            payload["step_id"] = step_id
+
+        proposal_id = _extract_uuid_with_labels(
+            message,
+            ("proposal", "proposal_id"),
+        )
+        if proposal_id:
+            payload["proposal_id"] = proposal_id
+
+        proposal_name = _extract_proposal_name_from_action(message)
+        if not proposal_name:
+            proposal_name = _extract_text_value(message, self._PROPOSAL_NAME_KEYWORDS)
+        if proposal_name:
+            proposal_name = re.split(r"(?:workflow run|step|action)\b", proposal_name, 1)[0].strip(" ,.;:-")
+
+        if not proposal_name:
+            quoted_match = re.search(r"['\"]([^'\"]+)['\"]", message)
+            if quoted_match:
+                proposal_name = quoted_match.group(1).strip()
+
+        if proposal_name and (proposal_name.lower().startswith("proposal id") or UUID_VALUE_PATTERN.fullmatch(proposal_name)):
+            proposal_name = None
+
+        if proposal_name:
+            payload["proposal_name"] = proposal_name
+
+        has_context = any(
+            key in payload
+            for key in ("workflow_run_id", "step_id", "proposal_id", "proposal_name")
+        )
+
+        if not has_context:
+            return None
+
+        return payload
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        """Provide user-facing fallback text for workflow step actions."""
+        if not isinstance(result, dict):
+            return None
+
+        proposal_name = result.get("proposal_name") or "this proposal"
+        action = result.get("action") or "process"
+        message = (result.get("message") or "").strip()
+        dynamic_components = result.get("dynamic_components") or []
+
+        lines: List[str] = []
+        if message:
+            lines.append(message)
+
+        has_form_component = any(
+            isinstance(component, dict)
+            and component.get("component_type") == "form-approval-reason"
+            for component in dynamic_components
+        )
+
+        if has_form_component:
+            lines.append(
+                "Provide your reason or comment in the approval form component, then submit it to continue the workflow."
+            )
+        else:
+            lines.append(
+                f"I couldn't open the {action} approval form for {proposal_name}. "
+                "Verify the workflow run and step identifiers, then try again."
+            )
+
+        return "\n\n".join(lines)
