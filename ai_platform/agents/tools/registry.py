@@ -29,7 +29,14 @@ from .budget import (
     ListWorkspaceProjectsTool,
 )
 from .budget_movements import ListBudgetMovementsTool
-from .proposals import GetProposalDetailTool, ListProposalsTool
+from .proposals import (
+    GetProposalDetailTool,
+    ListProposalsTool,
+    GetApprovalStepsTool,
+    CreateProposalTool,
+    EditProposalTool,
+    ProposalWorkflowStepActionTool,
+)
 from .approvals import ListApprovalsTool
 from .aop_projects import ListAOPProjectsTool, GetAOPProjectStatusSummaryTool
 from .approval_matrix import ListApprovalMatricesTool
@@ -147,6 +154,30 @@ class ToolRegistry:
                 required_permissions=tuple(ListAOPProjectsTool.required_permissions),
                 instance=ListAOPProjectsTool(aop_service),
             ),
+            GetApprovalStepsTool.name: ToolDescriptor(
+                name=GetApprovalStepsTool.name,
+                description=GetApprovalStepsTool.description,
+                required_permissions=tuple(GetApprovalStepsTool.required_permissions),
+                instance=GetApprovalStepsTool(proposal_service),
+            ),
+            CreateProposalTool.name: ToolDescriptor(
+                name=CreateProposalTool.name,
+                description=CreateProposalTool.description,
+                required_permissions=tuple(CreateProposalTool.required_permissions),
+                instance=CreateProposalTool(),
+            ),
+            EditProposalTool.name: ToolDescriptor(
+                name=EditProposalTool.name,
+                description=EditProposalTool.description,
+                required_permissions=tuple(EditProposalTool.required_permissions),
+                instance=EditProposalTool(proposal_service),
+            ),
+            ProposalWorkflowStepActionTool.name: ToolDescriptor(
+                name=ProposalWorkflowStepActionTool.name,
+                description=ProposalWorkflowStepActionTool.description,
+                required_permissions=tuple(ProposalWorkflowStepActionTool.required_permissions),
+                instance=ProposalWorkflowStepActionTool(),
+            ),
         }
 
     def available_tools(self) -> List[Dict[str, Any]]:
@@ -219,7 +250,29 @@ class ToolRegistry:
                 details={"error": str(exc)},
             ) from exc
 
-        return result.model_dump()
+        # Log before model_dump
+        if hasattr(result, 'dynamic_components'):
+            logger.info(
+                f"📦 REGISTRY: Tool '{descriptor.name}' result has dynamic_components attribute",
+                extra={
+                    "tool_name": descriptor.name,
+                    "has_dynamic_components": hasattr(result, 'dynamic_components'),
+                    "dynamic_components_value": getattr(result, 'dynamic_components', None),
+                    "dynamic_components_count": len(getattr(result, 'dynamic_components', [])),
+                }
+            )
+
+        raw_result = result.model_dump()
+        logger.info(
+            f"📤 REGISTRY: Returning dumped result for tool '{descriptor.name}'"
+        )
+        logger.info({
+                "tool_name": descriptor.name,
+                "result_keys": list(raw_result.keys()) if isinstance(raw_result, dict) else [],
+                "has_dynamic_components_key": "dynamic_components" in raw_result if isinstance(raw_result, dict) else False,
+                "dynamic_components_in_result": raw_result.get("dynamic_components") if isinstance(raw_result, dict) else None,
+            })
+        return raw_result
 
     def get_tool_instance(self, name: str) -> BaseTool:
         descriptor = self._tools.get(name)

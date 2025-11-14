@@ -20,6 +20,14 @@ from .utils import (
     project_to_summary,
     summarize_upload_history,
 )
+PROJECT_BUDGET_PATTERNS: Sequence[str] = (
+    "project budget",
+    "budget for project",
+    "budget for the project",
+    "project budget details",
+    "project's budget",
+)
+
 
 
 class GetBudgetSummaryInput(ToolInput):
@@ -179,7 +187,7 @@ class GetProjectBudgetTool(BaseTool):
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
-        if "project budget" not in lower and not ("budget" in lower and "project" in lower):
+        if not _is_explicit_project_budget_query(lower):
             return None
 
         name = extract_phrase_after(
@@ -232,6 +240,13 @@ class GetProjectBudgetTool(BaseTool):
             lines.append(f"⚠️ Found {total_matches} matching projects. You might refine the project name or number.")
 
         return "\n".join(lines)
+
+
+def _is_explicit_project_budget_query(message_lower: str) -> bool:
+    """Return True only when the user explicitly asks for a project budget."""
+    if any(pattern in message_lower for pattern in PROJECT_BUDGET_PATTERNS):
+        return True
+    return False
 
 
 class GetDepartmentBudgetInput(ToolInput):

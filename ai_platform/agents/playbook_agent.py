@@ -6,15 +6,19 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 from typing import Optional, Sequence, Dict, Any
 from uuid import UUID
+import logging
 
 from ai_platform.agents.tools.base import BaseTool
 from ai_platform.agents.tools.registry import ToolRegistry
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
 class AgentHandleResult:
     message: str
     metadata: Optional[Dict[str, Any]] = None
+    dynamic_components: Optional[list[Dict[str, Any]]] = None
 
 
 class PlaybookAgent(ABC):
@@ -56,11 +60,30 @@ class PlaybookAgent(ABC):
                 continue
 
             raw_result = await self._registry.execute(tool.name, payload, context)
+            logger.info(
+                f"🔧 PLAYBOOK_AGENT: Received raw_result from registry",
+                extra={
+                    "tool_name": tool.name,
+                    "raw_result_keys": list(raw_result.keys()) if isinstance(raw_result, dict) else [],
+                    "has_dynamic_components": "dynamic_components" in raw_result if isinstance(raw_result, dict) else False,
+                    "dynamic_components": raw_result.get("dynamic_components") if isinstance(raw_result, dict) else None,
+                }
+            )
             rendered = tool.render_result(raw_result)
             if rendered:
+                dynamic_components = raw_result.get("dynamic_components", [])
+                logger.info(
+                    f"🎯 PLAYBOOK_AGENT: Creating AgentHandleResult with dynamic_components",
+                    extra={
+                        "tool_name": tool.name,
+                        "dynamic_components_extracted": dynamic_components,
+                        "dynamic_components_count": len(dynamic_components) if isinstance(dynamic_components, list) else 0,
+                    }
+                )
                 return AgentHandleResult(
                     message=rendered,
                     metadata={"tool": tool.name, "auto_generated": True},
+                    dynamic_components=dynamic_components,
                 )
         return None
 
