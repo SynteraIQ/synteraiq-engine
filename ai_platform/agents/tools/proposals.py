@@ -458,29 +458,111 @@ class GetApprovalStepsTool(BaseTool):
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         """Match approval-related intents."""
         lower_message = message.lower()
+        approval_keywords = ("approve", "approvals", "approval", "reject", "workflow", "steps", "sign off", "sign-off")
 
-        # Match approval action keywords
-        approval_keywords = ["approve", "approval", "reject", "workflow", "steps"]
+        if not any(keyword in lower_message for keyword in approval_keywords):
+            return None
 
-        if any(keyword in lower_message for keyword in approval_keywords):
-            # Try to extract proposal name
-            # Look for patterns like "approve proposal X", "approval for X", "show approval steps for X"
-            if " for " in lower_message:
-                proposal_name = lower_message.split(" for ", 1)[1].strip()
-                if proposal_name:
-                    return {"proposal_name": proposal_name}
-            elif "proposal " in lower_message:
-                # Extract text after "proposal"
-                parts = lower_message.split("proposal ", 1)
-                if len(parts) > 1:
-                    proposal_name = parts[1].strip()
-                    # Remove action words from the beginning
-                    for word in ["approve", "reject", "show", "steps"]:
-                        proposal_name = proposal_name.replace(word, "").strip()
-                    if proposal_name:
-                        return {"proposal_name": proposal_name}
+        proposal_name = self._extract_proposal_name(message)
+        if proposal_name:
+            return {"proposal_name": proposal_name}
 
         return None
+
+    @staticmethod
+    def _extract_proposal_name(message: str) -> Optional[str]:
+        """Attempt to extract the proposal name from various phrasings."""
+        patterns = [
+            r"proposal(?:\s+(?:named|called|titled))?\s*(?:[:=\-]|is)?\s*(?P<name>\"[^\"]+\"|'[^']+'|[^\.;,\n]+)",
+            r"(?:approval|approvals|approval steps?|approval workflow|approval actions?)\s+(?:for|of)\s+(?:the\s+)?(?:proposal\s+)?(?P<name>\"[^\"]+\"|'[^']+'|[^\.;,\n]+)",
+            r"(?:approve|reject|show|display|list)\s+(?:the\s+)?proposal\s*(?P<name>\"[^\"]+\"|'[^']+'|[^\.;,\n]+)",
+            r"proposal\s*[:\-]\s*(?P<name>\"[^\"]+\"|'[^']+'|[^\.;,\n]+)",
+        ]
+
+        for pattern in patterns:
+            match = re.search(pattern, message, re.IGNORECASE)
+            if match:
+                value = match.group("name").strip()
+                cleaned = GetApprovalStepsTool._clean_proposal_name(value)
+                if cleaned:
+                    return cleaned
+
+        # Fallback: take text after the last colon if present
+        if ":" in message:
+            candidate = message.rsplit(":", 1)[1].strip()
+            cleaned = GetApprovalStepsTool._clean_proposal_name(candidate)
+            if cleaned:
+                return cleaned
+
+        # Fallback: take words after the last occurrence of "proposal"
+        lower_message = message.lower()
+        last_idx = lower_message.rfind("proposal")
+        if last_idx != -1:
+            candidate = message[last_idx + len("proposal") :].strip()
+            cleaned = GetApprovalStepsTool._clean_proposal_name(candidate)
+            if cleaned:
+                return cleaned
+
+        return None
+
+    @staticmethod
+    def _clean_proposal_name(value: str) -> Optional[str]:
+        """Normalize extracted proposal names."""
+        value = value.strip(" \"'“”‘’:-")
+        # Remove leading action words
+        prefixes = (
+            "approve ",
+            "approval ",
+            "approvals ",
+            "reject ",
+            "show ",
+            "display ",
+            "list ",
+            "steps ",
+            "workflow ",
+            "actions ",
+            "action ",
+        )
+        lowered = value.lower()
+        changed = True
+        while changed:
+            changed = False
+            for prefix in prefixes:
+                if lowered.startswith(prefix):
+                    value = value[len(prefix) :].lstrip()
+                    lowered = value.lower()
+                    changed = True
+                    break
+
+        value = value.strip(" \"'“”‘’:-")
+        return value or None
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        """Provide a textual summary of the approval steps lookup."""
+        if not isinstance(result, dict):
+            return None
+
+        message = result.get("message") or ""
+        dynamic_components = result.get("dynamic_components") or []
+
+        lines: List[str] = []
+        if message:
+            lines.append(message)
+
+        has_workflow_component = any(
+            component.get("component_type") == "approval-workflow-steps"
+            for component in dynamic_components
+            if isinstance(component, dict)
+        )
+
+        if has_workflow_component:
+            lines.append("Use the approval workflow component to review each pending step and available actions.")
+        elif dynamic_components:
+            lines.append("I also provided related proposal components you can review in the UI.")
+        elif not message:
+            lines.append("I couldn't find approval information for that proposal.")
+
+        return "\n\n".join(lines) if lines else None
 
 
 class CreateProposalTool(BaseTool):
