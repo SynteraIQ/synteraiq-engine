@@ -18,11 +18,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.core.department import Department
+from core_platform.entities.core.account import Account
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+from core_platform.constants.currency import CURRENCY_CONFIG
 # Removed deprecated audit_decorator imports - use @audit_event from core_platform.services.audit if needed
 from .fiscal_year_service import FiscalYearService
-from .currency_service import CurrencyService
 from .budget_calculator import BudgetCalculator
 
 logger = logging.getLogger(__name__)
@@ -35,7 +36,6 @@ class BudgetService:
         """Initialize budget service."""
         self.session = session
         self.fiscal_year_service = FiscalYearService(session)
-        self.currency_service = CurrencyService(session)
         self.calculator = BudgetCalculator()
         self._budget_repo = BudgetAllocationRepository(session)
 
@@ -85,8 +85,12 @@ class BudgetService:
                 account_id, fiscal_year
             )
 
-            # Get currency configuration
-            currency = await self.currency_service.get_account_currency(account_id)
+            # Get currency configuration from account
+            stmt = select(Account).where(Account.id == account_id)
+            result = await self.session.execute(stmt)
+            account = result.scalar_one_or_none()
+            currency_code = account.currency if account and account.currency else "INR"
+            currency = CURRENCY_CONFIG.get(currency_code, CURRENCY_CONFIG["INR"])
 
             # Calculate budget figures
             budget_data = await self._calculate_budget_overview(

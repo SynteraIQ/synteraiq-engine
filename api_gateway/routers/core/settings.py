@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.db.async_session import get_async_session
-from core_platform.services.finance.budget.currency_service import CurrencyService
 from api_gateway.dependencies.service_handler import ServiceHandler
 
 router = APIRouter(
@@ -19,47 +18,6 @@ router = APIRouter(
     tags=["Settings"],
     responses={404: {"description": "Not found"}},
 )
-
-
-@router.get("/currency", summary="Get currency configuration")
-async def get_currency_settings(
-    current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
-) -> Dict[str, Any]:
-    """
-    Get currency configuration for the current account.
-    
-    Returns:
-        Currency settings including default currency, supported currencies,
-        and exchange rates.
-    """
-    handler = ServiceHandler(session, current_user)
-    
-    # Initialize currency service
-    currency_service = CurrencyService(session)
-    
-    # Get default currency for account
-    default_currency = await currency_service.get_account_currency(current_user.account_id)
-    
-    # Get full configuration
-    full_config = currency_service.get_full_currency_config(default_currency["code"])
-    
-    # Get supported currencies
-    supported_currencies = currency_service.get_supported_currencies()
-    
-    # Get exchange rates
-    exchange_rates = await currency_service.get_exchange_rates(default_currency["code"])
-    
-    response = {
-        "default_currency": full_config,
-        "supported_currencies": supported_currencies,
-        "exchange_rates": exchange_rates
-    }
-    
-    return handler.success_response(
-        message="Currency settings retrieved successfully",
-        data=response
-    )
 
 
 @router.get("/fiscal-year", summary="Get fiscal year configuration")
