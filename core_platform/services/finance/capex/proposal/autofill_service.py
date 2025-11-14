@@ -3,13 +3,10 @@ CapEx Autofill Service (adapter around ai_platform AutofillAgent)
 """
 
 import logging
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional
 
-from llm import (
-    EnhancedLLMClient,
-    ContextAwareLLMClient,
-    create_llm_client,
-)
+from ai_platform.llm_gateway.client import LLMClient, create_llm_client
+from core_platform.services.finance.capex.llm.registry import CapExPromptRegistry, CapExChainRegistry
 
 from ai_platform.autofill.agent import AutofillAgent
 from ai_platform.autofill.ports import AutofillResult
@@ -24,11 +21,17 @@ class CapExAutofillService:
 
     def __init__(
         self,
-        llm_client: Optional[Union[EnhancedLLMClient, ContextAwareLLMClient]] = None,
+        llm_client: Optional[LLMClient] = None,
     ) -> None:
         if llm_client is None:
             try:
-                llm_client = create_llm_client(enable_routing=True, enable_cache=True, preset="production")
+                llm_client = create_llm_client(
+                    enable_routing=True,
+                    enable_cache=True,
+                    preset="production",
+                    prompt_registry=CapExPromptRegistry(),
+                    chain_registry=CapExChainRegistry(),
+                )
                 logger.info("✅ Initialized LLM client for CapExAutofillService")
             except Exception as exc:
                 logger.error("Failed to initialize LLM client: %s", exc)

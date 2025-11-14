@@ -16,12 +16,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..base.base_iq_service import BaseIQService
 from ..base.iq_service_protocols import IQResult, IQContext, AskInput, AskOutput
 from core_platform.utils.logging import get_logger
+from ai_platform.llm_gateway import create_llm_client
+from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
+from ai_platform.llm_gateway.parser import OutputFormat
 
 logger = get_logger(__name__)
 
 # Module-level cache for expensive services (avoid repeated initialization)
 _pinecone_service_cache = None
 _embedder_cache = None
+_llm_client_cache: Optional[LLMClient] = None
 
 
 def initialize_ask_iq_services():
@@ -30,16 +34,16 @@ def initialize_ask_iq_services():
     Call this from FastAPI lifespan to avoid first-request delays.
     """
     global _pinecone_service_cache, _embedder_cache
-    
+
     try:
         logger.info("🔥 Pre-warming AskIQ services...")
-        
+
         # Initialize Pinecone service (saves 2.2s on first request)
         if _pinecone_service_cache is None:
             from core_platform.services.vector import PineconeVectorService
             _pinecone_service_cache = PineconeVectorService()
             logger.info("✅ Pinecone service pre-warmed")
-        
+
         # Initialize embedder (saves initialization time)
         if _embedder_cache is None:
             from core_platform.services.iq_framework.components.embedding.embedder_factory import EmbedderFactory
@@ -48,12 +52,23 @@ def initialize_ask_iq_services():
                 "dimensions": 1536
             })
             logger.info("✅ Embedder service pre-warmed")
-        
+
         logger.info("🚀 AskIQ services pre-warming complete!")
-        
+
     except Exception as e:
         logger.error(f"Failed to pre-warm AskIQ services: {e}")
         # Don't fail startup if pre-warming fails
+
+
+def _get_llm_client() -> LLMClient:
+    global _llm_client_cache
+    if _llm_client_cache is None:
+        _llm_client_cache = create_llm_client(
+            enable_routing=True,
+            enable_cache=True,
+            openai_config={"default_model": os.getenv("ASKIQ_DEFAULT_MODEL", "gpt-4o-mini")}
+        )
+    return _llm_client_cache
 
 
 class AskIQ(BaseIQService):
@@ -78,12 +93,19 @@ class AskIQ(BaseIQService):
         session_id: Optional[str] = None,
         llm_model: str = "gpt-4",
         max_retrieval_results: int = 10,
-        max_final_results: int = 5
+        max_final_results: int = 5,
+        llm_client: Optional[LLMClient] = None
     ):
         super().__init__(session, current_user_id, request_id, session_id)
         self.llm_model = llm_model
         self.max_retrieval_results = max_retrieval_results
         self.max_final_results = max_final_results
+        self._llm_client = llm_client
+
+    def _get_llm_client_instance(self) -> LLMClient:
+        if self._llm_client is None:
+            self._llm_client = _get_llm_client()
+        return self._llm_client
 
     async def process(
         self,
@@ -272,14 +294,14 @@ class AskIQ(BaseIQService):
 
             if not workspace_id:
                 return IQResult.error_result("Workspace ID is required for content retrieval")
-            
+
             # Validate: At least one of manual_ids or document_ids must be provided
             if not manual_ids and not document_ids:
                 return IQResult.error_result(
                     "At least one of manual_ids or document_ids must be provided. "
                     "Cannot search without specifying target documents."
                 )
-            
+
             logger.info(
                 f"Retrieval scope: manual_ids={len(manual_ids)}, "
                 f"document_ids={len(document_ids)}"
@@ -304,7 +326,7 @@ class AskIQ(BaseIQService):
                     "model": "text-embedding-3-small",
                     "dimensions": 1536
                 })
-            
+
             # Embed the query
             embed_result = await _embedder_cache.embed_text(query)
             if not embed_result.success or not embed_result.embeddings:
@@ -323,7 +345,7 @@ class AskIQ(BaseIQService):
             manual_chunks = []
             if manual_ids:
                 logger.info(f"Phase 1: Retrieving from {len(manual_ids)} prioritized manuals")
-                
+
                 manual_results = await pinecone_service.search_chunks(
                     query_vector=query_embedding,
                     workspace_id=str(workspace_id),
@@ -331,7 +353,7 @@ class AskIQ(BaseIQService):
                     top_k = 2,  # At least 3 chunks, or half of max
                     similarity_threshold=0.3  # Lower threshold for manuals (more permissive)
                 )
-                
+
                 # Format manual chunks with priority flag
                 for result in manual_results or []:
                     formatted_chunk = {
@@ -349,28 +371,28 @@ class AskIQ(BaseIQService):
                         }
                     }
                     manual_chunks.append(formatted_chunk)
-                
+
                 logger.info(f"Retrieved {len(manual_chunks)} chunks from manuals (priority)")
 
             # Phase 2: Retrieve from other documents (if document_ids provided)
             document_chunks = []
             remaining_slots = self.max_retrieval_results - len(manual_chunks)
-            
+
             # Scenarios handled:
             # 1. manual_ids + document_ids → search specified documents (excluding manuals)
             # 2. manual_ids only (document_ids empty) → ONLY use manual chunks
             # 3. document_ids only (manual_ids empty) → search specified documents
             # 4. both empty → error (already validated above)
-            
+
             if remaining_slots > 0 and document_ids:
                 logger.info(f"Phase 2: Retrieving {remaining_slots} chunks from specified documents")
-                
+
                 # Search specific documents (excluding manuals to avoid duplicates)
                 search_document_ids = [doc_id for doc_id in document_ids if doc_id not in manual_ids]
-                
+
                 if search_document_ids:
                     logger.info(f"Searching {len(search_document_ids)} specific documents (excluding {len(manual_ids)} manuals)")
-                    
+
                     document_results = await pinecone_service.search_chunks(
                         query_vector=query_embedding,
                         workspace_id=str(workspace_id),
@@ -382,7 +404,7 @@ class AskIQ(BaseIQService):
                     # All specified documents were manuals - already retrieved in Phase 1
                     document_results = None
                     logger.info("All specified documents were manuals - already retrieved in Phase 1")
-                
+
                 # Format document chunks
                 for result in document_results or []:
                     formatted_chunk = {
@@ -400,7 +422,7 @@ class AskIQ(BaseIQService):
                         }
                     }
                     document_chunks.append(formatted_chunk)
-                
+
                 logger.info(f"Retrieved {len(document_chunks)} chunks from documents")
 
             # Combine: Manuals first (priority), then documents
@@ -503,14 +525,6 @@ class AskIQ(BaseIQService):
                     "No documents have been processed yet. Please upload and ingest documents first before asking questions."
                 )
 
-            # Import LLM client
-            from llm.providers.openai import OpenAIProvider
-            from llm.base import LLMRequest, LLMMessage
-
-            # Create OpenAI provider
-            llm_provider = OpenAIProvider(api_key=os.getenv("OPENAI_API_KEY", ""))
-
-
             # Step 1: Collect unique knowledge_item_ids from chunks
             unique_knowledge_item_ids = set()
             for chunk in chunks[:self.max_final_results]:
@@ -524,21 +538,21 @@ class AskIQ(BaseIQService):
                 try:
                     from core_platform.entities.knowledge.knowledge_item import KnowledgeItem
                     from sqlalchemy import select
-                    
+
                     # Batch query to get all knowledge items at once
                     stmt = select(KnowledgeItem).where(KnowledgeItem.id.in_(unique_knowledge_item_ids))
                     result = await self.session.execute(stmt)
                     knowledge_items = result.scalars().all()
-                    
+
                     # Map knowledge_item_id to title
                     for item in knowledge_items:
                         knowledge_item_titles[str(item.id)] = item.title
-                        
+
                     # Add fallback for any missing items
                     for knowledge_item_id in unique_knowledge_item_ids:
                         if str(knowledge_item_id) not in knowledge_item_titles:
                             knowledge_item_titles[str(knowledge_item_id)] = f"Document_{knowledge_item_id}"
-                            
+
                 except Exception as e:
                     logger.error(f"Failed to batch fetch knowledge item titles: {e}")
                     # Fallback to generic names
@@ -548,17 +562,17 @@ class AskIQ(BaseIQService):
             # Prepare context from retrieved chunks with chunk IDs
             chunk_id_mapping = {}  # Map source number to actual chunk data
             context_pieces = []
-            
+
             for i, chunk in enumerate(chunks[:self.max_final_results]):
                 source_num = i + 1
                 chunk_id_mapping[source_num] = chunk
                 filename = knowledge_item_titles.get(str(chunk['metadata'].get('knowledge_item_id')), 'Unknown')
                 page = chunk['metadata'].get('page', 'N/A')
-                
+
                 context_pieces.append(
                     f"Source {source_num} [ID: {source_num}] [filename: {filename}] (Page {page}):\n{chunk['text']}"
                 )
-            
+
             context_text = "\n\n".join(context_pieces)
 
             # Step 3: Build actual_filenames list with real titles
@@ -641,7 +655,7 @@ Respond in the following JSON format:
     ]
 }}
 
-IMPORTANT: 
+IMPORTANT:
 - The "used_source_ids" field is REQUIRED and must contain an array of integers representing the source IDs you actually used
 - Only include source IDs that directly contributed to your answer
 - Each item in follow_up_questions must be a STRING (not a dictionary)
@@ -649,75 +663,89 @@ IMPORTANT:
 - Create 2-3 questions per document
 - Make questions specific to each document's content and the original query"""
 
-            # Update LLM request with higher max_tokens for structured output
-            llm_request = LLMRequest(
-                messages=[
-                    LLMMessage(role="user", content=prompt)
-                ],
-                model=self.llm_model,
-                max_tokens=2000,  # Increased for structured output
-                temperature=0.1
+            llm_schema = {
+                "type": "object",
+                "properties": {
+                    "answer": {"type": "string"},
+                    "used_source_ids": {
+                        "type": "array",
+                        "items": {"type": "integer"}
+                    },
+                    "follow_up_questions": {
+                        "type": "array",
+                        "items": {"type": "string"}
+                    }
+                },
+                "required": ["answer"],
+                "additionalProperties": True
+            }
+
+            llm_request = LLMExecutorRequest(
+                task_type="analysis",
+                prompt=prompt,
+                output_format=OutputFormat.JSON,
+                schema=llm_schema,
+                context={
+                    "max_tokens": 2000,
+                    "temperature": 0.1
+                }
             )
 
-            # Generate answer using LLM with JSON parsing
             try:
-                llm_response = await llm_provider.complete(llm_request)
-                response_text = llm_response.content
-                
-                # Parse JSON response
-                import json
-                used_source_ids = []  # Default to empty if not provided
-                
-                try:
-                    parsed_response = json.loads(response_text)
-                    answer = parsed_response.get("answer", response_text)
-                    follow_up_questions = parsed_response.get("follow_up_questions", [])
-                    used_source_ids = parsed_response.get("used_source_ids", [])
-                    
-                    # Validate and sanitize used_source_ids
-                    if not isinstance(used_source_ids, list):
-                        logger.warning(f"used_source_ids is not a list: {used_source_ids}, defaulting to empty list")
-                        used_source_ids = []
-                    else:
-                        # Filter out invalid IDs (must be integers between 1 and max_final_results)
-                        valid_ids = [
-                            source_id for source_id in used_source_ids 
-                            if isinstance(source_id, int) and 1 <= source_id <= self.max_final_results
-                        ]
-                        if len(valid_ids) != len(used_source_ids):
-                            logger.warning(f"Some source IDs were invalid. Original: {used_source_ids}, Valid: {valid_ids}")
-                        used_source_ids = valid_ids
-                    
-                    logger.info(f"LLM indicated it used {len(used_source_ids)} out of {self.max_final_results} sources: {used_source_ids}")
-                    
-                    # Ensure we have follow-up questions for each unique source
-                    num_unique_sources = len(actual_filenames)
-                    if len(follow_up_questions) < num_unique_sources:
-                        # Generate source-specific fallback questions using actual filenames
-                        fallback_questions = []
-                        for filename in actual_filenames:
-                            if len(follow_up_questions) + len(fallback_questions) < num_unique_sources:
-                                fallback_questions.append(f"What specific details does {filename} provide about {query}?")
-                        
-                        # Fill remaining slots with fallback questions
-                        follow_up_questions.extend(fallback_questions[:num_unique_sources - len(follow_up_questions)])
-                    
-                except json.JSONDecodeError:
-                    # Fallback if JSON parsing fails
-                    logger.warning(f"Failed to parse LLM response as JSON: {response_text[:200]}")
-                    answer = response_text
-                    follow_up_questions = []
-                    used_source_ids = []  # Default to empty on parse failure
-                    for filename in actual_filenames:
-                        follow_up_questions.append(f"What specific details does {filename} provide about {query}?")
-                    
-            except Exception as e:
-                return IQResult.error_result(f"LLM generation failed: {str(e)}")
+                llm_result = await self._get_llm_client_instance().execute(llm_request)
+            except Exception as exc:
+                logger.error(f"LLM execution failed: {exc}")
+                return IQResult.error_result(f"LLM generation failed: {str(exc)}")
+
+            if not llm_result.get("success"):
+                error_message = llm_result.get("error", "Unknown LLM error")
+                logger.error(f"LLM request unsuccessful: {error_message}")
+                return IQResult.error_result(f"LLM generation failed: {error_message}")
+
+            response_text = llm_result.get("content") or ""
+            parsed_response = llm_result.get("parsed") or {}
+            answer = parsed_response.get("answer") or response_text
+            follow_up_questions = parsed_response.get("follow_up_questions", [])
+            used_source_ids = parsed_response.get("used_source_ids", [])
+
+            if not isinstance(used_source_ids, list):
+                logger.warning("used_source_ids is not a list, defaulting to empty list")
+                used_source_ids = []
+
+            valid_ids = [
+                source_id for source_id in used_source_ids
+                if isinstance(source_id, int) and 1 <= source_id <= self.max_final_results
+            ]
+            if len(valid_ids) != len(used_source_ids):
+                logger.warning(
+                    "Some source IDs were invalid. Original: %s, Valid: %s",
+                    used_source_ids,
+                    valid_ids
+                )
+            used_source_ids = valid_ids
+
+            logger.info(
+                "LLM indicated it used %s sources: %s",
+                len(used_source_ids),
+                used_source_ids
+            )
+
+            num_unique_sources = len(actual_filenames)
+            if len(follow_up_questions) < num_unique_sources:
+                fallback_questions: List[str] = []
+                for filename in actual_filenames:
+                    if len(follow_up_questions) + len(fallback_questions) < num_unique_sources:
+                        fallback_questions.append(
+                            f"What specific details does {filename} provide about {query}?"
+                        )
+                follow_up_questions.extend(
+                    fallback_questions[: num_unique_sources - len(follow_up_questions)]
+                )
 
             # Extract citations - ONLY include chunks that were actually used by the LLM
             citations = []
             used_chunks = []  # Track chunks that were actually used
-            
+
             # If LLM provided used_source_ids, filter citations to only those
             if used_source_ids:
                 logger.info(f"Filtering citations to only include {len(used_source_ids)} used sources")
@@ -725,7 +753,7 @@ IMPORTANT:
                     if source_id in chunk_id_mapping:
                         chunk = chunk_id_mapping[source_id]
                         used_chunks.append(chunk)
-                        
+
                         # Get page information from chunk metadata
                         page_info = chunk["metadata"].get("page")
                         section_info = chunk["metadata"].get("section")
@@ -762,7 +790,7 @@ IMPORTANT:
                 logger.warning("LLM did not provide used_source_ids, including all retrieved chunks")
                 for i, chunk in enumerate(chunks[:self.max_final_results]):
                     used_chunks.append(chunk)
-                    
+
                     # Get page information from chunk metadata
                     page_info = chunk["metadata"].get("page")
                     section_info = chunk["metadata"].get("section")
@@ -802,7 +830,7 @@ IMPORTANT:
             else:
                 # Fallback confidence if no chunks used
                 confidence = 0.5
-            
+
             logger.info(f"Created {len(citations)} citations from {len(used_chunks)} actually used chunks")
 
             # Update generation_data to include follow_up_questions and usage information
@@ -858,13 +886,6 @@ IMPORTANT:
                 }
                 return
 
-            # Import LLM client
-            from llm.providers.openai import OpenAIProvider
-            from llm.base import LLMRequest, LLMMessage
-
-            # Create OpenAI provider
-            llm_provider = OpenAIProvider(api_key=os.getenv("OPENAI_API_KEY", ""))
-
             # Prepare context (same as non-streaming version)
             unique_knowledge_item_ids = set()
             for chunk in chunks[:self.max_final_results]:
@@ -878,18 +899,18 @@ IMPORTANT:
                 try:
                     from core_platform.entities.knowledge.knowledge_item import KnowledgeItem
                     from sqlalchemy import select
-                    
+
                     stmt = select(KnowledgeItem).where(KnowledgeItem.id.in_(unique_knowledge_item_ids))
                     result = await self.session.execute(stmt)
                     knowledge_items = result.scalars().all()
-                    
+
                     for item in knowledge_items:
                         knowledge_item_titles[str(item.id)] = item.title
-                        
+
                     for knowledge_item_id in unique_knowledge_item_ids:
                         if str(knowledge_item_id) not in knowledge_item_titles:
                             knowledge_item_titles[str(knowledge_item_id)] = f"Document_{knowledge_item_id}"
-                            
+
                 except Exception as e:
                     logger.error(f"Failed to batch fetch knowledge item titles: {e}")
                     for knowledge_item_id in unique_knowledge_item_ids:
@@ -898,17 +919,17 @@ IMPORTANT:
             # Prepare context
             chunk_id_mapping = {}
             context_pieces = []
-            
+
             for i, chunk in enumerate(chunks[:self.max_final_results]):
                 source_num = i + 1
                 chunk_id_mapping[source_num] = chunk
                 filename = knowledge_item_titles.get(str(chunk['metadata'].get('knowledge_item_id')), 'Unknown')
                 page = chunk['metadata'].get('page', 'N/A')
-                
+
                 context_pieces.append(
                     f"Source {source_num} [ID: {source_num}] [filename: {filename}] (Page {page}):\n{chunk['text']}"
                 )
-            
+
             context_text = "\n\n".join(context_pieces)
             actual_filenames = [knowledge_item_titles.get(str(kid), f"Document_{kid}") for kid in unique_knowledge_item_ids]
             source_info = "\n".join([f"- {filename}" for filename in actual_filenames])
@@ -933,31 +954,44 @@ Instructions:
 
 Please provide your answer:"""
 
-            # Create LLM request with streaming enabled
-            llm_request = LLMRequest(
-                messages=[LLMMessage(role="user", content=prompt)],
-                model=self.llm_model,
-                max_tokens=2000,
-                temperature=0.1
+            llm_request = LLMExecutorRequest(
+                task_type="analysis",
+                prompt=prompt,
+                stream=True,
+                context={
+                    "max_tokens": 1500,
+                    "temperature": 0.1
+                }
             )
 
-            # Stream LLM response
-            full_response = ""
-            async for token in llm_provider.stream(llm_request):
-                full_response += token
-                yield {"type": "token", "content": token}
+            try:
+                llm_result = await self._get_llm_client_instance().execute(llm_request)
+            except Exception as exc:
+                logger.error(f"Streaming LLM execution failed: {exc}")
+                yield {"type": "error", "message": f"Answer generation failed: {str(exc)}"}
+                return
+
+            if not llm_result.get("success"):
+                error_message = llm_result.get("error", "Unknown LLM error")
+                logger.error(f"Streaming LLM request unsuccessful: {error_message}")
+                yield {"type": "error", "message": f"Answer generation failed: {error_message}"}
+                return
+
+            full_response = llm_result.get("content") or ""
+            if full_response:
+                yield {"type": "token", "content": full_response}
 
             # After streaming completes, build citations from all retrieved chunks
             # (Since we don't ask LLM to include source markers, we include all chunks)
             citations = []
             used_chunks = []
-            
+
             for source_id, chunk in chunk_id_mapping.items():
                 used_chunks.append(chunk)
-                
+
                 page_info = chunk["metadata"].get("page")
                 section_info = chunk["metadata"].get("section")
-                
+
                 citation = {
                     "chunk_id": chunk["id"],
                     "text_snippet": chunk["text"][:200] + "..." if len(chunk["text"]) > 200 else chunk["text"],
@@ -969,25 +1003,25 @@ Please provide your answer:"""
                     "actually_used": True
                 }
                 citations.append(citation)
-            
+
             # Calculate confidence
             if used_chunks:
                 avg_similarity = sum(chunk["score"] for chunk in used_chunks) / len(used_chunks)
                 confidence = min(0.95, max(0.1, avg_similarity * 0.8 + 0.2))
             else:
                 confidence = 0.5
-            
+
             # Send citations
             yield {
                 "type": "citations",
                 "citations": citations
             }
-            
+
             # Generate follow-up questions (simplified for streaming)
             follow_up_questions = []
             for filename in actual_filenames[:2]:  # Limit to 2 documents for performance
                 follow_up_questions.append(f"What specific details does [{filename}] provide about this topic?")
-            
+
             # Send metadata
             yield {
                 "type": "metadata",

@@ -1,13 +1,11 @@
-"""
-LLM Providers
-"""
+"""LLM providers for the AI Platform gateway."""
 
-from .claude import ClaudeProvider
 from .openai import OpenAIProvider
+from .claude import ClaudeProvider
 from .bedrock import BedrockProvider
 
 __all__ = [
-    "ClaudeProvider",
     "OpenAIProvider",
+    "ClaudeProvider",
     "BedrockProvider",
 ]

@@ -5,6 +5,7 @@ Production-ready service for handling chat interactions with AI assistants.
 Provides context-aware responses for business workflows and data queries.
 """
 
+import json
 import logging
 from typing import Any, Dict, List, Optional, Type
 from datetime import datetime, timezone
@@ -15,9 +16,26 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger
-from llm.langchain import LangChainAgent
+from ai_platform.agents.tools import ToolContext, ToolExecutionError, ToolRegistry
+from ai_platform.agents.playbook_agent import PlaybookAgentRegistry
+from ai_platform.agents.playbooks import CapExPlaybookAgent
+from ai_platform.llm_gateway import create_llm_client
+from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
 
 logger = get_logger(__name__)
+
+_chat_llm_client_cache: Optional[LLMClient] = None
+
+
+def _get_default_chat_llm_client() -> LLMClient:
+    global _chat_llm_client_cache
+    if _chat_llm_client_cache is None:
+        _chat_llm_client_cache = create_llm_client(
+            enable_routing=True,
+            enable_cache=True,
+            openai_config={"default_model": "gpt-4o-mini"}
+        )
+    return _chat_llm_client_cache
 
 
 class ChatMessage:
@@ -62,13 +80,15 @@ class ChatService(BaseService):
     - Audit logging
     """
 
-    def __init__(self, session: AsyncSession, current_user_id: Optional[UUID] = None, request_id: Optional[str] = None):
+    def __init__(self, session: AsyncSession, current_user_id: Optional[UUID] = None, request_id: Optional[str] = None, llm_client: Optional[LLMClient] = None):
         super().__init__(session, current_user_id, request_id)
         self.session = session
         self.current_user_id = current_user_id
         self.request_id = request_id
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
-        self.langchain_agent = LangChainAgent(session)
+        self._llm_client = llm_client
+        self._playbook_agents: Optional[PlaybookAgentRegistry] = None
+        self._tool_registry: Optional[ToolRegistry] = None
 
         # Add ChatSessionService for database persistence
         from core_platform.services.chat.chat_session_service import ChatSessionService
@@ -77,6 +97,84 @@ class ChatService(BaseService):
             current_user_id=current_user_id,
             request_id=request_id
         )
+
+    def _get_llm_client(self) -> LLMClient:
+        if self._llm_client is None:
+            self._llm_client = _get_default_chat_llm_client()
+        return self._llm_client
+
+    def _get_tool_registry(self) -> ToolRegistry:
+        if self._tool_registry is None:
+            self._tool_registry = ToolRegistry(self.session)
+        return self._tool_registry
+
+    def _get_playbook_agents(self) -> PlaybookAgentRegistry:
+        if self._playbook_agents is None:
+            registry = PlaybookAgentRegistry(self._get_tool_registry())
+            registry.register(CapExPlaybookAgent(self._get_tool_registry()))
+            self._playbook_agents = registry
+        return self._playbook_agents
+
+    def _build_tool_context(
+        self,
+        user_id: UUID,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        *,
+        playbook_id: Optional[UUID] = None,
+        locale: Optional[str] = None
+    ) -> ToolContext:
+        return ToolContext(
+            user_id=user_id,
+            account_id=account_id,
+            workspace_id=workspace_id,
+            playbook_id=playbook_id,
+            request_id=self.request_id,
+            locale=locale,
+        )
+
+    async def _get_accessible_tools(
+        self,
+        user_id: UUID,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        *,
+        playbook_id: Optional[UUID] = None,
+        locale: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        try:
+            tool_context = self._build_tool_context(
+                user_id=user_id,
+                account_id=account_id,
+                workspace_id=workspace_id,
+                playbook_id=playbook_id,
+                locale=locale,
+            )
+            registry = self._get_tool_registry()
+            return await registry.list_accessible_tools(tool_context)
+        except Exception as exc:  # pragma: no cover - defensive logging
+            self.logger.error("Failed to build tool catalog", exc_info=True, extra={"error": str(exc)})
+            return []
+
+    def _format_tool_instructions(self, tools: List[Dict[str, Any]]) -> str:
+        if not tools:
+            return ""
+
+        instructions: List[str] = [
+            "The following tools are available. Call a tool only when it is necessary to answer the user's request.",
+            "Tool payloads must be valid JSON that matches the provided input schema.",
+        ]
+
+        for tool in tools:
+            instructions.append(f"- {tool['name']}: {tool['description']}")
+            instructions.append(
+                "  Input Schema: " + json.dumps(tool["input_schema"], indent=2, sort_keys=True)
+            )
+            instructions.append(
+                "  Output Schema: " + json.dumps(tool["output_schema"], indent=2, sort_keys=True)
+            )
+
+        return "\n".join(instructions)
 
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -226,6 +324,18 @@ class ChatService(BaseService):
         user_context = await self._get_user_context(user_id, workspace_id)
         context.update(user_context)
 
+        playbook_id = additional_context.get("playbook_id") if additional_context else None
+        locale = additional_context.get("locale") if additional_context else None
+        accessible_tools = await self._get_accessible_tools(
+            user_id=user_id,
+            account_id=account_id,
+            workspace_id=workspace_id,
+            playbook_id=playbook_id,
+            locale=locale,
+        )
+        if accessible_tools:
+            context["tool_catalog"] = accessible_tools
+
         # Add additional context if provided
         if additional_context:
             context["page_context"] = additional_context
@@ -241,7 +351,7 @@ class ChatService(BaseService):
 
         try:
             from core_platform.repositories.core.user import UserRepository
-            from core_platform.repositories.rbac.user_role import UserRoleRepository
+            from core_platform.repositories.core.user_role import UserRoleRepository
 
             user_repo = UserRepository(self.session)
             user_role_repo = UserRoleRepository(self.session)
@@ -257,7 +367,12 @@ class ChatService(BaseService):
 
             # Get user roles
             user_roles = await user_role_repo.get_user_roles(user_id)
-            role_names = [ur.role.name for ur in user_roles if ur.role]
+            role_names: List[str] = []
+            for role_entry in user_roles:
+                if hasattr(role_entry, "role") and role_entry.role:
+                    role_names.append(role_entry.role.name)
+                elif hasattr(role_entry, "name"):
+                    role_names.append(role_entry.name)
 
             return {
                 "user_name": f"{user.first_name} {user.last_name}".strip() if user.first_name else user.email,
@@ -290,82 +405,271 @@ class ChatService(BaseService):
         else:
             return await self._process_rule_based(message, context)
 
+    async def execute_tool(
+        self,
+        *,
+        tool_name: str,
+        payload: Dict[str, Any],
+        user_id: UUID,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        playbook_id: Optional[UUID] = None,
+        locale: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Execute a registered tool on behalf of the chat agent."""
+
+        tool_context = self._build_tool_context(
+            user_id=user_id,
+            account_id=account_id,
+            workspace_id=workspace_id,
+            playbook_id=playbook_id,
+            locale=locale,
+        )
+
+        try:
+            result = await self._get_tool_registry().execute(tool_name, payload, tool_context)
+        except ToolExecutionError as exc:
+            self.logger.warning(
+                "Tool execution failed",
+                extra={
+                    "tool": tool_name,
+                    "code": exc.code,
+                    "details": exc.details,
+                    "user_id": str(user_id),
+                    "workspace_id": str(workspace_id) if workspace_id else None,
+                },
+            )
+            return {
+                "success": False,
+                "error": str(exc),
+                "code": exc.code,
+                "details": exc.details,
+            }
+        except Exception as exc:  # pragma: no cover - unexpected failure path
+            self.logger.exception(
+                "Unexpected tool execution error",
+                extra={
+                    "tool": tool_name,
+                    "user_id": str(user_id),
+                    "workspace_id": str(workspace_id) if workspace_id else None,
+                },
+            )
+            return {
+                "success": False,
+                "error": "Unexpected error during tool execution",
+                "code": "UNEXPECTED_TOOL_ERROR",
+                "details": {"error": str(exc)},
+            }
+
+        return {"success": True, "result": result}
+
+    async def list_accessible_tools(
+        self,
+        *,
+        user_id: UUID,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        playbook_id: Optional[UUID] = None,
+        locale: Optional[str] = None
+    ) -> Dict[str, Any]:
+        tools = await self._get_accessible_tools(
+            user_id=user_id,
+            account_id=account_id,
+            workspace_id=workspace_id,
+            playbook_id=playbook_id,
+            locale=locale,
+        )
+        return {"tools": tools}
+
+    async def _auto_execute_tool_from_intent(
+        self,
+        message: str,
+        context: Dict[str, Any],
+        agent,
+    ) -> Optional[ChatResponse]:
+        parsed_user = _parse_uuid(context.get("user_id")) or self.current_user_id
+        parsed_account = _parse_uuid(context.get("account_id"))
+        parsed_workspace = _parse_uuid(context.get("workspace_id"))
+
+        if not parsed_user or not parsed_account:
+            return None
+
+        self.logger.debug(
+            "CHAT: Attempting playbook agent intent handling",
+            extra={
+                "user_id": str(parsed_user),
+                "account_id": str(parsed_account),
+                "workspace_id": str(parsed_workspace) if parsed_workspace else None,
+                "playbook_id": context.get("playbook_id"),
+            },
+        )
+
+        agent_result = await agent.maybe_handle(
+            message,
+            user_id=parsed_user,
+            account_id=parsed_account,
+            workspace_id=parsed_workspace,
+            playbook_id=_parse_uuid(context.get("playbook_id")),
+            locale=context.get("locale"),
+            request_id=self.request_id,
+        )
+        if agent_result:
+            self.logger.info(
+                "🛠️ CHAT: Playbook agent matched intent and executed a tool",
+                extra={
+                    "user_id": str(parsed_user),
+                    "account_id": str(parsed_account),
+                    "workspace_id": str(parsed_workspace) if parsed_workspace else None,
+                    "playbook_id": context.get("playbook_id"),
+                    "auto_tool": agent_result.metadata.get("tools") if agent_result.metadata else None,
+                }
+            )
+        else:
+            self.logger.debug(
+                "CHAT: Playbook agent did not handle the message; continuing",
+                extra={
+                    "user_id": str(parsed_user),
+                    "account_id": str(parsed_account),
+                    "workspace_id": str(parsed_workspace) if parsed_workspace else None,
+                    "playbook_id": context.get("playbook_id"),
+                }
+            )
+        if agent_result:
+            return ChatResponse(
+                message=agent_result.message,
+                metadata=agent_result.metadata or {},
+            )
+        return None
+
+    def _resolve_playbook_agent(self, context: Dict[str, Any]):
+        playbook_id = context.get("playbook_id")
+        agent_registry = self._get_playbook_agents()
+        return agent_registry.get(playbook_id)
+
     async def _process_with_llm(
         self,
         message: str,
         context: Dict[str, Any]
     ) -> ChatResponse:
-        """Process message using actual LLM"""
+        """Process message using the shared LLM gateway client."""
 
-        # Log that we're using LangChain agent
         self.logger.debug(
-            "🤖 CHAT: Using LangChain agent for response",
+            "🔎 CHAT: Evaluating playbook agent before invoking LLM",
+            extra={
+                "user_id": context.get("user_id"),
+                "workspace_id": context.get("workspace_id"),
+                "playbook_id": context.get("playbook_id"),
+            }
+        )
+
+        conversation_id = f"chat_{context.get('user_id')}_{context.get('workspace_id')}"
+        chat_history = await self._get_chat_history(conversation_id)
+
+        history_lines: List[str] = []
+        for entry in chat_history[-10:]:
+            role = "User" if entry.get("role") == "human" else "Assistant"
+            content = entry.get("content", "").strip()
+            if content:
+                history_lines.append(f"{role}: {content}")
+        history_text = "\n".join(history_lines) if history_lines else "(No prior conversation.)"
+
+        try:
+            context_snapshot = json.dumps(context, default=str, indent=2)
+        except TypeError:
+            serializable_context = {k: str(v) for k, v in context.items()}
+            context_snapshot = json.dumps(serializable_context, indent=2)
+
+        tool_section = self._format_tool_instructions(context.get("tool_catalog", []))
+
+        prompt_parts = [
+            "You are SynteraIQ's virtual assistant. Provide concise, actionable answers grounded in "
+            "enterprise workflow and CapEx knowledge. Cite system capabilities when relevant.",
+        ]
+
+        playbook_agent = self._resolve_playbook_agent(context)
+        prompt_parts.extend(playbook_agent.get_system_prompt())
+
+        if tool_section:
+            prompt_parts.append(f"Available Tools:\n{tool_section}")
+
+        prompt_parts.append(f"Conversation History:\n{history_text}")
+        prompt_parts.append(f"User: {message}\nAssistant:")
+
+        prompt = "\n\n".join(prompt_parts)
+
+        auto_tool_response = await self._auto_execute_tool_from_intent(
+            message, context, playbook_agent
+        )
+        if auto_tool_response:
+            self.logger.info(
+                "✅ CHAT: Playbook agent satisfied the request via tool, skipping LLM",
+                extra={
+                    "user_id": context.get("user_id"),
+                    "workspace_id": context.get("workspace_id"),
+                    "playbook_id": context.get("playbook_id"),
+                }
+            )
+            return auto_tool_response
+
+        self.logger.info(
+            "🤖 CHAT: Falling back to LLM gateway",
             extra={
                 "message_length": len(message),
                 "user_id": context.get("user_id"),
+                "workspace_id": context.get("workspace_id"),
+                "playbook_id": context.get("playbook_id"),
                 "llm_used": True,
-                "response_type": "langchain_agent"
+                "response_type": "llm_gateway"
+            }
+        )
+
+        llm_request = LLMExecutorRequest(
+            task_type="conversation",
+            prompt=prompt,
+            conversation_id=conversation_id,
+            user_id=str(context.get("user_id")) if context.get("user_id") else None,
+            cache_enabled=False,
+            context={
+                "max_tokens": 900,
+                "temperature": 0.3
             }
         )
 
         try:
-            # Build conversation context for memory
-            conversation_id = f"chat_{context.get('user_id')}_{context.get('workspace_id')}"
-
-            # Get chat history for conversation continuity
-            chat_history = await self._get_chat_history(conversation_id)
-
-            # Add chat history to context
-            enhanced_context = {
-                **context,
-                "chat_history": chat_history,
-                "conversation_id": conversation_id
-            }
-
-            self.logger.info(f"💬 CHAT: Using conversation_id: {conversation_id}")
-            self.logger.info(f"📋 CHAT: Chat history has {len(chat_history)} messages")
-
-            # Use LangChain agent with enhanced context
-            result = await self.langchain_agent.process_message(message, enhanced_context)
-
-            if result.get("fallback", False):
-                # Fall back to rule -based if agent fails
-                self.logger.info("LangChain agent failed, falling back to rule-based")
-                return await self._process_rule_based(message, context)
-
-            # Save the interaction to maintain conversation history
-            await self._save_chat_interaction(conversation_id, message, result["output"])
-
-            # Generate suggestions
-            suggestions = await self._generate_llm_suggestions(message, context)
-
-            # Log the output being returned
-            output_message = result["output"]
-            self.logger.info(f"📤 CHAT: Returning LLM response, length: {len(output_message)}")
-            self.logger.debug(f"📤 CHAT: First 500 chars of response: {output_message[:500]}...")
-
-            dynamic_components = result.get("dynamic_components")
-            if not isinstance(dynamic_components, list):
-                dynamic_components = []
-
-            return ChatResponse(
-                message=output_message,
-                suggestions=suggestions,
-                actions=[],
-                metadata={
-                    "llm_used": True,
-                    "model": "langchain_agent",
-                    "tools_used": result.get("tools_used", []),
-                    "response_type": "langchain_agent",
-                    "conversation_id": conversation_id,
-                    "dynamic_components": dynamic_components
-                }
-            )
-
-        except Exception as e:
-            # Fall back to rule-based if LangChain fails
-            self.logger.error(f"LangChain unavailable, falling back to rule-based: {e}")
+            llm_result = await self._get_llm_client().execute(llm_request)
+        except Exception as exc:
+            self.logger.error(f"LLM gateway execution failed: {exc}", exc_info=True)
             return await self._process_rule_based(message, context)
+
+        if not llm_result.get("success"):
+            error_message = llm_result.get("error", "Unknown LLM gateway error")
+            self.logger.error(f"LLM gateway returned error: {error_message}")
+            return await self._process_rule_based(message, context)
+
+        output_message = (llm_result.get("content") or "").strip()
+        if not output_message:
+            self.logger.warning("LLM gateway returned empty response; falling back to rule-based answer")
+            return await self._process_rule_based(message, context)
+
+        await self._save_chat_interaction(conversation_id, message, output_message)
+
+        suggestions = await self._generate_llm_suggestions(message, context)
+
+        metadata = {
+            "llm_used": True,
+            "model": llm_result.get("model"),
+            "provider": llm_result.get("provider"),
+            "tokens": llm_result.get("tokens", {}),
+            "response_type": "llm_gateway",
+            "conversation_id": conversation_id
+        }
+
+        return ChatResponse(
+            message=output_message,
+            suggestions=suggestions,
+            actions=[],
+            metadata=metadata
+        )
 
     async def _process_rule_based(
         self,
@@ -913,3 +1217,85 @@ class ChatService(BaseService):
 
         except Exception as e:
             self.logger.error(f"Error saving chat interaction for {conversation_id}: {e}")
+
+
+def _auto_execute_tool_from_intent(message: str, context: Dict[str, Any]) -> Optional[ChatResponse]:
+    """
+    Attempts to automatically execute a tool based on the user's message intent.
+    This is a simplified example; in a real system, you'd use a more sophisticated
+    intent recognition model and tool registry metadata.
+    """
+    tool_registry = ToolRegistry(context["session"]) # Assuming session is available in context
+
+    # Example: If the message contains "pending approval", try to list proposals
+    if _contains_pending_phrase(message):
+        try:
+            tool_context = ToolContext(
+                user_id=context["user_id"],
+                account_id=context["account_id"],
+                workspace_id=context["workspace_id"],
+                playbook_id=context.get("playbook_id"),
+                request_id=context["request_id"],
+                locale=context.get("locale"),
+            )
+            result = tool_registry.execute("list_proposals", {"status": "pending_approval"}, tool_context)
+            if result.get("success") and result.get("result"):
+                proposals = result["result"].get("items", [])
+                if proposals:
+                    summary_lines = [
+                        "Here are the pending proposals I found:",
+                        ""
+                    ]
+                    for proposal in proposals[:10]:
+                        summary_lines.append(
+                            f"• {proposal.get('proposal_no', 'N/A')} – {proposal.get('name', 'Unnamed')}"
+                        )
+                    return ChatResponse(
+                        message="\n".join(summary_lines),
+                        metadata={
+                            "tool": "list_proposals",
+                            "auto_generated": True,
+                        },
+                    )
+        except ToolExecutionError as exc:
+            self.logger.warning(
+                "Tool execution failed during auto-intent",
+                extra={
+                    "tool": "list_proposals",
+                    "code": exc.code,
+                    "details": exc.details,
+                    "user_id": str(context.get("user_id")),
+                    "workspace_id": str(context.get("workspace_id")) if context.get("workspace_id") else None,
+                },
+            )
+        except Exception as exc:  # pragma: no cover - unexpected failure path
+            self.logger.exception(
+                "Unexpected error during auto-intent tool execution",
+                extra={
+                    "tool": "list_proposals",
+                    "user_id": str(context.get("user_id")),
+                    "workspace_id": str(context.get("workspace_id")) if context.get("workspace_id") else None,
+                },
+            )
+
+    return None
+
+
+def _contains_pending_phrase(text: str) -> bool:
+    lower_text = text.lower()
+    return any(phrase in lower_text for phrase in [
+        "pending proposal",
+        "pending approval",
+        "pending proposals",
+        "waiting for approval",
+        "on hold proposals",
+    ])
+
+
+def _parse_uuid(value: Optional[str]) -> Optional[UUID]:
+    if not value:
+        return None
+    try:
+        return UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return None

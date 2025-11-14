@@ -8,13 +8,13 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from llm import (
-    EnhancedLLMClient,
-    ContextAwareLLMClient,
-    OutputParser,
+from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
+from ai_platform.llm_gateway.parser.base import OutputFormat
+from ai_platform.llm_gateway.prompts.finops_adapter import (
+    CapExExtractor,
+    InvoiceExtractor,
+    DocumentExtractor,
 )
-from llm.prompts.finops.capex_prompts import CapExExtractor
-from llm.prompts.finops.extraction_prompts import InvoiceExtractor, DocumentExtractor
 
 from ai_platform.autofill.ports import (
     AutofillAgentPort,
@@ -201,11 +201,45 @@ class AutofillAgent(AutofillAgentPort):
             "proposal_number",
         ]
 
-        self.parser = OutputParser()
         self.capex_extractor = CapExExtractor()
         self.invoice_extractor = InvoiceExtractor()
         self.document_extractor = DocumentExtractor()
         self.confidence_calculator = FieldConfidenceCalculator()
+
+    def _schema_for_field(self, field_config: Dict[str, Any]) -> Dict[str, Any]:
+        field_type = (field_config or {}).get("type", "string")
+        if field_type == "number":
+            return {"type": ["number", "string", "null"]}
+        if field_type == "list":
+            return {"type": ["array", "null"], "items": {"type": ["string", "null"]}}
+        if field_type == "date":
+            return {"type": ["string", "null"], "format": "date"}
+        return {"type": ["string", "null"]}
+
+    def _build_schema_for_fields(self, field_ids: List[str], use_narrative_keys: bool = False) -> Dict[str, Any]:
+        properties: Dict[str, Any] = {}
+        for field_id in field_ids:
+            config = self.field_config_map.get(field_id, {})
+            key = self.narrative_keys.get(field_id, field_id) if use_narrative_keys else field_id
+            properties[key] = self._schema_for_field(config)
+        return {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": properties,
+            "additionalProperties": True,
+        }
+
+    def _extract_parsed_result(self, result: Dict[str, Any], filename: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+        parsed = result.get("parsed")
+        if parsed is None:
+            raw = result.get("content", "")
+            try:
+                parsed = json.loads(self._clean_llm_json(raw)) if raw else {}
+            except Exception as exc:
+                raise RuntimeError(f"Failed to parse LLM response for {filename}") from exc
+        if not isinstance(parsed, dict):
+            raise RuntimeError(f"Parsed LLM response for {filename} is not an object")
+        return parsed
 
     async def run(
         self,
@@ -213,6 +247,14 @@ class AutofillAgent(AutofillAgentPort):
         existing_data: Optional[Dict[str, Any]] = None,
         target_fields: Optional[List[str]] = None,
     ) -> AutofillResult:
+        if target_fields:
+            fields_to_extract = target_fields
+        else:
+            combined = self.structured_field_ids + self.legacy_fields
+            fields_to_extract = list(dict.fromkeys(combined))
+
+        structured_schema = self._build_schema_for_fields(fields_to_extract)
+
         extracted_data = []
         for payload in documents:
             logger.info("📄 Processing payload %s", payload.filename)
@@ -224,15 +266,9 @@ class AutofillAgent(AutofillAgentPort):
                 "extraction_method": payload.extraction_method.value,
                 "metadata": payload.metadata.dict(exclude_none=True),
             }
-            context = await self._extract_with_context(doc_dict)
+            context = await self._extract_with_context(doc_dict, structured_schema)
             if context:
                 extracted_data.append(context)
-
-        if target_fields:
-            fields_to_extract = target_fields
-        else:
-            combined = self.structured_field_ids + self.legacy_fields
-            fields_to_extract = list(dict.fromkeys(combined))
 
         field_extractions: Dict[str, Dict[str, Any]] = {}
         for field in fields_to_extract:
@@ -266,7 +302,7 @@ class AutofillAgent(AutofillAgentPort):
 
         return AutofillResult(fields=fields, metadata=metadata, suggestions=suggestions)
 
-    async def _extract_with_context(self, document: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    async def _extract_with_context(self, document: Dict[str, Any], schema: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         content = document.get("content", "")
         filename = document.get("filename", "")
         content_type = document.get("content_type", "")
@@ -314,14 +350,15 @@ class AutofillAgent(AutofillAgentPort):
             raise RuntimeError("LLM client is not initialized")
 
         try:
-            extracted_data = await self._call_llm(content, filename)
+            extracted_data = await self._call_llm(content, filename, schema)
         except Exception as exc:
             logger.error("LLM extraction failed for %s: %s", filename, exc, exc_info=True)
             raise
 
         if self._needs_narrative_enrichment(extracted_data):
             logger.info("📝 Running narrative enrichment for %s", filename)
-            await self._enrich_with_narrative_summary(content, extracted_data, extraction_context, filename)
+            narrative_schema = self._build_schema_for_fields(self.narrative_field_ids, use_narrative_keys=True)
+            await self._enrich_with_narrative_summary(content, extracted_data, extraction_context, filename, narrative_schema)
 
         return {
             "data": extracted_data,
@@ -340,9 +377,9 @@ class AutofillAgent(AutofillAgentPort):
                 return True
         return False
 
-    async def _enrich_with_narrative_summary(self, content: str, data: Dict[str, Any], context: Dict[str, Any], filename: str) -> None:
+    async def _enrich_with_narrative_summary(self, content: str, data: Dict[str, Any], context: Dict[str, Any], filename: str, schema: Dict[str, Any]) -> None:
         try:
-            summary = await self._call_llm_narrative(content, filename)
+            summary = await self._call_llm_narrative(content, filename, schema)
         except Exception as exc:
             logger.warning("Narrative enrichment failed for %s: %s", filename, exc)
             return
@@ -366,7 +403,7 @@ class AutofillAgent(AutofillAgentPort):
             if field_id not in narrative_fields:
                 narrative_fields.append(field_id)
 
-    async def _call_llm_narrative(self, content: str, filename: str) -> Optional[Dict[str, Any]]:
+    async def _call_llm_narrative(self, content: str, filename: str, schema: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if not self.narrative_field_ids:
             return None
 
@@ -387,13 +424,11 @@ Narrative:
 {content}
 """
 
-        from llm.client import LLMExecutorRequest
-        from llm import OutputFormat
-
         llm_request = LLMExecutorRequest(
             task_type="summary",
             prompt=prompt,
             output_format=OutputFormat.JSON,
+            schema=schema,
             context={
                 "temperature": 0.2,
                 "max_tokens": 800,
@@ -402,14 +437,13 @@ Narrative:
         )
 
         result_dict = await self.llm_client.execute(llm_request)
-        result = result_dict.get("content", "")
-        if not result:
+        if not result_dict.get("success"):
             return None
 
-        cleaned = self._clean_llm_json(result)
-        logger.info("🧩 Narrative summary for %s: %s", filename, cleaned)
-        return json.loads(cleaned)
-    async def _call_llm(self, content: str, filename: str) -> Optional[Dict[str, Any]]:
+        parsed = self._extract_parsed_result(result_dict, filename, schema)
+        logger.info("🧩 Narrative summary for %s: %s", filename, parsed)
+        return parsed
+    async def _call_llm(self, content: str, filename: str, schema: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         extraction_prompt = self.capex_extractor.extraction_template
         max_content_length = 8000
         if len(content) > max_content_length:
@@ -419,13 +453,11 @@ Narrative:
 
         formatted_prompt = extraction_prompt.template.format(document_content=truncated_content)
 
-        from llm.client import LLMExecutorRequest
-        from llm import OutputFormat
-
         llm_request = LLMExecutorRequest(
             task_type="extraction",
             prompt=formatted_prompt,
             output_format=OutputFormat.JSON,
+            schema=schema,
             context={
                 "temperature": extraction_prompt.temperature or 0.1,
                 "max_tokens": 4000,
@@ -434,17 +466,12 @@ Narrative:
         )
 
         result_dict = await self.llm_client.execute(llm_request)
-        result = result_dict.get("content", "")
-        if not result or "error" in result.lower():
+        if not result_dict.get("success"):
             raise RuntimeError(f"LLM returned invalid response for {filename}")
 
-        try:
-            import json
-            cleaned = self._clean_llm_json(result)
-            logger.info("🧩 Raw LLM payload for %s: %s", filename, cleaned)
-            return json.loads(cleaned)
-        except Exception as exc:
-            raise RuntimeError(f"Failed to parse LLM response for {filename}") from exc
+        parsed = self._extract_parsed_result(result_dict, filename, schema)
+        logger.info("🧩 Raw LLM payload for %s: %s", filename, parsed)
+        return parsed
 
     def _clean_llm_json(self, result: str) -> str:
         import re

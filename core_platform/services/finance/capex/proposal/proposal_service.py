@@ -1753,7 +1753,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             return ServiceResult.success_result(
                 message="Proposal submitted successfully",
                 data={
-            "proposal_id": str(proposal_id),
+                    "proposal_id": str(proposal_id),
                     "workflow_run_id": result.data.get("workflow_run_id"),
                     "cross_util_request_id": result.data.get("cross_util_request_id"),
                     "status": "submitted",
@@ -1820,12 +1820,12 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     before_allocated = after_allocated  # No change for draft
                     before_available = after_available + proposal.amount
 
-                    logger.info(
-                        f"  📊 Budget state: "
-                        f"reserved {before_reserved} → {after_reserved}, "
-                        f"allocated {before_allocated} → {after_allocated}, "
-                        f"available {before_available} → {after_available}"
-                    )
+                logger.info(
+                    f"  📊 Budget state: "
+                    f"reserved {before_reserved} → {after_reserved}, "
+                    f"allocated {before_allocated} → {after_allocated}, "
+                    f"available {before_available} → {after_available}"
+                )
             except Exception as e:
                 logger.warning(f"Could not capture budget state for audit: {e}")
 
@@ -1914,11 +1914,11 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     before_allocated = after_allocated - amount_diff
                     before_available = after_available + amount_diff
 
-                    logger.info(
-                        f"  📊 Audit state: "
-                        f"allocated {before_allocated} → {after_allocated}, "
-                        f"available {before_available} → {after_available}"
-                    )
+                logger.info(
+                    f"  📊 Audit state: "
+                    f"allocated {before_allocated} → {after_allocated}, "
+                    f"available {before_available} → {after_available}"
+                )
             except Exception as e:
                 logger.warning(f"Could not capture budget state for audit: {e}")
 
@@ -2000,11 +2000,11 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     before_allocated = after_allocated + proposal.amount
                     before_available = after_available - proposal.amount
 
-                    logger.info(
-                        f"  📊 Audit state: "
-                        f"allocated {before_allocated} → {after_allocated}, "
-                        f"available {before_available} → {after_available}"
-                    )
+                logger.info(
+                            f"  📊 Audit state: "
+                            f"allocated {before_allocated} → {after_allocated}, "
+                            f"available {before_available} → {after_available}"
+                        )
             except Exception as e:
                 logger.warning(f"Could not capture budget state for audit: {e}")
 

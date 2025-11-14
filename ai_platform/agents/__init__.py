@@ -1,8 +1,11 @@
 """
-Agent Framework
+Agent support package.
 
-Unified agent framework - all agents share same foundation.
+Exposes shared tooling and registries used by SynteraIQ agents.
 """
 
-__all__ = []
+from .playbook_agent import PlaybookAgentRegistry
+from .playbooks import CapExPlaybookAgent
+
+__all__ = ["PlaybookAgentRegistry", "CapExPlaybookAgent"]
 
