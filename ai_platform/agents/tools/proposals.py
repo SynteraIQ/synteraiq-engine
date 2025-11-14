@@ -842,6 +842,40 @@ Please try searching with a different proposal name or check the list above."""
 
         return None
 
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        """Provide user-facing fallback text for edit requests."""
+        if not isinstance(result, dict):
+            return None
+
+        proposal_name = result.get("proposal_name") or "the proposal"
+        message = (result.get("message") or "").strip()
+        dynamic_components = result.get("dynamic_components") or []
+
+        lines: List[str] = []
+        if message:
+            lines.append(message)
+
+        has_form_component = any(
+            isinstance(component, dict) and component.get("component_type") == "form-proposal"
+            for component in dynamic_components
+        )
+
+        if has_form_component:
+            lines.append("Update the fields in the edit form component and submit when ready.")
+        elif not message:
+            lines.append(
+                f"I couldn't show an edit form for '{proposal_name}'. "
+                "Make sure the proposal exists or try listing proposals before editing."
+            )
+
+        if not lines:
+            return (
+                f"I couldn't load the edit form for '{proposal_name}'. "
+                "Please double-check the proposal name and try again."
+            )
+
+        return "\n\n".join(lines)
+
 
 class ProposalWorkflowStepActionTool(BaseTool):
     """Initiate workflow step actions (reject/hold/release) on proposals.
