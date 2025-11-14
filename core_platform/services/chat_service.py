@@ -252,13 +252,12 @@ class ChatService(BaseService):
         dynamic_components = response.dynamic_components or []
 
         logger.info(
-            f"📊 CHAT_SERVICE: Preparing response dictionary",
-            extra={
-                "response_has_dynamic_components_attr": hasattr(response, 'dynamic_components'),
-                "dynamic_components_from_response": response.dynamic_components if hasattr(response, 'dynamic_components') else None,
-                "dynamic_components_count": len(dynamic_components),
-                "metadata_keys": list(response_metadata.keys()),
-            }
+            f"📊 CHAT_SERVICE: Preparing response dictionary"
+        )
+        
+        logger.info(
+            f"response_dynamic_components: {response.dynamic_components if response.dynamic_components else None}",
+            f"dynamic_components_count: {len(response.dynamic_components)}"
         )
 
         response_metadata.update({
