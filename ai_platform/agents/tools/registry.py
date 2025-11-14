@@ -219,7 +219,29 @@ class ToolRegistry:
                 details={"error": str(exc)},
             ) from exc
 
-        return result.model_dump()
+        # Log before model_dump
+        if hasattr(result, 'dynamic_components'):
+            logger.info(
+                f"📦 REGISTRY: Tool '{descriptor.name}' result has dynamic_components attribute",
+                extra={
+                    "tool_name": descriptor.name,
+                    "has_dynamic_components": hasattr(result, 'dynamic_components'),
+                    "dynamic_components_value": getattr(result, 'dynamic_components', None),
+                    "dynamic_components_count": len(getattr(result, 'dynamic_components', [])),
+                }
+            )
+
+        raw_result = result.model_dump()
+        logger.info(
+            f"📤 REGISTRY: Returning dumped result for tool '{descriptor.name}'",
+            extra={
+                "tool_name": descriptor.name,
+                "result_keys": list(raw_result.keys()) if isinstance(raw_result, dict) else [],
+                "has_dynamic_components_key": "dynamic_components" in raw_result if isinstance(raw_result, dict) else False,
+                "dynamic_components_in_result": raw_result.get("dynamic_components") if isinstance(raw_result, dict) else None,
+            }
+        )
+        return raw_result
 
     def get_tool_instance(self, name: str) -> BaseTool:
         descriptor = self._tools.get(name)

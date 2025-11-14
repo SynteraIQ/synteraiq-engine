@@ -9,6 +9,9 @@ Clean architecture implementation:
 
 from typing import Any, Dict, List, Type
 from datetime import datetime, timezone
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class ChatMapper:
@@ -37,13 +40,31 @@ class ChatMapper:
         else:
             metadata = {}
 
+        logger.info(
+            f"🗺️ MAPPER: Received response_data in to_message_response_dict",
+            extra={
+                "response_data_keys": list(response_data.keys()) if isinstance(response_data, dict) else [],
+                "has_dynamic_components": "dynamic_components" in response_data if isinstance(response_data, dict) else False,
+                "dynamic_components_value": response_data.get("dynamic_components") if isinstance(response_data, dict) else None,
+            }
+        )
+
         dynamic_components = response_data.get("dynamic_components")
         if not isinstance(dynamic_components, list):
             dynamic_components = metadata.pop("dynamic_components", [])
         else:
             metadata.pop("dynamic_components", None)
 
-        return {
+        logger.info(
+            f"📋 MAPPER: Extracted dynamic_components for response",
+            extra={
+                "dynamic_components_extracted": dynamic_components,
+                "dynamic_components_count": len(dynamic_components) if isinstance(dynamic_components, list) else 0,
+                "dynamic_components_source": "response_data" if isinstance(response_data.get("dynamic_components"), list) else "metadata",
+            }
+        )
+
+        final_response = {
             "success": True,
             "response": {
                 "id": f"msg-{datetime.now(timezone.utc).timestamp()}",
@@ -55,6 +76,17 @@ class ChatMapper:
             },
             "session_id": session_id
         }
+
+        logger.info(
+            f"✅ MAPPER: Final response constructed",
+            extra={
+                "final_response_has_dynamic_components": "dynamic_components" in final_response.get("response", {}),
+                "final_dynamic_components": final_response.get("response", {}).get("dynamic_components"),
+                "final_dynamic_components_count": len(final_response.get("response", {}).get("dynamic_components", [])),
+            }
+        )
+
+        return final_response
 
     @staticmethod
     def to_agents_response_dict() -> Dict[str, Any]:

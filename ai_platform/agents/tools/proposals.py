@@ -11,6 +11,8 @@ from core_platform.services.finance.capex import CapExProposalService
 from core_platform.dynamic_components import build_dynamic_component
 from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
 from pydantic import Field
+
+from flow.tools.registry import logger
 from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
 
 
@@ -84,6 +86,7 @@ class ListProposalsTool(BaseTool):
             limit=payload.limit,
             offset=payload.offset,
         )
+        logger.info(f"list proposal tool List proposals result: {result}")
 
         if not result.success:
             raise ToolExecutionError(
@@ -103,6 +106,14 @@ class ListProposalsTool(BaseTool):
                     data=serialized_items,
                 )
             )
+        logger.info(
+            f"✅ TOOL OUTPUT: list_proposals - dynamic_components created with {len(dynamic_components)} component(s)",
+            extra={
+                "component_count": len(dynamic_components),
+                "component_types": [dc.get("type") for dc in dynamic_components],
+                "items_count": len(serialized_items),
+            }
+        )
 
         return ListProposalsOutput(
             items=serialized_items,
