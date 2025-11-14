@@ -640,7 +640,7 @@ class CapExProposalWorkflowLifecycleHandler:
                 try:
                     logger.info(
                         f"  🔓 Releasing allocation: {allocation.id} | "
-                        f"amount={allocation.amount} | donor_budget={allocation.donor_budget_id}"
+                        f"amount={allocation.allocated_amount} | donor_budget={allocation.donor_budget_id}"
                     )
 
                     await self.budget_mutation_service.release_cross_util_allocation(
