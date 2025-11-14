@@ -14,6 +14,13 @@ class ProposalCategory(str, Enum):
     UNBUDGETED = "unbudgeted"
 
 
+class WorkflowStepAction(str, Enum):
+    """Valid workflow step actions"""
+    REJECT = "reject"
+    HOLD = "hold"
+    RELEASE = "release"
+
+
 class ProposalInitialData(BaseModel):
     """Initial data for pre-filling proposal form fields"""
     category: Optional[ProposalCategory] = Field(
@@ -103,3 +110,14 @@ class ProposalInitialData(BaseModel):
             return None
 
         return v
+
+
+class ProposalWorkflowStepActionInput(BaseModel):
+    """Input for workflow step action on a proposal"""
+    workflow_run_id: str = Field(description="Workflow run ID (UUID)")
+    step_id: str = Field(description="Step ID (UUID)")
+    proposal_name: str = Field(description="Name of the proposal")
+    proposal_id: str = Field(description="Proposal ID (UUID)")
+    action: WorkflowStepAction = Field(description="Action:'reject', 'hold', or 'release'")
+    workspace_id: Optional[str] = Field(default=None, description="Workspace ID")
+    account_id: str = Field(description="Account ID")
