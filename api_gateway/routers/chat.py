@@ -24,7 +24,7 @@ from api_gateway.middleware.cache import add_cache_headers, CacheControl
 from api_gateway.middleware.rate_limit import limiter
 from api_gateway.utils.background import run_in_background, task_manager
 from core_platform.db.async_session import get_async_session
-from core_platform.services.chat_service import ChatService
+from core_platform.services.chat_service import ChatService, ChatServiceError
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 
 logger = logging.getLogger(__name__)
@@ -110,18 +110,35 @@ async def send_message(
             }
         )
 
-        # Initialize chat service
-        chat_service = ChatService(session)
+        chat_service = ChatService(session, current_user_id=current_user.id, request_id=request_id)
 
-        # Process message using service (synchronous for MVP)
-        response_data = await chat_service.process_message(
-            message=message,
-            agent_type=agent_type,
-            workspace_id=workspace_id,
-            user_id=user_id,
-            account_id=account_id,
-            context=validated_data.get("context", {})
-        )
+        try:
+            response_data = await chat_service.process_message(
+                message=message,
+                agent_type=agent_type,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                account_id=account_id,
+                context=validated_data.get("context", {})
+            )
+        except ChatServiceError as exc:
+            logger.warning(
+                "Chat service error",
+                extra={
+                    "request_id": request_id,
+                    "user_id": str(user_id),
+                    "workspace_id": str(workspace_id),
+                    "code": exc.code,
+                },
+            )
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={
+                    "message": exc.message,
+                    "code": exc.code,
+                    "details": exc.details,
+                },
+            ) from exc
 
         # Audit log chat interaction
         audit_logger.log(
@@ -198,6 +215,7 @@ async def list_chat_tools(
             "user_id": str(current_user.id),
             "account_id": str(current_user.account_id),
             "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
+            "request_id": request_id,
         }
     )
 
@@ -217,13 +235,32 @@ async def list_chat_tools(
         request_id=request_id
     )
 
-    tools_response = await chat_service.list_accessible_tools(
-        user_id=current_user.id,
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
-        playbook_id=playbook_uuid,
-        locale=locale,
-    )
+    try:
+        tools_response = await chat_service.list_accessible_tools(
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            workspace_id=current_user.workspace_id,
+            playbook_id=playbook_uuid,
+            locale=locale,
+        )
+    except ChatServiceError as exc:
+        logger.warning(
+            "Chat service error while listing tools",
+            extra={
+                "request_id": request_id,
+                "user_id": str(current_user.id),
+                "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
+                "code": exc.code,
+            },
+        )
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "message": exc.message,
+                "code": exc.code,
+                "details": exc.details,
+            },
+        ) from exc
 
     return ChatMapper.to_tool_list_response(tools_response.get("tools", []))
 
@@ -265,18 +302,39 @@ async def execute_chat_tool(
             "tool": tool_name,
             "user_id": str(current_user.id),
             "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
+            "request_id": request_id,
         }
     )
 
-    result = await chat_service.execute_tool(
-        tool_name=tool_name,
-        payload=payload,
-        user_id=current_user.id,
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
-        playbook_id=playbook_id,
-        locale=locale,
-    )
+    try:
+        result = await chat_service.execute_tool(
+            tool_name=tool_name,
+            payload=payload,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            workspace_id=current_user.workspace_id,
+            playbook_id=playbook_id,
+            locale=locale,
+        )
+    except ChatServiceError as exc:
+        logger.warning(
+            "Chat service error while executing tool",
+            extra={
+                "tool": tool_name,
+                "request_id": request_id,
+                "user_id": str(current_user.id),
+                "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
+                "code": exc.code,
+            },
+        )
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "message": exc.message,
+                "code": exc.code,
+                "details": exc.details,
+            },
+        ) from exc
 
     if not result.get("success"):
         error_code = result.get("code", "TOOL_EXECUTION_ERROR")
