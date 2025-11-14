@@ -16,6 +16,7 @@ from core_platform.constants import (
     STEP_STATUS_SEMANTIC_MAP,
     STEP_STATUS_STYLE_MAP,
     StepStatusEnum,
+    get_currency_symbol,
 )
 
 
@@ -251,35 +252,38 @@ class BaseDisplayMapper:
         Returns:
             Formatted currency string
         """
+        # Get currency symbol from constants module
+        symbol = get_currency_symbol(currency)
+
         if amount is None:
-            return f"{'₹' if currency == 'INR' else currency} 0"
+            return f"{symbol} 0"
 
         # Convert to float if it's a Decimal
         if isinstance(amount, Decimal):
             amount = float(amount)
         elif not isinstance(amount, (int, float)):
-            return f"{'₹' if currency == 'INR' else currency} 0"
+            return f"{symbol} 0"
 
         if currency == "INR":
             # Amount is already stored in Lakhs, just add the suffix
             if amount >= 100:  # 100 Lakhs = 1 Crore
-                return f"₹{amount/100:.1f}Cr"
+                return f"{symbol}{amount/100:.1f}Cr"
             elif amount > 0:
                 # For any positive amount, show as Lakhs
-                return f"₹{amount:.1f}L"
+                return f"{symbol}{amount:.1f}L"
             else:
-                return f"₹0"
+                return f"{symbol}0"
         elif currency == "USD":
             if amount >= 1000000:
-                return f"${amount/1000000:.1f}M"
+                return f"{symbol}{amount/1000000:.1f}M"
             elif amount >= 1000:
-                return f"${amount/1000:.1f}K"
+                return f"{symbol}{amount/1000:.1f}K"
             else:
-                return f"${amount:,.2f}"
+                return f"{symbol}{amount:,.2f}"
         elif currency == "EUR":
-            return f"€{amount:,.2f}"
+            return f"{symbol}{amount:,.2f}"
         elif currency == "GBP":
-            return f"£{amount:,.2f}"
+            return f"{symbol}{amount:,.2f}"
         else:
             return f"{currency} {amount:,.2f}"
 
@@ -295,24 +299,27 @@ class BaseDisplayMapper:
         Returns:
             Full formatted currency string
         """
+        # Get currency symbol from constants module
+        symbol = get_currency_symbol(currency)
+
         if amount is None:
-            return f"{'₹' if currency == 'INR' else currency} 0"
+            return f"{symbol} 0"
 
         # Convert to float if it's a Decimal
         if isinstance(amount, Decimal):
             amount = float(amount)
         elif not isinstance(amount, (int, float)):
-            return f"{'₹' if currency == 'INR' else currency} 0"
+            return f"{symbol} 0"
 
         # TODO: Implement proper Indian comma notation (##,##,###)
         if currency == "INR":
-            return f"₹{amount:,.0f}"
+            return f"{symbol}{amount:,.0f}"
         elif currency == "USD":
-            return f"${amount:,.2f}"
+            return f"{symbol}{amount:,.2f}"
         elif currency == "EUR":
-            return f"€{amount:,.2f}"
+            return f"{symbol}{amount:,.2f}"
         elif currency == "GBP":
-            return f"£{amount:,.2f}"
+            return f"{symbol}{amount:,.2f}"
         else:
             return f"{currency} {amount:,.2f}"
 
