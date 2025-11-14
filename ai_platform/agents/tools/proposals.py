@@ -584,8 +584,6 @@ class CreateProposalTool(BaseTool):
         start_date = _extract_date(message, START_DATE_KEYWORDS)
         end_date = _extract_date(message, END_DATE_KEYWORDS)
 
-        if not start_date or not end_date:
-           
         if start_date:
             parsed["proposed_start_date"] = start_date
         if end_date:
