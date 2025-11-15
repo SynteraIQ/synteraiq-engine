@@ -106,6 +106,12 @@ class Settings(BaseSettings):
     CACHE_RBAC_TTL: int = int(os.getenv("CACHE_RBAC_TTL", "1800"))  # 30 minutes
     CACHE_LLM_TTL: int = int(os.getenv("CACHE_LLM_TTL", "7200"))  # 2 hours
     CACHE_ENABLED: bool = os.getenv("CACHE_ENABLED", "true").lower() == "true"
+    CHAT_CACHE_ENABLED: bool = os.getenv("CHAT_CACHE_ENABLED", "true").lower() == "true"
+    CHAT_TOOL_CACHE_ENABLED: bool = os.getenv("CHAT_TOOL_CACHE_ENABLED", "true").lower() == "true"
+    CHAT_LLM_CACHE_ENABLED: bool = os.getenv("CHAT_LLM_CACHE_ENABLED", "false").lower() == "true"
+    CHAT_CACHE_NAMESPACE: str = os.getenv("CHAT_CACHE_NAMESPACE", "chat")
+    CHAT_CACHE_TOOL_TTL: int = int(os.getenv("CHAT_CACHE_TOOL_TTL", "300"))  # 5 minutes
+    CHAT_CACHE_LLM_TTL: int = int(os.getenv("CHAT_CACHE_LLM_TTL", "0"))  # disabled by default
 
     # Azure SSO Configuration
     AZURE_TENANT_ID: Optional[str] = os.getenv("AZURE_TENANT_ID")

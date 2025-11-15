@@ -79,8 +79,9 @@ class ListBudgetMovementsTool(BaseTool):
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
-        keywords = ("budget movement", "budget transfer", "budget reallocation", "budget shift")
-        if not any(keyword in lower for keyword in keywords):
+        if "budget" not in lower or not any(
+            word in lower for word in ("movement", "transfer", "shift", "reallocation", "reservation")
+        ):
             return None
 
         payload: Dict[str, Any] = {}
