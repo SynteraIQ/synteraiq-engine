@@ -29,10 +29,10 @@ from decimal import Decimal
 from uuid import UUID
 from sqlalchemy import Column, Integer, String, DECIMAL, TIMESTAMP, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
-from core_platform.db.base import Base
+from core_platform.entities.base import BaseEntity
 
 
-class AOPProjectYearView(Base):
+class AOPProjectYearView(BaseEntity):
     """
     SQLAlchemy mapping for aop_project_years_with_budget VIEW.
 
@@ -57,14 +57,11 @@ class AOPProjectYearView(Base):
     planned = Column(DECIMAL(15, 2), nullable=False, default=0)
     approved = Column(DECIMAL(15, 2), nullable=False, default=0)
     actuals_till_date = Column(DECIMAL(15, 2), nullable=False, default=0)
+    estimate = Column(DECIMAL(15, 2), nullable=False, default=0)
     likely = Column(DECIMAL(15, 2), nullable=False, default=0)
 
     # Upload metadata
     upload_unit = Column(String(10), nullable=False, default='L')
-
-    # Currency
-    currency = Column(String(3), nullable=False, default='INR')
-    exchange_rate = Column(DECIMAL(10, 4), nullable=False, default=1.0)
 
     # Audit fields
     created_at = Column(TIMESTAMP(timezone=True), nullable=False)
