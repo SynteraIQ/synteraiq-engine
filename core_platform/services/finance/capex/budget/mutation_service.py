@@ -108,17 +108,10 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        # TODO: [TECHNICAL DEBT] Remove this AOP update when refactoring to single source of truth
+        # ✅ REFACTORING COMPLETE: Removed dual update to aop_project_years
         # See docs/architecture/BUDGET_TRACKING_REFACTORING.md
-        # Currently updates both budget_allocations (source of truth) and aop_project_years (reporting layer)
-        # This creates dual tracking issues. Target: Make aop_project_years a computed/derived view.
-        # Update project year reserved amount
-        if allocation.aop_project_id:
-            await self.project_service.adjust_reserved_amount(
-                allocation.aop_project_id,
-                allocation.fiscal_year,
-                amount,
-            )
+        # aop_project_years.reserved_amount is now computed from budget_allocations via view
+        # Migration: 983538b9bdbf (created aop_project_years_with_budget view)
 
         self.log_info(
             "Budget reserved",
@@ -183,14 +176,8 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        # TODO: [TECHNICAL DEBT] Remove this AOP update when refactoring to single source of truth
-        # See docs/architecture/BUDGET_TRACKING_REFACTORING.md
-        if allocation.aop_project_id:
-            await self.project_service.adjust_reserved_amount(
-                allocation.aop_project_id,
-                allocation.fiscal_year,
-                delta,
-            )
+        # ✅ REFACTORING COMPLETE: Removed dual update to aop_project_years
+        # aop_project_years.reserved_amount is now computed from budget_allocations
 
         self.log_info(
             "Budget reservation adjusted",
@@ -251,12 +238,8 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        if allocation.aop_project_id:
-            await self.project_service.adjust_reserved_amount(
-                allocation.aop_project_id,
-                allocation.fiscal_year,
-                -reservation.amount,
-            )
+        # ✅ REFACTORING COMPLETE: Removed dual update to aop_project_years
+        # aop_project_years.reserved_amount is now computed from budget_allocations
 
         self.log_info(
             "Budget reservation released",
@@ -319,20 +302,8 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        # TODO: [TECHNICAL DEBT] Remove these AOP updates when refactoring to single source of truth
-        # See docs/architecture/BUDGET_TRACKING_REFACTORING.md
-        # This converts reserved→allocated in both tables (dual update)
-        if allocation.aop_project_id:
-            await self.project_service.adjust_reserved_amount(
-                allocation.aop_project_id,
-                allocation.fiscal_year,
-                -reservation.amount,
-            )
-            await self.project_service.adjust_allocated_amount(
-                allocation.aop_project_id,
-                allocation.fiscal_year,
-                reservation.amount,
-            )
+        # ✅ REFACTORING COMPLETE: Removed dual updates to aop_project_years
+        # aop_project_years.reserved_amount and allocated_amount are now computed from budget_allocations
 
         self.log_info(
             "Budget allocation confirmed",
@@ -425,21 +396,8 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         self.session.add(donor_movement)
         self.session.add(recipient_movement)
 
-        # TODO: [TECHNICAL DEBT] Remove these AOP updates when refactoring to single source of truth
-        # See docs/architecture/BUDGET_TRACKING_REFACTORING.md
-        # This transfers allocated amounts between projects in both tables (dual update)
-        if donor.aop_project_id:
-            await self.project_service.adjust_allocated_amount(
-                donor.aop_project_id,
-                donor.fiscal_year,
-                -amount,
-            )
-        if recipient.aop_project_id:
-            await self.project_service.adjust_allocated_amount(
-                recipient.aop_project_id,
-                recipient.fiscal_year,
-                amount,
-            )
+        # ✅ REFACTORING COMPLETE: Removed dual updates to aop_project_years
+        # aop_project_years.allocated_amount is now computed from budget_allocations
 
         self.log_info(
             "Budget transferred",
@@ -510,12 +468,8 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        if donor_allocation.aop_project_id:
-            await self.project_service.adjust_reserved_amount(
-                donor_allocation.aop_project_id,
-                donor_allocation.fiscal_year,
-                amount,
-            )
+        # ✅ REFACTORING COMPLETE: Removed dual update to aop_project_years
+        # aop_project_years.reserved_amount is now computed from budget_allocations
 
         self.log_info(
             "Cross-utilization allocation reserved",
@@ -578,12 +532,9 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        if donor_allocation.aop_project_id:
-            await self.project_service.adjust_reserved_amount(
-                donor_allocation.aop_project_id,
-                donor_allocation.fiscal_year,
-                -reservation.amount,
-            )
+        # ✅ REFACTORING COMPLETE: Removed dual update to aop_project_years
+        # aop_project_years.reserved_amount is now computed from budget_allocations via view
+        # The view (aop_project_years_with_budget) automatically reflects this reservation release
 
         self.log_info(
             "Cross-utilization allocation reservation released",

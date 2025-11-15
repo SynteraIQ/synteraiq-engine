@@ -53,22 +53,32 @@ class AOPProjectPortAdapter(AOPProjectPort):
         fiscal_year: int,
         delta: Decimal,
     ) -> AOPProjectYear:
-        project_year = await self._get_project_year(project_id, fiscal_year)
+        """
+        DEPRECATED: This method is no longer needed after budget tracking refactoring.
 
-        before = Decimal(str(project_year.reserved_amount or 0))
-        project_year.reserved_amount = self._clamp_non_negative(before + Decimal(str(delta)))
+        reserved_amount is now computed from budget_allocations table via the
+        aop_project_years_with_budget database view. Direct updates to aop_project_years
+        table are no longer required.
 
-        logger.debug(
-            "Adjusted AOP reserved amount",
+        Migration: 983538b9bdbf_add_budget_allocations_performance_indexes.py
+        View: aop_project_years_with_budget
+        Entity: AOPProjectYearView
+
+        This method is kept for backwards compatibility during transition period.
+        All callers have been removed in the budget tracking refactoring.
+        """
+        logger.warning(
+            "adjust_reserved_amount() is DEPRECATED - reserved_amount is now computed from budget_allocations view",
             extra={
                 "project_id": str(project_id),
                 "fiscal_year": fiscal_year,
-                "before_reserved": str(before),
                 "delta": str(delta),
-                "after_reserved": str(project_year.reserved_amount),
-            },
+            }
         )
 
+        # NO-OP: reserved_amount is now computed, not stored
+        # Return project year without modification
+        project_year = await self._get_project_year(project_id, fiscal_year)
         return project_year
 
     async def adjust_allocated_amount(
@@ -77,22 +87,32 @@ class AOPProjectPortAdapter(AOPProjectPort):
         fiscal_year: int,
         delta: Decimal,
     ) -> AOPProjectYear:
-        project_year = await self._get_project_year(project_id, fiscal_year)
+        """
+        DEPRECATED: This method is no longer needed after budget tracking refactoring.
 
-        before = Decimal(str(project_year.allocated_amount or 0))
-        project_year.allocated_amount = self._clamp_non_negative(before + Decimal(str(delta)))
+        allocated_amount is now computed from budget_allocations table via the
+        aop_project_years_with_budget database view. Direct updates to aop_project_years
+        table are no longer required.
 
-        logger.debug(
-            "Adjusted AOP allocated amount",
+        Migration: 983538b9bdbf_add_budget_allocations_performance_indexes.py
+        View: aop_project_years_with_budget
+        Entity: AOPProjectYearView
+
+        This method is kept for backwards compatibility during transition period.
+        All callers have been removed in the budget tracking refactoring.
+        """
+        logger.warning(
+            "adjust_allocated_amount() is DEPRECATED - allocated_amount is now computed from budget_allocations view",
             extra={
                 "project_id": str(project_id),
                 "fiscal_year": fiscal_year,
-                "before_allocated": str(before),
                 "delta": str(delta),
-                "after_allocated": str(project_year.allocated_amount),
-            },
+            }
         )
 
+        # NO-OP: allocated_amount is now computed, not stored
+        # Return project year without modification
+        project_year = await self._get_project_year(project_id, fiscal_year)
         return project_year
 
     async def refresh_from_import(
