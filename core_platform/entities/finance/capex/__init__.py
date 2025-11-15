@@ -3,6 +3,7 @@ CapEx entities module.
 """
 
 from .aop_project import AOPProject, AOPProjectYear
+from .aop_project_year_view import AOPProjectYearView
 from .aop_upload_history import AOPUploadHistory
 from .capex_proposal import CapExProposal
 from .capex_attachment import CapExAttachment
@@ -14,6 +15,7 @@ from .budget_movement import CapExBudgetMovement
 __all__ = [
     "AOPProject",
     "AOPProjectYear",
+    "AOPProjectYearView",  # NEW: View with computed budget fields
     "AOPUploadHistory",
     "CapExProposal",
     "CapExAttachment",
