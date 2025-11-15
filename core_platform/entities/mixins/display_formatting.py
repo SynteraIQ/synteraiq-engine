@@ -130,39 +130,46 @@ class DisplayFormattingMixin:
     
     def format_currency_display(self, amount_field_name: str, currency: str = "INR") -> str:
         """
-        Format a currency field for display.
-        
+        Format a currency field for display using currency-aware formatting.
+
+        Automatically formats based on currency code:
+        - INR: ₹50L, ₹5Cr (Indian notation with units)
+        - USD: $50,000 (absolute with commas)
+        - EUR: €50,000 (absolute with commas)
+        - GBP: £50,000 (absolute with commas)
+
         Args:
-            amount_field_name: Name of the amount attribute
+            amount_field_name: Name of the amount attribute (absolute value)
             currency: Currency code (default: INR)
-            
+
         Returns:
-            Formatted currency like "INR 1,50,000" or "USD 1,500.00"
+            Formatted currency like "₹50L", "$50,000", etc.
         """
+        from core_platform.constants.currency import format_amount_with_unit, get_currency_symbol
+
         if not hasattr(self, amount_field_name):
-            return f"{currency} 0.00"
-            
+            symbol = get_currency_symbol(currency)
+            return f"{symbol}0"
+
         amount = getattr(self, amount_field_name)
         if amount is None:
-            return f"{currency} 0.00"
-            
+            symbol = get_currency_symbol(currency)
+            return f"{symbol}0"
+
         # Convert to float if it's a Decimal
         if isinstance(amount, Decimal):
             amount = float(amount)
         elif not isinstance(amount, (int, float)):
-            return f"{currency} 0.00"
-        
-        if currency == "INR":
-            # Indian number format with lacs/crores
-            if amount >= 10000000:  # 1 crore
-                return f"INR {amount/10000000:.2f} Cr"
-            elif amount >= 100000:  # 1 lac
-                return f"INR {amount/100000:.2f} L"
-            else:
-                return f"INR {amount:,.2f}"
-        else:
-            # Standard international format
-            return f"{currency} {amount:,.2f}"
+            symbol = get_currency_symbol(currency)
+            return f"{symbol}0"
+
+        # Use centralized currency formatting
+        return format_amount_with_unit(
+            amount,
+            currency_code=currency,
+            include_symbol=True,
+            decimals=2
+        )
     
     def get_fiscal_year_display(self, year_field_name: str) -> str:
         """
