@@ -37,6 +37,10 @@ class CurrentUser(BaseModel):
     account_timezone: str = "Asia/Kolkata"  # From Account.timezone
     locale: str = "en-IN"  # From Account.language
 
+    # Number formatting settings (derived from currency)
+    number_format: str = "indian"  # indian | international | absolute (from currency mapping)
+    currency_unit: str = "lakhs"  # lakhs | absolute | millions (from currency mapping)
+
     @field_validator('workspace_id', mode='before')
     @classmethod
     def validate_workspace_id(cls, v):
@@ -144,6 +148,8 @@ async def get_current_user(
         currency_symbol = "₹"
         account_timezone = "Asia/Kolkata"
         locale = "en-IN"
+        number_format = "indian"
+        currency_unit = "lakhs"
 
         try:
             # Get account entity to fetch settings
@@ -153,12 +159,19 @@ async def get_current_user(
 
             if account:
                 # Get currency config from constants module
-                from core_platform.constants import get_currency_symbol, get_currency_locale
+                from core_platform.constants import (
+                    get_currency_symbol,
+                    get_currency_locale,
+                    get_number_format,
+                    get_currency_unit
+                )
 
                 account_currency = account.currency or "INR"
                 currency_symbol = get_currency_symbol(account_currency)
                 account_timezone = account.timezone or "Asia/Kolkata"
                 locale = account.language or get_currency_locale(account_currency)
+                number_format = get_number_format(account_currency)
+                currency_unit = get_currency_unit(account_currency)
 
         except Exception as e:
             # If account settings fetch fails, continue with defaults
@@ -182,7 +195,9 @@ async def get_current_user(
             account_currency=account_currency,
             currency_symbol=currency_symbol,
             account_timezone=account_timezone,
-            locale=locale
+            locale=locale,
+            number_format=number_format,
+            currency_unit=currency_unit
         )
 
     except Exception as e:
@@ -290,6 +305,8 @@ async def get_current_user_for_download(
         currency_symbol = "₹"
         account_timezone = "Asia/Kolkata"
         locale = "en-IN"
+        number_format = "indian"
+        currency_unit = "lakhs"
 
         try:
             # Get account entity to fetch settings
@@ -299,12 +316,19 @@ async def get_current_user_for_download(
 
             if account:
                 # Get currency config from constants module
-                from core_platform.constants import get_currency_symbol, get_currency_locale
+                from core_platform.constants import (
+                    get_currency_symbol,
+                    get_currency_locale,
+                    get_number_format,
+                    get_currency_unit
+                )
 
                 account_currency = account.currency or "INR"
                 currency_symbol = get_currency_symbol(account_currency)
                 account_timezone = account.timezone or "Asia/Kolkata"
                 locale = account.language or get_currency_locale(account_currency)
+                number_format = get_number_format(account_currency)
+                currency_unit = get_currency_unit(account_currency)
 
         except Exception as e:
             # If account settings fetch fails, continue with defaults
@@ -328,7 +352,9 @@ async def get_current_user_for_download(
             account_currency=account_currency,
             currency_symbol=currency_symbol,
             account_timezone=account_timezone,
-            locale=locale
+            locale=locale,
+            number_format=number_format,
+            currency_unit=currency_unit
         )
 
     except HTTPException:
@@ -465,15 +491,24 @@ async def get_current_user_with_db(
         currency_symbol = "₹"
         account_timezone = "Asia/Kolkata"
         locale = "en-IN"
+        number_format = "indian"
+        currency_unit = "lakhs"
 
         if account:
             # Get currency config from constants module
-            from core_platform.constants import get_currency_symbol, get_currency_locale
+            from core_platform.constants import (
+                get_currency_symbol,
+                get_currency_locale,
+                get_number_format,
+                get_currency_unit
+            )
 
             account_currency = account.currency or "INR"
             currency_symbol = get_currency_symbol(account_currency)
             account_timezone = account.timezone or "Asia/Kolkata"
             locale = account.language or get_currency_locale(account_currency)
+            number_format = get_number_format(account_currency)
+            currency_unit = get_currency_unit(account_currency)
 
         return CurrentUser(
             id=user.id,
@@ -490,7 +525,9 @@ async def get_current_user_with_db(
             account_currency=account_currency,
             currency_symbol=currency_symbol,
             account_timezone=account_timezone,
-            locale=locale
+            locale=locale,
+            number_format=number_format,
+            currency_unit=currency_unit
         )
 
     except HTTPException:
