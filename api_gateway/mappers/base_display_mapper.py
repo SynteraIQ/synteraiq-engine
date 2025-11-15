@@ -241,87 +241,89 @@ class BaseDisplayMapper:
             return f"FY {fiscal_year}"
 
     @staticmethod
-    def format_currency(amount: Optional[float], currency: str = "INR") -> str:
+    def format_currency(amount: Optional[float], currency: str = "INR", amount_in_lakhs: bool = True) -> str:
         """
-        Format currency for display with proper notation.
+        Format currency for display with proper notation based on currency configuration.
+
+        Uses centralized currency formatting that automatically selects appropriate
+        units based on the currency code (INR → L/Cr, USD → absolute, etc.)
 
         Args:
             amount: Amount to format
             currency: Currency code (default: INR)
+            amount_in_lakhs: If True, amount is already in Lakhs (legacy behavior for INR).
+                           If False, amount is absolute value. Default: True for backward compatibility.
 
         Returns:
-            Formatted currency string
+            Formatted currency string (e.g., "₹50L", "$50,000")
         """
-        # Get currency symbol from constants module
-        symbol = get_currency_symbol(currency)
+        from core_platform.constants.currency import format_amount_with_unit
 
         if amount is None:
-            return f"{symbol} 0"
+            symbol = get_currency_symbol(currency)
+            return f"{symbol}0"
 
         # Convert to float if it's a Decimal
         if isinstance(amount, Decimal):
             amount = float(amount)
         elif not isinstance(amount, (int, float)):
-            return f"{symbol} 0"
+            symbol = get_currency_symbol(currency)
+            return f"{symbol}0"
 
-        if currency == "INR":
-            # Amount is already stored in Lakhs, just add the suffix
-            if amount >= 100:  # 100 Lakhs = 1 Crore
-                return f"{symbol}{amount/100:.1f}Cr"
-            elif amount > 0:
-                # For any positive amount, show as Lakhs
-                return f"{symbol}{amount:.1f}L"
-            else:
-                return f"{symbol}0"
-        elif currency == "USD":
-            if amount >= 1000000:
-                return f"{symbol}{amount/1000000:.1f}M"
-            elif amount >= 1000:
-                return f"{symbol}{amount/1000:.1f}K"
-            else:
-                return f"{symbol}{amount:,.2f}"
-        elif currency == "EUR":
-            return f"{symbol}{amount:,.2f}"
-        elif currency == "GBP":
-            return f"{symbol}{amount:,.2f}"
-        else:
-            return f"{currency} {amount:,.2f}"
+        # Handle legacy behavior: INR amounts passed as Lakhs
+        if amount_in_lakhs and currency == "INR":
+            # Convert from Lakhs to absolute value for formatting
+            amount = amount * 100000
+
+        # Use centralized formatting function
+        return format_amount_with_unit(
+            amount,
+            currency_code=currency,
+            include_symbol=True,
+            decimals=1
+        )
 
     @staticmethod
-    def format_currency_full(amount: Optional[float], currency: str = "INR") -> str:
+    def format_currency_full(amount: Optional[float], currency: str = "INR", amount_in_lakhs: bool = True) -> str:
         """
         Format currency in full notation without abbreviations.
+
+        Shows absolute values with proper comma formatting.
+        For large INR amounts, still shows in L/Cr for readability.
 
         Args:
             amount: Amount to format
             currency: Currency code (default: INR)
+            amount_in_lakhs: If True, amount is in Lakhs (legacy). Default: True.
 
         Returns:
             Full formatted currency string
         """
-        # Get currency symbol from constants module
-        symbol = get_currency_symbol(currency)
+        from core_platform.constants.currency import format_amount_with_unit
 
         if amount is None:
-            return f"{symbol} 0"
+            symbol = get_currency_symbol(currency)
+            return f"{symbol}0"
 
         # Convert to float if it's a Decimal
         if isinstance(amount, Decimal):
             amount = float(amount)
         elif not isinstance(amount, (int, float)):
-            return f"{symbol} 0"
+            symbol = get_currency_symbol(currency)
+            return f"{symbol}0"
 
-        # TODO: Implement proper Indian comma notation (##,##,###)
-        if currency == "INR":
-            return f"{symbol}{amount:,.0f}"
-        elif currency == "USD":
-            return f"{symbol}{amount:,.2f}"
-        elif currency == "EUR":
-            return f"{symbol}{amount:,.2f}"
-        elif currency == "GBP":
-            return f"{symbol}{amount:,.2f}"
-        else:
-            return f"{currency} {amount:,.2f}"
+        # Handle legacy behavior: INR amounts passed as Lakhs
+        if amount_in_lakhs and currency == "INR":
+            # Convert from Lakhs to absolute value
+            amount = amount * 100000
+
+        # Use centralized formatting with more decimals for full notation
+        return format_amount_with_unit(
+            amount,
+            currency_code=currency,
+            include_symbol=True,
+            decimals=2
+        )
 
     @staticmethod
     def format_processing_time(time_ms: Optional[int]) -> str:
@@ -626,38 +628,46 @@ class BaseDisplayMapper:
     @staticmethod
     def format_number(value: Optional[float], notation: str = "indian") -> str:
         """
-        Format number with proper comma notation.
+        Format number with proper comma notation and units.
+
+        Uses the same unit selection logic as currency formatting but without
+        currency symbols.
 
         Args:
             value: Number to format
-            notation: "indian" or "western"
+            notation: "indian", "international", or "absolute"
 
         Returns:
-            Formatted number with commas
+            Formatted number with appropriate units (e.g., "50L", "5Cr", "50,000")
         """
+        from core_platform.constants.currency import get_number_format_config
+
         if value is None:
             return "0"
 
         try:
             num = float(value)
 
-            if notation == "indian":
-                # Format with precise decimals, remove trailing zeros
-                if num >= 10000000:  # Crores
-                    value = num / 10000000
-                    # Show up to 4 decimals, strip trailing zeros and dot
-                    formatted = f"{value:.4f}".rstrip('0').rstrip('.')
-                    return f"{formatted} Cr"
-                elif num >= 100000:  # Lacs
-                    value = num / 100000
-                    # Show up to 4 decimals, strip trailing zeros and dot
-                    formatted = f"{value:.4f}".rstrip('0').rstrip('.')
-                    return f"{formatted} L"
-                else:
-                    return f"{int(num):,}"
-            else:
-                # Western notation
-                return f"{int(num):,}"
+            # Get format configuration based on notation
+            format_config = get_number_format_config(notation)
+            units = format_config["units"]
+
+            # Find appropriate unit based on threshold
+            for unit in units:
+                if abs(num) >= unit["threshold"]:
+                    value_in_unit = num / unit["divisor"]
+                    suffix = unit["suffix"]
+
+                    if suffix:
+                        # Format with unit abbreviation, strip trailing zeros
+                        formatted = f"{value_in_unit:.4f}".rstrip('0').rstrip('.')
+                        return f"{formatted} {suffix}"
+                    else:
+                        # No unit, show absolute value with commas
+                        return f"{int(num):,}"
+
+            # Fallback
+            return f"{int(num):,}"
 
         except (ValueError, TypeError):
             return str(value)
