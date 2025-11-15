@@ -960,29 +960,26 @@ class WorkflowSubmissionService(BaseService):
                     started_at = now
                     completed_at = now
 
-            # Build step context
-            # Store in clean deserializable format: {type, data}
-            # Mappers and runtime can deserialize back to Pydantic models
-            step_context = {
-                'config': {
-                    'type': step_type,  # Discriminator for deserialization
-                    'data': step        # Complete step config (ApprovalStepConfig, TriggerStepConfig, etc.)
-                }
-            }
-
-            # Store resolved_assignees separately (runtime state, not config)
-            # For USER type: static (resolved now)
-            # For BUSINESS_ROLE/ROLE/DYNAMIC: empty (resolved at runtime)
+            # Build step context - FLATTENED structure (no config/data wrappers)
+            # All step fields directly in context, along with resolved_assignees
+            # Determine resolved_assignees based on assignment type
             assignment_obj = step.get('assignment')
             if assignment_obj and isinstance(assignment_obj, dict):
                 # New polymorphic format
                 if assignment_obj.get('type') == 'user':
-                    step_context['resolved_assignees'] = assigned_to  # Static
+                    resolved_assignees = assigned_to  # Static (resolved now)
                 else:
-                    step_context['resolved_assignees'] = []  # Runtime resolution
+                    resolved_assignees = []  # Runtime resolution (for business_role/role/dynamic)
             else:
                 # Legacy format or no assignment
-                step_context['resolved_assignees'] = assigned_to
+                resolved_assignees = assigned_to
+
+            # Flatten: all step fields + type + resolved_assignees at root level
+            step_context = {
+                **step,  # Spread all step configuration fields
+                'type': step_type,  # Ensure type is present (discriminator for deserialization)
+                'resolved_assignees': resolved_assignees or []
+            }
 
             step_run = StepRun(
                 id=step_run_id,

@@ -208,18 +208,9 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
                 f"Step run {self.id} ('{self.step_name}') has no context"
             )
 
-        # Handle both new format ('config') and legacy format ('step_config')
-        if 'config' in self.context:
-            config_data = self.context['config']
-        elif 'step_config' in self.context:
-            config_data = self.context['step_config']
-        else:
-            raise ValueError(
-                f"Step run {self.id} ('{self.step_name}') has no config in context. "
-                f"Context keys: {list(self.context.keys())}"
-            )
-
-        return parse_step_config(config_data)
+        # Context IS the config now (flattened structure - no config/data wrappers)
+        # All step fields are directly in context
+        return parse_step_config(self.context)
 
     def get_assignment_type(self) -> str:
         """
