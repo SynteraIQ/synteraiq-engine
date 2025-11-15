@@ -11,6 +11,8 @@
   - `ToolContext` locks in `user_id`, `account_id`, `workspace_id`, optional `playbook_id`, `request_id`, `locale`.
 - `ai_platform/agents/tools/budget.py`
   - `GetBudgetSummaryTool` wraps `BudgetQueryService.list_budget_allocations`.
+    - Returns both text summary and `department-budget-summary` dynamic component so UI can render a structured table (props: `data[]` per department with budget/allocated/reserved/available/allocation_count plus optional `totals`). Pass `status={"state": "loading"|"empty"|"error"}` to surface skeletons or friendly empty/error states.
+    - Tool outputs are cached in Redis (via `CHAT_CACHE_TOOL_TTL`, default 5m) so repeated CapEx prompts reuse fresh data.
   - `GetProjectBudgetTool` performs fuzzy project matching and surfaces year-by-year allocations.
   - `GetDepartmentBudgetTool` aggregates project budgets for a department across fiscal years.
   - `ListWorkspaceProjectsTool` lists projects in scope with budget context for prompting.

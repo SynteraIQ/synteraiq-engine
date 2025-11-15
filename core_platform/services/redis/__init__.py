@@ -33,7 +33,13 @@ Example Usage:
 
 from .config import RedisConfig, RedisKeyConfig, get_redis_config, get_key_config
 from .base_redis_client import BaseRedisClient, RedisStats
+from .client_manager import (
+    get_shared_redis_client,
+    shutdown_shared_redis_client,
+    get_cached_shared_client,
+)
 from .redis_health_service import RedisHealthService, HealthStatus
+from .chat_cache import ChatCache, chat_cache
 from .llm_context_service import LLMContextService, ContextMessage, ConversationContext
 
 __all__ = [
@@ -46,6 +52,9 @@ __all__ = [
     # Core client
     "BaseRedisClient",
     "RedisStats",
+    "get_shared_redis_client",
+    "shutdown_shared_redis_client",
+    "get_cached_shared_client",
     
     # Health monitoring
     "RedisHealthService",

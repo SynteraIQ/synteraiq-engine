@@ -8,9 +8,11 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 from uuid import UUID
 
+from core_platform.dynamic_components import build_dynamic_component
 from core_platform.services.finance.capex import BudgetQueryService
 from core_platform.services.finance.capex.aop.aop_project_service import AOPProjectService
 from core_platform.services.finance.capex.aop.aop_upload_service import AOPUploadService
+from pydantic import Field
 
 from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
 from .utils import (
@@ -43,6 +45,7 @@ class GetBudgetSummaryOutput(ToolOutput):
     summary: Dict[str, Any]
     total_count: int
     metadata: Dict[str, Any] = {}
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class GetBudgetSummaryTool(BaseTool):
@@ -78,17 +81,37 @@ class GetBudgetSummaryTool(BaseTool):
         allocations = data.get("allocations", [])
         summary = data.get("summary", {})
         total_count = data.get("total_count", len(allocations))
+        dynamic_components: List[Dict[str, Any]] = []
+        department_rows = _aggregate_department_allocations(allocations)
+
+        if department_rows:
+            dynamic_components.append(
+                build_dynamic_component(
+                    component_type="department-budget-summary",
+                    data=department_rows,
+                    totals={
+                        "total_budget": summary.get("total_budget"),
+                        "total_allocated": summary.get("total_allocated"),
+                        "total_reserved": summary.get("total_reserved"),
+                        "total_available": summary.get("total_available"),
+                        "currency": summary.get("currency", "INR"),
+                    },
+                )
+            )
 
         return GetBudgetSummaryOutput(
             allocations=allocations,
             summary=summary,
             total_count=total_count,
             metadata=result.metadata or {},
+            dynamic_components=dynamic_components,
         )
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
-        if "budget summary" not in lower and "budget allocation" not in lower:
+        if "budget" not in lower or not any(
+            token in lower for token in ("summary", "allocation", "overview")
+        ):
             return None
 
         fiscal_year = extract_first_fiscal_year(lower)
@@ -116,6 +139,7 @@ class GetBudgetSummaryTool(BaseTool):
             f"• Available: {total_available}",
             f"• Allocations reviewed: {total_count}",
         ]
+
         return "\n".join(lines)
 
 
@@ -187,7 +211,7 @@ class GetProjectBudgetTool(BaseTool):
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
-        if not _is_explicit_project_budget_query(lower):
+        if "project" not in lower or "budget" not in lower:
             return None
 
         name = extract_phrase_after(
@@ -242,13 +266,6 @@ class GetProjectBudgetTool(BaseTool):
         return "\n".join(lines)
 
 
-def _is_explicit_project_budget_query(message_lower: str) -> bool:
-    """Return True only when the user explicitly asks for a project budget."""
-    if any(pattern in message_lower for pattern in PROJECT_BUDGET_PATTERNS):
-        return True
-    return False
-
-
 class GetDepartmentBudgetInput(ToolInput):
     department_name: str
     workspace_id: Optional[UUID] = None
@@ -278,10 +295,12 @@ class GetDepartmentBudgetTool(BaseTool):
 
     async def run(self, payload: GetDepartmentBudgetInput, context: ToolContext) -> GetDepartmentBudgetOutput:
         workspace_scope = payload.workspace_id or context.workspace_id
+        fiscal_year = payload.fiscal_year or datetime.utcnow().year
+
         result = await self._aop_service.list_projects(
             account_id=context.account_id,
             workspace_id=workspace_scope,
-            fiscal_year=payload.fiscal_year,
+            fiscal_year=fiscal_year,
             limit=payload.limit,
             offset=0,
         )
@@ -325,7 +344,7 @@ class GetDepartmentBudgetTool(BaseTool):
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
-        if "department budget" not in lower and not ("budget" in lower and "department" in lower):
+        if "department" not in lower or "budget" not in lower:
             return None
 
         department = extract_phrase_after(
@@ -432,8 +451,8 @@ class ListWorkspaceProjectsTool(BaseTool):
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
-        keywords = ("list projects", "workspace projects", "project list")
-        if not any(keyword in lower for keyword in keywords):
+        action_words = ("list", "show", "view", "display", "see", "find")
+        if "project" not in lower or not any(word in lower for word in action_words):
             return None
 
         payload: Dict[str, Any] = {}
@@ -486,12 +505,14 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
 
     async def run(self, payload: GetWorkspaceBudgetSummaryInput, context: ToolContext) -> GetWorkspaceBudgetSummaryOutput:
         workspace_scope = payload.workspace_id or context.workspace_id
+        fiscal_year = payload.fiscal_year_filter or datetime.utcnow().year
+
         result = await self._aop_service.get_insights(
             account_id=context.account_id,
             workspace_id=workspace_scope,
             department_filter=payload.department_filter,
             status_filter=payload.status_filter,
-            fiscal_year_filter=payload.fiscal_year_filter,
+            fiscal_year_filter=fiscal_year,
         )
 
         if not result.success:
@@ -508,7 +529,9 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
-        if "workspace budget" not in lower and "overall budget" not in lower:
+        if "budget" not in lower or not any(
+            term in lower for term in ("workspace", "overall", "total")
+        ):
             return None
 
         payload: Dict[str, Any] = {}
@@ -609,8 +632,7 @@ class GetAOPUploadHistoryTool(BaseTool):
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
-        keywords = ("upload history", "aop upload", "budget upload", "upload log")
-        if not any(keyword in lower for keyword in keywords):
+        if "upload" not in lower:
             return None
 
         payload: Dict[str, Any] = {}
@@ -628,3 +650,42 @@ class GetAOPUploadHistoryTool(BaseTool):
         if history is None:
             return "I couldn't retrieve the AOP upload history."
         return summarize_upload_history(history)
+
+
+def _aggregate_department_allocations(allocations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Aggregate allocation rows by department for summaries/components."""
+    if not allocations:
+        return []
+
+    department_totals: Dict[str, Dict[str, float]] = {}
+    for allocation in allocations:
+        department = allocation.get("department_name") or "Unassigned department"
+        bucket = department_totals.setdefault(
+            department,
+            {"total": 0.0, "allocated": 0.0, "reserved": 0.0, "available": 0.0, "count": 0},
+        )
+        bucket["total"] += float(allocation.get("total", 0) or 0)
+        bucket["allocated"] += float(allocation.get("allocated_amount", 0) or 0)
+        bucket["reserved"] += float(allocation.get("reserved", 0) or 0)
+        bucket["available"] += float(allocation.get("available_budget", 0) or 0)
+        bucket["count"] += 1
+
+    rows = []
+    for department, metrics in department_totals.items():
+        rows.append(
+            {
+                "department_name": department,
+                "total_budget": metrics["total"],
+                "total_budget_display": format_inr(metrics["total"]),
+                "allocated_amount": metrics["allocated"],
+                "allocated_display": format_inr(metrics["allocated"]),
+                "reserved": metrics["reserved"],
+                "reserved_display": format_inr(metrics["reserved"]),
+                "available_budget": metrics["available"],
+                "available_display": format_inr(metrics["available"]),
+                "allocation_count": metrics["count"],
+            }
+        )
+
+    rows.sort(key=lambda row: row["total_budget"], reverse=True)
+    return rows

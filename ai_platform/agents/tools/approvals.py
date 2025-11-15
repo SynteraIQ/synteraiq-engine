@@ -83,15 +83,8 @@ class ListApprovalsTool(BaseTool):
         if "approval step" in lower_message or "workflow" in lower_message:
             return None
 
-        trigger_keywords = (
-            "list approvals",
-            "show approvals",
-            "my approvals",
-            "assigned to me",
-            "pending approvals",
-            "approval queue",
-            "awaiting approvals",
-        )
+        if "approval" not in lower_message:
+            return None
 
         for phrase, status in self._STATUS_KEYWORDS.items():
             if phrase in lower_message:
@@ -109,10 +102,7 @@ class ListApprovalsTool(BaseTool):
                     payload["search_term"] = candidate
                     break
 
-        if any(keyword in lower_message for keyword in trigger_keywords):
-            return payload
-
-        return None
+        return payload
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None

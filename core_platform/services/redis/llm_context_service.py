@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from .base_redis_client import BaseRedisClient
+from .client_manager import get_shared_redis_client
 from .config import get_key_config
 from core_platform.utils.logging import get_logger
 
@@ -133,7 +134,8 @@ class LLMContextService:
     """
     
     def __init__(self, redis_client: Optional[BaseRedisClient] = None):
-        self.redis = redis_client or BaseRedisClient()
+        self.redis = redis_client
+        self._uses_shared_client = False
         self.key_config = get_key_config()
         
         # Configuration
@@ -156,10 +158,28 @@ class LLMContextService:
     
     async def initialize(self) -> bool:
         """Initialize the service"""
-        return await self.redis.initialize()
+        if self.redis is None:
+            try:
+                self.redis = await get_shared_redis_client()
+                self._uses_shared_client = True
+                return True
+            except Exception as exc:
+                logger.error(f"Failed to initialize shared Redis client: {exc}")
+                return False
+        
+        if not self.redis._initialized:  # type: ignore[attr-defined]
+            return await self.redis.initialize()
+        
+        return True
     
     async def close(self) -> None:
         """Close the service"""
+        if not self.redis:
+            return
+        
+        if self._uses_shared_client:
+            return
+        
         await self.redis.close()
     
     def _get_conversation_key(self, conversation_id: str) -> str:

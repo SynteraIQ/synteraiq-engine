@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -19,6 +20,12 @@ from core_platform.services.finance.capex.aop.aop_project_service import AOPProj
 from core_platform.services.finance.capex.aop.aop_upload_service import AOPUploadService
 from core_platform.repositories.finance.capex import ApprovalMatrixRepository
 from core_platform.repositories.core.business_role import BusinessRoleRepository
+from .cache import (
+    CACHEABLE_TOOLS,
+    build_tool_cache_payload,
+    get_cached_tool_response,
+    set_cached_tool_response,
+)
 from .base import BaseTool, ToolContext, ToolExecutionError
 from .budget import (
     GetAOPUploadHistoryTool,
@@ -238,17 +245,85 @@ class ToolRegistry:
         except Exception as exc:
             raise ToolExecutionError("Invalid tool payload", code="INVALID_PAYLOAD", details={"error": str(exc)}) from exc
 
+        cache_options = CACHEABLE_TOOLS.get(descriptor.name)
+        cache_payload = None
+        if cache_options:
+            cache_payload = build_tool_cache_payload(
+                parsed_payload,
+                context,
+                include_user_scope=cache_options.get("include_user_scope", True),
+            )
+            cached_data = await get_cached_tool_response(
+                tool_name=descriptor.name,
+                payload=cache_payload,
+                context=context,
+            )
+            if cached_data:
+                logger.info(
+                    "Tool cache hit",
+                    extra={
+                        "tool": descriptor.name,
+                        "user_id": str(context.user_id),
+                        "account_id": str(context.account_id),
+                        "workspace_id": str(context.workspace_id) if context.workspace_id else None,
+                        "request_id": context.request_id,
+                    },
+                )
+                return cached_data
+
+        start_time = datetime.utcnow()
         try:
             result = await descriptor.instance.run(parsed_payload, context)
-        except ToolExecutionError:
+            if cache_options and cache_payload:
+                await set_cached_tool_response(
+                    tool_name=descriptor.name,
+                    payload=cache_payload,
+                    context=context,
+                    result=result,
+                )
+        except ToolExecutionError as exc:
+            logger.warning(
+                "Tool execution failed",
+                extra={
+                    "tool": descriptor.name,
+                    "user_id": str(context.user_id),
+                    "account_id": str(context.account_id),
+                    "workspace_id": str(context.workspace_id) if context.workspace_id else None,
+                    "request_id": context.request_id,
+                    "code": exc.code,
+                },
+            )
             raise
         except Exception as exc:  # pragma: no cover
-            logger.exception("Tool '%s' failed to execute", descriptor.name)
+            logger.exception(
+                "Tool '%s' raised unexpected error",
+                descriptor.name,
+                extra={
+                    "tool": descriptor.name,
+                    "user_id": str(context.user_id),
+                    "account_id": str(context.account_id),
+                    "workspace_id": str(context.workspace_id) if context.workspace_id else None,
+                    "request_id": context.request_id,
+                },
+            )
             raise ToolExecutionError(
                 f"Tool '{descriptor.name}' failed to execute",
                 code="TOOL_RUNTIME_ERROR",
                 details={"error": str(exc)},
             ) from exc
+        finally:
+            duration_ms = int((datetime.utcnow() - start_time).total_seconds() * 1000)
+            logger.info(
+                "Tool execution finished",
+                extra={
+                    "tool": descriptor.name,
+                    "user_id": str(context.user_id),
+                    "account_id": str(context.account_id),
+                    "workspace_id": str(context.workspace_id) if context.workspace_id else None,
+                    "request_id": context.request_id,
+                    "duration_ms": duration_ms,
+                },
+            )
 
         # Log before model_dump
         if hasattr(result, 'dynamic_components'):
