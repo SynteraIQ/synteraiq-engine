@@ -318,6 +318,9 @@ class ListProposalsTool(BaseTool):
         lower_message = message.lower()
         payload: Dict[str, Any] = {}
 
+        if "proposal" not in lower_message and "project" not in lower_message:
+            return None
+
         for phrase, status in self._STATUS_KEYWORDS.items():
             if phrase in lower_message:
                 payload["status"] = status
@@ -344,10 +347,7 @@ class ListProposalsTool(BaseTool):
                     payload["search_term"] = tokens[i + 1]
                     break
 
-        if "list proposals" in lower_message or "proposals" in lower_message:
-            return payload
-
-        return None
+        return payload
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None

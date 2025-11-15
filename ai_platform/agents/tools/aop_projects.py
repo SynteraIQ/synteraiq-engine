@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from collections import defaultdict
+from datetime import datetime
 from pydantic import Field
 
 from core_platform.services.finance.capex.aop.aop_project_service import AOPProjectService
@@ -70,8 +71,11 @@ class ListAOPProjectsTool(BaseTool):
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower_message = message.lower()
-        keywords = ("aop project", "capital project", "list projects")
-        if not any(keyword in lower_message for keyword in keywords):
+        action_words = ("list", "show", "view", "display", "see", "find")
+        if (
+            "project" not in lower_message
+            and "aop" not in lower_message
+        ) or not any(word in lower_message for word in action_words):
             return None
 
         payload: Dict[str, Any] = {}
@@ -141,13 +145,15 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
         self._aop_service = aop_service
 
     async def run(self, payload: GetAOPProjectStatusSummaryInput, context: ToolContext) -> GetAOPProjectStatusSummaryOutput:
+        fiscal_year = payload.fiscal_year_filter or datetime.utcnow().year
+
         result = await self._aop_service.get_insights(
             account_id=context.account_id,
             workspace_id=context.workspace_id,
             playbook_id=context.playbook_id,
             department_filter=payload.department_filter,
             status_filter=payload.status_filter,
-            fiscal_year_filter=payload.fiscal_year_filter,
+            fiscal_year_filter=fiscal_year,
         )
 
         if not result.success:
@@ -162,14 +168,9 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
-        keywords = (
-            "project status summary",
-            "project status",
-            "status summary",
-            "project health",
-            "project overview",
-        )
-        if not any(keyword in lower for keyword in keywords):
+        if "project" not in lower or not any(
+            keyword in lower for keyword in ("status", "summary", "health", "overview")
+        ):
             return None
 
         payload: Dict[str, Any] = {}
