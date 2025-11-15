@@ -237,7 +237,7 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin):
     reserved_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Amount reserved by submitted/pending proposals")
 
     # Upload metadata
-    upload_unit = Column(String(10), nullable=False, default='L', comment="Unit used during upload: L (Lakhs) or Cr (Crores)")
+    upload_unit = Column(String(10), nullable=False, default='L', comment="Unit used during upload: lakhs/crores (INR) or absolute (USD/EUR/GBP) - derived from account currency")
 
     # Relationships
     project = relationship("AOPProject", back_populates="years")

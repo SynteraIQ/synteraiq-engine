@@ -202,6 +202,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             # Add year allocations if provided using repository
             total_project_budget = Decimal('0')
             if 'year_allocations' in project_data:
+                # Get upload_unit from project_data (currency-aware: lakhs/crores/absolute)
+                upload_unit = project_data.get('upload_unit', 'lakhs')
+
                 for year_data in project_data['year_allocations']:
                     year_entity = AOPProjectYear(
                         account_id=account_id,
@@ -211,7 +214,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         approved=Decimal(str(year_data.get('approved', 0))),
                         actuals_till_date=Decimal(str(year_data.get('actuals', 0))),
                         likely=Decimal(str(year_data.get('likely', 0))),
-                        upload_unit='L',  # 🆕 Values uploaded in Lakhs, converted to absolute
+                        upload_unit=upload_unit,  # Dynamic from account settings (lakhs/crores/absolute)
                         created_by=user_id,
                         updated_by=user_id
                     )

@@ -288,12 +288,24 @@ async def upload_aop_file(
     """
     handler = ServiceHandler(session, current_user)
 
+    # Validate and sanitize currency_unit
+    ALLOWED_CURRENCY_UNITS = ('lakhs', 'crores', 'absolute', 'millions')
+    currency_unit = getattr(current_user, 'currency_unit', 'lakhs')
+
+    if not currency_unit or currency_unit not in ALLOWED_CURRENCY_UNITS:
+        logger.warning(
+            f"Invalid or missing currency_unit '{currency_unit}' for user {current_user.email}, "
+            f"defaulting to 'lakhs'. Allowed values: {ALLOWED_CURRENCY_UNITS}"
+        )
+        currency_unit = 'lakhs'
+
     logger.info(
         f"AOP Upload initiated\n"
         f"  File: {file.filename}\n"
         f"  User: {current_user.email}\n"
         f"  Playbook: {playbook_slug}\n"
-        f"  Fiscal Year: {fiscal_year or 'from file'}"
+        f"  Fiscal Year: {fiscal_year or 'from file'}\n"
+        f"  Currency Unit: {currency_unit}"
     )
 
     try:
@@ -312,7 +324,7 @@ async def upload_aop_file(
                 status_code=404
             )
 
-        # Process upload
+        # Process upload with validated currency_unit
         result = await handler.execute_service(
             service_class=AOPUploadService,
             method_name="upload_aop",
@@ -323,7 +335,8 @@ async def upload_aop_file(
             playbook_id=playbook.id,
             fiscal_year=fiscal_year,
             version_note=version_note,
-            workspace_id=ctx.workspace_id
+            workspace_id=ctx.workspace_id,
+            currency_unit=currency_unit  # Validated currency unit from account settings
         )
 
         if not result.success:

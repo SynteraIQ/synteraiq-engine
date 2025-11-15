@@ -301,16 +301,27 @@ class AOPUploadService(BaseService):
         playbook_id: UUID,  # NEW: Required playbook_id
         fiscal_year: Optional[int] = None,
         version_note: Optional[str] = None,
-        workspace_id: Optional[UUID] = None
+        workspace_id: Optional[UUID] = None,
+        currency_unit: str = 'lakhs'  # NEW: Currency unit from account settings
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Enhanced upload with proper transaction boundaries.
+
+        Currency-aware upload: Uses account's currency_unit setting to determine
+        how to interpret Excel values (lakhs, crores, or absolute).
 
         Process Flow:
         1. Parse and validate file (no transaction)
         2. Process projects in batches (separate transactions)
         3. Save upload history (independent transaction)
+
+        Args:
+            currency_unit: Unit for amount conversion ('lakhs', 'crores', 'absolute')
         """
+
+        # Store currency_unit for this upload session
+        self.currency_unit = currency_unit
+        logger.info(f"Upload currency unit: {currency_unit}")
 
         # Create upload session for tracking
         upload_session = UploadSession(
@@ -447,6 +458,20 @@ class AOPUploadService(BaseService):
                     'batches_processed': len(upload_session.processed_batches)
                 }
 
+                # Log upload completion summary with currency context
+                logger.info(
+                    f"Upload processing complete:\n"
+                    f"  Currency Unit: {self.currency_unit}\n"
+                    f"  Total Rows: {upload_session.total_rows}\n"
+                    f"  Created: {batch_result.created}\n"
+                    f"  Updated: {batch_result.updated}\n"
+                    f"  Skipped: {batch_result.skipped}\n"
+                    f"  Failed: {len(batch_result.errors)}\n"
+                    f"  Success Rate: {success_rate:.1f}%\n"
+                    f"  Processing Time: {processing_time:.2f}s\n"
+                    f"  Conversion: {self.currency_unit} → absolute values"
+                )
+
                 if is_success:
                     return ServiceResult.success_result(
                         message=f"Upload completed successfully: {batch_result.success_count} projects processed",
@@ -523,6 +548,11 @@ class AOPUploadService(BaseService):
                 # Validate row
                 validation_result = self._validate_row(row, row_num)
                 if validation_result['error']:
+                    # Log validation failure with currency context
+                    logger.warning(
+                        f"Validation failed - Row {row_num}: {validation_result['error']}, "
+                        f"currency_unit={self.currency_unit}"
+                    )
                     errors.append(validation_result['error'])
                     continue
 
@@ -873,9 +903,21 @@ class AOPUploadService(BaseService):
                 extracted_data[field_key] = str(value).strip()
             elif config['type'] == 'decimal':
                 try:
-                    extracted_data[field_key] = self._parse_amount(value)
-                except:
-                    result['error'] = f"Row {row_num}: Invalid {field_key} format: {value}"
+                    extracted_data[field_key] = self._parse_amount(value, self.currency_unit)
+                except Exception as e:
+                    # Provide currency-aware error message with examples
+                    unit_examples = {
+                        'lakhs': 'Example: Enter 10.5 for ₹10.5 Lakhs (₹1,050,000)',
+                        'crores': 'Example: Enter 1.5 for ₹1.5 Crores (₹15,000,000)',
+                        'absolute': 'Example: Enter 50000 for $50,000 or €50,000',
+                        'millions': 'Example: Enter 0.5 for $0.5 Million ($500,000)'
+                    }
+                    example = unit_examples.get(self.currency_unit, 'Example: Enter numeric value')
+
+                    result['error'] = (
+                        f"Row {row_num}: Invalid {field_key.replace('_', ' ')} format: '{value}'. "
+                        f"Expected numeric value in {self.currency_unit}. {example}"
+                    )
                     return result
             elif config['type'] == 'boolean':
                 extracted_data[field_key] = self._parse_boolean(value)
@@ -910,6 +952,9 @@ class AOPUploadService(BaseService):
         year_allocations = self._extract_year_allocations(row, final_data['total_budget'])
         final_data['year_allocations'] = year_allocations
 
+        # Store upload unit for metadata tracking
+        final_data['upload_unit'] = self.currency_unit
+
         result['data'] = final_data
         return result
 
@@ -925,22 +970,26 @@ class AOPUploadService(BaseService):
                 return str(value).strip()
         return None
 
-    def _parse_amount(self, value: Any) -> Decimal:
+    def _parse_amount(self, value: Any, currency_unit: str = 'lakhs') -> Decimal:
         """
         Parse amount value from AOP Excel to absolute value.
 
-        IMPORTANT: AOP values are uploaded in LAKHS (L)
-        This method converts to absolute value (₹) for storage.
+        Currency-aware conversion based on account settings:
+        - INR accounts (lakhs): Excel values in Lakhs → multiply by 100,000
+        - INR accounts (crores): Excel values in Crores → multiply by 10,000,000
+        - International (absolute): Excel values as-is (no conversion)
 
-        Example:
-        - Excel: 10.5 (meaning 10.5 Lakhs)
-        - Stored: 1050000.00 (₹10.5L = ₹10,50,000)
+        Examples:
+        - INR (lakhs): Excel 10.5 → 1,050,000 (₹10.5L)
+        - INR (crores): Excel 1.5 → 15,000,000 (₹1.5Cr)
+        - USD (absolute): Excel 50000 → 50,000 ($50,000)
 
         Args:
-            value: Amount value from Excel (in Lakhs)
+            value: Amount value from Excel
+            currency_unit: Unit from account settings ('lakhs', 'crores', 'absolute')
 
         Returns:
-            Decimal: Absolute value in rupees (₹)
+            Decimal: Absolute value in base currency
         """
         if value is None:
             return Decimal('0')
@@ -963,19 +1012,43 @@ class AOPUploadService(BaseService):
             return Decimal('0')
 
         try:
-            # Parse the value (in Lakhs)
-            value_in_lakhs = Decimal(str_value)
+            # Parse the numeric value
+            parsed_value = Decimal(str_value)
 
-            # Convert Lakhs to absolute value
-            # 1 Lakh = 1,00,000 (100,000)
-            absolute_value = value_in_lakhs * Decimal('100000')
-
-            logger.debug(f"Amount conversion: {value_in_lakhs}L → ₹{absolute_value:,.2f}")
+            # Convert based on currency unit
+            if currency_unit == 'lakhs':
+                # 1 Lakh = 100,000
+                absolute_value = parsed_value * Decimal('100000')
+                logger.debug(f"Amount conversion (Lakhs): {parsed_value}L → {absolute_value:,.2f}")
+            elif currency_unit == 'crores':
+                # 1 Crore = 10,000,000
+                absolute_value = parsed_value * Decimal('10000000')
+                logger.debug(f"Amount conversion (Crores): {parsed_value}Cr → {absolute_value:,.2f}")
+            else:  # absolute (USD, EUR, GBP)
+                # No conversion needed
+                absolute_value = parsed_value
+                logger.debug(f"Amount conversion (Absolute): {parsed_value} → {absolute_value:,.2f}")
 
             return absolute_value
-        except (ValueError, InvalidOperation):
-            logger.warning(f"Could not parse amount value: {value}, defaulting to 0")
-            return Decimal('0')
+        except (ValueError, InvalidOperation) as e:
+            # Log parsing failure with full context
+            logger.warning(
+                f"Failed to parse amount: value='{value}', "
+                f"currency_unit='{currency_unit}', error={str(e)}"
+            )
+
+            # Raise error with helpful context for user
+            unit_desc = {
+                'lakhs': 'Lakhs (e.g., 10.5 for ₹10.5L)',
+                'crores': 'Crores (e.g., 1.5 for ₹1.5Cr)',
+                'absolute': 'absolute values (e.g., 50000 for $50,000)',
+                'millions': 'Millions (e.g., 0.5 for $0.5M)'
+            }.get(currency_unit, currency_unit)
+
+            raise ValueError(
+                f"Invalid amount format: '{value}'. "
+                f"Expected numeric value in {unit_desc}."
+            ) from e
 
     def _parse_boolean(self, value: Any) -> bool:
         """Parse boolean value from various formats"""
@@ -1047,13 +1120,13 @@ class AOPUploadService(BaseService):
                             }
 
                         if 'PLANNED' in key_upper or 'PLAN' in key_upper:
-                            years[year]['planned'] = self._parse_amount(value)
+                            years[year]['planned'] = self._parse_amount(value, self.currency_unit)
                         elif 'APPROVED' in key_upper:
-                            years[year]['approved'] = self._parse_amount(value)
+                            years[year]['approved'] = self._parse_amount(value, self.currency_unit)
                         elif 'ACTUAL' in key_upper:
-                            years[year]['actuals_till_date'] = self._parse_amount(value)
+                            years[year]['actuals_till_date'] = self._parse_amount(value, self.currency_unit)
                         else:
-                            years[year]['planned'] = self._parse_amount(value)
+                            years[year]['planned'] = self._parse_amount(value, self.currency_unit)
                         break
 
         # If no year allocations found, create default for current FY
