@@ -19,7 +19,12 @@ logger = get_logger(__name__)
 
 
 class AOPProjectPortAdapter(AOPProjectPort):
-    """Concrete adapter that mutates AOP project-year aggregates."""
+    """Concrete adapter for AOP project-year operations.
+
+    After budget tracking refactoring (migration 983538b9bdbf),
+    reserved_amount and allocated_amount are computed from budget_allocations
+    via database view. This adapter now only handles AOP import synchronization.
+    """
 
     def __init__(
         self,
@@ -41,78 +46,6 @@ class AOPProjectPortAdapter(AOPProjectPort):
                 f"AOP project {project_id} has no year record for FY {fiscal_year}"
             )
 
-        return project_year
-
-    @staticmethod
-    def _clamp_non_negative(value: Decimal) -> Decimal:
-        return value if value >= Decimal("0") else Decimal("0")
-
-    async def adjust_reserved_amount(
-        self,
-        project_id: UUID,
-        fiscal_year: int,
-        delta: Decimal,
-    ) -> AOPProjectYear:
-        """
-        DEPRECATED: This method is no longer needed after budget tracking refactoring.
-
-        reserved_amount is now computed from budget_allocations table via the
-        aop_project_years_with_budget database view. Direct updates to aop_project_years
-        table are no longer required.
-
-        Migration: 983538b9bdbf_add_budget_allocations_performance_indexes.py
-        View: aop_project_years_with_budget
-        Entity: AOPProjectYearView
-
-        This method is kept for backwards compatibility during transition period.
-        All callers have been removed in the budget tracking refactoring.
-        """
-        logger.warning(
-            "adjust_reserved_amount() is DEPRECATED - reserved_amount is now computed from budget_allocations view",
-            extra={
-                "project_id": str(project_id),
-                "fiscal_year": fiscal_year,
-                "delta": str(delta),
-            }
-        )
-
-        # NO-OP: reserved_amount is now computed, not stored
-        # Return project year without modification
-        project_year = await self._get_project_year(project_id, fiscal_year)
-        return project_year
-
-    async def adjust_allocated_amount(
-        self,
-        project_id: UUID,
-        fiscal_year: int,
-        delta: Decimal,
-    ) -> AOPProjectYear:
-        """
-        DEPRECATED: This method is no longer needed after budget tracking refactoring.
-
-        allocated_amount is now computed from budget_allocations table via the
-        aop_project_years_with_budget database view. Direct updates to aop_project_years
-        table are no longer required.
-
-        Migration: 983538b9bdbf_add_budget_allocations_performance_indexes.py
-        View: aop_project_years_with_budget
-        Entity: AOPProjectYearView
-
-        This method is kept for backwards compatibility during transition period.
-        All callers have been removed in the budget tracking refactoring.
-        """
-        logger.warning(
-            "adjust_allocated_amount() is DEPRECATED - allocated_amount is now computed from budget_allocations view",
-            extra={
-                "project_id": str(project_id),
-                "fiscal_year": fiscal_year,
-                "delta": str(delta),
-            }
-        )
-
-        # NO-OP: allocated_amount is now computed, not stored
-        # Return project year without modification
-        project_year = await self._get_project_year(project_id, fiscal_year)
         return project_year
 
     async def refresh_from_import(

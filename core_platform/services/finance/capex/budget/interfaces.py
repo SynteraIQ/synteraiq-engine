@@ -142,25 +142,12 @@ class BudgetQueryPort(ABC):
 
 
 class AOPProjectPort(ABC):
-    """Operations that adjust AOP project year balances."""
+    """Operations that adjust AOP project year balances.
 
-    @abstractmethod
-    async def adjust_reserved_amount(
-        self,
-        project_id: UUID,
-        fiscal_year: int,
-        delta: Decimal,
-    ) -> AOPProjectYear:
-        """Apply a delta to the reserved amount for the project year."""
-
-    @abstractmethod
-    async def adjust_allocated_amount(
-        self,
-        project_id: UUID,
-        fiscal_year: int,
-        delta: Decimal,
-    ) -> AOPProjectYear:
-        """Apply a delta to the allocated amount for the project year."""
+    Note: After budget tracking refactoring (migration 983538b9bdbf),
+    reserved_amount and allocated_amount are computed from budget_allocations
+    via database view. Direct adjustment methods have been removed.
+    """
 
     @abstractmethod
     async def refresh_from_import(
