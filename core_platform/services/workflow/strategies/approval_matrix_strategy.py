@@ -8,12 +8,11 @@ Supports advanced ApprovalLevel features: resolver, strategy, when, approval_req
 
 from typing import List, Optional, Dict, Any
 from decimal import Decimal
+from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.workflow.steps import ApprovalStep, BusinessRoleAssignment, DynamicAssignment
-from core_platform.entities.core.business_role import BusinessRole
 from core_platform.services.workflow.adapters import get_adapter_registry
 from .base import ApprovalChainStrategy, StrategyContext
 
@@ -200,7 +199,8 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         role_entities = await self._fetch_business_roles(
             session=context.session,
             role_codes=role_codes,
-            workspace_id=context.workspace_id
+            account_id=context.account_id,
+            playbook_id=None  # Use global roles for now, can be enhanced later
         )
 
         # Generate approval steps (with resolver support for multi-entity)
@@ -489,29 +489,26 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         self,
         session: AsyncSession,
         role_codes: List[str],
-        workspace_id
+        account_id: UUID,
+        playbook_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
         """
-        Fetch business role entities from database.
+        Fetch business role entities from database using repository pattern.
 
         Args:
             session: Database session
             role_codes: List of role codes to fetch
-            workspace_id: Workspace ID for filtering
+            account_id: Account ID to scope the search
+            playbook_id: Optional playbook ID for playbook-specific roles
 
         Returns:
             Dict mapping role_code -> BusinessRole entity
         """
-        stmt = (
-            select(BusinessRole)
-            .where(BusinessRole.code.in_(role_codes))
-            .where(BusinessRole.deleted_at.is_(None))
+        from core_platform.repositories.core.business_role import BusinessRoleRepository
+
+        repo = BusinessRoleRepository(session)
+        return await repo.find_by_codes(
+            role_codes=role_codes,
+            account_id=account_id,
+            playbook_id=playbook_id
         )
-        # Note: BusinessRole is scoped by account_id, not workspace_id
-        # workspace_id is not a field on BusinessRole
-
-        result = await session.execute(stmt)
-        roles = result.scalars().all()
-
-        # Map by code for easy lookup
-        return {role.code: role for role in roles}
