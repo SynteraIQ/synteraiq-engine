@@ -324,6 +324,9 @@ async def execute_approval_chain_expansion(
         }
     )
 
+    # Track start time for duration calculation
+    start_time = workflow.now()
+
     # NOTE: No record_step_started call - approval_chain has no step_run
 
     # Expand approval_chain into concrete approval steps via activity
@@ -364,7 +367,8 @@ async def execute_approval_chain_expansion(
             return StepExecutionResult(
                 step_id=step.id,
                 status="skipped",
-                outputs={"skipped": True, "reason": "No approvals required (below threshold)"}
+                outputs={"skipped": True, "reason": "No approvals required (below threshold)"},
+                duration_ms=0
             )
 
         # Execute each expanded approval step sequentially
@@ -433,13 +437,18 @@ async def execute_approval_chain_expansion(
         )
         # NOTE: No record_step_completed call - approval_chain has no step_run
 
+        # Calculate total duration
+        end_time = workflow.now()
+        duration_ms = int((end_time - start_time).total_seconds() * 1000)
+
         return StepExecutionResult(
             step_id=step.id,
             status="completed",
             outputs={
                 "expanded_steps": all_expanded_results,
                 "total_expanded": len(expanded_step_ids)
-            }
+            },
+            duration_ms=duration_ms
         )
 
     except Exception as e:
