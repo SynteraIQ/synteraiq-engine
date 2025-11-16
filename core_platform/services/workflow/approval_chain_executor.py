@@ -130,8 +130,9 @@ class ApprovalChainExecutor:
 
         for idx, approval_config in enumerate(expanded_configs):
             # Create step context (flattened structure - no config/data wrappers)
+            # Use mode='json' to convert UUID/datetime objects to JSON-serializable strings
             step_context = {
-                **approval_config.model_dump(),  # Spread all fields directly
+                **approval_config.model_dump(mode='json'),  # Spread all fields directly (JSON-safe)
                 'resolved_assignees': [],  # Will be resolved later by assignment resolver
                 'expanded_from': approval_chain_step_definition.id,  # Track parent approval_chain group
                 'expansion_index': idx,
