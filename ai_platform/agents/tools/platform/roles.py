@@ -53,31 +53,34 @@ class ListRolesTool(BaseTool):
     async def run(self, payload: ListRolesInput, context: ToolContext) -> ListRolesOutput:
         """Execute the tool to list roles."""
         try:
-            # TODO: RoleService needs proper list_with_result() method
-            logger.warning(
-                "ListRolesTool: Service method not yet implemented, returning stub data",
-                extra={
-                    "request_id": context.request_id,
-                }
+            # Default to context account_id if not provided
+            account_id = payload.account_id or context.account_id
+            
+            result = await self._service.list_roles_with_result(
+                account_id=account_id,
+                scope=payload.scope,
+                search_term=payload.search_term,
+                include_system=True
             )
+            
+            if not result.success or not result.data:
+                raise ToolExecutionError(
+                    result.message or "Failed to list roles",
+                    code="ROLE_LIST_ERROR",
+                    details={"errors": result.errors}
+                )
             
             return ListRolesOutput(
-                roles=[],
-                total_count=0,
-                metadata={"status": "stub_implementation"}
+                roles=result.data.get("roles", []),
+                total_count=result.data.get("total_count", 0),
+                metadata=result.metadata or {}
             )
             
+        except ToolExecutionError:
+            raise
         except Exception as exc:
-            logger.error(
-                f"Failed to list roles: {exc}",
-                exc_info=True,
-                extra={"request_id": context.request_id}
-            )
-            raise ToolExecutionError(
-                f"Failed to list roles: {str(exc)}",
-                code="ROLE_LIST_ERROR",
-                details={"error": str(exc)}
-            ) from exc
+            logger.error(f"Failed to list roles: {exc}", exc_info=True, extra={"request_id": context.request_id})
+            raise ToolExecutionError(f"Failed to list roles: {str(exc)}", code="ROLE_LIST_ERROR", details={"error": str(exc)}) from exc
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         """Match role listing intents."""
@@ -107,7 +110,8 @@ class ListRolesTool(BaseTool):
         for i, role in enumerate(roles[:10], 1):
             name = role.get("name", "Unknown")
             scope = role.get("scope", "").replace("_", " ").title()
-            lines.append(f"{i}. {name} ({scope})")
+            user_count = role.get("user_count", 0)
+            lines.append(f"{i}. {name} ({scope}) - {user_count} users")
         
         if total > 10:
             lines.append(f"... and {total - 10} more")
@@ -151,38 +155,33 @@ class GetRoleDetailTool(BaseTool):
         """Execute the tool to get role details."""
         try:
             if not payload.role_id and not payload.role_name:
-                raise ToolExecutionError(
-                    "Either role_id or role_name is required",
-                    code="MISSING_IDENTIFIER",
-                    details={}
-                )
+                raise ToolExecutionError("Either role_id or role_name is required", code="MISSING_IDENTIFIER", details={})
             
-            # TODO: RoleService needs proper get_role_detail_with_result() method
-            logger.warning(
-                "GetRoleDetailTool: Service method not yet implemented, returning stub data",
-                extra={"request_id": context.request_id}
+            result = await self._service.get_role_detail_with_result(
+                role_id=payload.role_id,
+                role_name=payload.role_name,
+                account_id=context.account_id
             )
             
+            if not result.success or not result.data:
+                raise ToolExecutionError(
+                    result.message or "Failed to get role details",
+                    code="ROLE_DETAIL_ERROR",
+                    details={"errors": result.errors}
+                )
+            
             return GetRoleDetailOutput(
-                role={},
-                permissions=[],
-                user_count=0,
-                metadata={"status": "stub_implementation"}
+                role=result.data.get("role", {}),
+                permissions=result.data.get("permissions", []),
+                user_count=result.data.get("user_count", 0),
+                metadata=result.metadata or {}
             )
             
         except ToolExecutionError:
             raise
         except Exception as exc:
-            logger.error(
-                f"Failed to get role detail: {exc}",
-                exc_info=True,
-                extra={"request_id": context.request_id}
-            )
-            raise ToolExecutionError(
-                f"Failed to get role detail: {str(exc)}",
-                code="ROLE_DETAIL_ERROR",
-                details={"error": str(exc)}
-            ) from exc
+            logger.error(f"Failed to get role detail: {exc}", exc_info=True, extra={"request_id": context.request_id})
+            raise ToolExecutionError(f"Failed to get role detail: {str(exc)}", code="ROLE_DETAIL_ERROR", details={"error": str(exc)}) from exc
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         """Match role detail intents."""
@@ -256,37 +255,32 @@ class GetUserRolesTool(BaseTool):
         """Execute the tool to get user roles."""
         try:
             if not payload.user_id and not payload.email:
-                raise ToolExecutionError(
-                    "Either user_id or email is required",
-                    code="MISSING_IDENTIFIER",
-                    details={}
-                )
+                raise ToolExecutionError("Either user_id or email is required", code="MISSING_IDENTIFIER", details={})
             
-            # TODO: RoleService needs proper get_user_roles_with_result() method
-            logger.warning(
-                "GetUserRolesTool: Service method not yet implemented, returning stub data",
-                extra={"request_id": context.request_id}
+            result = await self._service.get_user_roles_with_result(
+                user_id=payload.user_id,
+                email=payload.email,
+                account_id=context.account_id
             )
             
+            if not result.success or not result.data:
+                raise ToolExecutionError(
+                    result.message or "Failed to get user roles",
+                    code="USER_ROLES_ERROR",
+                    details={"errors": result.errors}
+                )
+            
             return GetUserRolesOutput(
-                roles=[],
-                effective_permissions=[],
-                metadata={"status": "stub_implementation"}
+                roles=result.data.get("roles", []),
+                effective_permissions=result.data.get("effective_permissions", []),
+                metadata=result.metadata or {}
             )
             
         except ToolExecutionError:
             raise
         except Exception as exc:
-            logger.error(
-                f"Failed to get user roles: {exc}",
-                exc_info=True,
-                extra={"request_id": context.request_id}
-            )
-            raise ToolExecutionError(
-                f"Failed to get user roles: {str(exc)}",
-                code="USER_ROLES_ERROR",
-                details={"error": str(exc)}
-            ) from exc
+            logger.error(f"Failed to get user roles: {exc}", exc_info=True, extra={"request_id": context.request_id})
+            raise ToolExecutionError(f"Failed to get user roles: {str(exc)}", code="USER_ROLES_ERROR", details={"error": str(exc)}) from exc
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         """Match user roles intents."""
@@ -314,11 +308,10 @@ class GetUserRolesTool(BaseTool):
         
         lines = [f"User has {len(roles)} role(s):"]
         for i, role in enumerate(roles, 1):
-            name = role.get("name", "Unknown")
-            scope = role.get("scope", "").replace("_", " ").title()
+            name = role.get("role_name", "Unknown")
+            scope = role.get("scope_type", "").replace("_", " ").title()
             lines.append(f"{i}. {name} ({scope})")
         
         lines.append(f"\nTotal permissions: {len(permissions)}")
         
         return "\n".join(lines)
-

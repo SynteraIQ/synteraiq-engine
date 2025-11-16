@@ -57,48 +57,33 @@ class ListUsersTool(BaseTool):
     async def run(self, payload: ListUsersInput, context: ToolContext) -> ListUsersOutput:
         """Execute the tool to list users."""
         try:
-            # TODO: UserService needs a list_with_result() method that accepts filters
-            # For now, we'll call the existing list method and adapt
+            # Default to context account_id and workspace_id if not provided
+            account_id = payload.account_id or context.account_id
+            workspace_id = payload.workspace_id or context.workspace_id
             
-            # Build filters
-            filters = {}
-            if payload.account_id:
-                filters["account_id"] = payload.account_id
-            if payload.workspace_id:
-                filters["workspace_id"] = payload.workspace_id
-            if payload.department_id:
-                filters["department_id"] = payload.department_id
-            if payload.status:
-                filters["status"] = payload.status
-            if payload.search_term:
-                filters["search_term"] = payload.search_term
-            if payload.role_id:
-                filters["role_id"] = payload.role_id
-            
-            # TODO: Replace with proper service method
-            # result = await self._service.list_users_with_result(
-            #     filters=filters,
-            #     limit=payload.limit,
-            #     context=context
-            # )
-            
-            # Temporary stub until service method is implemented
-            logger.warning(
-                "ListUsersTool: Service method not yet implemented, returning stub data",
-                extra={
-                    "request_id": context.request_id,
-                    "filters": filters,
-                }
+            # Call service
+            result = await self._service.list_users_with_result(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                department_id=payload.department_id,
+                status=payload.status,
+                search_term=payload.search_term,
+                role_id=payload.role_id,
+                limit=payload.limit,
+                offset=0,
             )
             
+            if not result.success or not result.data:
+                raise ToolExecutionError(
+                    result.message or "Failed to list users",
+                    code="USER_LIST_ERROR",
+                    details={"errors": result.errors}
+                )
+            
             return ListUsersOutput(
-                users=[],
-                total_count=0,
-                metadata={
-                    "filters": filters,
-                    "limit": payload.limit,
-                    "status": "stub_implementation"
-                }
+                users=result.data.get("users", []),
+                total_count=result.data.get("total_count", 0),
+                metadata=result.metadata or {}
             )
             
         except Exception as exc:
@@ -209,25 +194,26 @@ class GetUserDetailTool(BaseTool):
                     details={}
                 )
             
-            # TODO: UserService needs a get_user_detail_with_result() method
-            # For now, stub implementation
-            
-            logger.warning(
-                "GetUserDetailTool: Service method not yet implemented, returning stub data",
-                extra={
-                    "request_id": context.request_id,
-                    "user_id": str(payload.user_id) if payload.user_id else None,
-                    "email": payload.email,
-                }
+            # Call service
+            result = await self._service.get_user_detail_with_result(
+                user_id=payload.user_id,
+                email=payload.email,
             )
             
+            if not result.success or not result.data:
+                raise ToolExecutionError(
+                    result.message or "Failed to get user details",
+                    code="USER_DETAIL_ERROR",
+                    details={"errors": result.errors}
+                )
+            
             return GetUserDetailOutput(
-                user={},
-                roles=[],
-                departments=[],
-                workspaces=[],
-                permissions=[],
-                metadata={"status": "stub_implementation"}
+                user=result.data.get("user", {}),
+                roles=result.data.get("roles", []),
+                departments=result.data.get("departments", []),
+                workspaces=result.data.get("workspaces", []),
+                permissions=result.data.get("permissions", []),
+                metadata=result.metadata or {}
             )
             
         except ToolExecutionError:
