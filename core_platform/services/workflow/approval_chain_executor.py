@@ -131,10 +131,16 @@ class ApprovalChainExecutor:
 
         for idx, approval_config in enumerate(expanded_configs):
             # Create step context (flattened structure - no config/data wrappers)
-            # Convert to JSON and back to ensure all UUIDs/datetimes become strings
-            base_context = approval_config.model_dump(mode='json')
+            # Convert to dict, excluding computed properties and None values
+            base_context = approval_config.model_dump(
+                mode='json',
+                exclude_none=True,
+                exclude_unset=True,
+                by_alias=False
+            )
 
             # Extra safety: serialize and deserialize to catch any remaining non-JSON types
+            # default=str handles any edge cases (UUIDs, dates, etc.)
             step_context = json.loads(json.dumps(base_context, default=str))
 
             # Add expansion metadata
