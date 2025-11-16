@@ -190,8 +190,9 @@ class Step:
 class StepGroup:
     """
     A group of steps that execute together.
-    
+
     Steps within a group can execute sequentially or in parallel.
+    Can also represent dynamic groups like approval_chain that expand at runtime.
     """
     id: str
     name: str
@@ -201,6 +202,11 @@ class StepGroup:
     stop_on_failure: bool = True
     max_parallel: Optional[int] = None  # For parallel execution throttling
     metadata: Dict[str, Any] = field(default_factory=dict)
+
+    # Fields for dynamic step groups (like approval_chain)
+    type: Optional[str] = None  # "step_group", "approval_chain", etc.
+    strategy: Optional[str] = None  # Expansion strategy (for approval_chain)
+    expansion_config: Dict[str, Any] = field(default_factory=dict)  # Strategy configuration
     
     def __post_init__(self):
         """Post-initialization setup."""
@@ -209,7 +215,7 @@ class StepGroup:
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization."""
-        return {
+        result = {
             "id": self.id,
             "name": self.name,
             "description": self.description,
@@ -219,6 +225,16 @@ class StepGroup:
             "max_parallel": self.max_parallel,
             "metadata": self.metadata
         }
+
+        # Add dynamic group fields if present
+        if self.type:
+            result["type"] = self.type
+        if self.strategy:
+            result["strategy"] = self.strategy
+        if self.expansion_config:
+            result["expansion_config"] = self.expansion_config
+
+        return result
     
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'StepGroup':
@@ -232,7 +248,11 @@ class StepGroup:
             steps=steps,
             stop_on_failure=data.get('stop_on_failure', True),
             max_parallel=data.get('max_parallel'),
-            metadata=data.get('metadata', {})
+            metadata=data.get('metadata', {}),
+            # Dynamic group fields (for approval_chain, etc.)
+            type=data.get('type'),
+            strategy=data.get('strategy'),
+            expansion_config=data.get('expansion_config', {})
         )
 
 
@@ -268,10 +288,13 @@ class WorkflowDefinition:
         if len(step_ids) != len(set(step_ids)):
             errors.append("Duplicate step IDs found")
 
-        # Check for empty groups
+        # Check for empty groups (except dynamic groups like approval_chain)
         for item in self.items:
             if isinstance(item, StepGroup) and not item.steps:
-                errors.append(f"Step group '{item.name}' has no steps")
+                # Allow empty steps for dynamic groups (approval_chain, etc.)
+                is_dynamic = hasattr(item, 'type') and item.type in ['approval_chain']
+                if not is_dynamic:
+                    errors.append(f"Step group '{item.name}' has no steps")
 
         return errors
 

@@ -437,9 +437,46 @@ class DefinitionExecutorWorkflow:
             extra={
                 "group_name": step_group.name,
                 "execution_type": step_group.execution_type.value,
-                "step_count": len(step_group.steps)
+                "step_count": len(step_group.steps),
+                "group_type": step_group.type if hasattr(step_group, 'type') else None
             }
         )
+
+        # Check if this is an approval_chain (dynamic step group)
+        if hasattr(step_group, 'type') and step_group.type == "approval_chain":
+            workflow.logger.info(
+                f"🔗 Detected approval_chain group: {step_group.name}",
+                extra={
+                    "strategy": step_group.strategy if hasattr(step_group, 'strategy') else None,
+                    "group_id": step_group.id
+                }
+            )
+
+            # Create a temporary Step object for approval_chain expansion
+            from flow.core.models import Step as FlowStep, StepType
+            approval_chain_step = FlowStep(
+                id=step_group.id,
+                name=step_group.name,
+                type=StepType.APPROVAL_CHAIN,
+                agent_type="approval_chain_executor",
+                inputs={},
+                metadata={
+                    "strategy": step_group.strategy if hasattr(step_group, 'strategy') else None,
+                    "expansion_config": step_group.expansion_config if hasattr(step_group, 'expansion_config') else {}
+                }
+            )
+
+            # Execute using the approval chain expansion logic
+            await execute_step_with_agent(
+                step=approval_chain_step,
+                workflow_run_id=self.workflow_run_id,
+                workflow_input=workflow_input,
+                workflow_state=self.state,
+                approval_decisions=self._approval_decisions,
+                wait_for_approval_func=self._wait_for_approval_decision
+            )
+
+            return  # Done with approval_chain - exit early
 
         if step_group.execution_type == ExecutionType.SEQUENTIAL:
             # Execute steps one by one
