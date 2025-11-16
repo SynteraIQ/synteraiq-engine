@@ -5,6 +5,7 @@ Service for expanding approval_chain composite steps into concrete approval step
 Integrates with workflow execution to dynamically create approval steps at runtime.
 """
 
+import json
 from typing import List, Dict, Any, Optional
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -130,14 +131,19 @@ class ApprovalChainExecutor:
 
         for idx, approval_config in enumerate(expanded_configs):
             # Create step context (flattened structure - no config/data wrappers)
-            # Use mode='json' to convert UUID/datetime objects to JSON-serializable strings
-            step_context = {
-                **approval_config.model_dump(mode='json'),  # Spread all fields directly (JSON-safe)
+            # Convert to JSON and back to ensure all UUIDs/datetimes become strings
+            base_context = approval_config.model_dump(mode='json')
+
+            # Extra safety: serialize and deserialize to catch any remaining non-JSON types
+            step_context = json.loads(json.dumps(base_context, default=str))
+
+            # Add expansion metadata
+            step_context.update({
                 'resolved_assignees': [],  # Will be resolved later by assignment resolver
                 'expanded_from': approval_chain_step_definition.id,  # Track parent approval_chain group
                 'expansion_index': idx,
                 'expansion_strategy': strategy_name
-            }
+            })
 
             # Create step_run with parent_group_id for hierarchical tracking
             step_run = StepRun(
