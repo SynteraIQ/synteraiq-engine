@@ -144,11 +144,12 @@ class TrackingEvent(BaseModel):
     event_type: str
     step_id: Optional[str] = None
     step_name: Optional[str] = None
-    actor_id: Optional[str] = None
+    actor_id: Optional[UUID] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
     timestamp: Optional[datetime] = None
 
     model_config = ConfigDict(
+        arbitrary_types_allowed=True,
         json_schema_extra={
             "example": {
                 "workflow_run_id": "550e8400-e29b-41d4-a716-446655440000",
