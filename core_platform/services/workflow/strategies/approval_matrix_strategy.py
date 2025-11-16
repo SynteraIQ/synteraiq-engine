@@ -505,9 +505,10 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         stmt = (
             select(BusinessRole)
             .where(BusinessRole.code.in_(role_codes))
-            .where(BusinessRole.workspace_id == workspace_id)
             .where(BusinessRole.deleted_at.is_(None))
         )
+        # Note: BusinessRole is scoped by account_id, not workspace_id
+        # workspace_id is not a field on BusinessRole
 
         result = await session.execute(stmt)
         roles = result.scalars().all()
