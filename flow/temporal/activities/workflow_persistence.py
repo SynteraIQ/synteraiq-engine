@@ -1548,21 +1548,35 @@ async def expand_approval_chain(params: Dict[str, Any]) -> Dict[str, Any]:
 
     async for session in get_async_session():
         try:
+            from sqlalchemy import select
+            from sqlalchemy.orm import selectinload
+            from core_platform.entities.workflow import WorkflowDefinition
+
             workflow_run_id = UUID(params["workflow_run_id"])
             step_id = params["step_id"]
             workflow_context = params["workflow_context"]
 
-            # Get workflow run to access workflow definition
+            # Get workflow run with eagerly loaded workflow definition
             workflow_run_repo = WorkflowRunRepository(session)
             workflow_run = await workflow_run_repo.get_by_id(workflow_run_id)
 
             if not workflow_run:
                 raise ValueError(f"Workflow run not found: {workflow_run_id}")
 
+            # Eagerly load the workflow definition to avoid lazy loading issues
+            result = await session.execute(
+                select(WorkflowDefinition)
+                .where(WorkflowDefinition.id == workflow_run.workflow_definition_id)
+            )
+            workflow_definition = result.scalar_one_or_none()
+
+            if not workflow_definition:
+                raise ValueError(f"Workflow definition not found: {workflow_run.workflow_definition_id}")
+
             # Find approval_chain step in workflow definition
             approval_chain_step_dict = None
-            if workflow_run.workflow_definition and 'items' in workflow_run.workflow_definition:
-                for item in workflow_run.workflow_definition['items']:
+            if workflow_definition.definition and 'items' in workflow_definition.definition:
+                for item in workflow_definition.definition['items']:
                     if item.get('id') == step_id and item.get('type') == 'approval_chain':
                         approval_chain_step_dict = item
                         break
