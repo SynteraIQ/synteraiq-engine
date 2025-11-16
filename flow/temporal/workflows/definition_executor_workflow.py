@@ -517,7 +517,7 @@ class DefinitionExecutorWorkflow:
                 workflow_input=workflow_input,
                 workflow_state=self.state,
                 approval_decisions=self._approval_decisions,
-                wait_for_approval_func=self._wait_for_approval_decision
+                wait_for_approval_func=self._wait_for_approval
             )
 
             return  # Done with approval_chain - exit early
