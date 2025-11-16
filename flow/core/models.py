@@ -24,6 +24,7 @@ from enum import Enum
 class StepType(str, Enum):
     """Types of workflow steps."""
     APPROVAL = "approval"
+    APPROVAL_CHAIN = "approval_chain"  # Composite step that expands at runtime
     VALIDATION = "validation"
     NOTIFICATION = "notification"
     COMPUTATION = "computation"

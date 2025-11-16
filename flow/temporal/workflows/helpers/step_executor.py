@@ -300,10 +300,13 @@ async def execute_approval_chain_expansion(
     wait_for_approval_func
 ) -> StepExecutionResult:
     """
-    Expand and execute an approval_chain composite step.
+    Expand and execute an approval_chain step group.
+
+    NOTE: approval_chain is a logical container - NO step_run is created for it.
+    This function only expands into child approval steps and executes them.
 
     Args:
-        step: Approval chain step configuration
+        step: Approval chain step configuration from workflow definition
         workflow_run_id: Workflow run ID
         workflow_input: Original workflow input
         workflow_state: Workflow state
@@ -321,18 +324,7 @@ async def execute_approval_chain_expansion(
         }
     )
 
-    # Mark approval_chain step as expanding
-    await workflow.execute_activity(
-        "record_step_started",
-        args=[{
-            "workflow_run_id": str(workflow_run_id),
-            "step_id": step.id,
-            "status": "expanding",
-            "started_at": workflow.now().isoformat()
-        }],
-        task_queue=ACTIVITY_TASK_QUEUE,
-        start_to_close_timeout=timedelta(seconds=10)
-    )
+    # NOTE: No record_step_started call - approval_chain has no step_run
 
     # Expand approval_chain into concrete approval steps via activity
     try:
@@ -362,21 +354,13 @@ async def execute_approval_chain_expansion(
             }
         )
 
-        # If no steps expanded (e.g., amount below threshold), mark as completed
+        # If no steps expanded (e.g., amount below threshold), return skipped result
         if not expanded_step_ids:
-            await workflow.execute_activity(
-                "record_step_completed",
-                args=[{
-                    "workflow_run_id": str(workflow_run_id),
-                    "step_id": step.id,
-                    "status": "skipped",
-                    "outputs": {"skipped": True, "reason": "No approvals required (below threshold)"},
-                    "completed_at": workflow.now().isoformat()
-                }],
-                task_queue=ACTIVITY_TASK_QUEUE,
-                start_to_close_timeout=timedelta(seconds=10)
+            workflow.logger.info(
+                f"Approval chain skipped - no approvals required",
+                extra={"step_id": step.id}
             )
-
+            # NOTE: No record_step_completed call - approval_chain has no step_run
             return StepExecutionResult(
                 step_id=step.id,
                 status="skipped",
@@ -438,23 +422,16 @@ async def execute_approval_chain_expansion(
                 )
                 break
 
-        # Mark approval_chain step as completed
-        await workflow.execute_activity(
-            "record_step_completed",
-            args=[{
-                "workflow_run_id": str(workflow_run_id),
+        # Return result summarizing all expanded steps
+        workflow.logger.info(
+            f"Approval chain completed - {len(all_expanded_results)} steps executed",
+            extra={
                 "step_id": step.id,
-                "status": "completed",
-                "outputs": {
-                    "expanded_steps": all_expanded_results,
-                    "total_expanded": len(expanded_step_ids),
-                    "completed": len(all_expanded_results)
-                },
-                "completed_at": workflow.now().isoformat()
-            }],
-            task_queue=ACTIVITY_TASK_QUEUE,
-            start_to_close_timeout=timedelta(seconds=10)
+                "total_expanded": len(expanded_step_ids),
+                "completed": len(all_expanded_results)
+            }
         )
+        # NOTE: No record_step_completed call - approval_chain has no step_run
 
         return StepExecutionResult(
             step_id=step.id,
@@ -470,19 +447,6 @@ async def execute_approval_chain_expansion(
             f"Approval chain expansion failed: {e}",
             extra={"step_id": step.id, "error": str(e)}
         )
-
-        # Mark approval_chain as failed
-        await workflow.execute_activity(
-            "record_step_completed",
-            args=[{
-                "workflow_run_id": str(workflow_run_id),
-                "step_id": step.id,
-                "status": "failed",
-                "outputs": {"error": str(e)},
-                "completed_at": workflow.now().isoformat()
-            }],
-            task_queue=ACTIVITY_TASK_QUEUE,
-            start_to_close_timeout=timedelta(seconds=10)
-        )
-
+        # NOTE: No record_step_completed call - approval_chain has no step_run
+        # The error will be handled by the workflow executor
         raise

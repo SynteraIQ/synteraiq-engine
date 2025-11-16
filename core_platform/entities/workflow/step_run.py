@@ -96,6 +96,13 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         comment="Type of step (approval, validation, notification, action, etc.)"
     )
 
+    parent_group_id = Column(
+        String(100),
+        nullable=True,
+        index=True,
+        comment="Parent step group ID (for steps that belong to a group like approval_chain)"
+    )
+
 
     # ========== Actor/Assignment ==========
     actor_id = Column(

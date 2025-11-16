@@ -1513,12 +1513,15 @@ async def get_workflow_step_statuses(params: Dict[str, Any]) -> Dict[str, Any]:
 @activity.defn(name="expand_approval_chain")
 async def expand_approval_chain(params: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Expand an approval_chain composite step into concrete approval steps.
+    Expand an approval_chain step group into concrete approval steps.
+
+    NOTE: approval_chain is a dynamic step group - it only exists in workflow definition,
+    NOT as a step_run. This activity loads the step definition and creates child step_runs.
 
     Args:
         params: Dictionary containing:
             - workflow_run_id: UUID of workflow run
-            - step_id: ID of approval_chain step
+            - step_id: ID of approval_chain step from workflow definition
             - workflow_context: Current workflow context (flattened)
             - entity_type: Entity type (e.g., 'CapExProposal')
             - entity_id: Entity UUID
@@ -1532,7 +1535,8 @@ async def expand_approval_chain(params: Dict[str, Any]) -> Dict[str, Any]:
             - strategy: Strategy name used for expansion
     """
     from core_platform.services.workflow.approval_chain_executor import ApprovalChainExecutor
-    from core_platform.repositories.workflow.step_run import StepRunRepository
+    from core_platform.repositories.workflow.run import WorkflowRunRepository
+    from core_platform.entities.workflow.steps import ApprovalChainStep
 
     logger.info(
         f"expand_approval_chain - Starting expansion",
@@ -1548,26 +1552,44 @@ async def expand_approval_chain(params: Dict[str, Any]) -> Dict[str, Any]:
             step_id = params["step_id"]
             workflow_context = params["workflow_context"]
 
-            # Get the approval_chain step_run
-            step_run_repo = StepRunRepository(session)
-            step_run = await step_run_repo.get_by_step_id(workflow_run_id, step_id)
+            # Get workflow run to access workflow definition
+            workflow_run_repo = WorkflowRunRepository(session)
+            workflow_run = await workflow_run_repo.get_by_id(workflow_run_id)
 
-            if not step_run:
-                raise ValueError(f"Step run not found: {step_id}")
+            if not workflow_run:
+                raise ValueError(f"Workflow run not found: {workflow_run_id}")
+
+            # Find approval_chain step in workflow definition
+            approval_chain_step_dict = None
+            if workflow_run.workflow_definition and 'items' in workflow_run.workflow_definition:
+                for item in workflow_run.workflow_definition['items']:
+                    if item.get('id') == step_id and item.get('type') == 'approval_chain':
+                        approval_chain_step_dict = item
+                        break
+
+            if not approval_chain_step_dict:
+                raise ValueError(f"Approval chain step not found in workflow definition: {step_id}")
+
+            # Parse step definition into ApprovalChainStep object
+            approval_chain_step = ApprovalChainStep(**approval_chain_step_dict)
 
             # Create executor and expand
             executor = ApprovalChainExecutor(session)
             expanded_step_runs = await executor.expand_and_create_steps(
                 workflow_run_id=workflow_run_id,
-                approval_chain_step_run=step_run,
-                workflow_context=workflow_context
+                approval_chain_step_definition=approval_chain_step,
+                workflow_context=workflow_context,
+                entity_type=params["entity_type"],
+                entity_id=UUID(params["entity_id"]),
+                workspace_id=UUID(params["workspace_id"]),
+                account_id=UUID(params["account_id"])
             )
 
             # Commit to database
             await session.commit()
 
             expanded_step_ids = [str(step.id) for step in expanded_step_runs]
-            strategy_name = step_run.context.get("strategy", "unknown")
+            strategy_name = approval_chain_step.strategy
 
             logger.info(
                 f"expand_approval_chain - Success",

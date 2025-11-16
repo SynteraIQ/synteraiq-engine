@@ -23,6 +23,7 @@ from core_platform.entities.workflow import WorkflowDefinition
 from core_platform.entities.workflow.steps import (
     TriggerStep,
     ApprovalStep,
+    ApprovalChainStep,
     BusinessRoleAssignment,
     UserAssignment
 )
@@ -495,7 +496,7 @@ class CapExWorkflowResolutionService:
                 )
 
                 # Convert to dict for workflow definition
-                approval_step_dict = _ensure_json_serializable(approval_step.dict())
+                approval_step_dict = _ensure_json_serializable(approval_step.model_dump())
                 approval_steps.append(approval_step_dict)
 
             except BusinessException as e:
@@ -657,57 +658,55 @@ class CapExWorkflowResolutionService:
         )
 
         # Convert to dict and ensure JSON serializable (UUIDs → strings)
-        trigger_step_dict = trigger_step.dict()
+        trigger_step_dict = trigger_step.model_dump()
         steps.append(_ensure_json_serializable(trigger_step_dict))
 
-        # Add standard approval steps from matrix
-        # For cross-util proposals, these steps come from the cross-util approval matrix
-        # which was matched using the shortfall amount
-        logger.info(f"Adding {len(approval_steps)} approval steps from matrix: {matrix.name}")
+        # Create single ApprovalChainStep that will expand at runtime
+        # This replaces the individual approval steps loop
+        logger.info(f"Creating ApprovalChain step for {len(approval_steps)} expected levels from matrix: {matrix.name}")
 
-        # Add approval steps from matrix with optional cross-util metadata
-        for step in approval_steps:
-            # Add cross-util metadata to each step if this is a cross-util proposal
-            if needs_cross_util:
-                # Ensure metadata dict exists
-                if 'metadata' not in step:
-                    step['metadata'] = {}
+        # Build strategy config with cross-util metadata if needed
+        strategy_config = {}
+        if needs_cross_util:
+            strategy_config = {
+                "cross_util_type": proposal.cross_util_type,
+                "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
+                "shortfall_amount": float(budget_shortfall),
+                "required_amount": float(proposal.amount),
+                "department_id": str(proposal.department_id) if proposal.department_id else None,
+                "fiscal_year": proposal.fiscal_year,
+                "initiator_selections": proposal.cross_util_initiator_selections if proposal.cross_util_initiator_selections else None
+            }
 
-                # Add cross-util flags to metadata
-                step['metadata']['is_cross_util_step'] = True
-                step['metadata']['cross_util_type'] = proposal.cross_util_type
-                step['metadata']['cross_util_request_id'] = str(cross_util_request_id) if cross_util_request_id else None
+        # Create single ApprovalChainStep (dynamic step group)
+        approval_chain_step = ApprovalChainStep(
+            id="main_approval_chain",
+            name="Approval Chain" if not needs_cross_util else f"Cross-Util Approval Chain ({proposal.cross_util_type})",
+            type="approval_chain",
+            execution_type="sequential",  # Execute approval steps sequentially
+            steps=[],  # Empty - will be populated at runtime during expansion
+            strategy="approval_matrix",
+            expansion_config=strategy_config,  # Configuration for runtime expansion
+            level=2,  # Approval level (after trigger)
+            sequence=2,  # Sequence in workflow
+            metadata={
+                "matrix_id": str(matrix.id),
+                "matrix_name": matrix.name,
+                "expected_levels": len(approval_steps),  # For UI preview
+                "is_cross_util": needs_cross_util
+            }
+        )
 
-                # Send shortfall and required amount in the same units as stored (Lacs)
-                # Use proposal's stored values (calculated during proposal creation)
-                step['metadata']['shortfall_amount'] = budget_shortfall  # Already from proposal.budget_shortfall
-                step['metadata']['required_amount'] = proposal.amount
+        # Convert to dict and add to steps
+        approval_chain_dict = _ensure_json_serializable(approval_chain_step.model_dump())
+        steps.append(approval_chain_dict)
 
-                # Debug: Check if can_edit_allocations exists
-                logger.info(f"🔍 Step '{step.get('name')}': can_edit_allocations={step.get('can_edit_allocations')}, step_keys={list(step.keys())}")
-
-                # For HOD step in cross-util, always add allocation editing capability
-                # Check if this is a HOD step (level 1 or business_role_code == HOD)
-                is_hod_step = (
-                    step.get('level') == 1 or
-                    step.get('business_role_code') == 'HOD' or
-                    'HOD' in step.get('name', '')
-                )
-
-                if is_hod_step:
-                    step['metadata']['can_edit_allocations'] = True
-                    # Add additional context for the project selection dialog
-                    step['metadata']['department_id'] = str(proposal.department_id) if proposal.department_id else None
-                    step['metadata']['fiscal_year'] = proposal.fiscal_year
-                    # Add initiator selections if available
-                    if proposal.cross_util_initiator_selections:
-                        step['metadata']['initiator_selections'] = proposal.cross_util_initiator_selections
-                    logger.info(f"✅ Added can_edit_allocations to HOD step metadata")
-                elif 'can_edit_allocations' in step:
-                    # Preserve can_edit_allocations from step if explicitly set
-                    step['metadata']['can_edit_allocations'] = step['can_edit_allocations']
-
-            steps.append(step)
+        # NOTE: Individual approval steps will be created at RUNTIME by ApprovalChainExecutor
+        # The executor will:
+        # 1. Load the proposal entity
+        # 2. Match approval matrix based on proposal attributes
+        # 3. Create individual ApprovalStep instances for each level
+        # 4. Execute them sequentially
 
         # Generate complete workflow definition (simplified - no chain references)
         # CapEx uses simple sequential approval with direct steps in items list
@@ -727,7 +726,9 @@ class CapExWorkflowResolutionService:
             # Workflow items: list of steps in execution order
             "items": steps,
 
-            "total_approval_levels": len(approval_steps),
+            # Approval chain expansion metadata
+            "approval_expansion_strategy": "approval_matrix",  # Strategy used to expand ApprovalChainStep
+            "total_approval_levels": len(approval_steps),  # Expected number of levels from matrix
             "needs_cross_util": needs_cross_util,
             "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in approval_steps)
         }
