@@ -212,6 +212,22 @@ class DefinitionExecutorWorkflow:
             # Initialize step runs in database
             # Use retry policy with backoff to handle transaction isolation issues
             # Get flat list of all steps (from items: Steps or StepGroups)
+            workflow.logger.info(
+                f"📋 Workflow definition has {len(input.workflow_definition.items)} items",
+                extra={
+                    "items": [
+                        {
+                            "type": "Step" if isinstance(item, Step) else "StepGroup",
+                            "id": item.id,
+                            "name": item.name,
+                            "group_type": getattr(item, 'type', None) if isinstance(item, StepGroup) else None,
+                            "strategy": getattr(item, 'strategy', None) if isinstance(item, StepGroup) else None,
+                            "has_expansion_config": hasattr(item, 'expansion_config') if isinstance(item, StepGroup) else None
+                        }
+                        for item in input.workflow_definition.items
+                    ]
+                }
+            )
             all_steps = input.workflow_definition.get_all_steps()
 
             await workflow.execute_activity(
@@ -243,6 +259,16 @@ class DefinitionExecutorWorkflow:
 
             # Execute workflow items in order (each item can be a Step or StepGroup)
             for index, item in enumerate(input.workflow_definition.items):
+                workflow.logger.info(
+                    f"🔍 Processing item {index + 1}/{len(input.workflow_definition.items)}",
+                    extra={
+                        "item_type": "Step" if isinstance(item, Step) else "StepGroup",
+                        "item_id": item.id,
+                        "item_name": item.name,
+                        "is_step_group": isinstance(item, StepGroup)
+                    }
+                )
+
                 # Check if cancelled
                 if self._is_cancelled:
                     workflow.logger.info("Workflow cancelled by user")
@@ -257,8 +283,17 @@ class DefinitionExecutorWorkflow:
 
                 # Execute based on item type
                 if isinstance(item, Step):
+                    workflow.logger.info(f"  ➡️  Executing as Step: {item.name}")
                     await self._execute_step(item, input, step_group=None)
                 elif isinstance(item, StepGroup):
+                    workflow.logger.info(
+                        f"  ➡️  Executing as StepGroup: {item.name}",
+                        extra={
+                            "group_type": getattr(item, 'type', None),
+                            "strategy": getattr(item, 'strategy', None),
+                            "step_count": len(item.steps) if hasattr(item, 'steps') else 0
+                        }
+                    )
                     self.state.current_step_group_index = index
                     await self._execute_step_group(item, input)
 
@@ -433,16 +468,25 @@ class DefinitionExecutorWorkflow:
             workflow_input: Original workflow input for context
         """
         workflow.logger.info(
-            f"Executing step group",
+            f"🔧 Executing step group: {step_group.name}",
             extra={
                 "group_name": step_group.name,
                 "execution_type": step_group.execution_type.value,
                 "step_count": len(step_group.steps),
-                "group_type": step_group.type if hasattr(step_group, 'type') else None
+                "has_type_attr": hasattr(step_group, 'type'),
+                "group_type": getattr(step_group, 'type', None),
+                "has_strategy": hasattr(step_group, 'strategy'),
+                "strategy": getattr(step_group, 'strategy', None),
+                "has_expansion_config": hasattr(step_group, 'expansion_config')
             }
         )
 
         # Check if this is an approval_chain (dynamic step group)
+        workflow.logger.info(
+            f"🔍 Checking if approval_chain: hasattr(type)={hasattr(step_group, 'type')}, "
+            f"type={getattr(step_group, 'type', 'NO_TYPE')}"
+        )
+
         if hasattr(step_group, 'type') and step_group.type == "approval_chain":
             workflow.logger.info(
                 f"🔗 Detected approval_chain group: {step_group.name}",

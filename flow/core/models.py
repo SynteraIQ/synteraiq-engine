@@ -239,8 +239,21 @@ class StepGroup:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'StepGroup':
         """Create StepGroup from dictionary."""
+        import logging
+        logger = logging.getLogger(__name__)
+
+        group_type = data.get('type')
+        strategy = data.get('strategy')
+        expansion_config = data.get('expansion_config', {})
+
+        logger.info(
+            f"  🔧 StepGroup.from_dict: id={data.get('id')}, name={data.get('name')}, "
+            f"type={group_type}, strategy={strategy}, expansion_config={expansion_config}"
+        )
+
         steps = [Step.from_dict(s) for s in data.get('steps', [])]
-        return cls(
+
+        group = cls(
             id=data['id'],
             name=data['name'],
             description=data.get('description'),
@@ -250,10 +263,17 @@ class StepGroup:
             max_parallel=data.get('max_parallel'),
             metadata=data.get('metadata', {}),
             # Dynamic group fields (for approval_chain, etc.)
-            type=data.get('type'),
-            strategy=data.get('strategy'),
-            expansion_config=data.get('expansion_config', {})
+            type=group_type,
+            strategy=strategy,
+            expansion_config=expansion_config
         )
+
+        logger.info(
+            f"  ✅ StepGroup created: type={group.type}, strategy={group.strategy}, "
+            f"has_expansion_config={bool(group.expansion_config)}"
+        )
+
+        return group
 
 
 @dataclass
@@ -315,16 +335,30 @@ class WorkflowDefinition:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'WorkflowDefinition':
         """Create WorkflowDefinition from dictionary."""
+        import logging
+        logger = logging.getLogger(__name__)
+
+        logger.info(f"📖 WorkflowDefinition.from_dict: Parsing workflow with {len(data.get('items', []))} items")
+
         items = []
 
         # Parse items list (can contain Steps or StepGroups)
-        for item_data in data.get('items', []):
+        for idx, item_data in enumerate(data.get('items', [])):
             # Detect if it's a StepGroup or Step based on structure
             if 'steps' in item_data and isinstance(item_data['steps'], list):
                 # It's a StepGroup (has nested steps)
+                logger.info(
+                    f"  📦 Item {idx}: StepGroup detected - id={item_data.get('id')}, "
+                    f"name={item_data.get('name')}, type={item_data.get('type')}, "
+                    f"strategy={item_data.get('strategy')}, steps_count={len(item_data.get('steps', []))}"
+                )
                 items.append(StepGroup.from_dict(item_data))
             else:
                 # It's a Step
+                logger.info(
+                    f"  📄 Item {idx}: Step detected - id={item_data.get('id')}, "
+                    f"name={item_data.get('name')}, type={item_data.get('type')}"
+                )
                 items.append(Step.from_dict(item_data))
 
         return cls(
