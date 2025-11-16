@@ -161,6 +161,7 @@ class ApprovalChainExecutor:
                 sequence=base_sequence + idx + 1,  # Increment sequence for each expanded step
                 context=step_context,
                 workspace_id=workspace_id,
+                account_id=account_id,  # Required NOT NULL field
                 parent_group_id=approval_chain_step_definition.id  # Link to parent approval_chain group
             )
 
