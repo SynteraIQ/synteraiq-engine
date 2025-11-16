@@ -45,6 +45,7 @@ class ToolContext(BaseModel):
     playbook_id: Optional[UUID] = Field(default=None, description="Playbook scope for the agent interaction")
     request_id: Optional[str] = Field(default=None, description="Correlation identifier for tracing")
     locale: Optional[str] = Field(default=None, description="Preferred locale for formatting, if available")
+    row_context: Optional[Dict[str, Any]] = Field(default=None, description="Scoped row context (e.g., proposal) for follow-ups")
 
     class Config:
         frozen = True

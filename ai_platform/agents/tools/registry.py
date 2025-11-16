@@ -418,6 +418,7 @@ class ToolRegistry:
         playbook_id: Optional[UUID] = None,
         locale: Optional[str] = None,
         request_id: Optional[str] = None,
+        row_context: Optional[Dict[str, Any]] = None,
     ) -> ToolContext:
         return ToolContext(
             user_id=user_id,
@@ -426,4 +427,5 @@ class ToolRegistry:
             playbook_id=playbook_id,
             locale=locale,
             request_id=request_id,
+            row_context=row_context,
         )

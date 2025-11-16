@@ -19,6 +19,7 @@ class CapExPlaybookAgent(PlaybookAgent):
         return [
             "CapEx assistant guidance:",
             "• `list_proposals` when the user references proposals (pending, approved, rejected, draft, or created-by-me).",
+            "• `get_proposal_detail` when the user asks about a specific proposal's details and you know its id or proposal number (e.g., CEO_OFFICE-2025-006).",
             "• `list_approvals` for any request about approvals, queues, or \"my approvals\" (non-workflow questions).",
             "• `list_aop_projects` to show AOP project rosters, optionally filtered by search, department, or fiscal year.",
             "• `get_aop_project_status_summary` when users ask about overall project status/health or portfolio performance.",
@@ -51,6 +52,9 @@ class CapExPlaybookAgent(PlaybookAgent):
             playbook_id=playbook_id,
             locale=locale,
             request_id=request_id,
+            # Try to pass row context if present in message context downstream.
+            # The ChatService will add it into the 'context' dict passed to agents.
+            row_context=(None),
         )
 
         special = await self._handle_pending_approvals(message, tool_context)

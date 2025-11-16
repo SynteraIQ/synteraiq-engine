@@ -233,12 +233,19 @@ class ListProposalsOutput(ToolOutput):
 
 
 class GetProposalDetailInput(ToolInput):
-    proposal_id: UUID
+    """Input for fetching a single proposal's details.
+
+    Prefer proposal_id when available (e.g., from row context). Fall back to proposal_no
+    when only the human-readable number is known.
+    """
+    proposal_id: Optional[UUID] = None
+    proposal_no: Optional[str] = None
 
 
 class GetProposalDetailOutput(ToolOutput):
     proposal: Dict[str, Any]
     metadata: Dict[str, Any] = {}
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class ListProposalsTool(BaseTool):
@@ -318,6 +325,12 @@ class ListProposalsTool(BaseTool):
         lower_message = message.lower()
         payload: Dict[str, Any] = {}
 
+        # If the user is clearly asking about a single specific proposal with an id/number
+        # (e.g. `proposal "Foo" (CEO_OFFICE-2025-006)`), let `get_proposal_detail`
+        # handle it instead of returning a list.
+        if re.search(r"\([A-Z0-9_\-]{6,}\)", message):
+            return None
+
         if "proposal" not in lower_message and "project" not in lower_message:
             return None
 
@@ -389,23 +402,126 @@ class GetProposalDetailTool(BaseTool):
         self._proposal_service = proposal_service
 
     async def run(self, payload: GetProposalDetailInput, context: ToolContext) -> GetProposalDetailOutput:
-        result = await self._proposal_service.get_proposal_with_result(
-            proposal_id=payload.proposal_id,
-            workspace_id=context.workspace_id,
-            account_id=context.account_id,
-        )
+        """Resolve proposal either by ID (preferred) or by proposal number and return a list-style item."""
+        # Auto-scope: if neither id nor number provided, prefer row_context (proposal)
+        if not payload.proposal_id and not payload.proposal_no and context.row_context:
+            try:
+                rc = context.row_context or {}
+                if isinstance(rc, dict):
+                    if (rc.get("context_type") or rc.get("type")) in ("proposal", "capex_proposal"):
+                        candidate = rc.get("context_id") or rc.get("proposal_no")
+                        if isinstance(candidate, str) and len(candidate) >= 6:
+                            payload.proposal_no = candidate
+            except Exception:
+                pass
+        # Prefer direct ID lookup when provided
+        if payload.proposal_id:
+            result = await self._proposal_service.get_proposal_with_result(
+                proposal_id=payload.proposal_id,
+                workspace_id=context.workspace_id,
+                account_id=context.account_id,
+            )
+        elif payload.proposal_no:
+            # Use proposal number when ID is not known (e.g., from chat text)
+            result = await self._proposal_service.get_proposal_by_number_with_result(
+                proposal_no=payload.proposal_no,
+                workspace_id=context.workspace_id,
+                account_id=context.account_id,
+            )
+        else:
+            raise ToolExecutionError(
+                "Either proposal_id or proposal_no is required to fetch proposal details.",
+                code="MISSING_IDENTIFIER",
+                details={},
+            )
 
         if not result.success or not result.data:
             raise ToolExecutionError(
                 result.message or "Proposal not found",
                 code="PROPOSAL_NOT_FOUND",
-                details={"proposal_id": str(payload.proposal_id)},
+                details={
+                    "proposal_id": str(payload.proposal_id) if payload.proposal_id else None,
+                    "proposal_no": payload.proposal_no,
+                },
             )
 
+        # Normalize to the same shape used by list endpoints (ProposalListItemResponse)
+        enriched = result.data
+        list_item = CapExProposalMapper.to_list_item_response(enriched)
+        proposal_payload = list_item.model_dump()
+
+        # Emit a dynamic component so the UI can render a styled details card
+        dynamic_components: List[Dict[str, Any]] = [
+            build_dynamic_component(
+                component_type="proposal-details-card",
+                data=proposal_payload,
+            )
+        ]
+
         return GetProposalDetailOutput(
-            proposal=result.data,
+            proposal=proposal_payload,
             metadata=result.metadata or {},
+            dynamic_components=dynamic_components,
         )
+
+    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+        """Trigger when the user asks about a specific proposal's details."""
+        lower = message.lower()
+        if "proposal" not in lower:
+            return None
+
+        detail_keywords = ("detail", "details", "tell me about", "explain", "summary", "overview")
+        if not any(kw in lower for kw in detail_keywords):
+            return None
+
+        # Try to capture a proposal number pattern inside parentheses: (...-2025-001)
+        number_match = re.search(r"\(([A-Z0-9_\-]{6,})\)", message)
+        payload: Dict[str, Any] = {}
+        if number_match:
+            payload["proposal_no"] = number_match.group(1).strip()
+
+        # Also accept formats like: PROPOSAL_NO: CEO_OFFICE-2025-006
+        if "proposal_no" not in payload:
+            label_match = re.search(r"\bPROPOSAL[_\s]*NO\s*[:#-]?\s*([A-Z0-9_\-]{6,})\b", message, re.IGNORECASE)
+            if label_match:
+                payload["proposal_no"] = label_match.group(1).strip()
+
+        # Or any standalone 'DEPT-YYYY-SEQ' like token in the message
+        if "proposal_no" not in payload:
+            free_match = re.search(r"\b[A-Z][A-Z_]+-\d{4}-\d{3,}\b", message)
+            if free_match:
+                payload["proposal_no"] = free_match.group(0).strip()
+
+        # If we didn't find a number, let the LLM fill proposal_id from structured context
+        return payload or {}
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        raw = result.get("proposal") if isinstance(result, dict) else None
+        if not raw or not isinstance(raw, dict):
+            return "I couldn't retrieve the details for that proposal."
+
+        # At this point `raw` is a ProposalListItemResponse dict from CapExProposalMapper.to_list_item_response
+        number = raw.get("proposal_no") or raw.get("id", "N/A")
+        name = raw.get("name") or ""
+        status = (raw.get("status_display") or raw.get("status") or "unknown").replace("_", " ")
+        dept = raw.get("department_name") or "Unknown department"
+        amount = raw.get("amount_display") or raw.get("total_cost_display") or "N/A"
+        owner = raw.get("submitted_by_name") or raw.get("requester_name") or "Unknown owner"
+
+        lines = [
+            f"Proposal {number}{f' – {name}' if name else ''}:",
+            "",
+            f"• Status: {status}",
+            f"• Department: {dept}",
+            f"• Budget: {amount}",
+            f"• Requester: {owner}",
+        ]
+
+        justification = raw.get("justification")
+        if justification:
+            lines.append(f"• Justification: {justification}")
+
+        return "\n".join(lines)
 
 
 class GetApprovalStepsTool(BaseTool):

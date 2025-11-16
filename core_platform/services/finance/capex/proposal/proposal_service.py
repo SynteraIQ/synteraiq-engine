@@ -1249,6 +1249,49 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             data=enriched_proposal
         )
 
+    async def get_proposal_by_number_with_result(
+        self,
+        proposal_no: str,
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
+    ) -> ServiceResult[CapExProposal]:
+        """
+        Get a CapEx proposal by its proposal number - ServiceResult wrapper.
+
+        This is useful for agent tools that only know the human-friendly proposal
+        number (e.g., CEO_OFFICE-2025-006) instead of the internal UUID.
+        """
+        if not account_id:
+            return ServiceResult.error_result(
+                message="Account context is required to look up proposals by number",
+                errors=["MISSING_ACCOUNT_ID"],
+            )
+
+        proposal = await self._proposal_repo.find_by_proposal_no(
+            proposal_no=proposal_no,
+            account_id=account_id,
+        )
+
+        if not proposal:
+            return ServiceResult.error_result(
+                message=f"Proposal with number {proposal_no} not found",
+                errors=["PROPOSAL_NOT_FOUND"],
+            )
+
+        if workspace_id and proposal.workspace_id and proposal.workspace_id != workspace_id:
+            return ServiceResult.error_result(
+                message="Proposal does not belong to the current workspace",
+                errors=["WORKSPACE_MISMATCH"],
+            )
+
+        enriched_proposals = await self._enrich_proposals_batch([proposal])
+        enriched_proposal = enriched_proposals[0] if enriched_proposals else proposal
+
+        return ServiceResult.success_result(
+            message="Proposal retrieved successfully",
+            data=enriched_proposal,
+        )
+
     # REMOVED: Duplicate update_proposal method (unreachable - overridden by line 1123)
 
     async def get_proposal_by_workflow_run_id(

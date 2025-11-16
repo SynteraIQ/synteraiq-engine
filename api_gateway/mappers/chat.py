@@ -64,6 +64,8 @@ class ChatMapper:
             }
         )
 
+        session_value = session_id or metadata.pop("session_id", None)
+
         final_response = {
             "success": True,
             "response": {
@@ -74,7 +76,7 @@ class ChatMapper:
                 "metadata": metadata,
                 "dynamic_components": dynamic_components
             },
-            "session_id": session_id
+            "session_id": session_value
         }
 
         logger.info(

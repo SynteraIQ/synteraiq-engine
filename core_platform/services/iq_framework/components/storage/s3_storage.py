@@ -35,10 +35,10 @@ logger = logging.getLogger(__name__)
 class S3TransferCallback:
     """
     Handle callbacks from the S3 transfer manager.
-    
+
     Provides progress tracking and logging for S3 uploads/downloads.
     """
-    
+
     def __init__(self, filename: str, file_size: int, logger_instance: Optional[logging.Logger] = None):
         self.filename = filename
         self.file_size = file_size
@@ -49,14 +49,14 @@ class S3TransferCallback:
         self._last_logged_percentage = 0
         self._last_logged_time = self.start_time
         self._call_count = 0
-        
+
         # Log initialization
         self._logger.info(f"🚀 Starting upload for {filename} ({file_size / 1024 / 1024:.2f} MB)")
-        
+
     def __call__(self, bytes_transferred: int):
         """
         Called by the transfer manager to report progress.
-        
+
         Args:
             bytes_transferred: Number of bytes transferred in this chunk
         """
@@ -64,26 +64,26 @@ class S3TransferCallback:
             self._call_count += 1
             self._total_transferred += bytes_transferred
             current_time = datetime.now(timezone.utc)
-            
+
             if self.file_size > 0:
                 percentage = (self._total_transferred / self.file_size) * 100
                 elapsed_time = (current_time - self.start_time).total_seconds()
-                
+
                 # Reduce logging frequency to minimize overhead
                 percentage_threshold = int(percentage / 25) * 25  # Every 25% instead of 10%
                 last_percentage_threshold = int(self._last_logged_percentage / 25) * 25
-                
+
                 should_log = (
                     self._call_count == 1 or  # First callback
                     percentage_threshold > last_percentage_threshold or  # Every 25%
                     percentage >= 100 or  # Completion
                     (current_time - self._last_logged_time).total_seconds() >= 10  # Every 10 seconds instead of 5
                 )
-                
+
                 if should_log and elapsed_time > 0:
                     speed_mbps = (self._total_transferred / (1024 * 1024)) / elapsed_time
                     chunk_size_mb = bytes_transferred / (1024 * 1024)
-                    
+
                     # More detailed progress logging
                     self._logger.info(
                         f"📊 Upload progress [{self.filename}]: "
@@ -94,10 +94,10 @@ class S3TransferCallback:
                         f"Calls: {self._call_count} | "
                         f"Elapsed: {elapsed_time:.1f}s"
                     )
-                    
+
                     self._last_logged_percentage = percentage
                     self._last_logged_time = current_time
-                
+
                 # Always log completion
                 if percentage >= 100:
                     total_time = elapsed_time
@@ -129,22 +129,22 @@ class S3Storage(BaseStorage):
         self.use_ssl = self.config.get("use_ssl", True)
         self.endpoint_url = self.config.get("endpoint_url")  # For S3-compatible services
         self.signature_version = self.config.get("signature_version", "s3v4")
-        
+
         # Optimized performance settings based on AWS best practices
         self.multipart_threshold = self.config.get("multipart_threshold", 64 * 1024 * 1024)  # 64MB - higher threshold
         self.multipart_chunksize = self.config.get("multipart_chunksize", 64 * 1024 * 1024)  # 64MB - larger chunks
         self.max_concurrency = self.config.get("max_concurrency", 10)                        # 10 threads - optimal
         self.use_threads = self.config.get("use_threads", True)                              # Enable threading
         self.max_bandwidth = self.config.get("max_bandwidth")                                # No bandwidth limit
-        
+
         # Connection pool settings for better performance
         self.max_pool_connections = self.config.get("max_pool_connections", 50)
         self.retries_max_attempts = self.config.get("retries_max_attempts", 3)
         self.retries_mode = self.config.get("retries_mode", "adaptive")
-        
+
         # Initialize S3 client
         self._initialize_s3_client()
-    
+
     def _initialize_s3_client(self):
         """Initialize S3 client with configuration."""
         try:
@@ -157,18 +157,18 @@ class S3Storage(BaseStorage):
                 })
                 if self.aws_session_token:
                     session_config['aws_session_token'] = self.aws_session_token
-            
+
             # Create session
             if boto3 is None:
                 raise ImportError("boto3 is not available")
             session = boto3.Session(**session_config)
-            
+
             # Build client configuration with timeouts
             client_config = {
                 'region_name': self.region,
                 'use_ssl': self.use_ssl
             }
-            
+
             if Config is not None:
                 client_config['config'] = Config(
                     signature_version=self.signature_version,
@@ -187,22 +187,22 @@ class S3Storage(BaseStorage):
                     connect_timeout=10,
                     read_timeout=30
                 )
-            
+
             if self.endpoint_url:
                 client_config['endpoint_url'] = self.endpoint_url
-            
+
             # Create S3 client
             self.s3_client = session.client('s3', **client_config)
-            
+
             logger.info(f"S3 client initialized for bucket: {self.bucket_name}")
-            
+
         except NoCredentialsError:
             logger.error("AWS credentials not found. Please configure AWS credentials.")
             raise
         except Exception as e:
             logger.error(f"Failed to initialize S3 client: {e}")
             raise
-    
+
     def _create_bucket(self):
         """Create S3 bucket if it doesn't exist."""
         try:
@@ -218,7 +218,7 @@ class S3Storage(BaseStorage):
         except ClientError as e:
             logger.error(f"Failed to create bucket {self.bucket_name}: {e}")
             raise
-    
+
     def generate_s3_key(
         self,
         filename: str,
@@ -228,28 +228,28 @@ class S3Storage(BaseStorage):
     ) -> str:
         """
         Generate S3 key following the pattern: account_id/workspace_id/service_type/entity_id/filename
-        
+
         Args:
             filename: Original filename
             workspace_id: Workspace ID
             knowledge_item_id: Optional knowledge item ID
             service_type: Optional service type (defaults to 'knowledge')
-            
+
         Returns:
             Generated S3 key
         """
         # Create safe filename with timestamp prefix
         safe_filename = self._sanitize_filename(filename)
-        
+
         # Add timestamp prefix to filename
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         timestamped_filename = f"{timestamp}_{safe_filename}"
-        
+
         # Generate key structure: account_id/workspace_id/service_type/entity_id/filename
         service = service_type or "knowledge"
-        
+
         return f"{self.account_id}/{workspace_id}/{service}/{timestamped_filename}"
-    
+
     async def store_file(
         self,
         file_content: bytes,
@@ -261,7 +261,7 @@ class S3Storage(BaseStorage):
     ) -> StorageResult:
         """
         Store a file in S3.
-        
+
         Args:
             file_content: File content as bytes
             filename: Original filename
@@ -269,15 +269,15 @@ class S3Storage(BaseStorage):
             knowledge_item_id: Optional knowledge item ID
             metadata: Optional file metadata
             service_type: Optional service type
-            
+
         Returns:
             StorageResult with storage information
         """
         start_time = datetime.now(timezone.utc)
-        
+
         try:
             logger.info(f"Starting S3 upload for file: {filename}, size: {len(file_content)} bytes")
-            
+
             # Validate file
             is_valid, error_message = self.validate_file(filename, file_content)
             if not is_valid:
@@ -287,16 +287,16 @@ class S3Storage(BaseStorage):
                     error=error_message,
                     processing_time_ms=(datetime.now(timezone.utc) - start_time).total_seconds() * 1000
                 )
-            
+
             # Generate S3 key
             s3_key = self.generate_s3_key(filename, workspace_id, knowledge_item_id, service_type)
             logger.info(f"Generated S3 key: {s3_key}")
-            
+
             # Generate file hash
             logger.info("Generating file hash...")
             file_hash = hashlib.sha256(file_content).hexdigest()
             logger.info(f"File hash generated: {file_hash}")
-            
+
             # Helper function to sanitize metadata values to ASCII
             def sanitize_metadata_value(value: str) -> str:
                 """Convert non-ASCII characters to ASCII equivalents for S3 metadata."""
@@ -323,7 +323,7 @@ class S3Storage(BaseStorage):
                     # Try again after replacements
                     ascii_value = value.encode('ascii', 'ignore').decode('ascii')
                 return ascii_value or 'unknown'
-            
+
             # Prepare S3 metadata (all values must be ASCII)
             s3_metadata = {
                 'workspace-id': str(workspace_id),
@@ -332,10 +332,10 @@ class S3Storage(BaseStorage):
                 'uploaded-at': datetime.now(timezone.utc).isoformat(),
                 'service-type': service_type or 'knowledge'
             }
-            
+
             if knowledge_item_id:
                 s3_metadata['knowledge-item-id'] = str(knowledge_item_id)
-            
+
             # Add custom metadata
             if metadata:
                 for key, value in metadata.items():
@@ -343,10 +343,10 @@ class S3Storage(BaseStorage):
                     safe_key = key.lower().replace('_', '-').replace(' ', '-')
                     if isinstance(value, (str, int, float)):
                         s3_metadata[f'custom-{safe_key}'] = sanitize_metadata_value(str(value))
-            
+
             # Determine content type
             content_type = self._get_content_type(filename)
-            
+
             # Upload to S3 with proper async handling
             logger.info(f"Uploading file to S3: {s3_key} ({len(file_content)} bytes)")
 
@@ -360,11 +360,11 @@ class S3Storage(BaseStorage):
                 'Metadata': s3_metadata,
                 'ServerSideEncryption': 'AES256'
             }
-            
+
             # Get optimized upload configuration based on file size
             file_size_mb = len(file_content) / (1024 * 1024)
             transfer_config = self.get_optimized_config_for_file_size(len(file_content))
-            
+
             # Log detailed configuration for debugging
             if file_size_mb < 64:
                 logger.info(f"📋 SINGLE-PART UPLOAD: File {file_size_mb:.1f}MB < 64MB threshold")
@@ -387,14 +387,14 @@ class S3Storage(BaseStorage):
                     logger.info(f"📋 TransferConfig: threshold={transfer_config.multipart_threshold/1024/1024:.0f}MB, "
                               f"chunk={transfer_config.multipart_chunksize/1024/1024:.0f}MB, "
                               f"concurrency={transfer_config.max_concurrency}")
-            
+
             # Create progress callback for monitoring
             callback = S3TransferCallback(filename, len(file_content), logger)
-            
+
             # Track timing for each phase
             config_time = datetime.now(timezone.utc)
             logger.info(f"⏱️  Configuration phase: {(config_time - start_time).total_seconds() * 1000:.1f}ms")
-            
+
             # Log detailed upload configuration
             logger.info(f"🔧 Upload configuration for {filename}:")
             logger.info(f"   File size: {len(file_content) / 1024 / 1024:.2f} MB")
@@ -403,27 +403,27 @@ class S3Storage(BaseStorage):
                 logger.info(f"   Using TransferConfig with optimized settings")
             else:
                 logger.info(f"   Using direct put_object (fallback)")
-            
+
             # Use the high-level upload_fileobj method which is optimized for performance
             from io import BytesIO
-            
+
             # Upload with optimized configuration and retry logic
             upload_start_time = datetime.now(timezone.utc)
             logger.info(f"🚀 Starting S3 upload...")
-            
+
             max_retries = 3
             retry_delay = 1  # Start with 1 second delay
-            
+
             for attempt in range(max_retries):
                 try:
                     # Create fresh BytesIO object for each attempt to avoid closed file issues
                     file_obj = BytesIO(file_content)
-                    
+
                     # For small files, force single-part upload using put_object directly
                     if file_size_mb < 64:
                         logger.info(f"🔄 Upload attempt {attempt + 1}/{max_retries} using put_object (FORCED SINGLE-PART)")
                         logger.warning(f"🚨 BYPASSING upload_fileobj to avoid multipart overhead")
-                        
+
                         # Use put_object directly to guarantee single-part upload
                         # self.s3_client.put_object(**upload_args)
                         self.s3_client.upload_fileobj(file_obj, self.bucket_name, s3_key, ExtraArgs={
@@ -431,17 +431,17 @@ class S3Storage(BaseStorage):
                             'Metadata': s3_metadata,
                             'ServerSideEncryption': 'AES256'
                         }, Config=transfer_config)
-                        
+
                         # Call callback after successful upload
                         callback(len(file_content))  # Report full file as single chunk
-                        
+
                     elif transfer_config:
                         # Use optimized upload with TransferConfig for larger files
                         logger.info(f"🔄 Upload attempt {attempt + 1}/{max_retries} using TransferConfig")
-                        
+
                         self.s3_client.upload_fileobj(
-                            file_obj, 
-                            self.bucket_name, 
+                            file_obj,
+                            self.bucket_name,
                             s3_key,
                             ExtraArgs={
                                 'ContentType': content_type,
@@ -455,13 +455,13 @@ class S3Storage(BaseStorage):
                         # Fallback to put_object if TransferConfig is not available
                         logger.info(f"⚠️  Upload attempt {attempt + 1}/{max_retries} using put_object (fallback)")
                         self.s3_client.put_object(**upload_args)
-                    
+
                     # If we get here, upload succeeded
                     break
-                    
+
                 except Exception as upload_error:
                     logger.error(f"❌ Upload attempt {attempt + 1} failed: {upload_error}")
-                    
+
                     if attempt < max_retries - 1:
                         logger.info(f"⏳ Retrying in {retry_delay} seconds...")
                         import time
@@ -470,21 +470,21 @@ class S3Storage(BaseStorage):
                     else:
                         logger.error(f"❌ All {max_retries} upload attempts failed")
                         raise
-            
+
             upload_end_time = datetime.now(timezone.utc)
             upload_duration = (upload_end_time - upload_start_time).total_seconds()
             upload_speed = (len(file_content) / 1024 / 1024) / upload_duration if upload_duration > 0 else 0
-            
+
             logger.info(f"✅ S3 upload completed:")
             logger.info(f"   Upload time: {upload_duration:.2f}s")
             logger.info(f"   Upload speed: {upload_speed:.2f} MB/s")
             logger.info(f"   Total processing time: {(upload_end_time - start_time).total_seconds():.2f}s")
-            
+
             # Generate file URL
             file_url = f"s3://{self.bucket_name}/{s3_key}"
-            
+
             logger.info(f"File stored successfully in S3: {s3_key}")
-            
+
             return StorageResult(
                 success=True,
                 file_url=file_url,
@@ -504,7 +504,7 @@ class S3Storage(BaseStorage):
                     **(metadata or {})
                 }
             )
-            
+
         except ClientError as e:
             error_code = getattr(e, 'response', {}).get('Error', {}).get('Code', 'Unknown')
             logger.error(f"S3 upload failed with error {error_code}: {e}")
@@ -520,7 +520,7 @@ class S3Storage(BaseStorage):
                 error=f"File storage failed: {str(e)}",
                 processing_time_ms=(datetime.now(timezone.utc) - start_time).total_seconds() * 1000
             )
-    
+
     async def retrieve_file(
         self,
         file_path: str,
@@ -528,16 +528,16 @@ class S3Storage(BaseStorage):
     ) -> StorageResult:
         """
         Retrieve a file from S3.
-        
+
         Args:
             file_path: S3 key of the file
             workspace_id: Workspace ID for access control
-            
+
         Returns:
             StorageResult with file content
         """
         start_time = datetime.now(timezone.utc)
-        
+
         try:
             # Validate that the file path belongs to the workspace
             expected_prefix = f"{self.account_id}/{workspace_id}/"
@@ -547,18 +547,18 @@ class S3Storage(BaseStorage):
                     error="Access denied: file does not belong to workspace",
                     processing_time_ms=(datetime.now(timezone.utc) - start_time).total_seconds() * 1000
                 )
-            
+
             # Get object from S3
             response = self.s3_client.get_object(Bucket=self.bucket_name, Key=file_path)
-            
+
             # Read file content
             file_content = response['Body'].read()
-            
+
             # Get object metadata
             s3_metadata = response.get('Metadata', {})
-            
+
             logger.info(f"File retrieved successfully from S3: {file_path}")
-            
+
             return StorageResult(
                 success=True,
                 file_path=file_path,
@@ -574,7 +574,7 @@ class S3Storage(BaseStorage):
                     "s3_metadata": s3_metadata
                 }
             )
-            
+
         except ClientError as e:
             error_code = getattr(e, 'response', {}).get('Error', {}).get('Code', 'Unknown')
             if error_code == 'NoSuchKey':
@@ -597,7 +597,7 @@ class S3Storage(BaseStorage):
                 error=f"File retrieval failed: {str(e)}",
                 processing_time_ms=(datetime.now(timezone.utc) - start_time).total_seconds() * 1000
             )
-    
+
     async def delete_file(
         self,
         file_path: str,
@@ -605,16 +605,16 @@ class S3Storage(BaseStorage):
     ) -> StorageResult:
         """
         Delete a file from S3.
-        
+
         Args:
             file_path: S3 key of the file
             workspace_id: Workspace ID for access control
-            
+
         Returns:
             StorageResult with deletion status
         """
         start_time = datetime.now(timezone.utc)
-        
+
         try:
             # Validate that the file path belongs to the workspace
             expected_prefix = f"{self.account_id}/{workspace_id}/"
@@ -624,12 +624,12 @@ class S3Storage(BaseStorage):
                     error="Access denied: file does not belong to workspace",
                     processing_time_ms=(datetime.now(timezone.utc) - start_time).total_seconds() * 1000
                 )
-            
+
             # Delete object from S3
             self.s3_client.delete_object(Bucket=self.bucket_name, Key=file_path)
-            
+
             logger.info(f"File deleted successfully from S3: {file_path}")
-            
+
             return StorageResult(
                 success=True,
                 file_path=file_path,
@@ -640,7 +640,7 @@ class S3Storage(BaseStorage):
                     "deleted_at": datetime.now(timezone.utc).isoformat()
                 }
             )
-            
+
         except ClientError as e:
             error_code = getattr(e, 'response', {}).get('Error', {}).get('Code', 'Unknown')
             logger.error(f"S3 deletion failed with error {error_code}: {e}")
@@ -656,7 +656,7 @@ class S3Storage(BaseStorage):
                 error=f"File deletion failed: {str(e)}",
                 processing_time_ms=(datetime.now(timezone.utc) - start_time).total_seconds() * 1000
             )
-    
+
     async def list_files(
         self,
         workspace_id: UUID,
@@ -665,39 +665,39 @@ class S3Storage(BaseStorage):
     ) -> StorageResult:
         """
         List files in S3.
-        
+
         Args:
             workspace_id: Workspace ID for access control
             knowledge_item_id: Optional knowledge item ID filter
             prefix: Optional path prefix filter
-            
+
         Returns:
             StorageResult with file list
         """
         start_time = datetime.now(timezone.utc)
-        
+
         try:
             # Build S3 prefix for listing
             if knowledge_item_id:
                 list_prefix = f"{self.account_id}/{workspace_id}/knowledge/{knowledge_item_id}/"
             else:
                 list_prefix = f"{self.account_id}/{workspace_id}/"
-            
+
             # Add custom prefix if provided
             if prefix:
                 list_prefix = f"{list_prefix}{prefix}"
-            
+
             # List objects in S3
             paginator = self.s3_client.get_paginator('list_objects_v2')
             page_iterator = paginator.paginate(Bucket=self.bucket_name, Prefix=list_prefix)
-            
+
             files = []
             for page in page_iterator:
                 if 'Contents' in page:
                     for obj in page['Contents']:
                         # Extract filename from key
                         filename = obj['Key'].split('/')[-1]
-                        
+
                         files.append({
                             "filename": filename,
                             "path": obj['Key'],
@@ -707,15 +707,15 @@ class S3Storage(BaseStorage):
                             "storage_class": obj.get('StorageClass', 'STANDARD'),
                             "url": f"s3://{self.bucket_name}/{obj['Key']}"
                         })
-            
+
             logger.info(f"Listed {len(files)} files for workspace {workspace_id}")
-            
+
             return StorageResult(
                 success=True,
                 processing_time_ms=(datetime.now(timezone.utc) - start_time).total_seconds() * 1000,
                 metadata={"files": files, "count": len(files), "prefix": list_prefix}
             )
-            
+
         except ClientError as e:
             error_code = getattr(e, 'response', {}).get('Error', {}).get('Code', 'Unknown')
             logger.error(f"S3 listing failed with error {error_code}: {e}")
@@ -731,17 +731,17 @@ class S3Storage(BaseStorage):
                 error=f"File listing failed: {str(e)}",
                 processing_time_ms=(datetime.now(timezone.utc) - start_time).total_seconds() * 1000
             )
-    
+
     def _get_content_type(self, filename: str) -> str:
         """Get content type based on file extension."""
         import mimetypes
         content_type, _ = mimetypes.guess_type(filename)
         return content_type or 'application/octet-stream'
-    
+
     def get_storage_type(self) -> str:
         """Get the type of storage."""
         return "s3"
-    
+
     def get_supported_features(self) -> List[str]:
         """Get list of supported storage features."""
         return [
@@ -755,22 +755,22 @@ class S3Storage(BaseStorage):
             "access_control",
             "versioning"
         ]
-    
+
     def get_optimized_config_for_file_size(self, file_size_bytes: int) -> Optional[Any]:
         """
         Get optimized TransferConfig based on file size.
-        
+
         Args:
             file_size_bytes: Size of the file in bytes
-            
+
         Returns:
             Optimized TransferConfig or None if not available
         """
         if TransferConfig is None:
             return None
-            
+
         file_size_mb = file_size_bytes / (1024 * 1024)
-        
+
         if file_size_mb < 64:
             # Small files: single-part upload with minimal overhead
             # Set threshold MUCH higher than file size to force single-part
@@ -800,13 +800,58 @@ class S3Storage(BaseStorage):
                 use_threads=True,
                 max_bandwidth=self.max_bandwidth
             )
-    
+
+    def generate_presigned_url(
+        self,
+        file_path: str,
+        expiration: int = 3600,
+        http_method: str = "GET"
+    ) -> Optional[str]:
+        """
+        Generate a presigned URL for temporary access to an S3 object.
+
+        Args:
+            file_path: Path to the file in S3 (without bucket name)
+            expiration: URL expiration time in seconds (default 1 hour)
+            http_method: HTTP method for the URL (GET for download, PUT for upload)
+
+        Returns:
+            Presigned URL string, or None if generation fails
+        """
+        try:
+            # Normalize the file path (remove leading slashes)
+            normalized_path = file_path.lstrip('/')
+
+            # Generate presigned URL
+            presigned_url = self.s3_client.generate_presigned_url(
+                ClientMethod='get_object' if http_method == 'GET' else 'put_object',
+                Params={
+                    'Bucket': self.bucket_name,
+                    'Key': normalized_path
+                },
+                ExpiresIn=expiration
+            )
+
+            logger.info(
+                f"Generated presigned {http_method} URL for {normalized_path} "
+                f"(expires in {expiration}s)"
+            )
+
+            return presigned_url
+
+        except ClientError as e:
+            logger.error(f"Failed to generate presigned URL for {file_path}: {e}")
+            return None
+        except Exception as e:
+            logger.error(f"Unexpected error generating presigned URL: {e}")
+            return None
+
     def get_bucket_info(self) -> Dict[str, Any]:
         """Get S3 bucket information."""
         try:
             # Get bucket location
             location = self.s3_client.get_bucket_location(Bucket=self.bucket_name)
-            
+
             return {
                 "bucket_name": self.bucket_name,
                 "region": location.get('LocationConstraint') or 'us-east-1',

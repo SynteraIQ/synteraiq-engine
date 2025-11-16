@@ -251,6 +251,9 @@ class ChatService(BaseService):
         # In production, you'd get workspace_id from user context
         # workspace_id = account_id  # Temporary workaround
 
+        session_uuid = None
+        ai_context: Dict[str, Any] = {}
+
         try:
             ai_context = await self._build_context(
                 user_id=user_id,
@@ -259,6 +262,9 @@ class ChatService(BaseService):
                 additional_context=context,
                 agent_type=agent_type
             )
+
+            raw_session_id = ai_context.get('session_id') if isinstance(ai_context, dict) else None
+            session_uuid = _parse_uuid(raw_session_id) if raw_session_id else None
 
             response = await self._process_with_ai(
                 message=message,
@@ -270,7 +276,8 @@ class ChatService(BaseService):
                 user_id=user_id,
                 workspace_id=workspace_id,
                 message=message,
-                response=response.message
+                response=response.message,
+                session_id=session_uuid
             )
         except ChatServiceError:
             raise
@@ -313,6 +320,11 @@ class ChatService(BaseService):
             "agent_type": agent_type
         })
 
+        if session_uuid:
+            response_metadata["session_id"] = str(session_uuid)
+        if isinstance(ai_context, dict) and ai_context.get("row_context"):
+            response_metadata["row_context"] = ai_context.get("row_context")
+
         result_dict = {
             "content": response.message,
             "metadata": response_metadata,
@@ -340,8 +352,16 @@ class ChatService(BaseService):
 
         suggestions = []
 
-        # Context-based suggestions
-        if context and context.get("page") == "capex":
+        row_context = (context or {}).get("row_context") if context else None
+        if row_context:
+            title = row_context.get("title") or row_context.get("context_id") or row_context.get("context_type")
+            suggestions.extend([
+                f"What is the latest status for {title}?",
+                f"Show me the budget summary for {title}.",
+                f"List pending approvals for {title}.",
+                "What actions are needed next?"
+            ])
+        elif context and context.get("page") == "capex":
             suggestions.extend([
                 "How do I create a new CapEx proposal?",
                 "What's the approval process for my proposals?",
@@ -410,6 +430,12 @@ class ChatService(BaseService):
         # Add additional context if provided
         if additional_context:
             context["page_context"] = additional_context
+            row_context = additional_context.get("row_context")
+            if row_context:
+                context["row_context"] = row_context
+            session_ref = additional_context.get("session_id")
+            if session_ref:
+                context["session_id"] = str(session_ref)
 
         return context
 
@@ -691,7 +717,14 @@ class ChatService(BaseService):
             }
         )
 
-        conversation_id = f"chat_{context.get('user_id')}_{context.get('workspace_id')}"
+        row_context = context.get('row_context') or {}
+        session_key = context.get('session_id')
+        if session_key:
+            conversation_id = f"chat_session_{session_key}"
+        elif row_context.get('context_type') and row_context.get('context_id'):
+            conversation_id = f"chat_{context.get('user_id')}_{row_context.get('context_type')}_{row_context.get('context_id')}"
+        else:
+            conversation_id = f"chat_{context.get('user_id')}_{context.get('workspace_id')}"
         chat_history = await self._get_chat_history(conversation_id)
         playbook_id_str = context.get("playbook_id")
         account_id_str = context.get("account_id")

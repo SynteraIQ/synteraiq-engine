@@ -93,6 +93,22 @@ async def send_message(
                 detail={"message": agent_error, "code": "INVALID_AGENT"}
             )
 
+        # Normalize session_id: treat "None" (string) as None
+        session_id = validated_data.get("session_id")
+        if session_id == "None" or session_id == "null":
+            session_id = None
+        if session_id:
+            # Validate session_id is a valid UUID if provided
+            try:
+                from uuid import UUID
+                UUID(str(session_id))
+            except (ValueError, TypeError):
+                logger.warning(
+                    "Invalid session_id format, treating as None",
+                    extra={"request_id": request_id, "session_id": session_id}
+                )
+                session_id = None
+
         # Get user and account info from CurrentUser object
         user_id = current_user.id
         account_id = current_user.account_id
@@ -160,10 +176,11 @@ async def send_message(
         )
 
         # Transform to response using mapper
+        # Use normalized session_id (None if not provided or invalid)
         mapped_response = ChatMapper.to_message_response_dict(
             response_data=response_data,
             agent_type=agent_type,
-            session_id=str(validated_data.get("session_id", ""))
+            session_id=str(session_id) if session_id else ""
         )
 
         logger.info(
@@ -631,6 +648,71 @@ async def list_chat_sessions(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"message": f"Failed to list sessions: {str(e)}", "code": "SESSION_LIST_ERROR"}
         )
+
+
+@router.post(
+    "/context-session",
+    summary="Open Context Chat Session",
+    description="Get or create a chat session scoped to a specific row/entity"
+)
+@limiter.limit("50 per minute")
+async def open_context_session(
+    request: Request,
+    request_data: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Ensure a context-scoped chat session exists and return suggestions."""
+    from pydantic import ValidationError
+    from core_platform.services.chat.chat_session_service import ChatSessionService
+    from api_gateway.contracts.v1.chat import (
+        OpenContextSessionRequest,
+        ChatSessionModel,
+    )
+
+    try:
+        req_model = OpenContextSessionRequest(**request_data)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"message": "Invalid context payload", "code": "VALIDATION_ERROR", "errors": exc.errors()},
+        ) from exc
+
+    row_context = {
+        "context_type": req_model.context_type,
+        "context_id": req_model.context_id,
+        "title": req_model.title,
+        "metadata": req_model.metadata,
+    }
+
+    chat_session_service = ChatSessionService(
+        session=session,
+        current_user_id=current_user.id,
+        request_id=request_id,
+    )
+    chat_service = ChatService(session, current_user_id=current_user.id, request_id=request_id)
+
+    chat_session = await chat_session_service.get_or_create_context_session(
+        user_id=current_user.id,
+        workspace_id=current_user.workspace_id,
+        context_type=req_model.context_type,
+        context_id=req_model.context_id,
+        title=req_model.title,
+        context_metadata=req_model.metadata,
+    )
+
+    suggestions = await chat_service.get_suggestions(
+        user_id=current_user.id,
+        workspace_id=current_user.workspace_id,
+        context={"row_context": row_context},
+    )
+
+    return {
+        "session": ChatSessionModel.from_orm(chat_session).dict(),
+        "suggestions": suggestions,
+        "context": row_context,
+    }
 
 
 @router.get(

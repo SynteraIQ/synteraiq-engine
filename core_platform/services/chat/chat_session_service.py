@@ -243,7 +243,9 @@ Respond with ONLY the title, nothing else."""
         user_id: UUID,
         workspace_id: Optional[UUID] = None,
         limit: int = 50,
-        offset: int = 0
+        offset: int = 0,
+        context_type: Optional[str] = None,
+        context_id: Optional[str] = None,
     ) -> List[ChatSession]:
         """
         List chat sessions for a user.
@@ -253,12 +255,61 @@ Respond with ONLY the title, nothing else."""
             workspace_id: Optional workspace ID filter
             limit: Maximum results
             offset: Result offset
+            context_type: Optional context type filter
+            context_id: Optional context identifier filter
 
         Returns:
             List of chat sessions
         """
         session_repo = await self._get_chat_session_repo()
-        return await session_repo.get_by_user(user_id, workspace_id, limit, offset)
+        return await session_repo.get_by_user(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            limit=limit,
+            offset=offset,
+            context_type=context_type,
+            context_id=context_id,
+        )
+
+    async def get_or_create_context_session(
+        self,
+        user_id: UUID,
+        workspace_id: Optional[UUID],
+        context_type: str,
+        context_id: str,
+        *,
+        title: Optional[str] = None,
+        context_metadata: Optional[Dict[str, Any]] = None
+    ) -> ChatSession:
+        """
+        Find an existing context session or create a new one.
+        """
+        session_repo = await self._get_chat_session_repo()
+        existing = await session_repo.get_by_context(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            context_type=context_type,
+            context_id=context_id,
+        )
+        if existing:
+            return existing
+
+        metadata = dict(context_metadata or {})
+        metadata.update({
+            "context_type": context_type,
+            "context_id": context_id,
+        })
+        if title:
+            metadata.setdefault("context_title", title)
+
+        session_title = title or f"{context_type.title()} • {context_id}"
+
+        return await self.create_session(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            title=session_title,
+            context_metadata=metadata,
+        )
 
     async def update_session_title(
         self,
