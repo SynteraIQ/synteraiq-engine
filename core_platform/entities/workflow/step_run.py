@@ -186,7 +186,7 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         CENTRALIZED DESERIALIZATION - use this instead of direct JSON access!
 
         Returns:
-            Typed step config (ApprovalStepConfig, TriggerStepConfig, AutomationStepConfig, etc.)
+            Typed step config (ApprovalStep, TriggerStep, AutomationStep, etc.)
 
         Raises:
             ValueError: If config is missing or invalid
@@ -196,7 +196,7 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
             config = step_run.get_config()  # ✅ Returns typed Pydantic model!
 
             # Type-safe access
-            if isinstance(config, ApprovalStepConfig):
+            if isinstance(config, ApprovalStep):
                 print(config.assignment.role_code)  # IDE autocomplete!
                 print(config.level)
                 print(config.decision_type)

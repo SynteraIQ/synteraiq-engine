@@ -372,7 +372,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
             # ✅ CENTRALIZED DESERIALIZATION - Use step_run.get_config()!
             from core_platform.repositories.workflow import StepRunRepository
             from core_platform.entities.workflow.steps import (
-                ApprovalStepConfig,
+                ApprovalStep,
                 BusinessRoleAssignment,
                 RoleAssignment,
                 DynamicAssignment,

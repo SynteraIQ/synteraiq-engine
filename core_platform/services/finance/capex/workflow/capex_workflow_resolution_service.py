@@ -21,8 +21,8 @@ from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
 from core_platform.entities.workflow import WorkflowDefinition
 from core_platform.entities.workflow.steps import (
-    TriggerStepConfig,
-    ApprovalStepConfig,
+    TriggerStep,
+    ApprovalStep,
     BusinessRoleAssignment,
     UserAssignment
 )
@@ -470,7 +470,7 @@ class CapExWorkflowResolutionService:
                 # 3. Graceful error handling (step waits instead of workflow failing)
 
                 # Create approval step with polymorphic BusinessRoleAssignment
-                approval_step = ApprovalStepConfig(
+                approval_step = ApprovalStep(
                     id=f"approval_level_{level_num}",
                     name=f"Level {level_num}: {business_role.name}",
 
@@ -626,7 +626,7 @@ class CapExWorkflowResolutionService:
             logger.error(f"Could not find user {initiator_id} for trigger step")
 
         # Create typed trigger step (Pydantic validates)
-        trigger_step = TriggerStepConfig(
+        trigger_step = TriggerStep(
             id="trigger_submit",
             name="Proposal Submitted",
 
