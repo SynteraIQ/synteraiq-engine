@@ -152,7 +152,7 @@ class ApprovalChainExecutor:
             )
 
             # Save to database
-            created_step_run = await self.step_run_repo.create(step_run)
+            created_step_run = await self.step_run_repo.create_entity(step_run)
             expanded_step_runs.append(created_step_run)
 
         return expanded_step_runs
