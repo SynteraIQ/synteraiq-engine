@@ -1593,13 +1593,19 @@ async def expand_approval_chain(params: Dict[str, Any]) -> Dict[str, Any]:
             workspace_id_str = params.get("workspace_id")
             workspace_id = UUID(workspace_id_str) if workspace_id_str and workspace_id_str != "None" else None
 
+            # Normalize entity_type: capex_proposal -> CapExProposal
+            # The adapter registry expects PascalCase entity names
+            entity_type = params["entity_type"]
+            if entity_type == "capex_proposal":
+                entity_type = "CapExProposal"
+
             # Create executor and expand
             executor = ApprovalChainExecutor(session)
             expanded_step_runs = await executor.expand_and_create_steps(
                 workflow_run_id=workflow_run_id,
                 approval_chain_step_definition=approval_chain_step,
                 workflow_context=workflow_context,
-                entity_type=params["entity_type"],
+                entity_type=entity_type,
                 entity_id=entity_id,
                 workspace_id=workspace_id,
                 account_id=account_id
