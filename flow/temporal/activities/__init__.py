@@ -45,9 +45,11 @@ from flow.temporal.activities.workflow_persistence import (
     record_workflow_started,
     record_workflow_held,
     record_workflow_released,
-    get_workflow_step_statuses,
-    save_hod_cross_util_allocations
+    get_workflow_step_statuses
 )
+
+# NOTE: CapEx-specific activities are in flow.temporal.activities.capex_activities
+# Import them directly from that module to maintain clean separation
 
 # Backward compatibility aliases
 send_approval_notification_activity = send_approval_request_activity
@@ -90,7 +92,6 @@ __all__ = [
     "record_workflow_started",
     "record_workflow_held",
     "record_workflow_released",
-    "save_hod_cross_util_allocations",
 
     # Backward compatibility
     "send_approval_notification_activity",

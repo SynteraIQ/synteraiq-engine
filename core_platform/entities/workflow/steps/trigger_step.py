@@ -10,11 +10,11 @@ from typing import Literal, Dict, Any, Optional, List
 from uuid import UUID
 from datetime import datetime
 
-from .base_step import BaseStepConfig
+from .base_step import BaseStep
 from .assignment_types import UserAssignment
 
 
-class TriggerStepConfig(BaseStepConfig):
+class TriggerStep(BaseStep):
     """
     Workflow trigger step - shows who initiated the workflow.
 

@@ -8,11 +8,11 @@ Works across all playbooks (CapEx, Procurement, Contracts, HR, etc.).
 from pydantic import Field
 from typing import Literal, Optional, Dict, Any
 
-from .base_step import BaseStepConfig
+from .base_step import BaseStep
 from .assignment_types import UserAssignment, BusinessRoleAssignment, RoleAssignment, DynamicAssignment
 
 
-class ApprovalStepConfig(BaseStepConfig):
+class ApprovalStep(BaseStep):
     """
     Approval step - requires human decision.
 

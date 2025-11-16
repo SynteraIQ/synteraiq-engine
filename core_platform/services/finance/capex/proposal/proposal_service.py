@@ -152,10 +152,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
     @property
     def budget_service(self):
-        """Lazy-load BudgetService for clean architecture access to budget data."""
+        """Lazy-load BudgetQueryService for clean architecture access to budget data."""
         if self._budget_service is None:
-            from core_platform.services.finance.budget.budget_service import BudgetService
-            self._budget_service = BudgetService(self.session)
+            from ..budget.query_service import BudgetQueryService
+            self._budget_service = BudgetQueryService(self.session)
 
         return self._budget_service
 
@@ -325,7 +325,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             is_cross_util = proposal.cross_util_type and proposal.cross_util_type != 'none'
 
             # Use BudgetService to get budget allocation (clean architecture)
-            allocation_result = await self.budget_service.get_budget_allocation(
+            allocation_result = await self.budget_service.find_budget_allocation_by_filters(
                 account_id=proposal.account_id,
                 workspace_id=proposal.workspace_id,
                 department_id=proposal.department_id,
@@ -345,7 +345,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                         },
                     )
                     # Try to get allocation without sufficient budget check
-                    allocation_result = await self.budget_service.get_budget_allocation(
+                    allocation_result = await self.budget_service.find_budget_allocation_by_filters(
                         account_id=proposal.account_id,
                         workspace_id=proposal.workspace_id,
                         department_id=proposal.department_id,

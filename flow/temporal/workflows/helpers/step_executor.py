@@ -16,39 +16,46 @@ from flow.temporal.models import WorkflowInput, StepExecutionInput, StepExecutio
 from flow.temporal.config import ACTIVITY_TASK_QUEUE
 
 
-def _evaluate_condition(condition: str, context: Dict[str, Any]) -> bool:
+def _evaluate_condition(condition: str, context: Dict[str, Any], entity_type: str = None) -> bool:
     """
     Evaluate a workflow condition against context data.
 
-    Built-in conditions:
-    - "shortfall_exists": True if shortfall_after_hod > 0
-    - "no_shortfall": True if shortfall_after_hod == 0
+    Delegates to entity-specific condition evaluators from EntityConfigRegistry.
+    Falls back to built-in generic conditions if entity-specific evaluation fails.
 
     Args:
         condition: Condition name to evaluate
         context: Workflow context data
+        entity_type: Optional entity type for entity-specific condition evaluation
 
     Returns:
         True if condition is met, False otherwise
     """
-    if condition == "shortfall_exists":
-        # Execute step only if shortfall remains after HOD allocation
-        # Use tolerance to handle floating point precision issues
-        shortfall = context.get("shortfall_after_hod", 0)
-        TOLERANCE = 0.01  # 1 paisa tolerance for floating point comparison
-        return shortfall > TOLERANCE
+    # Try entity-specific condition evaluator first
+    if entity_type:
+        try:
+            from core_platform.services.workflow.entity_config_registry import get_entity_config_registry
+            registry = get_entity_config_registry()
+            config = registry.get_config(entity_type)
+            return config.evaluate_condition(condition, context)
+        except (ValueError, KeyError) as e:
+            # Entity type not registered or condition not found
+            # Fall through to generic conditions
+            workflow.logger.debug(
+                f"Entity-specific condition evaluation failed for entity_type='{entity_type}', "
+                f"condition='{condition}': {e}. Trying generic conditions."
+            )
 
-    elif condition == "no_shortfall":
-        # Execute step only if no shortfall (HOD covered full amount)
-        # Use tolerance to handle floating point precision issues
-        shortfall = context.get("shortfall_after_hod", 0)
-        TOLERANCE = 0.01  # 1 paisa tolerance for floating point comparison
-        return abs(shortfall) <= TOLERANCE
-
+    # Generic built-in conditions
+    if condition == "always":
+        return True
+    elif condition == "never":
+        return False
     else:
         # Unknown condition - log warning and default to True (execute)
         workflow.logger.warning(
-            f"Unknown condition '{condition}', defaulting to execute step"
+            f"Unknown condition '{condition}' for entity_type='{entity_type}', "
+            f"defaulting to execute step"
         )
         return True
 
@@ -77,7 +84,11 @@ async def execute_regular_step(
     # Check if step is conditional and should be skipped
     if step.metadata.get("conditional") and step.metadata.get("when"):
         condition = step.metadata["when"]
-        should_execute = _evaluate_condition(condition, workflow_state.context)
+        should_execute = _evaluate_condition(
+            condition,
+            workflow_state.context,
+            entity_type=workflow_input.entity_type
+        )
 
         if not should_execute:
             workflow.logger.info(
@@ -229,6 +240,30 @@ async def execute_step_with_agent(
     Returns:
         Step execution result
     """
+    # Check if this is an approval_chain step (composite step that expands at runtime)
+    is_approval_chain = step.type.value == "approval_chain"
+
+    if is_approval_chain:
+        workflow.logger.info(
+            f"Expanding approval_chain step: {step.name}",
+            extra={
+                "step_id": step.id,
+                "step_type": step.type.value,
+                "agent_type": step.agent_type
+            }
+        )
+
+        # Expand approval_chain into concrete approval steps via activity
+        result = await execute_approval_chain_expansion(
+            step=step,
+            workflow_run_id=workflow_run_id,
+            workflow_input=workflow_input,
+            workflow_state=workflow_state,
+            wait_for_approval_func=wait_for_approval_func
+        )
+
+        return result
+
     # Check if this is an approval step
     is_approval_step = step.type.value == "approval"
 
@@ -255,3 +290,199 @@ async def execute_step_with_agent(
         await wait_for_approval_func(step, None)
 
     return result
+
+
+async def execute_approval_chain_expansion(
+    step: Step,
+    workflow_run_id: UUID,
+    workflow_input: WorkflowInput,
+    workflow_state: Any,
+    wait_for_approval_func
+) -> StepExecutionResult:
+    """
+    Expand and execute an approval_chain composite step.
+
+    Args:
+        step: Approval chain step configuration
+        workflow_run_id: Workflow run ID
+        workflow_input: Original workflow input
+        workflow_state: Workflow state
+        wait_for_approval_func: Function to wait for approval decision
+
+    Returns:
+        Step execution result summarizing all expanded steps
+    """
+    workflow.logger.info(
+        f"execute_approval_chain_expansion - Expanding approval chain: {step.name}",
+        extra={
+            "step_id": step.id,
+            "workflow_run_id": str(workflow_run_id),
+            "context_keys": list(workflow_state.context.keys())
+        }
+    )
+
+    # Mark approval_chain step as expanding
+    await workflow.execute_activity(
+        "record_step_started",
+        args=[{
+            "workflow_run_id": str(workflow_run_id),
+            "step_id": step.id,
+            "status": "expanding",
+            "started_at": workflow.now().isoformat()
+        }],
+        task_queue=ACTIVITY_TASK_QUEUE,
+        start_to_close_timeout=timedelta(seconds=10)
+    )
+
+    # Expand approval_chain into concrete approval steps via activity
+    try:
+        expansion_result: Dict[str, Any] = await workflow.execute_activity(
+            "expand_approval_chain",
+            args=[{
+                "workflow_run_id": str(workflow_run_id),
+                "step_id": step.id,
+                "workflow_context": workflow_state.context,
+                "entity_type": workflow_input.entity_type,
+                "entity_id": str(workflow_input.entity_id),
+                "workspace_id": str(workflow_input.workspace_id),
+                "account_id": str(workflow_input.account_id)
+            }],
+            task_queue=ACTIVITY_TASK_QUEUE,
+            start_to_close_timeout=timedelta(seconds=30)
+        )
+
+        expanded_step_ids = expansion_result.get("expanded_step_ids", [])
+
+        workflow.logger.info(
+            f"Approval chain expanded into {len(expanded_step_ids)} steps",
+            extra={
+                "step_id": step.id,
+                "expanded_count": len(expanded_step_ids),
+                "expanded_step_ids": expanded_step_ids
+            }
+        )
+
+        # If no steps expanded (e.g., amount below threshold), mark as completed
+        if not expanded_step_ids:
+            await workflow.execute_activity(
+                "record_step_completed",
+                args=[{
+                    "workflow_run_id": str(workflow_run_id),
+                    "step_id": step.id,
+                    "status": "skipped",
+                    "outputs": {"skipped": True, "reason": "No approvals required (below threshold)"},
+                    "completed_at": workflow.now().isoformat()
+                }],
+                task_queue=ACTIVITY_TASK_QUEUE,
+                start_to_close_timeout=timedelta(seconds=10)
+            )
+
+            return StepExecutionResult(
+                step_id=step.id,
+                status="skipped",
+                outputs={"skipped": True, "reason": "No approvals required (below threshold)"}
+            )
+
+        # Execute each expanded approval step sequentially
+        # Note: For parallel execution, we would launch all at once
+        # For now, implementing sequential execution
+        all_expanded_results = []
+
+        for expanded_step_id in expanded_step_ids:
+            # Load expanded step from database
+            expanded_step_data = await workflow.execute_activity(
+                "load_step_for_execution",
+                args=[{
+                    "workflow_run_id": str(workflow_run_id),
+                    "step_id": expanded_step_id
+                }],
+                task_queue=ACTIVITY_TASK_QUEUE,
+                start_to_close_timeout=timedelta(seconds=10)
+            )
+
+            # Convert to Step object (simplified - would need proper conversion)
+            from flow.core.models import Step as FlowStep, StepType
+            expanded_step = FlowStep(
+                id=expanded_step_data["step_id"],
+                name=expanded_step_data["step_name"],
+                type=StepType.APPROVAL,
+                agent_type=expanded_step_data.get("agent_type", "approval_agent"),
+                inputs=expanded_step_data.get("inputs", {}),
+                metadata=expanded_step_data.get("metadata", {})
+            )
+
+            # Execute expanded approval step
+            expanded_result = await execute_step_with_agent(
+                step=expanded_step,
+                workflow_run_id=workflow_run_id,
+                workflow_input=workflow_input,
+                workflow_state=workflow_state,
+                approval_decisions={},
+                wait_for_approval_func=wait_for_approval_func
+            )
+
+            all_expanded_results.append({
+                "step_id": expanded_step_id,
+                "status": expanded_result.status,
+                "outputs": expanded_result.outputs
+            })
+
+            # If any step failed/rejected, stop execution
+            if expanded_result.status in ["failed", "rejected"]:
+                workflow.logger.warning(
+                    f"Approval chain step {expanded_step_id} failed/rejected, stopping chain",
+                    extra={
+                        "step_id": expanded_step_id,
+                        "status": expanded_result.status
+                    }
+                )
+                break
+
+        # Mark approval_chain step as completed
+        await workflow.execute_activity(
+            "record_step_completed",
+            args=[{
+                "workflow_run_id": str(workflow_run_id),
+                "step_id": step.id,
+                "status": "completed",
+                "outputs": {
+                    "expanded_steps": all_expanded_results,
+                    "total_expanded": len(expanded_step_ids),
+                    "completed": len(all_expanded_results)
+                },
+                "completed_at": workflow.now().isoformat()
+            }],
+            task_queue=ACTIVITY_TASK_QUEUE,
+            start_to_close_timeout=timedelta(seconds=10)
+        )
+
+        return StepExecutionResult(
+            step_id=step.id,
+            status="completed",
+            outputs={
+                "expanded_steps": all_expanded_results,
+                "total_expanded": len(expanded_step_ids)
+            }
+        )
+
+    except Exception as e:
+        workflow.logger.error(
+            f"Approval chain expansion failed: {e}",
+            extra={"step_id": step.id, "error": str(e)}
+        )
+
+        # Mark approval_chain as failed
+        await workflow.execute_activity(
+            "record_step_completed",
+            args=[{
+                "workflow_run_id": str(workflow_run_id),
+                "step_id": step.id,
+                "status": "failed",
+                "outputs": {"error": str(e)},
+                "completed_at": workflow.now().isoformat()
+            }],
+            task_queue=ACTIVITY_TASK_QUEUE,
+            start_to_close_timeout=timedelta(seconds=10)
+        )
+
+        raise

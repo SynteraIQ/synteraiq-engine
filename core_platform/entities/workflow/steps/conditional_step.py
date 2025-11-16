@@ -8,11 +8,11 @@ from pydantic import Field
 from typing import Literal, Optional, Dict, Any, List
 from uuid import UUID
 
-from .base_step import BaseStepConfig
+from .base_step import BaseStep
 from .assignment_types import AssignmentType
 
 
-class ConditionalStepConfig(BaseStepConfig):
+class ConditionalStep(BaseStep):
     """
     Conditional step - evaluates conditions and branches.
 

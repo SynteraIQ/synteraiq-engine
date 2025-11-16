@@ -32,6 +32,9 @@ from core_platform.utils.currency_utils import format_currency
 
 logger = get_logger(__name__)
 
+# Workflow type constants
+WORKFLOW_TYPE_CROSS_UTIL = "cross_utilization"
+
 
 def _ensure_json_serializable(obj: Any) -> Any:
     """
@@ -255,7 +258,7 @@ class CapExWorkflowResolutionService:
                 f"category={proposal.category} | "
                 f"is_budgeted={proposal.category == 'budgeted'} | "
                 f"is_cross_util={needs_cross_util} | "
-                f"workflow_type={'cross_utilization' if needs_cross_util else 'proposal'} | "
+                f"workflow_type={WORKFLOW_TYPE_CROSS_UTIL if needs_cross_util else 'proposal'} | "
                 f"workspace={proposal.workspace_id}"
             )
             raise BusinessException(
@@ -386,8 +389,8 @@ class CapExWorkflowResolutionService:
 
         # Add workflow_type for cross-util proposals
         if is_cross_util:
-            proposal_conditions["workflow_type"] = "cross_utilization"
-            logger.info("Matching CROSS-UTIL approval matrix (workflow_type=cross_utilization)")
+            proposal_conditions["workflow_type"] = WORKFLOW_TYPE_CROSS_UTIL
+            logger.info(f"Matching CROSS-UTIL approval matrix (workflow_type={WORKFLOW_TYPE_CROSS_UTIL})")
         else:
             # For regular proposals, don't set workflow_type
             # This allows matching matrices without workflow_type condition
@@ -859,28 +862,16 @@ class CapExWorkflowResolutionService:
             logger.warning("No approval matrix found for cross-util senior approvals")
             return []
 
-        # Filter approval levels based on shortfall amount and applies_to
+        # Filter approval levels based on amount thresholds
         cross_util_levels = []
 
         for level in matrix.approval_levels:
-            # Check if this level applies to cross-util
-            applies_to = level.get('applies_to', 'both')
-            if applies_to == 'proposal_only':
-                continue  # Skip this level for cross-util
+            # Check amount_min threshold
+            min_amount = level.get('amount_min', 0)
 
-            # Get amount thresholds (use cross-util specific if available)
-            min_amount = level.get('cross_util_min_amount')
-            if min_amount is None:
-                min_amount = level.get('amount_min', 0)
-
-            max_amount = level.get('cross_util_max_amount')
-            if max_amount is None:
-                max_amount = level.get('amount_max')
-
-            # Check if shortfall amount falls in this level's range
-            if shortfall_amount >= Decimal(str(min_amount or 0)):
-                if max_amount is None or shortfall_amount <= Decimal(str(max_amount)):
-                    cross_util_levels.append(level)
+            # Check if shortfall amount meets threshold
+            if shortfall_amount >= Decimal(str(min_amount)):
+                cross_util_levels.append(level)
 
         logger.info(
             f"  Found {len(cross_util_levels)} cross-util senior approval levels:\n"

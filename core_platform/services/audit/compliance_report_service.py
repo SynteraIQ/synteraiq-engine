@@ -9,14 +9,9 @@ from uuid import UUID
 from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, func, desc
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
-# OLD AUDIT ENTITIES - DEPRECATED - These have broken schema
-# from core_platform.entities.audit.finance.capex_proposal_audit import CapExProposalAudit
-# from core_platform.entities.audit.finance.aop_project_audit import AOPProjectAuditLog
-# from core_platform.entities.audit.rbac.role_audit import RoleAuditLog
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -39,6 +34,8 @@ class ComplianceReportService(BaseService):
         """
         Generate SOX-compliant financial transaction report.
 
+        Uses AuditRepository following clean architecture pattern.
+
         Includes:
         - All financial transactions in period
         - Approval chains
@@ -56,20 +53,22 @@ class ComplianceReportService(BaseService):
             ServiceResult with comprehensive SOX report
         """
         try:
+            from core_platform.repositories.audit import AuditRepository
+
             logger.info(f"Generating SOX financial report for FY{fiscal_year}")
 
-            # Query all financial audits
-            stmt = select(CapExProposalAudit).where(
-                and_(
-                    CapExProposalAudit.performed_at >= start_date,
-                    CapExProposalAudit.performed_at <= end_date
-                )
-            ).order_by(CapExProposalAudit.performed_at)
+            # Use repository for data access (clean architecture)
+            audit_repo = AuditRepository(self.session)
 
-            result = await self.session.execute(stmt)
-            capex_audits = result.scalars().all()
+            # Get CapEx proposal audits for the period
+            capex_audits = await audit_repo.get_audits_by_entity_type(
+                entity_type="capex_proposal",
+                start_date=start_date,
+                end_date=end_date,
+                limit=10000  # Large limit for reporting
+            )
 
-            # Analyze transactions
+            # Business Logic: Analyze transactions
             total_transactions = len(capex_audits)
             approved_transactions = []
             amount_changes = []
@@ -80,105 +79,117 @@ class ComplianceReportService(BaseService):
                 "violations": []
             }
 
+            # Build proposal creator map for segregation of duties check
+            # This avoids N+1 query problem
+            proposal_creators = {}
+            for audit in capex_audits:
+                if audit.get("action") == "CREATE_CAPEX_PROPOSAL":
+                    # Extract entity_id from audit record
+                    # The repository returns dictionaries, need to get entity_id from context
+                    new_values = audit.get("new_values") or {}
+                    proposal_id = new_values.get("id") or audit.get("changed_fields", {}).get("id")
+                    if proposal_id:
+                        proposal_creators[str(proposal_id)] = audit.get("performed_by")
+
+            # Process all audits
             for audit in capex_audits:
                 record = {
-                    "proposal_id": str(audit.proposal_id),
-                    "action": audit.action,
-                    "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                    "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                    "old_values": audit.old_values,
-                    "new_values": audit.new_values,
-                    "checksum": audit.checksum
+                    "action": audit.get("action"),
+                    "performed_by": audit.get("performed_by"),
+                    "performed_at": audit.get("performed_at"),
+                    "old_values": audit.get("old_values"),
+                    "new_values": audit.get("new_values"),
+                    "checksum": audit.get("checksum")
                 }
 
+                action = audit.get("action")
+                performed_by = audit.get("performed_by")
+                new_values = audit.get("new_values") or {}
+                old_values = audit.get("old_values") or {}
+
+                # Extract proposal_id from audit context
+                proposal_id = new_values.get("id") or old_values.get("id")
+                if proposal_id:
+                    record["proposal_id"] = str(proposal_id)
+
                 # Track approvals
-                if audit.action == "APPROVE_CAPEX_PROPOSAL":
+                if action == "APPROVE_CAPEX_PROPOSAL":
                     approved_transactions.append(record)
 
                     # Build approval chain
-                    proposal_id = str(audit.proposal_id)
-                    if proposal_id not in approval_chains:
-                        approval_chains[proposal_id] = []
-                    approval_chains[proposal_id].append({
-                        "approver": str(audit.performed_by),
-                        "timestamp": audit.performed_at.isoformat() if audit.performed_at else None,
-                        "amount": audit.new_values.get("approved_amount") if audit.new_values else None
-                    })
+                    if proposal_id:
+                        proposal_id_str = str(proposal_id)
+                        if proposal_id_str not in approval_chains:
+                            approval_chains[proposal_id_str] = []
+                        approval_chains[proposal_id_str].append({
+                            "approver": performed_by,
+                            "timestamp": audit.get("performed_at"),
+                            "amount": new_values.get("approved_amount")
+                        })
 
                 # Track amount changes
-                if audit.action in ["CREATE_CAPEX_PROPOSAL", "UPDATE_CAPEX_PROPOSAL"]:
-                    old_amount = None
-                    new_amount = None
-
-                    if audit.old_values:
-                        old_amount = audit.old_values.get("amount") or audit.old_values.get("requested_amount")
-                    if audit.new_values:
-                        new_amount = audit.new_values.get("amount") or audit.new_values.get("requested_amount")
+                if action in ["CREATE_CAPEX_PROPOSAL", "UPDATE_CAPEX_PROPOSAL"]:
+                    old_amount = old_values.get("amount") or old_values.get("requested_amount")
+                    new_amount = new_values.get("amount") or new_values.get("requested_amount")
 
                     if old_amount != new_amount:
                         amount_changes.append({
-                            "proposal_id": str(audit.proposal_id),
-                            "action": audit.action,
+                            "proposal_id": str(proposal_id) if proposal_id else None,
+                            "action": action,
                             "old_amount": old_amount,
                             "new_amount": new_amount,
-                            "changed_by": str(audit.performed_by) if audit.performed_by else None,
-                            "timestamp": audit.performed_at.isoformat() if audit.performed_at else None
+                            "changed_by": performed_by,
+                            "timestamp": audit.get("performed_at")
                         })
 
                 # Segregation of duties analysis
-                if audit.action == "CREATE_CAPEX_PROPOSAL":
-                    segregation_analysis["creators"].add(str(audit.performed_by))
-                if audit.action == "APPROVE_CAPEX_PROPOSAL":
-                    segregation_analysis["approvers"].add(str(audit.performed_by))
+                if action == "CREATE_CAPEX_PROPOSAL":
+                    segregation_analysis["creators"].add(performed_by)
 
-                    # Check for self-approval (SOX violation)
-                    proposal_id = str(audit.proposal_id)
-                    # Find who created this proposal
-                    creator_stmt = select(CapExProposalAudit).where(
-                        and_(
-                            CapExProposalAudit.proposal_id == audit.proposal_id,
-                            CapExProposalAudit.action == "CREATE_CAPEX_PROPOSAL"
-                        )
-                    ).limit(1)
-                    creator_result = await self.session.execute(creator_stmt)
-                    creator_audit = creator_result.scalar_one_or_none()
+                if action == "APPROVE_CAPEX_PROPOSAL":
+                    segregation_analysis["approvers"].add(performed_by)
 
-                    if creator_audit and creator_audit.performed_by == audit.performed_by:
-                        segregation_analysis["violations"].append({
-                            "violation_type": "SELF_APPROVAL",
-                            "proposal_id": proposal_id,
-                            "user_id": str(audit.performed_by),
-                            "timestamp": audit.performed_at.isoformat() if audit.performed_at else None
-                        })
+                    # Business Logic: Check for self-approval (SOX violation)
+                    # Uses pre-built creator map to avoid N+1 queries
+                    if proposal_id:
+                        proposal_id_str = str(proposal_id)
+                        creator = proposal_creators.get(proposal_id_str)
+                        if creator and creator == performed_by:
+                            segregation_analysis["violations"].append({
+                                "violation_type": "SELF_APPROVAL",
+                                "proposal_id": proposal_id_str,
+                                "user_id": performed_by,
+                                "timestamp": audit.get("performed_at")
+                            })
 
-            # Query AOP budget allocations
-            aop_stmt = select(AOPProjectAuditLog).where(
-                and_(
-                    AOPProjectAuditLog.performed_at >= start_date,
-                    AOPProjectAuditLog.performed_at <= end_date
-                )
-            ).order_by(AOPProjectAuditLog.performed_at)
+            # Get AOP budget allocations via repository
+            aop_audits = await audit_repo.get_audits_by_entity_type(
+                entity_type="aop_project",
+                start_date=start_date,
+                end_date=end_date,
+                limit=10000  # Large limit for reporting
+            )
 
-            aop_result = await self.session.execute(aop_stmt)
-            aop_audits = aop_result.scalars().all()
-
+            # Business Logic: Process budget allocations
             budget_allocations = []
             for audit in aop_audits:
-                if audit.new_values:
+                new_values = audit.get("new_values")
+                if new_values:
+                    project_id = new_values.get("id") or audit.get("old_values", {}).get("id")
                     budget_allocations.append({
-                        "project_id": str(audit.project_id),
-                        "action": audit.action,
-                        "total_budget": audit.new_values.get("total_budget"),
-                        "currency": audit.new_values.get("currency"),
-                        "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                        "performed_at": audit.performed_at.isoformat() if audit.performed_at else None
+                        "project_id": str(project_id) if project_id else None,
+                        "action": audit.get("action"),
+                        "total_budget": new_values.get("total_budget"),
+                        "currency": new_values.get("currency"),
+                        "performed_by": audit.get("performed_by"),
+                        "performed_at": audit.get("performed_at")
                     })
 
-            # Calculate statistics
+            # Business Logic: Calculate statistics
             total_approved_amount = sum(
-                float(a["new_values"].get("approved_amount", 0) or 0)
+                float(a.get("new_values", {}).get("approved_amount", 0) or 0)
                 for a in approved_transactions
-                if a["new_values"] and a["new_values"].get("approved_amount")
+                if a.get("new_values") and a.get("new_values", {}).get("approved_amount")
             )
 
             # Generate report
@@ -217,7 +228,7 @@ class ComplianceReportService(BaseService):
                     },
                     "audit_trail_integrity": {
                         "status": "VERIFIED",
-                        "checksums_present": sum(1 for a in capex_audits if a.checksum),
+                        "checksums_present": sum(1 for a in capex_audits if a.get("checksum")),
                         "total_records": len(capex_audits)
                     }
                 },
@@ -266,6 +277,8 @@ class ComplianceReportService(BaseService):
         """
         Generate security audit report for RBAC changes.
 
+        Uses AuditRepository following clean architecture pattern.
+
         Includes:
         - Role assignments/revocations
         - Permission modifications
@@ -281,38 +294,45 @@ class ComplianceReportService(BaseService):
             ServiceResult with security audit report
         """
         try:
+            from core_platform.repositories.audit import AuditRepository
+
             logger.info("Generating security audit report")
 
-            # Query role audits
-            stmt = select(RoleAuditLog).where(
-                and_(
-                    RoleAuditLog.performed_at >= start_date,
-                    RoleAuditLog.performed_at <= end_date
-                )
-            ).order_by(RoleAuditLog.performed_at)
+            # Use repository for data access (clean architecture)
+            audit_repo = AuditRepository(self.session)
 
-            result = await self.session.execute(stmt)
-            role_audits = result.scalars().all()
+            # Get role audits via repository
+            role_audits = await audit_repo.get_audits_by_entity_type(
+                entity_type="role",
+                start_date=start_date,
+                end_date=end_date,
+                limit=10000  # Large limit for reporting
+            )
 
-            # Analyze security events
+            # Business Logic: Analyze security events
             role_assignments = []
             role_modifications = []
             permission_changes = []
 
             for audit in role_audits:
+                new_values = audit.get("new_values") or {}
+                old_values = audit.get("old_values") or {}
+                role_id = new_values.get("id") or old_values.get("id")
+
                 event = {
-                    "role_id": str(audit.role_id),
-                    "action": audit.action,
-                    "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                    "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                    "changed_fields": audit.changed_fields
+                    "role_id": str(role_id) if role_id else None,
+                    "action": audit.get("action"),
+                    "performed_by": audit.get("performed_by"),
+                    "performed_at": audit.get("performed_at"),
+                    "changed_fields": audit.get("changed_fields")
                 }
 
-                if audit.action in ["ASSIGN_ROLE_TO_USER", "REVOKE_ROLE_FROM_USER"]:
+                action = audit.get("action")
+                if action in ["ASSIGN_ROLE_TO_USER", "REVOKE_ROLE_FROM_USER"]:
                     role_assignments.append(event)
-                elif audit.action in ["UPDATE_ROLE", "DELETE_ROLE"]:
+                elif action in ["UPDATE_ROLE", "DELETE_ROLE"]:
                     role_modifications.append(event)
-                elif audit.action in ["CREATE_PERMISSION", "UPDATE_PERMISSION", "DELETE_PERMISSION"]:
+                elif action in ["CREATE_PERMISSION", "UPDATE_PERMISSION", "DELETE_PERMISSION"]:
                     permission_changes.append(event)
 
             report = {
@@ -337,9 +357,10 @@ class ComplianceReportService(BaseService):
                     "permission_changes": permission_changes
                 },
                 "risk_analysis": {
-                    "high_risk_actions": len([a for a in role_audits if a.action in [
-                        "DELETE_ROLE", "DELETE_PERMISSION"
-                    ]]),
+                    "high_risk_actions": len([
+                        a for a in role_audits
+                        if a.get("action") in ["DELETE_ROLE", "DELETE_PERMISSION"]
+                    ]),
                     "bulk_operations": "None detected"
                 }
             }
