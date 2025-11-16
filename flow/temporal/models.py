@@ -8,7 +8,7 @@ These models define the contracts between workflows, activities, and agents.
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 from uuid import UUID
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from enum import Enum
 
 from flow.core.models import WorkflowDefinition, Step, WorkflowStatus
@@ -36,9 +36,10 @@ class WorkflowInput(BaseModel):
     # Optional overrides
     sla_deadline: Optional[datetime] = Field(None, description="SLA deadline override")
     context: Dict[str, Any] = Field(default_factory=dict, description="Additional context")
-    
-    class Config:
-        json_schema_extra = {
+
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+        json_schema_extra={
             "example": {
                 "workflow_run_id": "550e8400-e29b-41d4-a716-446655440000",
                 "workflow_definition": {"name": "CapEx Approval", "items": []},
@@ -50,6 +51,7 @@ class WorkflowInput(BaseModel):
                 "started_by": "950e8400-e29b-41d4-a716-446655440000"
             }
         }
+    )
 
 
 class WorkflowOutput(BaseModel):
@@ -61,9 +63,8 @@ class WorkflowOutput(BaseModel):
     outputs: Dict[str, Any] = Field(default_factory=dict)
     error: Optional[str] = None
     duration_seconds: float
-    
-    class Config:
-        use_enum_values = True
+
+    model_config = ConfigDict(use_enum_values=True)
 
 
 class WorkflowState(BaseModel):
@@ -96,9 +97,8 @@ class WorkflowState(BaseModel):
             "outputs": self.outputs,
             "error": self.error
         }
-    
-    class Config:
-        use_enum_values = True
+
+    model_config = ConfigDict(use_enum_values=True)
 
 
 class StepExecutionInput(BaseModel):
@@ -111,9 +111,10 @@ class StepExecutionInput(BaseModel):
     workspace_id: Optional[UUID] = None
     account_id: UUID
 
-    class Config:
-        arbitrary_types_allowed = True
-        from_attributes = True
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+        from_attributes=True
+    )
 
 
 class StepExecutionResult(BaseModel):
@@ -123,9 +124,9 @@ class StepExecutionResult(BaseModel):
     outputs: Dict[str, Any] = Field(default_factory=dict)
     duration_ms: int
     error: Optional[str] = None
-    
-    class Config:
-        json_schema_extra = {
+
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "step_id": "approval-1",
                 "status": "completed",
@@ -134,6 +135,7 @@ class StepExecutionResult(BaseModel):
                 "error": None
             }
         }
+    )
 
 
 class TrackingEvent(BaseModel):
@@ -145,9 +147,9 @@ class TrackingEvent(BaseModel):
     actor_id: Optional[str] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
     timestamp: Optional[datetime] = None
-    
-    class Config:
-        json_schema_extra = {
+
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "workflow_run_id": "550e8400-e29b-41d4-a716-446655440000",
                 "event_type": "step_completed",
@@ -156,6 +158,7 @@ class TrackingEvent(BaseModel):
                 "metadata": {"duration_ms": 1500}
             }
         }
+    )
 
 
 class ApprovalDecision(BaseModel):
@@ -167,8 +170,8 @@ class ApprovalDecision(BaseModel):
     decided_at: Optional[datetime] = None
     project_selections: Optional[List[Dict[str, Any]]] = None  # For cross-util HOD allocations
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "step_id": "approval-1",
                 "decision": "approved",
@@ -180,6 +183,7 @@ class ApprovalDecision(BaseModel):
                 ]
             }
         }
+    )
 
 
 class AgentExecutionInput(BaseModel):
@@ -193,9 +197,9 @@ class AgentExecutionInput(BaseModel):
     entity_id: UUID
     workspace_id: Optional[UUID] = None
     account_id: UUID
-    
-    class Config:
-        json_schema_extra = {
+
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "step_id": "budget-check-1",
                 "step_type": "validation",
@@ -208,6 +212,7 @@ class AgentExecutionInput(BaseModel):
                 "account_id": "account-123"
             }
         }
+    )
 
 
 class AgentExecutionResult(BaseModel):
@@ -216,9 +221,9 @@ class AgentExecutionResult(BaseModel):
     outputs: Dict[str, Any] = Field(default_factory=dict)
     error: Optional[str] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
-    
-    class Config:
-        json_schema_extra = {
+
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "success": True,
                 "outputs": {
@@ -231,6 +236,7 @@ class AgentExecutionResult(BaseModel):
                 "metadata": {"check_type": "departmental"}
             }
         }
+    )
 
 
 class WorkerConfig(BaseModel):
@@ -240,9 +246,9 @@ class WorkerConfig(BaseModel):
     max_concurrent_workflows: int = 100
     worker_identity: Optional[str] = None
     namespace: str = "default"
-    
-    class Config:
-        json_schema_extra = {
+
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "task_queue": "workflow-execution-queue",
                 "max_concurrent_activities": 100,
@@ -250,4 +256,5 @@ class WorkerConfig(BaseModel):
                 "namespace": "default"
             }
         }
+    )
 
