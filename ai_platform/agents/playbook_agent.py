@@ -89,8 +89,30 @@ class PlaybookAgent(ABC):
 
 
 class DefaultPlaybookAgent(PlaybookAgent):
+    """Default agent providing core platform management capabilities."""
+
     def playbook_id(self) -> str:
         return "default"
+
+    def get_system_prompt(self) -> Sequence[str]:
+        return [
+            "General platform management assistant:",
+            "• Use `list_users` when asked about users, employees, or people in the system",
+            "• Use `get_user_detail` for specific user information including their roles and permissions",
+            "• Use `list_roles` when asked about available roles or permissions in the system",
+            "• Use `get_role_detail` to see what permissions a role includes",
+            "• Use `get_user_roles` to check what roles a specific user has",
+            "• Use `list_departments` when asked about organizational structure or departments",
+            "• Use `get_department_detail` for information about a specific department and its members",
+            "• Use `get_department_members` to see who works in a department",
+            "• Use `list_workspaces` when asked about available workspaces or projects",
+            "• Use `get_workspace_detail` for detailed workspace information",
+            "• Use `query_audit_logs` for security audits, compliance checks, or activity tracking",
+            "• Use `get_user_activity` to see what a specific user has been doing",
+            "• Use `check_user_permissions` to verify what a user can access",
+            "• Use `list_permissions` to show all available permissions in the system",
+            "For domain-specific queries (like CapEx proposals or budgets), those are handled by specialized playbook agents.",
+        ]
 
 
 class PlaybookAgentRegistry:
