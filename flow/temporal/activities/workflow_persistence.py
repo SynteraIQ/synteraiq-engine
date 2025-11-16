@@ -1587,6 +1587,12 @@ async def expand_approval_chain(params: Dict[str, Any]) -> Dict[str, Any]:
             # Parse step definition into ApprovalChainStep object
             approval_chain_step = ApprovalChainStep(**approval_chain_step_dict)
 
+            # Parse UUIDs, handling None for workspace_id
+            entity_id = UUID(params["entity_id"])
+            account_id = UUID(params["account_id"])
+            workspace_id_str = params.get("workspace_id")
+            workspace_id = UUID(workspace_id_str) if workspace_id_str and workspace_id_str != "None" else None
+
             # Create executor and expand
             executor = ApprovalChainExecutor(session)
             expanded_step_runs = await executor.expand_and_create_steps(
@@ -1594,9 +1600,9 @@ async def expand_approval_chain(params: Dict[str, Any]) -> Dict[str, Any]:
                 approval_chain_step_definition=approval_chain_step,
                 workflow_context=workflow_context,
                 entity_type=params["entity_type"],
-                entity_id=UUID(params["entity_id"]),
-                workspace_id=UUID(params["workspace_id"]),
-                account_id=UUID(params["account_id"])
+                entity_id=entity_id,
+                workspace_id=workspace_id,
+                account_id=account_id
             )
 
             # Commit to database
