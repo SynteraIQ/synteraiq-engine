@@ -124,11 +124,43 @@ class GetBudgetSummaryTool(BaseTool):
         ):
             return None
 
+        # Extract fiscal year from message (FY 2025, 2025, etc.)
         fiscal_year = extract_first_fiscal_year(lower)
-        if fiscal_year is None:
+
+        # If "latest" or "current" is mentioned, use current year
+        # If no year mentioned, default to current year
+        if fiscal_year is None or any(word in lower for word in ("latest", "current", "recent")):
             fiscal_year = datetime.utcnow().year
 
         return {"fiscal_year": fiscal_year}
+
+    async def extract_filters(self, message: str, context: ToolContext) -> Dict[str, Any]:
+        """
+        Override to handle fiscal_year vs fiscal_year_filter mismatch.
+        
+        Budget filter schema uses fiscal_year_filter, but this tool uses fiscal_year.
+        Also handles "latest" / "current" keywords.
+        """
+        # First try base implementation for department filters
+        filters = await super().extract_filters(message, context)
+        
+        # Convert fiscal_year_filter to fiscal_year if present
+        if "fiscal_year_filter" in filters:
+            filters["fiscal_year"] = filters.pop("fiscal_year_filter")
+        
+        # Handle "latest", "current", "recent" keywords
+        lower = message.lower()
+        if any(word in lower for word in ("latest", "current", "recent")):
+            # Ensure we use current year for "latest"
+            filters["fiscal_year"] = datetime.utcnow().year
+        elif "fiscal_year" not in filters:
+            # If no year specified and no "latest", check if we should default
+            # Only default if match_intent would have matched this query
+            if "budget" in lower and any(token in lower for token in ("summary", "allocation", "overview")):
+                fiscal_year = extract_first_fiscal_year(lower)
+                filters["fiscal_year"] = fiscal_year if fiscal_year else datetime.utcnow().year
+        
+        return filters
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         summary = result.get("summary") if isinstance(result, dict) else None
