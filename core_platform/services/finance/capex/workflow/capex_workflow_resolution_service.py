@@ -21,8 +21,9 @@ from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
 from core_platform.entities.workflow import WorkflowDefinition
 from core_platform.entities.workflow.steps import (
-    TriggerStepConfig,
-    ApprovalStepConfig,
+    TriggerStep,
+    ApprovalStep,
+    ApprovalChainStep,
     BusinessRoleAssignment,
     UserAssignment
 )
@@ -31,6 +32,9 @@ from core_platform.utils.logging import get_logger
 from core_platform.utils.currency_utils import format_currency
 
 logger = get_logger(__name__)
+
+# Workflow type constants
+WORKFLOW_TYPE_CROSS_UTIL = "cross_utilization"
 
 
 def _ensure_json_serializable(obj: Any) -> Any:
@@ -229,17 +233,16 @@ class CapExWorkflowResolutionService:
                 )
 
         # Step 2: Match approval matrix
-        # IMPORTANT: For cross-util, use shortfall amount AND cross-util matrices
-        if needs_cross_util and budget_shortfall > 0:
-            # Match cross-util approval matrix using shortfall amount
+        # IMPORTANT: For cross-util, ALWAYS use cross-util matrices (no amount checking needed)
+        if needs_cross_util:
+            # Match cross-util approval matrix based solely on workflow_type (no amount condition)
             matrix = await self._match_approval_matrix(
                 proposal,
-                override_amount=budget_shortfall,
                 is_cross_util=True  # Match cross-util approval matrices
             )
-            logger.info(f"Matched CROSS-UTIL approval matrix using shortfall amount: ₹{budget_shortfall:,.2f}")
+            logger.info(f"Matched CROSS-UTIL approval matrix (workflow_type based, no amount condition)")
         else:
-            # Match regular proposal approval matrix
+            # Match regular proposal approval matrix (may include amount-based conditions)
             matrix = await self._match_approval_matrix(proposal, is_cross_util=False)
 
         approval_steps = []
@@ -255,7 +258,7 @@ class CapExWorkflowResolutionService:
                 f"category={proposal.category} | "
                 f"is_budgeted={proposal.category == 'budgeted'} | "
                 f"is_cross_util={needs_cross_util} | "
-                f"workflow_type={'cross_utilization' if needs_cross_util else 'proposal'} | "
+                f"workflow_type={WORKFLOW_TYPE_CROSS_UTIL if needs_cross_util else 'proposal'} | "
                 f"workspace={proposal.workspace_id}"
             )
             raise BusinessException(
@@ -386,8 +389,8 @@ class CapExWorkflowResolutionService:
 
         # Add workflow_type for cross-util proposals
         if is_cross_util:
-            proposal_conditions["workflow_type"] = "cross_utilization"
-            logger.info("Matching CROSS-UTIL approval matrix (workflow_type=cross_utilization)")
+            proposal_conditions["workflow_type"] = WORKFLOW_TYPE_CROSS_UTIL
+            logger.info(f"Matching CROSS-UTIL approval matrix (workflow_type={WORKFLOW_TYPE_CROSS_UTIL})")
         else:
             # For regular proposals, don't set workflow_type
             # This allows matching matrices without workflow_type condition
@@ -467,7 +470,7 @@ class CapExWorkflowResolutionService:
                 # 3. Graceful error handling (step waits instead of workflow failing)
 
                 # Create approval step with polymorphic BusinessRoleAssignment
-                approval_step = ApprovalStepConfig(
+                approval_step = ApprovalStep(
                     id=f"approval_level_{level_num}",
                     name=f"Level {level_num}: {business_role.name}",
 
@@ -492,7 +495,7 @@ class CapExWorkflowResolutionService:
                 )
 
                 # Convert to dict for workflow definition
-                approval_step_dict = _ensure_json_serializable(approval_step.dict())
+                approval_step_dict = _ensure_json_serializable(approval_step.model_dump())
                 approval_steps.append(approval_step_dict)
 
             except BusinessException as e:
@@ -623,7 +626,7 @@ class CapExWorkflowResolutionService:
             logger.error(f"Could not find user {initiator_id} for trigger step")
 
         # Create typed trigger step (Pydantic validates)
-        trigger_step = TriggerStepConfig(
+        trigger_step = TriggerStep(
             id="trigger_submit",
             name="Proposal Submitted",
 
@@ -654,57 +657,55 @@ class CapExWorkflowResolutionService:
         )
 
         # Convert to dict and ensure JSON serializable (UUIDs → strings)
-        trigger_step_dict = trigger_step.dict()
+        trigger_step_dict = trigger_step.model_dump()
         steps.append(_ensure_json_serializable(trigger_step_dict))
 
-        # Add standard approval steps from matrix
-        # For cross-util proposals, these steps come from the cross-util approval matrix
-        # which was matched using the shortfall amount
-        logger.info(f"Adding {len(approval_steps)} approval steps from matrix: {matrix.name}")
+        # Create single ApprovalChainStep that will expand at runtime
+        # This replaces the individual approval steps loop
+        logger.info(f"Creating ApprovalChain step for {len(approval_steps)} expected levels from matrix: {matrix.name}")
 
-        # Add approval steps from matrix with optional cross-util metadata
-        for step in approval_steps:
-            # Add cross-util metadata to each step if this is a cross-util proposal
-            if needs_cross_util:
-                # Ensure metadata dict exists
-                if 'metadata' not in step:
-                    step['metadata'] = {}
+        # Build strategy config with cross-util metadata if needed
+        strategy_config = {}
+        if needs_cross_util:
+            strategy_config = {
+                "cross_util_type": proposal.cross_util_type,
+                "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
+                "shortfall_amount": float(budget_shortfall),
+                "required_amount": float(proposal.amount),
+                "department_id": str(proposal.department_id) if proposal.department_id else None,
+                "fiscal_year": proposal.fiscal_year,
+                "initiator_selections": proposal.cross_util_initiator_selections if proposal.cross_util_initiator_selections else None
+            }
 
-                # Add cross-util flags to metadata
-                step['metadata']['is_cross_util_step'] = True
-                step['metadata']['cross_util_type'] = proposal.cross_util_type
-                step['metadata']['cross_util_request_id'] = str(cross_util_request_id) if cross_util_request_id else None
+        # Create single ApprovalChainStep (dynamic step group)
+        approval_chain_step = ApprovalChainStep(
+            id="main_approval_chain",
+            name="Approval Chain" if not needs_cross_util else f"Cross-Util Approval Chain ({proposal.cross_util_type})",
+            type="approval_chain",
+            execution_type="sequential",  # Execute approval steps sequentially
+            steps=[],  # Empty - will be populated at runtime during expansion
+            strategy="approval_matrix",
+            expansion_config=strategy_config,  # Configuration for runtime expansion
+            level=2,  # Approval level (after trigger)
+            sequence=2,  # Sequence in workflow
+            metadata={
+                "matrix_id": str(matrix.id),
+                "matrix_name": matrix.name,
+                "expected_levels": len(approval_steps),  # For UI preview
+                "is_cross_util": needs_cross_util
+            }
+        )
 
-                # Send shortfall and required amount in the same units as stored (Lacs)
-                # Use proposal's stored values (calculated during proposal creation)
-                step['metadata']['shortfall_amount'] = budget_shortfall  # Already from proposal.budget_shortfall
-                step['metadata']['required_amount'] = proposal.amount
+        # Convert to dict and add to steps
+        approval_chain_dict = _ensure_json_serializable(approval_chain_step.model_dump())
+        steps.append(approval_chain_dict)
 
-                # Debug: Check if can_edit_allocations exists
-                logger.info(f"🔍 Step '{step.get('name')}': can_edit_allocations={step.get('can_edit_allocations')}, step_keys={list(step.keys())}")
-
-                # For HOD step in cross-util, always add allocation editing capability
-                # Check if this is a HOD step (level 1 or business_role_code == HOD)
-                is_hod_step = (
-                    step.get('level') == 1 or
-                    step.get('business_role_code') == 'HOD' or
-                    'HOD' in step.get('name', '')
-                )
-
-                if is_hod_step:
-                    step['metadata']['can_edit_allocations'] = True
-                    # Add additional context for the project selection dialog
-                    step['metadata']['department_id'] = str(proposal.department_id) if proposal.department_id else None
-                    step['metadata']['fiscal_year'] = proposal.fiscal_year
-                    # Add initiator selections if available
-                    if proposal.cross_util_initiator_selections:
-                        step['metadata']['initiator_selections'] = proposal.cross_util_initiator_selections
-                    logger.info(f"✅ Added can_edit_allocations to HOD step metadata")
-                elif 'can_edit_allocations' in step:
-                    # Preserve can_edit_allocations from step if explicitly set
-                    step['metadata']['can_edit_allocations'] = step['can_edit_allocations']
-
-            steps.append(step)
+        # NOTE: Individual approval steps will be created at RUNTIME by ApprovalChainExecutor
+        # The executor will:
+        # 1. Load the proposal entity
+        # 2. Match approval matrix based on proposal attributes
+        # 3. Create individual ApprovalStep instances for each level
+        # 4. Execute them sequentially
 
         # Generate complete workflow definition (simplified - no chain references)
         # CapEx uses simple sequential approval with direct steps in items list
@@ -724,7 +725,9 @@ class CapExWorkflowResolutionService:
             # Workflow items: list of steps in execution order
             "items": steps,
 
-            "total_approval_levels": len(approval_steps),
+            # Approval chain expansion metadata
+            "approval_expansion_strategy": "approval_matrix",  # Strategy used to expand ApprovalChainStep
+            "total_approval_levels": len(approval_steps),  # Expected number of levels from matrix
             "needs_cross_util": needs_cross_util,
             "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in approval_steps)
         }
@@ -859,28 +862,16 @@ class CapExWorkflowResolutionService:
             logger.warning("No approval matrix found for cross-util senior approvals")
             return []
 
-        # Filter approval levels based on shortfall amount and applies_to
+        # Filter approval levels based on amount thresholds
         cross_util_levels = []
 
         for level in matrix.approval_levels:
-            # Check if this level applies to cross-util
-            applies_to = level.get('applies_to', 'both')
-            if applies_to == 'proposal_only':
-                continue  # Skip this level for cross-util
+            # Check amount_min threshold
+            min_amount = level.get('amount_min', 0)
 
-            # Get amount thresholds (use cross-util specific if available)
-            min_amount = level.get('cross_util_min_amount')
-            if min_amount is None:
-                min_amount = level.get('amount_min', 0)
-
-            max_amount = level.get('cross_util_max_amount')
-            if max_amount is None:
-                max_amount = level.get('amount_max')
-
-            # Check if shortfall amount falls in this level's range
-            if shortfall_amount >= Decimal(str(min_amount or 0)):
-                if max_amount is None or shortfall_amount <= Decimal(str(max_amount)):
-                    cross_util_levels.append(level)
+            # Check if shortfall amount meets threshold
+            if shortfall_amount >= Decimal(str(min_amount)):
+                cross_util_levels.append(level)
 
         logger.info(
             f"  Found {len(cross_util_levels)} cross-util senior approval levels:\n"

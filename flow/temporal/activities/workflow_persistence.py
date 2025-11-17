@@ -372,7 +372,7 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
             # ✅ CENTRALIZED DESERIALIZATION - Use step_run.get_config()!
             from core_platform.repositories.workflow import StepRunRepository
             from core_platform.entities.workflow.steps import (
-                ApprovalStepConfig,
+                ApprovalStep,
                 BusinessRoleAssignment,
                 RoleAssignment,
                 DynamicAssignment,
@@ -486,18 +486,23 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                             logger.info(f"  ✅ Resolved {len(assigned_to)} user(s) for role {step_config.assignment.role_slug}")
 
                         elif isinstance(step_config.assignment, DynamicAssignment):
-                            # DYNAMIC: Resolve from entity properties
+                            # DYNAMIC: Resolve from entity properties using EntityAdapter
                             entity_id = workflow_run.entity_id
                             entity_type = workflow_run.entity_type
 
-                            # Load entity for dynamic resolution
+                            # Load entity using adapter registry
                             entity = None
-                            if entity_type == "capex_proposal":
-                                from core_platform.entities.finance.capex import CapExProposal
+                            try:
+                                from core_platform.services.workflow.adapters import get_adapter_registry
 
-                                stmt = select(CapExProposal).where(CapExProposal.id == entity_id)
-                                result = await session.execute(stmt)
-                                entity = result.scalar_one_or_none()
+                                adapter_registry = get_adapter_registry()
+                                if adapter_registry.is_registered(entity_type):
+                                    adapter = adapter_registry.get_adapter(entity_type)
+                                    entity = await adapter.load_entity(entity_id, session)
+                                else:
+                                    logger.warning(f"  ⚠️ No adapter registered for entity type: {entity_type}")
+                            except Exception as e:
+                                logger.error(f"  ❌ Failed to load entity for dynamic assignment: {e}")
 
                             if entity:
                                 # Navigate dynamic path
@@ -1044,14 +1049,12 @@ async def record_workflow_held(params: Dict[str, Any]) -> Dict[str, Any]:
                 return {"success": False, "error": "Workflow run not found"}
 
             # Call entity-specific lifecycle handler
-            if workflow_run.entity_type == "capex_proposal":
-                from core_platform.services.finance.capex.workflow.capex_workflow_lifecycle_handler import (
-                    CapExProposalWorkflowLifecycleHandler
-                )
+            from core_platform.services.workflow.entity_lifecycle_registry import get_lifecycle_handler
 
-                handler = CapExProposalWorkflowLifecycleHandler(session)
+            handler = get_lifecycle_handler(workflow_run.entity_type, session)
+            if handler:
                 await handler.on_workflow_held(
-                    proposal_id=workflow_run.entity_id,
+                    entity_id=workflow_run.entity_id,
                     workflow_run_id=workflow_run_id,
                     step_id=step_id,
                     reason=reason
@@ -1116,14 +1119,12 @@ async def record_workflow_released(params: Dict[str, Any]) -> Dict[str, Any]:
                 return {"success": False, "error": "Workflow run not found"}
 
             # Call entity-specific lifecycle handler
-            if workflow_run.entity_type == "capex_proposal":
-                from core_platform.services.finance.capex.workflow.capex_workflow_lifecycle_handler import (
-                    CapExProposalWorkflowLifecycleHandler
-                )
+            from core_platform.services.workflow.entity_lifecycle_registry import get_lifecycle_handler
 
-                handler = CapExProposalWorkflowLifecycleHandler(session)
+            handler = get_lifecycle_handler(workflow_run.entity_type, session)
+            if handler:
                 await handler.on_workflow_released(
-                    proposal_id=workflow_run.entity_id,
+                    entity_id=workflow_run.entity_id,
                     workflow_run_id=workflow_run_id,
                     step_id=step_id
                 )
@@ -1321,15 +1322,15 @@ async def _handle_entity_workflow_lifecycle_event(
     workflow_run_id_str = str(workflow_run.id)
 
     try:
-        # Route to entity-specific handler
-        if workflow_run.entity_type == 'capex_proposal':
-            logger.info(
-                f"🔍 [LIFECYCLE-DISPATCHER] ✅ MATCHED entity_type='capex_proposal' → Using CapExProposalWorkflowLifecycleHandler"
-            )
-            from core_platform.services.finance.capex.workflow import CapExProposalWorkflowLifecycleHandler
+        # Route to entity-specific handler via registry
+        from core_platform.services.workflow.entity_lifecycle_registry import get_lifecycle_handler
 
-            handler = CapExProposalWorkflowLifecycleHandler(session)
-            logger.info(f"🔍 [LIFECYCLE-DISPATCHER] Handler instantiated successfully")
+        handler = get_lifecycle_handler(workflow_run.entity_type, session)
+
+        if handler:
+            logger.info(
+                f"🔍 [LIFECYCLE-DISPATCHER] ✅ Found handler for entity_type='{workflow_run.entity_type}'"
+            )
 
             if event_type == 'started':
                 logger.info(
@@ -1351,7 +1352,7 @@ async def _handle_entity_workflow_lifecycle_event(
                         f"🔍 [LIFECYCLE-DISPATCHER] ✅ First step detected, calling handler.on_workflow_started"
                     )
                     await handler.on_workflow_started(
-                        proposal_id=workflow_run.entity_id,
+                        entity_id=workflow_run.entity_id,
                         workflow_run_id=workflow_run.id,
                         step_name=step_name or step_id
                     )
@@ -1368,26 +1369,26 @@ async def _handle_entity_workflow_lifecycle_event(
                 final_status = kwargs.get('final_status', 'completed')
                 logger.info(
                     f"🔍 [LIFECYCLE-DISPATCHER] BEFORE handler.on_workflow_completed | "
-                    f"proposal_id={workflow_run.entity_id}, workflow_run_id={workflow_run.id}, "
+                    f"entity_id={workflow_run.entity_id}, workflow_run_id={workflow_run.id}, "
                     f"final_status='{final_status}'"
                 )
 
                 await handler.on_workflow_completed(
-                    proposal_id=workflow_run.entity_id,
+                    entity_id=workflow_run.entity_id,
                     workflow_run_id=workflow_run.id,
                     final_status=final_status
                 )
 
                 logger.info(
                     f"🔍 [LIFECYCLE-DISPATCHER] AFTER handler.on_workflow_completed (before commit) | "
-                    f"proposal_id={workflow_run.entity_id}"
+                    f"entity_id={workflow_run.entity_id}"
                 )
 
                 await session.commit()
 
                 logger.info(
                     f"🔍 [LIFECYCLE-DISPATCHER] AFTER session.commit | "
-                    f"proposal_id={workflow_run.entity_id} - COMPLETED SUCCESSFULLY"
+                    f"entity_id={workflow_run.entity_id} - COMPLETED SUCCESSFULLY"
                 )
 
             elif event_type == 'failed':
@@ -1396,11 +1397,12 @@ async def _handle_entity_workflow_lifecycle_event(
                     f"🔍 [LIFECYCLE-DISPATCHER] Event type 'failed', calling handler.on_workflow_failed | "
                     f"error='{error_message}'"
                 )
-                await handler.on_workflow_failed(
-                    proposal_id=workflow_run.entity_id,
-                    workflow_run_id=workflow_run.id,
-                    error=error_message
-                )
+                if hasattr(handler, 'on_workflow_failed'):
+                    await handler.on_workflow_failed(
+                        entity_id=workflow_run.entity_id,
+                        workflow_run_id=workflow_run.id,
+                        error=error_message
+                    )
                 await session.commit()
                 logger.info(
                     f"🔍 [LIFECYCLE-DISPATCHER] ✅ on_workflow_failed completed and committed"
@@ -1415,23 +1417,20 @@ async def _handle_entity_workflow_lifecycle_event(
                 f"🔍 [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════"
             )
 
-        # FUTURE: Add more entity types here (copy pattern above)
-        # elif workflow_run.entity_type == 'PurchaseOrder':
-        #     from core_platform.services.procurement.workflow import POWorkflowLifecycleHandler
-        #     handler = POWorkflowLifecycleHandler(session)
-        #     if event_type == 'started':
-        #         await handler.on_workflow_started(...)
-        #     ...
-
         else:
+            from core_platform.services.workflow.entity_lifecycle_registry import get_lifecycle_handler_registry
+            registry = get_lifecycle_handler_registry()
+            available_types = [h.entity_type for h in registry._handlers.values()]
+
             logger.warning(
                 f"⚠️ [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════\n"
                 f"⚠️ [LIFECYCLE-DISPATCHER] NO HANDLER FOUND\n"
                 f"⚠️ [LIFECYCLE-DISPATCHER]   - entity_type: '{workflow_run.entity_type}' (not recognized)\n"
                 f"⚠️ [LIFECYCLE-DISPATCHER]   - entity_id: {workflow_run.entity_id}\n"
                 f"⚠️ [LIFECYCLE-DISPATCHER]   - event_type: '{event_type}'\n"
-                f"⚠️ [LIFECYCLE-DISPATCHER]   - Available handlers: ['capex_proposal']\n"
+                f"⚠️ [LIFECYCLE-DISPATCHER]   - Registered handlers: {available_types}\n"
                 f"⚠️ [LIFECYCLE-DISPATCHER]   - Entity status will NOT be updated!\n"
+                f"⚠️ [LIFECYCLE-DISPATCHER]   - To add handler: Implement EntityLifecycleHandler and register in entity_lifecycle_registry.py\n"
                 f"⚠️ [LIFECYCLE-DISPATCHER] ═════════════════════════════════════════════════════════════"
             )
 
@@ -1510,167 +1509,240 @@ async def get_workflow_step_statuses(params: Dict[str, Any]) -> Dict[str, Any]:
     raise Exception("Unexpected code path in get_workflow_step_statuses")
 
 
-@activity.defn(name="save_hod_cross_util_allocations")
-async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
+
+@activity.defn(name="expand_approval_chain")
+async def expand_approval_chain(params: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Save HOD's project selections for cross-utilization and calculate remaining shortfall.
+    Expand an approval_chain step group into concrete approval steps.
+
+    NOTE: approval_chain is a dynamic step group - it only exists in workflow definition,
+    NOT as a step_run. This activity loads the step definition and creates child step_runs.
 
     Args:
-        params: {
-            "step_id": str,
-            "workflow_run_id": str,
-            "project_selections": [{"project_id": str, "project_name": str, "amount": float}, ...],
-            "allocated_by": str (UUID),
-            "context": dict (workflow context with cross_util_request_id, etc.)
-        }
+        params: Dictionary containing:
+            - workflow_run_id: UUID of workflow run
+            - step_id: ID of approval_chain step from workflow definition
+            - workflow_context: Current workflow context (flattened)
+            - entity_type: Entity type (e.g., 'CapExProposal')
+            - entity_id: Entity UUID
+            - workspace_id: Workspace UUID
+            - account_id: Account UUID
 
     Returns:
-        {
-            "total_allocated": float,
-            "remaining_shortfall": float,
-            "allocations_saved": int
-        }
+        Dictionary containing:
+            - expanded_step_ids: List of created step_run IDs
+            - expanded_count: Number of steps created
+            - strategy: Strategy name used for expansion
     """
-    project_selections = params["project_selections"]
-    allocated_by = UUID(params["allocated_by"])
-    context = params.get("context", {})
-
-    # Get cross_util_request_id from context
-    cross_util_request_id = context.get("cross_util_request_id")
-    if not cross_util_request_id:
-        logger.warning("No cross_util_request_id in context, cannot save HOD allocations")
-        return {"total_allocated": 0, "remaining_shortfall": 0, "allocations_saved": 0}
-
-    cross_util_request_id = UUID(cross_util_request_id) if isinstance(cross_util_request_id, str) else cross_util_request_id
-
-    # Calculate total allocated
-    total_allocated = sum(Decimal(str(sel.get("amount", 0))) for sel in project_selections)
+    from core_platform.services.workflow.approval_chain_executor import ApprovalChainExecutor
+    from core_platform.repositories.workflow.run import WorkflowRunRepository
+    from core_platform.entities.workflow.steps import ApprovalChainStep
 
     logger.info(
-        f"💰 Saving HOD allocations | "
-        f"request={cross_util_request_id} | "
-        f"projects={len(project_selections)} | "
-        f"total_allocated={total_allocated}"
+        f"expand_approval_chain - Starting expansion",
+        extra={
+            "workflow_run_id": params.get("workflow_run_id"),
+            "step_id": params.get("step_id")
+        }
     )
 
     async for session in get_async_session():
         try:
-            # Import here to avoid circular dependency
-            from core_platform.repositories.finance.capex.budget import (
-                CrossUtilizationRequestRepository,
-                CrossUtilizationAllocationRepository
+            from sqlalchemy import select
+            from sqlalchemy.orm import selectinload
+            from core_platform.entities.workflow import WorkflowDefinition
+
+            workflow_run_id = UUID(params["workflow_run_id"])
+            step_id = params["step_id"]
+            workflow_context = params["workflow_context"]
+
+            # Get workflow run with eagerly loaded workflow definition
+            workflow_run_repo = WorkflowRunRepository(session)
+            workflow_run = await workflow_run_repo.get_by_id(workflow_run_id)
+
+            if not workflow_run:
+                raise ValueError(f"Workflow run not found: {workflow_run_id}")
+
+            # Eagerly load the workflow definition to avoid lazy loading issues
+            result = await session.execute(
+                select(WorkflowDefinition)
+                .where(WorkflowDefinition.id == workflow_run.workflow_definition_id)
             )
-            from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-            from core_platform.entities.finance.capex import CrossUtilizationAllocation
-            from core_platform.services.finance.capex.budget.mutation_service import BudgetMutationService
-            from core_platform.services.finance.capex.budget.project_port_adapter import AOPProjectPortAdapter
+            workflow_definition = result.scalar_one_or_none()
 
-            request_repo = CrossUtilizationRequestRepository(session)
-            allocation_repo = CrossUtilizationAllocationRepository(session)
-            budget_alloc_repo = BudgetAllocationRepository(session)
+            if not workflow_definition:
+                raise ValueError(f"Workflow definition not found: {workflow_run.workflow_definition_id}")
 
-            # Get the cross-util request to get requested amount
-            cross_util_request = await request_repo.get_by_id(cross_util_request_id)
-            if not cross_util_request:
-                raise Exception(f"Cross-util request {cross_util_request_id} not found")
+            # Find approval_chain step in workflow definition
+            approval_chain_step_dict = None
+            if workflow_definition.definition and 'items' in workflow_definition.definition:
+                for item in workflow_definition.definition['items']:
+                    if item.get('id') == step_id and item.get('type') == 'approval_chain':
+                        approval_chain_step_dict = item
+                        break
 
-            requested_amount = cross_util_request.requested_amount
-            fiscal_year = cross_util_request.fiscal_year
+            if not approval_chain_step_dict:
+                raise ValueError(f"Approval chain step not found in workflow definition: {step_id}")
 
-            # Initialize budget mutation service for reservations
-            project_port = AOPProjectPortAdapter(session)
-            budget_mutation_service = BudgetMutationService(session=session, project_service=project_port)
+            # Parse step definition into ApprovalChainStep object
+            approval_chain_step = ApprovalChainStep(**approval_chain_step_dict)
 
-            # Save allocations and reserve budget
-            allocations_created = []
-            for selection in project_selections:
-                project_id = UUID(selection["project_id"])
-                allocation_amount = Decimal(str(selection["amount"]))
+            # Parse UUIDs, handling None for workspace_id
+            entity_id = UUID(params["entity_id"])
+            account_id = UUID(params["account_id"])
+            workspace_id_str = params.get("workspace_id")
+            workspace_id = UUID(workspace_id_str) if workspace_id_str and workspace_id_str != "None" else None
 
-                # Find the budget allocation for this project and fiscal year
-                budget_allocation = await budget_alloc_repo.get_by_project_and_fiscal_year(
-                    aop_project_id=project_id,
-                    fiscal_year=fiscal_year
-                )
+            # Normalize entity_type: capex_proposal -> CapExProposal
+            # The adapter registry expects PascalCase entity names
+            entity_type = params["entity_type"]
+            if entity_type == "capex_proposal":
+                entity_type = "CapExProposal"
 
-                if not budget_allocation:
-                    raise Exception(
-                        f"No budget allocation found for project {project_id} in fiscal year {fiscal_year}"
-                    )
+            # IDEMPOTENCY CHECK: Check if approval_chain already expanded
+            # Query for existing step_runs with this parent_group_id
+            from core_platform.entities.workflow import StepRun
+            existing_check = await session.execute(
+                select(StepRun)
+                .where(StepRun.workflow_run_id == workflow_run_id)
+                .where(StepRun.parent_group_id == step_id)
+            )
+            existing_step_runs = existing_check.scalars().all()
 
-                if budget_allocation.available_budget < allocation_amount:
-                    raise Exception(
-                        f"Insufficient budget in project {selection.get('project_name', project_id)}. "
-                        f"Available: {budget_allocation.available_budget}, Required: {allocation_amount}"
-                    )
-
-                # Create allocation record
-                allocation = CrossUtilizationAllocation(
-                    id=uuid4(),
-                    request_id=cross_util_request_id,
-                    donor_project_id=project_id,  # Fixed: was source_project_id
-                    donor_budget_id=budget_allocation.id,  # Store budget allocation ID
-                    donor_department_id=budget_allocation.department_id,  # Required field
-                    allocated_amount=Decimal(str(selection["amount"])),  # Fixed: was amount
-                    allocated_by=allocated_by,
-                    allocated_by_role="hod",  # Fixed: was allocation_type
-                    status="pending",  # Will be approved when workflow completes
-                    created_at=datetime.now(timezone.utc)
-                )
-                session.add(allocation)
-                allocations_created.append(allocation)
+            if existing_step_runs:
+                # Already expanded - return existing step IDs (idempotent)
+                expanded_step_ids = [str(step.id) for step in existing_step_runs]
 
                 logger.info(
-                    f"  ➕ Created allocation: project={selection.get('project_name')} | "
-                    f"amount={allocation_amount} | budget_alloc={budget_allocation.id}"
+                    f"expand_approval_chain - Already expanded (idempotent)",
+                    extra={
+                        "workflow_run_id": str(workflow_run_id),
+                        "step_id": step_id,
+                        "expanded_count": len(expanded_step_ids),
+                        "note": "Returning existing step_run IDs"
+                    }
                 )
 
-            # Flush to get allocation IDs before reserving
-            await session.flush()
+                return {
+                    "expanded_step_ids": expanded_step_ids,
+                    "expanded_count": len(expanded_step_ids),
+                    "strategy": approval_chain_step.strategy,
+                    "already_expanded": True
+                }
 
-            # Now reserve budget for each allocation
-            for allocation in allocations_created:
-                logger.info(
-                    f"  🔒 Reserving budget: allocation_id={allocation.id} | "
-                    f"donor_budget_id={allocation.donor_budget_id} | amount={allocation.allocated_amount}"
-                )
+            # Not yet expanded - create new step_runs
+            executor = ApprovalChainExecutor(session)
+            expanded_step_runs = await executor.expand_and_create_steps(
+                workflow_run_id=workflow_run_id,
+                approval_chain_step_definition=approval_chain_step,
+                workflow_context=workflow_context,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                workspace_id=workspace_id,
+                account_id=account_id
+            )
 
-                try:
-                    await budget_mutation_service.reserve_cross_util_allocation(
-                        allocation_id=allocation.id,
-                        donor_allocation_id=allocation.donor_budget_id,
-                        amount=allocation.allocated_amount,  # Fixed: was allocation.amount
-                        reserved_by=allocated_by,
-                        notes=f"HOD allocation for cross-util request {cross_util_request_id}",
-                        cross_util_request_id=cross_util_request_id
-                    )
-                    logger.info(f"  ✅ Budget reserved successfully")
-                except Exception as e:
-                    logger.error(f"  ❌ Failed to reserve budget: {e}")
-                    raise Exception(f"Failed to reserve budget: {str(e)}") from e
-
+            # Commit to database
             await session.commit()
 
-            # Calculate remaining shortfall
-            remaining_shortfall = requested_amount - total_allocated
+            expanded_step_ids = [str(step.id) for step in expanded_step_runs]
+            strategy_name = approval_chain_step.strategy
 
             logger.info(
-                f"✅ HOD allocations saved | "
-                f"saved={len(allocations_created)} | "
-                f"total_allocated={total_allocated} | "
-                f"requested={requested_amount} | "
-                f"remaining_shortfall={remaining_shortfall}"
+                f"expand_approval_chain - Success",
+                extra={
+                    "workflow_run_id": str(workflow_run_id),
+                    "step_id": step_id,
+                    "expanded_count": len(expanded_step_ids),
+                    "strategy": strategy_name
+                }
             )
 
             return {
-                "total_allocated": float(total_allocated),
-                "remaining_shortfall": float(remaining_shortfall),
-                "allocations_saved": len(allocations_created)
+                "expanded_step_ids": expanded_step_ids,
+                "expanded_count": len(expanded_step_ids),
+                "strategy": strategy_name
             }
 
         except Exception as e:
-            logger.error(f"❌ Error saving HOD allocations: {e}", exc_info=True)
+            logger.error(
+                f"expand_approval_chain - Failed: {e}",
+                exc_info=True,
+                extra={
+                    "workflow_run_id": params.get("workflow_run_id"),
+                    "step_id": params.get("step_id")
+                }
+            )
             await session.rollback()
-            raise Exception(f"Failed to save HOD allocations: {str(e)}") from e
+            raise
 
-    raise Exception("Unexpected code path in save_hod_cross_util_allocations")
+    raise Exception("Unexpected code path in expand_approval_chain")
+
+
+@activity.defn(name="load_step_for_execution")
+async def load_step_for_execution(params: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Load a step_run from database for execution.
+
+    Args:
+        params: Dictionary containing:
+            - workflow_run_id: UUID of workflow run
+            - step_id: ID of step to load
+
+    Returns:
+        Dictionary containing step data:
+            - step_id: Step ID
+            - step_name: Step name
+            - step_type: Step type
+            - agent_type: Agent type
+            - inputs: Step inputs
+            - metadata: Step metadata
+            - context: Full step context
+    """
+    from core_platform.repositories.workflow.step_run import StepRunRepository
+
+    logger.info(
+        f"load_step_for_execution - Loading step",
+        extra={
+            "workflow_run_id": params.get("workflow_run_id"),
+            "step_id": params.get("step_id")
+        }
+    )
+
+    async for session in get_async_session():
+        try:
+            workflow_run_id = UUID(params["workflow_run_id"])
+            step_id = params["step_id"]
+
+            # Load step_run
+            step_run_repo = StepRunRepository(session)
+            step_run = await step_run_repo.get_by_id(UUID(step_id))
+
+            if not step_run:
+                raise ValueError(f"Step run not found: {step_id}")
+
+            # Extract step data from context (flattened structure)
+            context = step_run.context or {}
+
+            return {
+                "step_id": step_run.step_definition_id,
+                "step_name": step_run.step_name,
+                "step_type": step_run.step_type,
+                "agent_type": context.get("agent_type", "approval_agent"),
+                "inputs": context.get("inputs", {}),
+                "metadata": context.get("metadata", {}),
+                "context": context
+            }
+
+        except Exception as e:
+            logger.error(
+                f"load_step_for_execution - Failed: {e}",
+                exc_info=True,
+                extra={
+                    "workflow_run_id": params.get("workflow_run_id"),
+                    "step_id": params.get("step_id")
+                }
+            )
+            raise
+
+    raise Exception("Unexpected code path in load_step_for_execution")

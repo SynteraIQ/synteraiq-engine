@@ -1,5 +1,46 @@
 # Cross-Utilization Proposal Testing Guide
 
+## ⚠️ ARCHITECTURE CHANGE (2025-11-16)
+
+**IMPORTANT**: The cross-util approval matrix system has been simplified:
+
+### What Changed:
+1. **Single Matrix Per Playbook**: Only ONE cross-util approval matrix allowed per playbook (was: 4 matrices for different amount ranges)
+2. **No Amount Ranges**: Cross-util matrices no longer require `amount_min` or `amount_max` fields
+3. **Universal Application**: The single cross-util matrix applies to ALL cross-util requests regardless of shortfall amount
+4. **Simplified Configuration**: Easier to set up and test
+
+### Configuration Example:
+```json
+{
+  "name": "Cross-Utilization Approvals",
+  "conditions": {
+    "workflow_type": "cross_utilization",
+    "is_budgeted": true
+    // NO amount_min or amount_max fields!
+  },
+  "approval_levels": [
+    {"level": 1, "business_role_code": "HOD"},
+    {"level": 2, "business_role_code": "SPG"},
+    {"level": 3, "business_role_code": "HOD"}
+  ]
+}
+```
+
+### Impact on Testing:
+- ✅ Simpler setup - create just one cross-util matrix instead of four
+- ✅ No need to test different amount ranges for cross-util matrices
+- ✅ System will prevent creating duplicate cross-util matrices
+- ✅ All test scenarios below still work with the single matrix
+
+### Migration:
+If you have multiple cross-util matrices configured:
+1. Delete all but one cross-util matrix
+2. Remove `amount_min` and `amount_max` from the remaining matrix's conditions (optional but recommended)
+3. The system will now use this single matrix for ALL cross-util requests
+
+---
+
 ## 🎯 Current Testing Status (Updated: 2025-01-09)
 
 ### ✅ Completed Setup (Ready)
@@ -247,11 +288,25 @@ Two approval matrices are required for testing:
 
 #### B. Cross-Utilization Approval Matrix
 
-**Name:** Same Dept Cross-Util (₹0-50L)
+**Name:** Cross-Utilization Approvals
 
 **Workflow Type:** Cross-Utilization
 
-**Amount Range:** ₹0 - ₹50,00,000
+**Amount Range:** None (applies to ALL cross-util requests)
+
+⚠️ **IMPORTANT CHANGE (2025-11-16)**: Cross-util approval matrices no longer use amount ranges. A single cross-util matrix per playbook applies to ALL cross-utilization requests regardless of shortfall amount.
+
+**Configuration:**
+```json
+{
+  "name": "Cross-Utilization Approvals",
+  "conditions": {
+    "workflow_type": "cross_utilization",
+    "is_budgeted": true
+  },
+  "approval_levels": [...]
+}
+```
 
 **Approval Levels:**
 - **Level 1: Source HOD**
@@ -274,6 +329,12 @@ Two approval matrices are required for testing:
   - Resolver: donor_departments
   - When: Shortfall Exists
   - Purpose: HODs from donor departments approve releasing their budget
+
+**Key Points:**
+- ✅ Only ONE cross-util matrix allowed per playbook
+- ✅ No amount_min or amount_max fields required
+- ✅ Applies to all cross-util requests (₹5L, ₹10L, ₹50L, etc.)
+- ✅ Simplifies configuration and testing
 
 ### 2. User Setup
 Ensure the following users exist with proper role mappings:

@@ -128,14 +128,23 @@ class AuthMapper:
             "first_name": current_user.first_name,
             "last_name": current_user.last_name,
             "account_id": str(current_user.account_id) if current_user.account_id else None,
+            "account_slug": getattr(current_user, 'account_slug', None),
+            "account_name": getattr(current_user, 'account_name', None),
+            "account_status": getattr(current_user, 'account_status', None),
+            "workspace_id": str(current_user.workspace_id) if hasattr(current_user, 'workspace_id') else None,
             "current_workspace_id": str(current_user.workspace_id) if hasattr(current_user, 'workspace_id') else None,
             "default_workspace_id": str(current_user.default_workspace_id) if hasattr(current_user, 'default_workspace_id') else None,
+            # RBAC - Include roles and permissions from current_user
+            "roles": getattr(current_user, 'roles', []),
+            "permissions": getattr(current_user, 'permissions', []),
             # Account settings for UI formatting
             "account_settings": {
                 "currency": current_user.account_currency,
                 "currency_symbol": current_user.currency_symbol,
                 "timezone": current_user.account_timezone,
                 "locale": current_user.locale,
+                "number_format": getattr(current_user, 'number_format', 'indian'),
+                "currency_unit": getattr(current_user, 'currency_unit', 'lakhs'),
             }
         }
 

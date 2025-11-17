@@ -8,11 +8,11 @@ from pydantic import Field
 from typing import Literal, Optional, Dict, Any
 from uuid import UUID
 
-from .base_step import BaseStepConfig
+from .base_step import BaseStep
 from .assignment_types import AssignmentType
 
 
-class AutomationStepConfig(BaseStepConfig):
+class AutomationStep(BaseStep):
     """
     Automation step - system-executed action.
 

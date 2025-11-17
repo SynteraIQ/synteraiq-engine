@@ -242,6 +242,17 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
         for step in steps:
             step_id = step["id"]
 
+            # Skip approval_chain steps - they expand at runtime
+            if step.get("type") == "approval_chain":
+                logger.info(
+                    f"Skipping approval_chain step {step_id} - will expand at runtime",
+                    extra={
+                        "workflow_run_id": str(workflow_run_id),
+                        "step_id": step_id
+                    }
+                )
+                continue
+
             # Skip if already exists
             if step_id in existing_step_ids:
                 skipped_count += 1

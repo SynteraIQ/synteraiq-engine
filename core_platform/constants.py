@@ -458,6 +458,7 @@ STEP_STATUS_SEMANTIC_MAP: Dict[str, str] = {
 # Step Type
 STEP_TYPE_TRIGGER = "trigger"          # New: Workflow initiation step
 STEP_TYPE_APPROVAL = "approval"
+STEP_TYPE_APPROVAL_CHAIN = "approval_chain"  # Composite step that expands to multiple approvals
 STEP_TYPE_AUTOMATION = "automation"    # New: Automated task step
 STEP_TYPE_CONDITIONAL = "conditional"  # New: Branching logic step
 STEP_TYPE_NOTIFICATION = "notification"
@@ -469,6 +470,7 @@ STEP_TYPE_WAIT = "wait"
 StepType = Literal[
     "trigger",      # New typed step
     "approval",
+    "approval_chain",  # Composite approval chain
     "automation",   # New typed step
     "conditional",  # New typed step
     "notification",

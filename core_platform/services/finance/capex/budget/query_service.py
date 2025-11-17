@@ -416,6 +416,95 @@ class BudgetQueryService(BaseService):
         status = await self.check_proposal_budget(proposal_id)
         return status.has_sufficient
 
+    async def find_budget_allocation_by_filters(
+        self,
+        *,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
+        aop_project_id: Optional[UUID] = None,
+        budget_type: Optional[str] = None,
+    ) -> ServiceResult:
+        """
+        Find a budget allocation matching the given filters.
+
+        This method provides a migration path from the old BudgetService.get_budget_allocation()
+        by accepting the same filter parameters.
+
+        Args:
+            account_id: Account ID (required)
+            workspace_id: Workspace ID (optional)
+            department_id: Department ID (optional)
+            fiscal_year: Fiscal year (optional)
+            aop_project_id: AOP Project ID (optional)
+            budget_type: Budget type like 'capex', 'opex' (optional, defaults to 'capex')
+
+        Returns:
+            ServiceResult with budget allocation data or error
+        """
+        try:
+            # Build filter kwargs
+            filter_kwargs = {
+                "account_id": account_id,
+                "is_active": True,
+                "budget_type": budget_type or "capex",
+            }
+
+            if workspace_id is not None:
+                filter_kwargs["workspace_id"] = workspace_id
+            if department_id is not None:
+                filter_kwargs["entity_id"] = department_id
+            if fiscal_year is not None:
+                filter_kwargs["fiscal_year"] = fiscal_year
+            if aop_project_id is not None:
+                filter_kwargs["aop_project_id"] = aop_project_id
+
+            # Query for allocation using repository
+            allocations, _ = await self._budget_repo.list_by_filters(
+                **filter_kwargs,
+                limit=1,
+                offset=0,
+            )
+
+            if not allocations:
+                return ServiceResult.not_found_result(
+                    message="Budget allocation not found",
+                    data={"filters": {k: str(v) for k, v in filter_kwargs.items()}}
+                )
+
+            allocation = allocations[0]
+            project = allocation.aop_project
+            department = allocation.department or (project.department_entity if project else None)
+
+            # Return allocation data
+            return ServiceResult.success_result(
+                message="Budget allocation retrieved successfully",
+                data={
+                    "id": str(allocation.id),
+                    "account_id": str(allocation.account_id),
+                    "workspace_id": str(allocation.workspace_id) if allocation.workspace_id else None,
+                    "department_id": str(allocation.department_id) if allocation.department_id else None,
+                    "department_name": department.name if department else None,
+                    "fiscal_year": allocation.fiscal_year,
+                    "budget_type": allocation.budget_type,
+                    "total_budget": float(allocation.total_budget),
+                    "allocated_amount": float(allocation.allocated_amount or 0),
+                    "reserved": float(allocation.reserved or 0),
+                    "available_budget": float(allocation.available_budget),
+                    "currency": allocation.currency or "INR",
+                    "aop_project_id": str(allocation.aop_project_id) if allocation.aop_project_id else None,
+                    "aop_project_name": project.name if project else None,
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to find budget allocation: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to find budget allocation: {exc}",
+                errors=["UNEXPECTED_ERROR", str(exc)]
+            )
+
     async def _calculate_department_budget_from_aop(
         self,
         *,

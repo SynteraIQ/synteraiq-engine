@@ -4,7 +4,7 @@ BusinessRole Repository
 Data access layer for BusinessRole entities.
 """
 
-from typing import Optional, List
+from typing import Optional, List, Dict
 from uuid import UUID
 from sqlalchemy import select, and_, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,6 +53,52 @@ class BusinessRoleRepository(BaseRepository[BusinessRole]):
 
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def find_by_codes(
+        self,
+        role_codes: List[str],
+        account_id: UUID,
+        playbook_id: Optional[UUID] = None
+    ) -> Dict[str, BusinessRole]:
+        """
+        Find multiple business roles by their codes.
+
+        Args:
+            role_codes: List of role codes to fetch (e.g., ["GM", "VP", "HOD"])
+            account_id: Account ID to scope the search
+            playbook_id: Optional playbook ID for playbook-specific roles
+
+        Returns:
+            Dict mapping role_code -> BusinessRole entity
+        """
+        if not role_codes:
+            return {}
+
+        conditions = [
+            BusinessRole.code.in_(role_codes),
+            BusinessRole.account_id == account_id
+        ]
+
+        if playbook_id is not None:
+            # Include both playbook-specific AND global roles
+            conditions.append(
+                or_(
+                    BusinessRole.playbook_id == playbook_id,
+                    BusinessRole.playbook_id.is_(None)
+                )
+            )
+        else:
+            # Only global roles
+            conditions.append(BusinessRole.playbook_id.is_(None))
+
+        stmt = select(BusinessRole).where(and_(*conditions))
+        stmt = self._apply_soft_delete_filter(stmt)
+
+        result = await self.session.execute(stmt)
+        roles = result.scalars().all()
+
+        # Map by code for easy lookup
+        return {role.code: role for role in roles}
 
     async def list_by_account(
         self,

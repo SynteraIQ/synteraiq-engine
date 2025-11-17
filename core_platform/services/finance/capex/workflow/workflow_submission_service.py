@@ -35,6 +35,8 @@ TEMPORAL_TASK_QUEUE = "workflow-execution-queue"
 
 # Workflow constants
 WORKFLOW_TYPE_CAPEX = "capex_approval"
+ENTITY_TYPE = "capex_proposal"
+TEMPORAL_WORKFLOW_ID_PREFIX = "capex"
 AUTO_APPROVE_THRESHOLD = 100000  # 1 Lac
 DEFAULT_SLA_DAYS = 7
 
@@ -611,7 +613,7 @@ class WorkflowSubmissionService(BaseService):
             workspace_id=workspace_id,
             account_id=account_id,
             run_number=run_number,
-            entity_type="capex_proposal",
+            entity_type=ENTITY_TYPE,
             entity_id=proposal.id,
             current_step=None,  # Will be set when first step starts
             status="running",
@@ -1245,7 +1247,7 @@ class WorkflowSubmissionService(BaseService):
             )
 
             # Workflow ID format
-            temporal_workflow_id = f"capex-{proposal.proposal_no}-{workflow_run.id}"
+            temporal_workflow_id = f"{TEMPORAL_WORKFLOW_ID_PREFIX}-{proposal.proposal_no}-{workflow_run.id}"
             logger.info(f"🆔 Temporal Workflow ID: {temporal_workflow_id}")
 
             # Build workflow context
@@ -1270,7 +1272,7 @@ class WorkflowSubmissionService(BaseService):
             workflow_input = WorkflowInput(
                 workflow_run_id=workflow_run.id,
                 workflow_definition=flow_workflow_def,
-                entity_type="capex_proposal",
+                entity_type=ENTITY_TYPE,
                 entity_id=proposal.id,
                 entity_data=entity_data,
                 workspace_id=proposal.workspace_id,
