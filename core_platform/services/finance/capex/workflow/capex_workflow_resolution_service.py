@@ -233,17 +233,16 @@ class CapExWorkflowResolutionService:
                 )
 
         # Step 2: Match approval matrix
-        # IMPORTANT: For cross-util, use shortfall amount AND cross-util matrices
-        if needs_cross_util and budget_shortfall > 0:
-            # Match cross-util approval matrix using shortfall amount
+        # IMPORTANT: For cross-util, ALWAYS use cross-util matrices (no amount checking needed)
+        if needs_cross_util:
+            # Match cross-util approval matrix based solely on workflow_type (no amount condition)
             matrix = await self._match_approval_matrix(
                 proposal,
-                override_amount=budget_shortfall,
                 is_cross_util=True  # Match cross-util approval matrices
             )
-            logger.info(f"Matched CROSS-UTIL approval matrix using shortfall amount: ₹{budget_shortfall:,.2f}")
+            logger.info(f"Matched CROSS-UTIL approval matrix (workflow_type based, no amount condition)")
         else:
-            # Match regular proposal approval matrix
+            # Match regular proposal approval matrix (may include amount-based conditions)
             matrix = await self._match_approval_matrix(proposal, is_cross_util=False)
 
         approval_steps = []

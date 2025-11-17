@@ -43,14 +43,22 @@ class ApprovalMatrixCreateRequest(BaseModel):
         if not v:
             raise ValueError('Conditions cannot be empty')
 
-        # amount_min is required
-        if 'amount_min' not in v:
-            raise ValueError('Condition "amount_min" is required')
+        # Check if this is a cross-util matrix
+        workflow_type = v.get('workflow_type')
 
-        # Validate amount_max if present
-        if 'amount_max' in v and v['amount_max'] is not None:
-            if v['amount_max'] < v['amount_min']:
-                raise ValueError('amount_max must be >= amount_min')
+        if workflow_type == 'cross_utilization':
+            # For cross-util matrices, amount fields are NOT required
+            # A single cross-util matrix applies to all cross-util requests regardless of amount
+            pass
+        else:
+            # For regular proposal matrices, amount_min is required
+            if 'amount_min' not in v:
+                raise ValueError('Condition "amount_min" is required for non-cross-util matrices')
+
+            # Validate amount_max if present
+            if 'amount_max' in v and v['amount_max'] is not None:
+                if v['amount_max'] < v['amount_min']:
+                    raise ValueError('amount_max must be >= amount_min')
 
         return v
 
