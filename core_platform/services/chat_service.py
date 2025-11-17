@@ -19,6 +19,7 @@ from core_platform.utils.logging import get_logger
 from ai_platform.agents.tools import ToolContext, ToolExecutionError, ToolRegistry
 from ai_platform.agents.playbook_agent import PlaybookAgentRegistry
 from ai_platform.agents.playbooks import CapExPlaybookAgent
+from ai_platform.agents.unified_agent import UnifiedAgent
 from ai_platform.llm_gateway import create_llm_client
 from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
 
@@ -40,6 +41,44 @@ class ChatServiceError(Exception):
         super().__init__(message)
         self.code = code or "CHAT_SERVICE_ERROR"
         self.details = details or {}
+
+
+def _map_agent_type_to_playbook(agent_type: str, current_module: Optional[str] = None) -> Optional[str]:
+    """
+    Map frontend agent_type to backend playbook identifier.
+
+    Mapping Rules:
+    - CapEx modules (aop, proposal, budget, approval) → "capex"
+    - Explicit "capex" → "capex"
+    - "platform" → "platform"
+    - "general" or missing → None (indicates UnifiedAgent for account-level)
+
+    Args:
+        agent_type: Frontend agent type identifier (e.g., "aop", "proposal", "capex", "platform", "general")
+        current_module: Optional current module for additional context
+
+    Returns:
+        Playbook ID string ("capex", "platform") or None (for UnifiedAgent)
+    """
+    if not agent_type or agent_type == "general":
+        return None
+
+    agent_type_lower = agent_type.lower()
+
+    # CapEx playbook modules
+    if agent_type_lower in ("aop", "proposal", "budget", "approval") or agent_type_lower == "capex":
+        return "capex"
+
+    # Platform tools
+    if agent_type_lower == "platform":
+        return "platform"
+
+    # If current_module is provided and is a CapEx module, use CapEx playbook
+    if current_module and current_module.lower() in ("aop", "proposal", "budget", "approval"):
+        return "capex"
+
+    # Default to None (UnifiedAgent for account-level)
+    return None
 
 
 def _get_default_chat_llm_client() -> LLMClient:
@@ -108,6 +147,7 @@ class ChatService(BaseService):
         self._llm_client = llm_client
         self._playbook_agents: Optional[PlaybookAgentRegistry] = None
         self._tool_registry: Optional[ToolRegistry] = None
+        self._unified_agent: Optional[UnifiedAgent] = None
 
         # Add ChatSessionService for database persistence
         from core_platform.services.chat.chat_session_service import ChatSessionService
@@ -133,6 +173,12 @@ class ChatService(BaseService):
             registry.register(CapExPlaybookAgent(self._get_tool_registry()))
             self._playbook_agents = registry
         return self._playbook_agents
+
+    def _get_unified_agent(self) -> UnifiedAgent:
+        """Get or create UnifiedAgent instance."""
+        if self._unified_agent is None:
+            self._unified_agent = UnifiedAgent(self._get_tool_registry())
+        return self._unified_agent
 
     def _build_tool_context(
         self,
@@ -204,20 +250,22 @@ class ChatService(BaseService):
         message: str,
         agent_type: str,
         user_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         account_id: UUID,
-        context: Optional[Dict[str, Any]] = None
+        context: Optional[Dict[str, Any]] = None,
+        session_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
         """
         Process a chat message and return AI response.
 
         Args:
             message: User's message
-            agent_type: Type[Any]of AI agent to use
+            agent_type: Type of AI agent to use
             user_id: ID of the user sending the message
-            # workspace_id: Current workspace context
+            workspace_id: Optional workspace context (None for account-level)
             account_id: Account for multi-tenant isolation
             context: Additional context (current page, entity data, etc.)
+            session_id: Optional chat session ID for persistence
 
         Returns:
             Dictionary with AI-generated response content and metadata
@@ -226,16 +274,13 @@ class ChatService(BaseService):
             "Processing chat message",
             extra={
                 "user_id": str(user_id),
-                "workspace_id": str(workspace_id),
+                "workspace_id": str(workspace_id) if workspace_id else None,
                 "account_id": str(account_id),
                 "agent_type": agent_type,
+                "session_id": str(session_id) if session_id else None,
                 "message_length": len(message)
             }
         )
-
-        # For MVP, use a simplified approach without workspace_id
-        # In production, you'd get workspace_id from user context
-        # workspace_id = account_id  # Temporary workaround
 
         # Build context for AI
         ai_context = await self._build_context(
@@ -252,13 +297,14 @@ class ChatService(BaseService):
             context=ai_context
         )
 
-        # Log interaction for audit
+        # Log interaction for audit (with session_id if provided)
         await self._log_interaction(
             session=self.session,
             user_id=user_id,
             workspace_id=workspace_id,
             message=message,
-            response=response.message
+            response=response.message,
+            session_id=session_id
         )
 
         # Return format expected by the router
@@ -551,16 +597,29 @@ class ChatService(BaseService):
         if context.get("page_type"):
             enhanced_row_context["page_type"] = context.get("page_type")
 
-        agent_result = await agent.maybe_handle(
-            message,
-            user_id=parsed_user,
-            account_id=parsed_account,
-            workspace_id=parsed_workspace,
-            playbook_id=_parse_uuid(context.get("playbook_id")),
-            locale=context.get("locale"),
-            request_id=self.request_id,
-            row_context=enhanced_row_context,
-        )
+        # Handle UnifiedAgent vs PlaybookAgent
+        if isinstance(agent, UnifiedAgent):
+            agent_result = await agent.handle(
+                message,
+                user_id=parsed_user,
+                account_id=parsed_account,
+                workspace_id=parsed_workspace,  # Typically None for account-level
+                locale=context.get("locale"),
+                request_id=self.request_id,
+                row_context=enhanced_row_context,
+            )
+        else:
+            # PlaybookAgent
+            agent_result = await agent.maybe_handle(
+                message,
+                user_id=parsed_user,
+                account_id=parsed_account,
+                workspace_id=parsed_workspace,
+                playbook_id=_parse_uuid(context.get("playbook_id")),
+                locale=context.get("locale"),
+                request_id=self.request_id,
+                row_context=enhanced_row_context,
+            )
         if agent_result:
             self.logger.info(
                 "🛠️ CHAT: Playbook agent matched intent and executed a tool",
@@ -596,10 +655,49 @@ class ChatService(BaseService):
             )
         return None
 
-    def _resolve_playbook_agent(self, context: Dict[str, Any]):
+    def _resolve_agent(self, context: Dict[str, Any]):
+        """
+        Resolve the appropriate agent based on context.
+
+        Returns:
+            UnifiedAgent for account-level queries (playbook_id=None, workspace_id=None)
+            PlaybookAgent for workspace-level queries (playbook_id set)
+        """
+        # Extract agent_type and current_module from context
+        agent_type = context.get("agent_type", "general")
+        current_module = context.get("current_module")
+        workspace_id = _parse_uuid(context.get("workspace_id"))
         playbook_id = context.get("playbook_id")
+
+        # Map agent_type to playbook_id
+        mapped_playbook_id = _map_agent_type_to_playbook(agent_type, current_module)
+
+        # If workspace_id is None (account-level) and playbook_id is None, use UnifiedAgent
+        if workspace_id is None and (mapped_playbook_id is None or playbook_id is None):
+            return self._get_unified_agent()
+
+        # Otherwise, use playbook agent
+        # Use mapped_playbook_id if available, otherwise use playbook_id from context (if string)
+        final_playbook_id = mapped_playbook_id
+        if final_playbook_id is None and playbook_id:
+            # If playbook_id is a UUID string, convert to playbook identifier
+            # For now, assume playbook_id in context might be a string identifier
+            if isinstance(playbook_id, str) and playbook_id not in ("capex", "platform", "default"):
+                # It's likely a UUID, try to map based on context
+                final_playbook_id = _map_agent_type_to_playbook(agent_type, current_module) or "default"
+            else:
+                final_playbook_id = playbook_id
+
         agent_registry = self._get_playbook_agents()
-        return agent_registry.get(playbook_id)
+        return agent_registry.get(final_playbook_id or "default")
+
+    def _resolve_playbook_agent(self, context: Dict[str, Any]):
+        """
+        Legacy method for backward compatibility.
+
+        Deprecated: Use _resolve_agent() instead.
+        """
+        return self._resolve_agent(context)
 
     async def _process_with_llm(
         self,
@@ -641,8 +739,12 @@ class ChatService(BaseService):
             "enterprise workflow and CapEx knowledge. Cite system capabilities when relevant.",
         ]
 
-        playbook_agent = self._resolve_playbook_agent(context)
-        prompt_parts.extend(playbook_agent.get_system_prompt())
+        agent = self._resolve_agent(context)
+        # UnifiedAgent doesn't have get_system_prompt, but PlaybookAgent does
+        if hasattr(agent, "get_system_prompt"):
+            system_prompt = agent.get_system_prompt()
+            if system_prompt:
+                prompt_parts.extend(system_prompt)
 
         if tool_section:
             prompt_parts.append(f"Available Tools:\n{tool_section}")
@@ -653,7 +755,7 @@ class ChatService(BaseService):
         prompt = "\n\n".join(prompt_parts)
 
         auto_tool_response = await self._auto_execute_tool_from_intent(
-            message, context, playbook_agent
+            message, context, agent
         )
         if auto_tool_response:
             self.logger.info(
@@ -824,7 +926,7 @@ class ChatService(BaseService):
         self,
         session: AsyncSession,
         user_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         message: str,
         response: str,
         session_id: Optional[UUID] = None

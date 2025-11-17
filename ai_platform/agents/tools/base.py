@@ -13,6 +13,23 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+# Standard Module Types (from current_module)
+CAPEX_MODULES = {"aop", "proposal", "budget", "approval"}
+PLATFORM_MODULES = {"user", "role", "department", "audit", "workspace"}
+
+# Module Type → Entity Type Mapping
+MODULE_TO_ENTITY_TYPE = {
+    "aop": "aop_project",
+    "proposal": "proposal",
+    "budget": "budget",
+    "approval": "approval",
+    "user": "user",
+    "role": "role",
+    "department": "department",
+    "audit": "audit",
+    "workspace": "workspace",
+}
+
 
 class ToolExecutionError(RuntimeError):
     """Raised when a tool cannot execute successfully."""
@@ -84,6 +101,11 @@ class BaseTool(ABC):
         """
         Optionally map a free-form message to a tool payload.
 
+        DEPRECATED: This method is no longer used for tool selection.
+        Tool selection is now handled by LLM-based ToolSelector for semantic understanding.
+
+        This method is kept for backward compatibility but may be removed in the future.
+
         Args:
             message: User's natural language message
             context: Optional tool context for page/entity disambiguation
@@ -140,6 +162,33 @@ class BaseTool(ABC):
                 exc_info=True,
             )
             return {}
+
+    def _get_module_type(self, context: Optional[ToolContext]) -> Optional[str]:
+        """
+        Extract standardized module type from context.
+
+        Args:
+            context: Optional tool context
+
+        Returns:
+            Module type string (e.g., "aop", "proposal", "user") or None
+        """
+        if context and context.row_context:
+            return context.row_context.get("current_module")
+        return None
+
+    def _is_module_type(self, context: Optional[ToolContext], module_type: str) -> bool:
+        """
+        Check if context matches specific module type.
+
+        Args:
+            context: Optional tool context
+            module_type: Module type to check (e.g., "aop", "proposal")
+
+        Returns:
+            True if context matches the module type, False otherwise
+        """
+        return self._get_module_type(context) == module_type
 
     def _get_entity_type(self) -> Optional[str]:
         """

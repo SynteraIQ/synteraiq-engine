@@ -345,28 +345,35 @@ class ListProposalsTool(BaseTool):
             return None
 
         # Use context to disambiguate: if we're on AOP projects page, don't match
-        if context and context.row_context:
-            context_type = context.row_context.get("context_type", "").lower()
-            agent_type = context.row_context.get("agent_type", "").lower()
-            current_page = context.row_context.get("current_page", "").lower()
-            current_module = context.row_context.get("current_module", "").lower()
-            page_type = context.row_context.get("page_type", "").lower()
-
-            # If agent_type is "aop" or context indicates AOP projects page, don't match proposals
-            # agent_type="aop" is a strong signal we're on AOP page
-            is_aop_page = (
-                agent_type == "aop" or
-                current_module == "aop" or
-                "/aop" in current_page or
-                "aop" in context_type or
-                "aop" in page_type or
-                ("project" in context_type and "proposal" not in context_type) or
-                ("aop_project" in page_type or "aop_project_list" in page_type)
-            )
-            if is_aop_page:
+        # Use standardized module type checking
+        if context:
+            # Check if we're on AOP module using standardized helper
+            if self._is_module_type(context, "aop"):
                 # Only match if explicitly about proposals
                 if "proposal" not in lower_message:
                     return None
+
+            # Additional checks for AOP page signals
+            if context.row_context:
+                agent_type = context.row_context.get("agent_type", "").lower()
+                current_page = context.row_context.get("current_page", "").lower()
+                context_type = context.row_context.get("context_type", "").lower()
+                page_type = context.row_context.get("page_type", "").lower()
+
+                # If agent_type is "aop" or context indicates AOP projects page, don't match proposals
+                # agent_type="aop" is a strong signal we're on AOP page
+                is_aop_page = (
+                    agent_type == "aop" or
+                    "/aop" in current_page or
+                    "aop" in context_type or
+                    "aop" in page_type or
+                    ("project" in context_type and "proposal" not in context_type) or
+                    ("aop_project" in page_type or "aop_project_list" in page_type)
+                )
+                if is_aop_page:
+                    # Only match if explicitly about proposals
+                    if "proposal" not in lower_message:
+                        return None
 
         # Don't match if this is clearly about AOP projects (not proposals)
         # - "AOP project" or "AOP projects" → AOP projects

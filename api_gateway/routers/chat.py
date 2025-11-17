@@ -114,6 +114,34 @@ async def send_message(
         account_id = current_user.account_id
         workspace_id = current_user.workspace_id
 
+        # If no session_id provided, get or create playbook session based on agent_type
+        from core_platform.services.chat_service import _map_agent_type_to_playbook
+        from core_platform.services.chat.chat_session_service import ChatSessionService
+
+        if not session_id:
+            # Map agent_type to playbook_id for session scoping
+            current_module = validated_data.get("context", {}).get("current_module")
+            playbook_id = _map_agent_type_to_playbook(agent_type, current_module)
+
+            # If playbook_id is None (unified) or workspace_id is None, use "unified"
+            if playbook_id is None or workspace_id is None:
+                playbook_id = "unified"
+
+            # Get or create playbook session
+            chat_session_service = ChatSessionService(
+                session=session,
+                current_user_id=current_user.id,
+                request_id=request_id
+            )
+            chat_session = await chat_session_service.get_or_create_playbook_session(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                account_id=account_id,
+                playbook_id=playbook_id
+            )
+            session_id = chat_session.id
+            await session.commit()  # Commit session creation
+
         logger.info(
             f"Processing chat message for user: {current_user.email}",
             extra={
@@ -122,6 +150,7 @@ async def send_message(
                 "account_id": str(account_id),
                 "user_id": str(user_id),
                 "agent_type": agent_type,
+                "session_id": str(session_id) if session_id else None,
                 "message_length": len(message)
             }
         )
@@ -135,7 +164,8 @@ async def send_message(
                 workspace_id=workspace_id,
                 user_id=user_id,
                 account_id=account_id,
-                context=validated_data.get("context", {})
+                context=validated_data.get("context", {}),
+                session_id=session_id
             )
         except ChatServiceError as exc:
             logger.warning(

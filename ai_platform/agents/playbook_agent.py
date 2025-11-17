@@ -10,6 +10,7 @@ import logging
 
 from ai_platform.agents.tools.base import BaseTool
 from ai_platform.agents.tools.registry import ToolRegistry
+from ai_platform.agents.tool_selector import ToolSelector
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,7 @@ class PlaybookAgent(ABC):
 
     def __init__(self, registry: ToolRegistry):
         self._registry = registry
+        self._tool_selector = ToolSelector(registry)
 
     @abstractmethod
     def playbook_id(self) -> str:
@@ -57,11 +59,26 @@ class PlaybookAgent(ABC):
             row_context=row_context,
         )
 
-        for tool in await self._registry.list_accessible_tool_instances(context):
-            # Pass context to match_intent for page/entity disambiguation
-            payload = tool.match_intent(message, context=context)
-            if payload is None:
-                continue
+        # Use LLM-based tool selection (provider-agnostic via LLM Gateway)
+        conversation_id = f"playbook_{self.playbook_id()}_{user_id}_{workspace_id or 'account'}"
+        selection_result = await self._tool_selector.select_tool(
+            message=message,
+            context=context,
+            conversation_id=conversation_id,
+        )
+
+        if selection_result:
+            tool, payload, confidence = selection_result
+            logger.info(
+                f"🎯 LLM selected tool: {tool.name}",
+                extra={
+                    "tool_name": tool.name,
+                    "confidence": confidence,
+                    "playbook_id": self.playbook_id(),
+                    "user_id": str(user_id),
+                    "request_id": request_id,
+                }
+            )
 
             raw_result = await self._registry.execute(tool.name, payload, context)
             logger.info(

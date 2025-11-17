@@ -84,7 +84,7 @@ class ChatSessionService(BaseService):
     async def create_session(
         self,
         user_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID] = None,
         title: Optional[str] = None,
         context_metadata: Optional[Dict[str, Any]] = None
     ) -> ChatSession:
@@ -100,13 +100,16 @@ class ChatSessionService(BaseService):
         Returns:
             Created chat session
         """
-        logger.info(f"Creating chat session for user {user_id} in workspace {workspace_id}")
+        if workspace_id:
+            logger.info(f"Creating chat session for user {user_id} in workspace {workspace_id}")
+        else:
+            logger.info(f"Creating account-level chat session for user {user_id}")
 
         session_repo = await self._get_chat_session_repo()
 
         chat_session = await session_repo.create(
             user_id=user_id,
-            workspace_id=workspace_id,
+            workspace_id=workspace_id,  # Can be None for account-level sessions
             title=title,
             context_metadata=context_metadata or {},
             created_by=self.current_user_id,
@@ -308,6 +311,61 @@ Respond with ONLY the title, nothing else."""
             user_id=user_id,
             workspace_id=workspace_id,
             title=session_title,
+            context_metadata=metadata,
+        )
+
+    async def get_or_create_playbook_session(
+        self,
+        user_id: UUID,
+        workspace_id: Optional[UUID],
+        account_id: UUID,
+        playbook_id: str,
+        *,
+        title: Optional[str] = None,
+    ) -> ChatSession:
+        """
+        Find an existing playbook session or create a new one.
+
+        Args:
+            user_id: User ID who owns the session
+            workspace_id: Optional workspace ID (None for account-level unified sessions)
+            account_id: Account ID for metadata
+            playbook_id: Playbook identifier (e.g., "capex", "platform", "unified")
+            title: Optional session title
+
+        Returns:
+            Existing or newly created chat session
+        """
+        session_repo = await self._get_chat_session_repo()
+        existing = await session_repo.get_by_playbook(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            playbook_id=playbook_id,
+        )
+        if existing:
+            return existing
+
+        # Create new session with playbook_id in metadata
+        metadata = {
+            "playbook_id": playbook_id,
+            "account_id": str(account_id),
+        }
+
+        # Generate default title based on playbook_id
+        if not title:
+            if playbook_id == "unified":
+                title = "General Chat"
+            elif playbook_id == "platform":
+                title = "Platform Chat"
+            elif playbook_id == "capex":
+                title = "CapEx Chat"
+            else:
+                title = f"{playbook_id.title()} Chat"
+
+        return await self.create_session(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            title=title,
             context_metadata=metadata,
         )
 

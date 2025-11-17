@@ -111,6 +111,39 @@ class ChatSessionRepository(BaseRepository[ChatSession]):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def get_by_playbook(
+        self,
+        user_id: UUID,
+        workspace_id: Optional[UUID],
+        playbook_id: str,
+    ) -> Optional[ChatSession]:
+        """
+        Get a chat session for a specific user/playbook combination.
+
+        Args:
+            user_id: User ID
+            workspace_id: Optional workspace ID (None for account-level unified sessions)
+            playbook_id: Playbook identifier (e.g., "capex", "platform", "unified")
+
+        Returns:
+            Chat session if found, None otherwise
+        """
+        stmt = select(ChatSession).where(ChatSession.user_id == user_id)
+
+        if workspace_id:
+            stmt = stmt.where(ChatSession.workspace_id == workspace_id)
+        else:
+            # For account-level sessions (unified), workspace_id must be None
+            stmt = stmt.where(ChatSession.workspace_id.is_(None))
+
+        stmt = stmt.where(
+            ChatSession.context_metadata.isnot(None),
+            ChatSession.context_metadata['playbook_id'].cast(String) == playbook_id,
+        ).order_by(desc(ChatSession.updated_at)).limit(1)
+
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def get_by_workspace(
         self,
         workspace_id: UUID,
