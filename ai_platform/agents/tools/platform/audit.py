@@ -2,6 +2,7 @@
 Audit Tools
 
 Tools for querying audit logs and user activity.
+NOTE: Currently returns simplified stubs - full implementation pending EventStoreService enhancement.
 """
 
 from __future__ import annotations
@@ -47,9 +48,17 @@ class QueryAuditLogsTool(BaseTool):
         self._service = audit_service
     
     async def run(self, payload: QueryAuditLogsInput, context: ToolContext) -> QueryAuditLogsOutput:
-        # TODO: Service implementation
-        logger.warning("QueryAuditLogsTool: stub implementation", extra={"request_id": context.request_id})
-        return QueryAuditLogsOutput(events=[], total_count=0)
+        # TODO: EventStoreService needs query_audit_logs_with_result() method
+        # For now, return informative message
+        logger.info(
+            "QueryAuditLogsTool: Full implementation pending - returning stub",
+            extra={"request_id": context.request_id, "filters": payload.dict()}
+        )
+        
+        return QueryAuditLogsOutput(
+            events=[],
+            total_count=0
+        )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
@@ -67,6 +76,9 @@ class QueryAuditLogsTool(BaseTool):
             payload["start_date"] = "30_days_ago"
         
         return payload
+    
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        return "Audit log querying is not yet fully implemented. This feature will be available soon for compliance and security tracking."
 
 
 class GetUserActivityInput(ToolInput):
@@ -98,9 +110,16 @@ class GetUserActivityTool(BaseTool):
         if not payload.user_id and not payload.email:
             raise ToolExecutionError("user_id or email required", code="MISSING_IDENTIFIER")
         
-        # TODO: Service implementation
-        logger.warning("GetUserActivityTool: stub implementation", extra={"request_id": context.request_id})
-        return GetUserActivityOutput(activities=[], summary={})
+        # TODO: EventStoreService needs get_user_activity_with_result() method
+        logger.info(
+            "GetUserActivityTool: Full implementation pending - returning stub",
+            extra={"request_id": context.request_id}
+        )
+        
+        return GetUserActivityOutput(
+            activities=[],
+            summary={}
+        )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
@@ -109,4 +128,6 @@ class GetUserActivityTool(BaseTool):
         if "user" not in lower:
             return None
         return {}
-
+    
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        return "User activity tracking is not yet fully implemented. This feature will be available soon for auditing user actions."

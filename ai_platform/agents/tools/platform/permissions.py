@@ -2,6 +2,7 @@
 Permission Tools
 
 Tools for checking permissions and listing available permissions.
+NOTE: Currently returns simplified stubs - full implementation pending PermissionService enhancement.
 """
 
 from __future__ import annotations
@@ -47,9 +48,17 @@ class CheckUserPermissionsTool(BaseTool):
         if not payload.user_id and not payload.email:
             raise ToolExecutionError("user_id or email required", code="MISSING_IDENTIFIER")
         
-        # TODO: Service implementation
-        logger.warning("CheckUserPermissionsTool: stub implementation", extra={"request_id": context.request_id})
-        return CheckUserPermissionsOutput(permissions=[], roles=[], can_access={})
+        # TODO: PermissionService needs check_user_permissions_with_result() method
+        logger.info(
+            "CheckUserPermissionsTool: Full implementation pending - returning stub",
+            extra={"request_id": context.request_id}
+        )
+        
+        return CheckUserPermissionsOutput(
+            permissions=[],
+            roles=[],
+            can_access={}
+        )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
@@ -58,6 +67,9 @@ class CheckUserPermissionsTool(BaseTool):
         if "user" not in lower:
             return None
         return {}
+    
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        return "Permission checking is not yet fully implemented. Use 'get_user_detail' to see a user's roles and permissions."
 
 
 class ListPermissionsInput(ToolInput):
@@ -84,9 +96,16 @@ class ListPermissionsTool(BaseTool):
         self._service = permission_service
     
     async def run(self, payload: ListPermissionsInput, context: ToolContext) -> ListPermissionsOutput:
-        # TODO: Service implementation
-        logger.warning("ListPermissionsTool: stub implementation", extra={"request_id": context.request_id})
-        return ListPermissionsOutput(permissions=[], categories=[])
+        # TODO: PermissionService needs list_permissions_with_result() method
+        logger.info(
+            "ListPermissionsTool: Full implementation pending - returning stub",
+            extra={"request_id": context.request_id}
+        )
+        
+        return ListPermissionsOutput(
+            permissions=[],
+            categories=[]
+        )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
@@ -95,4 +114,6 @@ class ListPermissionsTool(BaseTool):
         if not any(w in lower for w in ("list", "show", "all", "what")):
             return None
         return {}
-
+    
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        return "Permission listing is not yet fully implemented. This feature will show all available system permissions organized by category."
