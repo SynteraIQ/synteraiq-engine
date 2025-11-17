@@ -39,29 +39,29 @@ class ListWorkspacesTool(BaseTool):
     required_permissions = ("workspaces.read",)
     input_model = ListWorkspacesInput
     output_model = ListWorkspacesOutput
-    
+
     def __init__(self, workspace_service: WorkspaceService):
         self._service = workspace_service
-    
+
     async def run(self, payload: ListWorkspacesInput, context: ToolContext) -> ListWorkspacesOutput:
         account_id = payload.account_id or context.account_id
-        
+
         result = await self._service.list_workspaces_with_result(
             account_id=account_id,
             search_term=payload.search_term,
             limit=50
         )
-        
+
         if not result.success or not result.data:
             raise ToolExecutionError(
                 result.message or "Failed to list workspaces",
                 code="WORKSPACE_LIST_ERROR",
                 details={"errors": result.errors}
             )
-        
+
         workspaces_data = result.data.get("workspaces", [])
         total_count = result.data.get("total_count", 0)
-        
+
         # Build dynamic component for workspaces table
         dynamic_components: List[Dict[str, Any]] = []
         if workspaces_data:
@@ -71,13 +71,13 @@ class ListWorkspacesTool(BaseTool):
                     data=workspaces_data,
                 )
             )
-        
+
         return ListWorkspacesOutput(
             workspaces=workspaces_data,
             total_count=total_count,
             dynamic_components=dynamic_components
         )
-    
+
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
         if "workspace" not in lower:
@@ -109,32 +109,32 @@ class GetWorkspaceDetailTool(BaseTool):
     required_permissions = ("workspaces.read",)
     input_model = GetWorkspaceDetailInput
     output_model = GetWorkspaceDetailOutput
-    
+
     def __init__(self, workspace_service: WorkspaceService):
         self._service = workspace_service
-    
+
     async def run(self, payload: GetWorkspaceDetailInput, context: ToolContext) -> GetWorkspaceDetailOutput:
         if not payload.workspace_id and not payload.workspace_slug:
             raise ToolExecutionError("workspace_id or workspace_slug required", code="MISSING_IDENTIFIER")
-        
+
         result = await self._service.get_workspace_detail_with_result(
             workspace_id=payload.workspace_id,
             workspace_slug=payload.workspace_slug,
             account_id=context.account_id
         )
-        
+
         if not result.success or not result.data:
             raise ToolExecutionError(
                 result.message or "Failed to get workspace details",
                 code="WORKSPACE_DETAIL_ERROR",
                 details={"errors": result.errors}
             )
-        
+
         workspace_data = result.data.get("workspace", {})
         members_data = result.data.get("members", [])
         departments_data = result.data.get("departments", [])
         playbooks_data = result.data.get("playbooks", [])
-        
+
         # Build dynamic component for workspace details
         dynamic_components: List[Dict[str, Any]] = []
         if workspace_data:
@@ -150,7 +150,7 @@ class GetWorkspaceDetailTool(BaseTool):
                     data=workspace_card_data,
                 )
             )
-        
+
         return GetWorkspaceDetailOutput(
             workspace=workspace_data,
             members=members_data,
@@ -158,7 +158,7 @@ class GetWorkspaceDetailTool(BaseTool):
             playbooks=playbooks_data,
             dynamic_components=dynamic_components
         )
-    
+
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
         if "workspace" not in lower:

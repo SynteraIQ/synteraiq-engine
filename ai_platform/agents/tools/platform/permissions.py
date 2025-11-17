@@ -41,31 +41,31 @@ class CheckUserPermissionsTool(BaseTool):
     required_permissions = ("users.read", "roles.read")
     input_model = CheckUserPermissionsInput
     output_model = CheckUserPermissionsOutput
-    
+
     def __init__(self, permission_service: PermissionService):
         self._service = permission_service
-    
+
     async def run(self, payload: CheckUserPermissionsInput, context: ToolContext) -> CheckUserPermissionsOutput:
         if not payload.user_id and not payload.email:
             raise ToolExecutionError("user_id or email required", code="MISSING_IDENTIFIER")
-        
+
         result = await self._service.check_user_permissions_with_result(
             user_id=payload.user_id,
             email=payload.email,
             resource=payload.resource
         )
-        
+
         if not result.success or not result.data:
             raise ToolExecutionError(
                 result.message or "Failed to check user permissions",
                 code="PERMISSION_CHECK_ERROR",
                 details={"errors": result.errors}
             )
-        
+
         permissions_data = result.data.get("permissions", [])
         roles_data = result.data.get("roles", [])
         can_access_data = result.data.get("can_access", {})
-        
+
         # Build dynamic component for user permissions
         dynamic_components: List[Dict[str, Any]] = []
         if permissions_data:
@@ -79,14 +79,14 @@ class CheckUserPermissionsTool(BaseTool):
                     },
                 )
             )
-        
+
         return CheckUserPermissionsOutput(
             permissions=permissions_data,
             roles=roles_data,
             can_access=can_access_data,
             dynamic_components=dynamic_components
         )
-    
+
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
         if "permission" not in lower and "access" not in lower:
@@ -94,33 +94,33 @@ class CheckUserPermissionsTool(BaseTool):
         if "user" not in lower:
             return None
         return {}
-    
+
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         if not isinstance(result, dict):
             return None
-        
+
         permissions = result.get("permissions", [])
         roles = result.get("roles", [])
         can_access = result.get("can_access", {})
-        
+
         if not permissions:
             return "User has no permissions assigned."
-        
+
         lines = [f"User has {len(permissions)} permission(s) via {len(roles)} role(s):"]
-        
+
         # Show roles
         if roles:
             lines.append(f"\nRoles:")
             for role in roles:
                 lines.append(f"  • {role}")
-        
+
         # Show access for resource if specified
         if can_access:
             lines.append(f"\nAccess to resource:")
             for action, has_access in can_access.items():
                 status = "✓" if has_access else "✗"
                 lines.append(f"  {status} {action}")
-        
+
         # Show some permissions
         if len(permissions) <= 10:
             lines.append(f"\nPermissions:")
@@ -130,7 +130,7 @@ class CheckUserPermissionsTool(BaseTool):
             lines.append(f"\nShowing first 10 of {len(permissions)} permissions:")
             for perm in permissions[:10]:
                 lines.append(f"  • {perm}")
-        
+
         return "\n".join(lines)
 
 
@@ -155,28 +155,28 @@ class ListPermissionsTool(BaseTool):
     required_permissions = ("permissions.read",)
     input_model = ListPermissionsInput
     output_model = ListPermissionsOutput
-    
+
     def __init__(self, permission_service: PermissionService):
         self._service = permission_service
-    
+
     async def run(self, payload: ListPermissionsInput, context: ToolContext) -> ListPermissionsOutput:
         result = await self._service.list_permissions_with_result(
             category=payload.category,
             search_term=payload.search_term,
             account_id=context.account_id
         )
-        
+
         if not result.success or not result.data:
             raise ToolExecutionError(
                 result.message or "Failed to list permissions",
                 code="PERMISSION_LIST_ERROR",
                 details={"errors": result.errors}
             )
-        
+
         permissions_data = result.data.get("permissions", [])
         categories_data = result.data.get("categories", [])
         total_count = result.data.get("total_count", 0)
-        
+
         # Build dynamic component for permissions matrix
         dynamic_components: List[Dict[str, Any]] = []
         if permissions_data:
@@ -189,14 +189,14 @@ class ListPermissionsTool(BaseTool):
                     },
                 )
             )
-        
+
         return ListPermissionsOutput(
             permissions=permissions_data,
             categories=categories_data,
             total_count=total_count,
             dynamic_components=dynamic_components
         )
-    
+
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
         if "permission" not in lower:
@@ -204,24 +204,24 @@ class ListPermissionsTool(BaseTool):
         if not any(w in lower for w in ("list", "show", "all", "what")):
             return None
         return {}
-    
+
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         if not isinstance(result, dict):
             return None
-        
+
         total = result.get("total_count", 0)
         categories = result.get("categories", [])
         permissions = result.get("permissions", [])
-        
+
         if total == 0:
             return "No permissions found."
-        
+
         lines = [f"Found {total} permission(s) across {len(categories)} categories:"]
-        
+
         # Show categories
         if categories:
             lines.append(f"\nCategories: {', '.join(categories)}")
-        
+
         # Group permissions by category
         by_category = {}
         for perm in permissions:
@@ -229,7 +229,7 @@ class ListPermissionsTool(BaseTool):
             if cat not in by_category:
                 by_category[cat] = []
             by_category[cat].append(perm)
-        
+
         # Show first few from each category
         lines.append("")
         for cat, perms in sorted(by_category.items())[:5]:  # Show first 5 categories
@@ -240,8 +240,8 @@ class ListPermissionsTool(BaseTool):
                 lines.append(f"  • {key} - {desc}" if desc else f"  • {key}")
             if len(perms) > 3:
                 lines.append(f"  ... and {len(perms) - 3} more in this category")
-        
+
         if len(by_category) > 5:
             lines.append(f"\n... and {len(by_category) - 5} more categories")
-        
+
         return "\n".join(lines)
