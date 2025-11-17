@@ -210,3 +210,45 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
 
         result = await self.session.execute(query)
         return list(result.scalars().all())
+
+    async def find_cross_util_matrix(
+        self,
+        account_id: UUID,
+        playbook_id: Optional[UUID] = None,
+        exclude_id: Optional[UUID] = None
+    ) -> Optional[ApprovalMatrix]:
+        """
+        Find existing cross-util approval matrix for a playbook.
+
+        Only ONE cross-util matrix is allowed per playbook. This method checks
+        if a cross-util matrix already exists.
+
+        Args:
+            account_id: Account UUID
+            playbook_id: Playbook UUID (None for account-level)
+            exclude_id: Matrix ID to exclude from search (for update operations)
+
+        Returns:
+            Existing cross-util matrix or None
+        """
+        query = select(ApprovalMatrix).where(
+            and_(
+                ApprovalMatrix.account_id == account_id,
+                ApprovalMatrix.is_active == True,
+                ApprovalMatrix.deleted_at.is_(None),
+                ApprovalMatrix.conditions['workflow_type'].astext == 'cross_utilization'
+            )
+        )
+
+        # Match playbook scope (including None for account-level)
+        if playbook_id is not None:
+            query = query.where(ApprovalMatrix.playbook_id == playbook_id)
+        else:
+            query = query.where(ApprovalMatrix.playbook_id.is_(None))
+
+        # Exclude specific matrix (used during updates)
+        if exclude_id:
+            query = query.where(ApprovalMatrix.id != exclude_id)
+
+        result = await self.session.execute(query)
+        return result.scalar_one_or_none()

@@ -69,24 +69,26 @@ from .assignment_types import (
 )
 
 # Base class
-from .base_step import BaseStepConfig
+from .base_step import BaseStep
 
 # Concrete step types
-from .trigger_step import TriggerStepConfig
-from .approval_step import ApprovalStepConfig
-from .automation_step import AutomationStepConfig
-from .conditional_step import ConditionalStepConfig
+from .trigger_step import TriggerStep
+from .approval_step import ApprovalStep
+from .approval_chain_step import ApprovalChainStep
+from .automation_step import AutomationStep
+from .conditional_step import ConditionalStep
 
 
 # ============================================================================
 # Step Type Registry
 # ============================================================================
 
-STEP_TYPE_REGISTRY: Dict[str, Type[BaseStepConfig]] = {
-    "trigger": TriggerStepConfig,
-    "approval": ApprovalStepConfig,
-    "automation": AutomationStepConfig,
-    "conditional": ConditionalStepConfig,
+STEP_TYPE_REGISTRY: Dict[str, Type[BaseStep]] = {
+    "trigger": TriggerStep,
+    "approval": ApprovalStep,
+    "approval_chain": ApprovalChainStep,
+    "automation": AutomationStep,
+    "conditional": ConditionalStep,
 }
 """
 Registry mapping step type string to Pydantic class.
@@ -95,24 +97,24 @@ Extensible: Playbooks can register custom step types.
 """
 
 
-def register_step_type(type_name: str, step_class: Type[BaseStepConfig]) -> None:
+def register_step_type(type_name: str, step_class: Type[BaseStep]) -> None:
     """
     Register a custom step type.
 
     Args:
         type_name: Step type identifier
-        step_class: Pydantic model class (must inherit from BaseStepConfig)
+        step_class: Pydantic model class (must inherit from BaseStep)
 
     Raises:
-        TypeError: If step_class doesn't inherit from BaseStepConfig
+        TypeError: If step_class doesn't inherit from BaseStep
     """
-    if not issubclass(step_class, BaseStepConfig):
-        raise TypeError(f"{step_class} must inherit from BaseStepConfig")
+    if not issubclass(step_class, BaseStep):
+        raise TypeError(f"{step_class} must inherit from BaseStep")
 
     STEP_TYPE_REGISTRY[type_name] = step_class
 
 
-def parse_step_config(config: dict) -> BaseStepConfig:
+def parse_step_config(config: dict) -> BaseStep:
     """
     Deserialize step config from JSON to typed Pydantic model.
 
@@ -131,14 +133,14 @@ def parse_step_config(config: dict) -> BaseStepConfig:
         config = parse_step_config(step_dict)
 
         # Type-safe access:
-        if isinstance(config, ApprovalStepConfig):
+        if isinstance(config, ApprovalStep):
             print(config.assignment.role_code)  # ✅ Type-safe!
 
     Args:
         config: Step configuration dict (either wrapped or direct)
 
     Returns:
-        Typed Pydantic model (ApprovalStepConfig, TriggerStepConfig, etc.)
+        Typed Pydantic model (ApprovalStep, TriggerStep, etc.)
 
     Raises:
         ValueError: If step type is unknown or config is invalid
@@ -174,7 +176,7 @@ def parse_step_config(config: dict) -> BaseStepConfig:
         )
 
 
-def validate_workflow_steps(step_dicts: List[dict]) -> List[BaseStepConfig]:
+def validate_workflow_steps(step_dicts: List[dict]) -> List[BaseStep]:
     """
     Validate all steps in a workflow.
 
@@ -201,14 +203,14 @@ def validate_workflow_steps(step_dicts: List[dict]) -> List[BaseStepConfig]:
     return validated_steps
 
 
-def create_step_dict(step_config: BaseStepConfig) -> dict:
+def create_step_dict(step_config: BaseStep) -> dict:
     """
     Create a validated step dict from Pydantic config.
 
     RECOMMENDED for creating steps (Resolution Service).
 
     Usage:
-        trigger = TriggerStepConfig(...)
+        trigger = TriggerStep(...)
         step_dict = create_step_dict(trigger)  # Validated dict
         steps.append(step_dict)
 
@@ -223,7 +225,7 @@ def create_step_dict(step_config: BaseStepConfig) -> dict:
     return step_config.dict()
 
 
-def validate_workflow_definition(definition: dict) -> List[BaseStepConfig]:
+def validate_workflow_definition(definition: dict) -> List[BaseStep]:
     """
     Validate entire workflow definition.
 
@@ -262,7 +264,7 @@ def validate_workflow_definition(definition: dict) -> List[BaseStepConfig]:
 # ============================================================================
 
 __all__ = [
-    # Polymorphic Assignment Models (NEW!)
+    # Polymorphic Assignment Models
     "Assignment",
     "UserAssignment",
     "RoleAssignment",
@@ -276,13 +278,14 @@ __all__ = [
     "resolve_assignment",
 
     # Base class
-    "BaseStepConfig",
+    "BaseStep",
 
     # Step types
-    "TriggerStepConfig",
-    "ApprovalStepConfig",
-    "AutomationStepConfig",
-    "ConditionalStepConfig",
+    "TriggerStep",
+    "ApprovalStep",
+    "ApprovalChainStep",
+    "AutomationStep",
+    "ConditionalStep",
 
     # Registry
     "STEP_TYPE_REGISTRY",

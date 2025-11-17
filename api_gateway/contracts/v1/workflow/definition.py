@@ -14,10 +14,10 @@ from api_gateway.contracts.v1.base import BaseRequest, BaseResponse
 
 # Import step configs from domain layer (single source of truth!)
 from core_platform.entities.workflow.steps import (
-    TriggerStepConfig,
-    ApprovalStepConfig,
-    AutomationStepConfig,
-    ConditionalStepConfig,
+    TriggerStep,
+    ApprovalStep,
+    AutomationStep,
+    ConditionalStep,
 )
 
 
@@ -26,10 +26,10 @@ from core_platform.entities.workflow.steps import (
 # ============================================================================
 
 StepConfig = Union[
-    TriggerStepConfig,
-    ApprovalStepConfig,
-    AutomationStepConfig,
-    ConditionalStepConfig
+    TriggerStep,
+    ApprovalStep,
+    AutomationStep,
+    ConditionalStep
 ]
 """
 Union of all valid step types.

@@ -43,6 +43,8 @@ from core_platform.constants.currency import (
     get_currency_locale,
     get_currency_name,
     is_supported_currency,
+    get_number_format,
+    get_currency_unit,
 )
 
 # Explicit __all__ for currency exports (legacy constants exported via globals())
@@ -53,4 +55,6 @@ __all__ = [
     "get_currency_locale",
     "get_currency_name",
     "is_supported_currency",
+    "get_number_format",
+    "get_currency_unit",
 ]

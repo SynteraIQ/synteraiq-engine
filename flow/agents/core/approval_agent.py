@@ -20,6 +20,8 @@ def _get_action_url(entity_type: str, workflow_run_id: str, step_id: str) -> str
     """
     Generate entity-specific action URL for approval notifications.
 
+    Uses entity configuration registry for URL generation (no hardcoded mappings).
+
     Args:
         entity_type: Type of entity (e.g., 'capex_proposal', 'purchase_order')
         workflow_run_id: Workflow run ID
@@ -28,19 +30,15 @@ def _get_action_url(entity_type: str, workflow_run_id: str, step_id: str) -> str
     Returns:
         Action URL for the entity workflow
     """
-    # Map entity types to their workflow URLs
-    url_mapping = {
-        'capex_proposal': f"/finance/capex/workflow/?workflow_run_id={workflow_run_id}&step_id={step_id}",
-        'CapExProposal': f"/finance/capex/workflow/?workflow_run_id={workflow_run_id}&step_id={step_id}",
-        # Add more entity types as needed:
-        # 'purchase_order': f"/procurement/po/workflow/?workflow_run_id={workflow_run_id}&step_id={step_id}",
-    }
+    from core_platform.services.workflow.entity_config_registry import get_entity_config_registry
 
-    # Return entity-specific URL or generic fallback
-    return url_mapping.get(
-        entity_type,
-        f"/workflow/?workflow_run_id={workflow_run_id}&step_id={step_id}"  # Generic fallback
-    )
+    try:
+        registry = get_entity_config_registry()
+        config = registry.get_config(entity_type)
+        return config.get_workflow_url(workflow_run_id, step_id)
+    except ValueError:
+        # Entity type not registered - return generic fallback
+        return f"/workflow/?workflow_run_id={workflow_run_id}&step_id={step_id}"
 
 
 class ApprovalAgent(BaseAgent):

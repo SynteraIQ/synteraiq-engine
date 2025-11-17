@@ -9,16 +9,9 @@ from typing import List, Optional, Dict, Any
 from uuid import UUID
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, func, desc, asc
-from sqlalchemy.orm import selectinload
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
-# OLD AUDIT ENTITIES - DEPRECATED - These have broken schema
-# from core_platform.entities.audit.finance.capex_proposal_audit import CapExProposalAudit
-# from core_platform.entities.audit.finance.aop_project_audit import AOPProjectAuditLog
-# from core_platform.entities.audit.core.user_audit import UserAuditLog
-# from core_platform.entities.audit.rbac.role_audit import RoleAuditLog
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -44,6 +37,8 @@ class AuditQueryService(BaseService):
         """
         Get audit trail of all actions performed by a specific user.
 
+        Uses AuditRepository following clean architecture pattern.
+
         Args:
             user_id: User ID to query
             account_id: Account ID for multi-tenancy
@@ -57,140 +52,24 @@ class AuditQueryService(BaseService):
             ServiceResult with list of audit records and total count
         """
         try:
-            # Query across all audit tables
-            activities = []
+            from core_platform.repositories.audit import AuditRepository
 
-            # CapEx Proposal Audits
-            stmt = select(CapExProposalAudit).where(
-                CapExProposalAudit.performed_by == user_id
+            # Use repository for data access (clean architecture)
+            audit_repo = AuditRepository(self.session)
+
+            # Get activities across all entity types
+            activities = await audit_repo.get_user_activity(
+                user_id=user_id,
+                action_types=action_types,
+                start_date=start_date,
+                end_date=end_date,
+                limit=limit,
+                offset=offset
             )
-
-            if start_date:
-                stmt = stmt.where(CapExProposalAudit.performed_at >= start_date)
-            if end_date:
-                stmt = stmt.where(CapExProposalAudit.performed_at <= end_date)
-            if action_types:
-                stmt = stmt.where(CapExProposalAudit.action.in_(action_types))
-
-            stmt = stmt.order_by(desc(CapExProposalAudit.performed_at))
-            stmt = stmt.limit(limit).offset(offset)
-
-            result = await self.session.execute(stmt)
-            capex_audits = result.scalars().all()
-
-            for audit in capex_audits:
-                activities.append({
-                    "entity_type": "capex_proposal",
-                    "entity_id": str(audit.proposal_id),
-                    "action": audit.action,
-                    "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                    "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                    "old_values": audit.old_values,
-                    "new_values": audit.new_values,
-                    "changed_fields": audit.changed_fields,
-                    "reason": audit.reason
-                })
-
-            # AOP Project Audits
-            stmt = select(AOPProjectAuditLog).where(
-                AOPProjectAuditLog.performed_by == user_id
-            )
-
-            if start_date:
-                stmt = stmt.where(AOPProjectAuditLog.performed_at >= start_date)
-            if end_date:
-                stmt = stmt.where(AOPProjectAuditLog.performed_at <= end_date)
-            if action_types:
-                stmt = stmt.where(AOPProjectAuditLog.action.in_(action_types))
-
-            stmt = stmt.order_by(desc(AOPProjectAuditLog.performed_at))
-            stmt = stmt.limit(limit).offset(offset)
-
-            result = await self.session.execute(stmt)
-            aop_audits = result.scalars().all()
-
-            for audit in aop_audits:
-                activities.append({
-                    "entity_type": "aop_project",
-                    "entity_id": str(audit.project_id),
-                    "action": audit.action,
-                    "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                    "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                    "old_values": audit.old_values,
-                    "new_values": audit.new_values,
-                    "changed_fields": audit.changed_fields,
-                    "reason": audit.reason
-                })
-
-            # User Audits
-            stmt = select(UserAuditLog).where(
-                UserAuditLog.performed_by == user_id
-            )
-
-            if start_date:
-                stmt = stmt.where(UserAuditLog.performed_at >= start_date)
-            if end_date:
-                stmt = stmt.where(UserAuditLog.performed_at <= end_date)
-            if action_types:
-                stmt = stmt.where(UserAuditLog.action.in_(action_types))
-
-            stmt = stmt.order_by(desc(UserAuditLog.performed_at))
-            stmt = stmt.limit(limit).offset(offset)
-
-            result = await self.session.execute(stmt)
-            user_audits = result.scalars().all()
-
-            for audit in user_audits:
-                activities.append({
-                    "entity_type": "user",
-                    "entity_id": str(audit.user_id),
-                    "action": audit.action,
-                    "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                    "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                    "old_values": audit.old_values,
-                    "new_values": audit.new_values,
-                    "changed_fields": audit.changed_fields,
-                    "reason": audit.reason,
-                    "is_security_event": getattr(audit, 'is_security_event', False)
-                })
-
-            # Role Audits
-            stmt = select(RoleAuditLog).where(
-                RoleAuditLog.performed_by == user_id
-            )
-
-            if start_date:
-                stmt = stmt.where(RoleAuditLog.performed_at >= start_date)
-            if end_date:
-                stmt = stmt.where(RoleAuditLog.performed_at <= end_date)
-            if action_types:
-                stmt = stmt.where(RoleAuditLog.action.in_(action_types))
-
-            stmt = stmt.order_by(desc(RoleAuditLog.performed_at))
-            stmt = stmt.limit(limit).offset(offset)
-
-            result = await self.session.execute(stmt)
-            role_audits = result.scalars().all()
-
-            for audit in role_audits:
-                activities.append({
-                    "entity_type": "role",
-                    "entity_id": str(audit.role_id),
-                    "action": audit.action,
-                    "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                    "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                    "old_values": audit.old_values,
-                    "new_values": audit.new_values,
-                    "changed_fields": audit.changed_fields,
-                    "reason": audit.reason
-                })
-
-            # Sort all activities by timestamp
-            activities.sort(key=lambda x: x['performed_at'] or '', reverse=True)
 
             return ServiceResult.success_result(
                 data={
-                    "activities": activities[:limit],
+                    "activities": activities,
                     "total": len(activities),
                     "user_id": str(user_id),
                     "filters": {
@@ -222,6 +101,8 @@ class AuditQueryService(BaseService):
         """
         Get complete audit history for a specific entity.
 
+        Uses AuditRepository following clean architecture pattern.
+
         Args:
             entity_type: Type of entity (capex_proposal, aop_project, user, role)
             entity_id: Entity ID to query
@@ -235,123 +116,19 @@ class AuditQueryService(BaseService):
             ServiceResult with list of audit records
         """
         try:
-            history = []
+            from core_platform.repositories.audit import AuditRepository
 
-            # Map entity type to audit table
-            if entity_type == "capex_proposal":
-                stmt = select(CapExProposalAudit).where(
-                    CapExProposalAudit.proposal_id == entity_id
-                )
+            # Use repository for data access (clean architecture)
+            audit_repo = AuditRepository(self.session)
 
-                if start_date:
-                    stmt = stmt.where(CapExProposalAudit.performed_at >= start_date)
-                if end_date:
-                    stmt = stmt.where(CapExProposalAudit.performed_at <= end_date)
-
-                stmt = stmt.order_by(desc(CapExProposalAudit.performed_at))
-                stmt = stmt.limit(limit).offset(offset)
-
-                result = await self.session.execute(stmt)
-                audits = result.scalars().all()
-
-                for audit in audits:
-                    history.append({
-                        "action": audit.action,
-                        "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                        "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                        "old_values": audit.old_values,
-                        "new_values": audit.new_values,
-                        "changed_fields": audit.changed_fields,
-                        "reason": audit.reason,
-                        "checksum": audit.checksum
-                    })
-
-            elif entity_type == "aop_project":
-                stmt = select(AOPProjectAuditLog).where(
-                    AOPProjectAuditLog.project_id == entity_id
-                )
-
-                if start_date:
-                    stmt = stmt.where(AOPProjectAuditLog.performed_at >= start_date)
-                if end_date:
-                    stmt = stmt.where(AOPProjectAuditLog.performed_at <= end_date)
-
-                stmt = stmt.order_by(desc(AOPProjectAuditLog.performed_at))
-                stmt = stmt.limit(limit).offset(offset)
-
-                result = await self.session.execute(stmt)
-                audits = result.scalars().all()
-
-                for audit in audits:
-                    history.append({
-                        "action": audit.action,
-                        "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                        "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                        "old_values": audit.old_values,
-                        "new_values": audit.new_values,
-                        "changed_fields": audit.changed_fields,
-                        "reason": audit.reason
-                    })
-
-            elif entity_type == "user":
-                stmt = select(UserAuditLog).where(
-                    UserAuditLog.user_id == entity_id
-                )
-
-                if start_date:
-                    stmt = stmt.where(UserAuditLog.performed_at >= start_date)
-                if end_date:
-                    stmt = stmt.where(UserAuditLog.performed_at <= end_date)
-
-                stmt = stmt.order_by(desc(UserAuditLog.performed_at))
-                stmt = stmt.limit(limit).offset(offset)
-
-                result = await self.session.execute(stmt)
-                audits = result.scalars().all()
-
-                for audit in audits:
-                    history.append({
-                        "action": audit.action,
-                        "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                        "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                        "old_values": audit.old_values,
-                        "new_values": audit.new_values,
-                        "changed_fields": audit.changed_fields,
-                        "reason": audit.reason,
-                        "is_security_event": getattr(audit, 'is_security_event', False)
-                    })
-
-            elif entity_type == "role":
-                stmt = select(RoleAuditLog).where(
-                    RoleAuditLog.role_id == entity_id
-                )
-
-                if start_date:
-                    stmt = stmt.where(RoleAuditLog.performed_at >= start_date)
-                if end_date:
-                    stmt = stmt.where(RoleAuditLog.performed_at <= end_date)
-
-                stmt = stmt.order_by(desc(RoleAuditLog.performed_at))
-                stmt = stmt.limit(limit).offset(offset)
-
-                result = await self.session.execute(stmt)
-                audits = result.scalars().all()
-
-                for audit in audits:
-                    history.append({
-                        "action": audit.action,
-                        "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                        "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                        "old_values": audit.old_values,
-                        "new_values": audit.new_values,
-                        "changed_fields": audit.changed_fields,
-                        "reason": audit.reason
-                    })
-            else:
-                return ServiceResult.error_result(
-                    message=f"Unsupported entity type: {entity_type}",
-                    errors=["INVALID_ENTITY_TYPE"]
-                )
+            history = await audit_repo.get_entity_history(
+                entity_type=entity_type,
+                entity_id=entity_id,
+                start_date=start_date,
+                end_date=end_date,
+                limit=limit,
+                offset=offset
+            )
 
             return ServiceResult.success_result(
                 data={
@@ -363,6 +140,13 @@ class AuditQueryService(BaseService):
                 message=f"Found {len(history)} audit records"
             )
 
+        except ValueError as e:
+            # Invalid entity type
+            logger.error(f"Invalid entity type: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["INVALID_ENTITY_TYPE"]
+            )
         except Exception as e:
             logger.error(f"Error querying entity history: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -383,11 +167,13 @@ class AuditQueryService(BaseService):
         """
         Get financial audit trail for SOX compliance.
 
+        Uses AuditRepository for data access, applies business logic for financial filtering.
+
         Args:
             account_id: Account ID for multi-tenancy
             start_date: Start date for filtering
             end_date: End date for filtering
-            min_amount: Minimum transaction amount to include
+            min_amount: Minimum transaction amount to include (business logic filter)
             action_types: List of action types to filter
             limit: Maximum records to return
             offset: Pagination offset
@@ -396,41 +182,37 @@ class AuditQueryService(BaseService):
             ServiceResult with financial audit records
         """
         try:
+            from core_platform.repositories.audit import AuditRepository
+
+            # Use repository for data access (clean architecture)
+            audit_repo = AuditRepository(self.session)
+
             financial_audits = []
 
-            # Query CapEx Proposal Audits (financial transactions)
-            stmt = select(CapExProposalAudit)
+            # Default financial action types
+            default_action_types = [
+                'CREATE_CAPEX_PROPOSAL',
+                'UPDATE_CAPEX_PROPOSAL',
+                'APPROVE_CAPEX_PROPOSAL',
+                'REJECT_CAPEX_PROPOSAL'
+            ]
 
-            # Filter by date range
-            if start_date:
-                stmt = stmt.where(CapExProposalAudit.performed_at >= start_date)
-            if end_date:
-                stmt = stmt.where(CapExProposalAudit.performed_at <= end_date)
+            # Get CapEx Proposal audits
+            capex_audits = await audit_repo.get_audits_by_entity_type(
+                entity_type="capex_proposal",
+                action_types=action_types or default_action_types,
+                start_date=start_date,
+                end_date=end_date,
+                limit=limit,
+                offset=offset
+            )
 
-            # Filter by action types (approvals, amount changes)
-            if action_types:
-                stmt = stmt.where(CapExProposalAudit.action.in_(action_types))
-            else:
-                # Default to financial actions
-                stmt = stmt.where(CapExProposalAudit.action.in_([
-                    'CREATE_CAPEX_PROPOSAL',
-                    'UPDATE_CAPEX_PROPOSAL',
-                    'APPROVE_CAPEX_PROPOSAL',
-                    'REJECT_CAPEX_PROPOSAL'
-                ]))
-
-            stmt = stmt.order_by(desc(CapExProposalAudit.performed_at))
-            stmt = stmt.limit(limit).offset(offset)
-
-            result = await self.session.execute(stmt)
-            audits = result.scalars().all()
-
-            for audit in audits:
-                # Extract amount from new_values
-                new_values = audit.new_values or {}
+            # Apply business logic: min_amount filtering and field extraction
+            for audit in capex_audits:
+                new_values = audit.get('new_values') or {}
                 amount = new_values.get('amount') or new_values.get('requested_amount')
 
-                # Apply min_amount filter
+                # Business logic: filter by minimum amount
                 if min_amount and amount:
                     try:
                         if float(amount) < min_amount:
@@ -438,38 +220,27 @@ class AuditQueryService(BaseService):
                     except (ValueError, TypeError):
                         pass
 
-                financial_audits.append({
-                    "entity_type": "capex_proposal",
-                    "entity_id": str(audit.proposal_id),
-                    "action": audit.action,
-                    "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                    "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                    "amount": amount,
-                    "currency": new_values.get('currency'),
-                    "old_values": audit.old_values,
-                    "new_values": audit.new_values,
-                    "changed_fields": audit.changed_fields,
-                    "checksum": audit.checksum
-                })
+                # Enrich audit record with financial-specific fields
+                audit["entity_type"] = "capex_proposal"
+                audit["amount"] = amount
+                audit["currency"] = new_values.get('currency')
+                financial_audits.append(audit)
 
-            # Query AOP Project Audits (budget allocations)
-            stmt = select(AOPProjectAuditLog)
+            # Get AOP Project audits (budget allocations)
+            aop_audits = await audit_repo.get_audits_by_entity_type(
+                entity_type="aop_project",
+                start_date=start_date,
+                end_date=end_date,
+                limit=limit,
+                offset=offset
+            )
 
-            if start_date:
-                stmt = stmt.where(AOPProjectAuditLog.performed_at >= start_date)
-            if end_date:
-                stmt = stmt.where(AOPProjectAuditLog.performed_at <= end_date)
-
-            stmt = stmt.order_by(desc(AOPProjectAuditLog.performed_at))
-            stmt = stmt.limit(limit).offset(offset)
-
-            result = await self.session.execute(stmt)
-            aop_audits = result.scalars().all()
-
+            # Apply business logic: min_amount filtering for budgets
             for audit in aop_audits:
-                new_values = audit.new_values or {}
+                new_values = audit.get('new_values') or {}
                 budget = new_values.get('total_budget')
 
+                # Business logic: filter by minimum budget
                 if min_amount and budget:
                     try:
                         if float(budget) < min_amount:
@@ -477,21 +248,14 @@ class AuditQueryService(BaseService):
                     except (ValueError, TypeError):
                         pass
 
-                financial_audits.append({
-                    "entity_type": "aop_project",
-                    "entity_id": str(audit.project_id),
-                    "action": audit.action,
-                    "performed_at": audit.performed_at.isoformat() if audit.performed_at else None,
-                    "performed_by": str(audit.performed_by) if audit.performed_by else None,
-                    "amount": budget,
-                    "currency": new_values.get('currency'),
-                    "old_values": audit.old_values,
-                    "new_values": audit.new_values,
-                    "changed_fields": audit.changed_fields
-                })
+                # Enrich audit record with financial-specific fields
+                audit["entity_type"] = "aop_project"
+                audit["amount"] = budget
+                audit["currency"] = new_values.get('currency')
+                financial_audits.append(audit)
 
             # Sort by timestamp
-            financial_audits.sort(key=lambda x: x['performed_at'] or '', reverse=True)
+            financial_audits.sort(key=lambda x: x.get('performed_at') or '', reverse=True)
 
             return ServiceResult.success_result(
                 data={

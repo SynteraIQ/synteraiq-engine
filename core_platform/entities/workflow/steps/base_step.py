@@ -1,5 +1,5 @@
 """
-Base Step Configuration
+Base Step
 
 Abstract base class for all workflow step types.
 Includes common fields like assignment, status, display properties.
@@ -14,9 +14,9 @@ from datetime import datetime
 from .assignment_types import Assignment
 
 
-class BaseStepConfig(BaseModel, ABC):
+class BaseStep(BaseModel, ABC):
     """
-    Abstract base class for all workflow step configurations.
+    Abstract base class for all workflow steps.
 
     ALL step types inherit from this and get:
     - Assignment fields (5 types: user, role, business_role, dynamic, none)

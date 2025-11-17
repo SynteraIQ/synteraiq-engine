@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.workflow.step_run import StepRun
 from core_platform.entities.workflow.steps import (
-    ApprovalStepConfig,
+    ApprovalStep,
     BusinessRoleAssignment,
     RoleAssignment,
     UserAssignment
@@ -99,7 +99,7 @@ class WorkflowPermissionResolver:
             return False, "Invalid step configuration"
 
         # Step 3: Check based on assignment type
-        if not isinstance(config, ApprovalStepConfig):
+        if not isinstance(config, ApprovalStep):
             # Non-approval steps (triggers, notifications) have different rules
             logger.debug(f"  ℹ️ Non-approval step type: {type(config).__name__}")
             return True, "Non-approval steps are always actionable"
@@ -266,7 +266,7 @@ class WorkflowPermissionResolver:
         """
         try:
             config = step_run.get_config()
-            if not isinstance(config, ApprovalStepConfig):
+            if not isinstance(config, ApprovalStep):
                 return []
 
             user_ids, method = await self._resolve_eligible_users(

@@ -24,6 +24,7 @@ from enum import Enum
 class StepType(str, Enum):
     """Types of workflow steps."""
     APPROVAL = "approval"
+    APPROVAL_CHAIN = "approval_chain"  # Composite step that expands at runtime
     VALIDATION = "validation"
     NOTIFICATION = "notification"
     COMPUTATION = "computation"
@@ -189,8 +190,9 @@ class Step:
 class StepGroup:
     """
     A group of steps that execute together.
-    
+
     Steps within a group can execute sequentially or in parallel.
+    Can also represent dynamic groups like approval_chain that expand at runtime.
     """
     id: str
     name: str
@@ -200,6 +202,11 @@ class StepGroup:
     stop_on_failure: bool = True
     max_parallel: Optional[int] = None  # For parallel execution throttling
     metadata: Dict[str, Any] = field(default_factory=dict)
+
+    # Fields for dynamic step groups (like approval_chain)
+    type: Optional[str] = None  # "step_group", "approval_chain", etc.
+    strategy: Optional[str] = None  # Expansion strategy (for approval_chain)
+    expansion_config: Dict[str, Any] = field(default_factory=dict)  # Strategy configuration
     
     def __post_init__(self):
         """Post-initialization setup."""
@@ -208,7 +215,7 @@ class StepGroup:
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization."""
-        return {
+        result = {
             "id": self.id,
             "name": self.name,
             "description": self.description,
@@ -218,12 +225,35 @@ class StepGroup:
             "max_parallel": self.max_parallel,
             "metadata": self.metadata
         }
+
+        # Add dynamic group fields if present
+        if self.type:
+            result["type"] = self.type
+        if self.strategy:
+            result["strategy"] = self.strategy
+        if self.expansion_config:
+            result["expansion_config"] = self.expansion_config
+
+        return result
     
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'StepGroup':
         """Create StepGroup from dictionary."""
+        import logging
+        logger = logging.getLogger(__name__)
+
+        group_type = data.get('type')
+        strategy = data.get('strategy')
+        expansion_config = data.get('expansion_config', {})
+
+        logger.info(
+            f"  🔧 StepGroup.from_dict: id={data.get('id')}, name={data.get('name')}, "
+            f"type={group_type}, strategy={strategy}, expansion_config={expansion_config}"
+        )
+
         steps = [Step.from_dict(s) for s in data.get('steps', [])]
-        return cls(
+
+        group = cls(
             id=data['id'],
             name=data['name'],
             description=data.get('description'),
@@ -231,8 +261,19 @@ class StepGroup:
             steps=steps,
             stop_on_failure=data.get('stop_on_failure', True),
             max_parallel=data.get('max_parallel'),
-            metadata=data.get('metadata', {})
+            metadata=data.get('metadata', {}),
+            # Dynamic group fields (for approval_chain, etc.)
+            type=group_type,
+            strategy=strategy,
+            expansion_config=expansion_config
         )
+
+        logger.info(
+            f"  ✅ StepGroup created: type={group.type}, strategy={group.strategy}, "
+            f"has_expansion_config={bool(group.expansion_config)}"
+        )
+
+        return group
 
 
 @dataclass
@@ -267,10 +308,13 @@ class WorkflowDefinition:
         if len(step_ids) != len(set(step_ids)):
             errors.append("Duplicate step IDs found")
 
-        # Check for empty groups
+        # Check for empty groups (except dynamic groups like approval_chain)
         for item in self.items:
             if isinstance(item, StepGroup) and not item.steps:
-                errors.append(f"Step group '{item.name}' has no steps")
+                # Allow empty steps for dynamic groups (approval_chain, etc.)
+                is_dynamic = hasattr(item, 'type') and item.type in ['approval_chain']
+                if not is_dynamic:
+                    errors.append(f"Step group '{item.name}' has no steps")
 
         return errors
 
@@ -291,16 +335,30 @@ class WorkflowDefinition:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'WorkflowDefinition':
         """Create WorkflowDefinition from dictionary."""
+        import logging
+        logger = logging.getLogger(__name__)
+
+        logger.info(f"📖 WorkflowDefinition.from_dict: Parsing workflow with {len(data.get('items', []))} items")
+
         items = []
 
         # Parse items list (can contain Steps or StepGroups)
-        for item_data in data.get('items', []):
+        for idx, item_data in enumerate(data.get('items', [])):
             # Detect if it's a StepGroup or Step based on structure
             if 'steps' in item_data and isinstance(item_data['steps'], list):
                 # It's a StepGroup (has nested steps)
+                logger.info(
+                    f"  📦 Item {idx}: StepGroup detected - id={item_data.get('id')}, "
+                    f"name={item_data.get('name')}, type={item_data.get('type')}, "
+                    f"strategy={item_data.get('strategy')}, steps_count={len(item_data.get('steps', []))}"
+                )
                 items.append(StepGroup.from_dict(item_data))
             else:
                 # It's a Step
+                logger.info(
+                    f"  📄 Item {idx}: Step detected - id={item_data.get('id')}, "
+                    f"name={item_data.get('name')}, type={item_data.get('type')}"
+                )
                 items.append(Step.from_dict(item_data))
 
         return cls(
