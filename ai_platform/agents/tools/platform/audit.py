@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import Field
 
 from core_platform.services.audit.event_store_service import EventStoreService
+from core_platform.dynamic_components.component_builder import build_dynamic_component
 from ..base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ class QueryAuditLogsOutput(ToolOutput):
     """Output for query audit logs."""
     events: List[Dict[str, Any]] = Field(default_factory=list)
     total_count: int = 0
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class QueryAuditLogsTool(BaseTool):
@@ -66,9 +68,23 @@ class QueryAuditLogsTool(BaseTool):
                 details={"errors": result.errors}
             )
         
+        events_data = result.data.get("events", [])
+        total_count = result.data.get("total_count", 0)
+        
+        # Build dynamic component for audit timeline
+        dynamic_components: List[Dict[str, Any]] = []
+        if events_data:
+            dynamic_components.append(
+                build_dynamic_component(
+                    component_type="audit-timeline",
+                    data=events_data,
+                )
+            )
+        
         return QueryAuditLogsOutput(
-            events=result.data.get("events", []),
-            total_count=result.data.get("total_count", 0)
+            events=events_data,
+            total_count=total_count,
+            dynamic_components=dynamic_components
         )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
@@ -123,6 +139,7 @@ class GetUserActivityOutput(ToolOutput):
     """Output for get user activity."""
     activities: List[Dict[str, Any]] = Field(default_factory=list)
     summary: Dict[str, Any] = Field(default_factory=dict)  # login_count, actions_count, etc.
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class GetUserActivityTool(BaseTool):
@@ -156,9 +173,26 @@ class GetUserActivityTool(BaseTool):
                 details={"errors": result.errors}
             )
         
+        activities_data = result.data.get("activities", [])
+        summary_data = result.data.get("summary", {})
+        
+        # Build dynamic component for user activity
+        dynamic_components: List[Dict[str, Any]] = []
+        if activities_data:
+            dynamic_components.append(
+                build_dynamic_component(
+                    component_type="user-activity-timeline",
+                    data={
+                        "activities": activities_data,
+                        "summary": summary_data,
+                    },
+                )
+            )
+        
         return GetUserActivityOutput(
-            activities=result.data.get("activities", []),
-            summary=result.data.get("summary", {})
+            activities=activities_data,
+            summary=summary_data,
+            dynamic_components=dynamic_components
         )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:

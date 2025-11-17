@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import Field
 
 from core_platform.services.core.permission_service import PermissionService
+from core_platform.dynamic_components.component_builder import build_dynamic_component
 from ..base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ class CheckUserPermissionsOutput(ToolOutput):
     permissions: List[str] = Field(default_factory=list)
     roles: List[str] = Field(default_factory=list)
     can_access: Dict[str, bool] = Field(default_factory=dict)  # resource -> true/false
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class CheckUserPermissionsTool(BaseTool):
@@ -60,10 +62,29 @@ class CheckUserPermissionsTool(BaseTool):
                 details={"errors": result.errors}
             )
         
+        permissions_data = result.data.get("permissions", [])
+        roles_data = result.data.get("roles", [])
+        can_access_data = result.data.get("can_access", {})
+        
+        # Build dynamic component for user permissions
+        dynamic_components: List[Dict[str, Any]] = []
+        if permissions_data:
+            dynamic_components.append(
+                build_dynamic_component(
+                    component_type="user-permissions-list",
+                    data={
+                        "permissions": permissions_data,
+                        "roles": roles_data,
+                        "can_access": can_access_data,
+                    },
+                )
+            )
+        
         return CheckUserPermissionsOutput(
-            permissions=result.data.get("permissions", []),
-            roles=result.data.get("roles", []),
-            can_access=result.data.get("can_access", {})
+            permissions=permissions_data,
+            roles=roles_data,
+            can_access=can_access_data,
+            dynamic_components=dynamic_components
         )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
@@ -124,6 +145,7 @@ class ListPermissionsOutput(ToolOutput):
     permissions: List[Dict[str, Any]] = Field(default_factory=list)
     categories: List[str] = Field(default_factory=list)
     total_count: int = 0
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class ListPermissionsTool(BaseTool):
@@ -151,10 +173,28 @@ class ListPermissionsTool(BaseTool):
                 details={"errors": result.errors}
             )
         
+        permissions_data = result.data.get("permissions", [])
+        categories_data = result.data.get("categories", [])
+        total_count = result.data.get("total_count", 0)
+        
+        # Build dynamic component for permissions matrix
+        dynamic_components: List[Dict[str, Any]] = []
+        if permissions_data:
+            dynamic_components.append(
+                build_dynamic_component(
+                    component_type="permissions-matrix",
+                    data={
+                        "permissions": permissions_data,
+                        "categories": categories_data,
+                    },
+                )
+            )
+        
         return ListPermissionsOutput(
-            permissions=result.data.get("permissions", []),
-            categories=result.data.get("categories", []),
-            total_count=result.data.get("total_count", 0)
+            permissions=permissions_data,
+            categories=categories_data,
+            total_count=total_count,
+            dynamic_components=dynamic_components
         )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:

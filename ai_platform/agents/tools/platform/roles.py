@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import Field
 
 from core_platform.services.core.role_service import RoleService
+from core_platform.dynamic_components.component_builder import build_dynamic_component
 from ..base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ class ListRolesOutput(ToolOutput):
     roles: List[Dict[str, Any]] = Field(default_factory=list)
     total_count: int = Field(default=0)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class ListRolesTool(BaseTool):
@@ -70,10 +72,24 @@ class ListRolesTool(BaseTool):
                     details={"errors": result.errors}
                 )
 
+            roles_data = result.data.get("roles", [])
+            total_count = result.data.get("total_count", 0)
+
+            # Build dynamic component for roles table
+            dynamic_components: List[Dict[str, Any]] = []
+            if roles_data:
+                dynamic_components.append(
+                    build_dynamic_component(
+                        component_type="roles-table",
+                        data=roles_data,
+                    )
+                )
+
             return ListRolesOutput(
-                roles=result.data.get("roles", []),
-                total_count=result.data.get("total_count", 0),
-                metadata=result.metadata or {}
+                roles=roles_data,
+                total_count=total_count,
+                metadata=result.metadata or {},
+                dynamic_components=dynamic_components
             )
 
         except ToolExecutionError:
@@ -137,6 +153,7 @@ class GetRoleDetailOutput(ToolOutput):
     permissions: List[str] = Field(default_factory=list)
     user_count: int = Field(default=0)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class GetRoleDetailTool(BaseTool):
@@ -170,11 +187,33 @@ class GetRoleDetailTool(BaseTool):
                     details={"errors": result.errors}
                 )
 
+            role_data = result.data.get("role", {})
+            permissions = result.data.get("permissions", [])
+            user_count = result.data.get("user_count", 0)
+
+            # Build dynamic component for role details
+            dynamic_components: List[Dict[str, Any]] = []
+            if role_data:
+                role_card_data = {
+                    **role_data,
+                    "permissions": permissions,
+                    "permission_count": len(permissions),
+                    "user_count": user_count,
+                }
+
+                dynamic_components.append(
+                    build_dynamic_component(
+                        component_type="role-details-card",
+                        data=role_card_data,
+                    )
+                )
+
             return GetRoleDetailOutput(
-                role=result.data.get("role", {}),
-                permissions=result.data.get("permissions", []),
-                user_count=result.data.get("user_count", 0),
-                metadata=result.metadata or {}
+                role=role_data,
+                permissions=permissions,
+                user_count=user_count,
+                metadata=result.metadata or {},
+                dynamic_components=dynamic_components
             )
 
         except ToolExecutionError:
@@ -237,6 +276,7 @@ class GetUserRolesOutput(ToolOutput):
     roles: List[Dict[str, Any]] = Field(default_factory=list)
     effective_permissions: List[str] = Field(default_factory=list)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class GetUserRolesTool(BaseTool):
@@ -270,10 +310,33 @@ class GetUserRolesTool(BaseTool):
                     details={"errors": result.errors}
                 )
 
+            roles_data = result.data.get("roles", [])
+            permissions = result.data.get("effective_permissions", [])
+
+            # Build dynamic component for user roles
+            dynamic_components: List[Dict[str, Any]] = []
+            if roles_data:
+                # Enhance roles data with permission count
+                enhanced_roles = [
+                    {**role, "effective_permissions": len(permissions) if i == 0 else 0}
+                    for i, role in enumerate(roles_data)
+                ]
+
+                dynamic_components.append(
+                    build_dynamic_component(
+                        component_type="user-roles-list",
+                        data={
+                            "roles": roles_data,
+                            "effective_permissions": permissions,
+                        },
+                    )
+                )
+
             return GetUserRolesOutput(
-                roles=result.data.get("roles", []),
-                effective_permissions=result.data.get("effective_permissions", []),
-                metadata=result.metadata or {}
+                roles=roles_data,
+                effective_permissions=permissions,
+                metadata=result.metadata or {},
+                dynamic_components=dynamic_components
             )
 
         except ToolExecutionError:

@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import Field
 
 from core_platform.services.core.user_service import UserService
+from core_platform.dynamic_components.component_builder import build_dynamic_component
 from ..base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ class ListUsersOutput(ToolOutput):
     users: List[Dict[str, Any]] = Field(default_factory=list)
     total_count: int = Field(default=0)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class ListUsersTool(BaseTool):
@@ -80,10 +82,24 @@ class ListUsersTool(BaseTool):
                     details={"errors": result.errors}
                 )
 
+            users_data = result.data.get("users", [])
+            total_count = result.data.get("total_count", 0)
+
+            # Build dynamic component for users table
+            dynamic_components: List[Dict[str, Any]] = []
+            if users_data:
+                dynamic_components.append(
+                    build_dynamic_component(
+                        component_type="users-table",
+                        data=users_data,
+                    )
+                )
+
             return ListUsersOutput(
-                users=result.data.get("users", []),
-                total_count=result.data.get("total_count", 0),
-                metadata=result.metadata or {}
+                users=users_data,
+                total_count=total_count,
+                metadata=result.metadata or {},
+                dynamic_components=dynamic_components
             )
 
         except Exception as exc:
@@ -170,6 +186,7 @@ class GetUserDetailOutput(ToolOutput):
     workspaces: List[Dict[str, Any]] = Field(default_factory=list)
     permissions: List[str] = Field(default_factory=list)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class GetUserDetailTool(BaseTool):
@@ -207,13 +224,39 @@ class GetUserDetailTool(BaseTool):
                     details={"errors": result.errors}
                 )
 
+            user_data = result.data.get("user", {})
+            roles = result.data.get("roles", [])
+            departments = result.data.get("departments", [])
+            workspaces = result.data.get("workspaces", [])
+            permissions = result.data.get("permissions", [])
+
+            # Build dynamic component for user details card
+            dynamic_components: List[Dict[str, Any]] = []
+            if user_data:
+                # Prepare comprehensive user data for card
+                user_card_data = {
+                    **user_data,
+                    "roles": roles,
+                    "departments": departments,
+                    "workspaces": workspaces,
+                    "permissions": permissions,
+                }
+
+                dynamic_components.append(
+                    build_dynamic_component(
+                        component_type="user-details-card",
+                        data=user_card_data,
+                    )
+                )
+
             return GetUserDetailOutput(
-                user=result.data.get("user", {}),
-                roles=result.data.get("roles", []),
-                departments=result.data.get("departments", []),
-                workspaces=result.data.get("workspaces", []),
-                permissions=result.data.get("permissions", []),
-                metadata=result.metadata or {}
+                user=user_data,
+                roles=roles,
+                departments=departments,
+                workspaces=workspaces,
+                permissions=permissions,
+                metadata=result.metadata or {},
+                dynamic_components=dynamic_components
             )
 
         except ToolExecutionError:
