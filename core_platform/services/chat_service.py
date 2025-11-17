@@ -533,7 +533,17 @@ class ChatService(BaseService):
         )
 
         # Extract row_context for page/entity disambiguation
+        # Also include agent_type and page metadata for better disambiguation
         row_context = context.get("row_context") or {}
+        agent_type = context.get("agent_type", "general")
+
+        # Enhance row_context with agent_type and page metadata if available
+        enhanced_row_context = dict(row_context)
+        if agent_type:
+            enhanced_row_context["agent_type"] = agent_type
+        # Check for page metadata in context (if frontend passes it)
+        if context.get("page_type"):
+            enhanced_row_context["page_type"] = context.get("page_type")
 
         agent_result = await agent.maybe_handle(
             message,
@@ -543,7 +553,7 @@ class ChatService(BaseService):
             playbook_id=_parse_uuid(context.get("playbook_id")),
             locale=context.get("locale"),
             request_id=self.request_id,
-            row_context=row_context,
+            row_context=enhanced_row_context,
         )
         if agent_result:
             self.logger.info(

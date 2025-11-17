@@ -347,8 +347,17 @@ class ListProposalsTool(BaseTool):
         # Use context to disambiguate: if we're on AOP projects page, don't match
         if context and context.row_context:
             context_type = context.row_context.get("context_type", "").lower()
+            page_type = context.row_context.get("page_type", "").lower()
+
             # If context indicates AOP projects page, don't match proposals
-            if "aop" in context_type or "project" in context_type and "proposal" not in context_type:
+            # Check both context_type and page_type for page identification
+            is_aop_page = (
+                "aop" in context_type or
+                "aop" in page_type or
+                ("project" in context_type and "proposal" not in context_type) or
+                ("aop_project" in page_type or "aop_project_list" in page_type)
+            )
+            if is_aop_page:
                 # Only match if explicitly about proposals
                 if "proposal" not in lower_message:
                     return None

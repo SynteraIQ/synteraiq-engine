@@ -185,8 +185,16 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
         # Use context to disambiguate: if we're on proposals page, prioritize proposals
         if context and context.row_context:
             context_type = context.row_context.get("context_type", "").lower()
+            page_type = context.row_context.get("page_type", "").lower()
+
             # If context indicates proposals page, only match if clearly about projects
-            if "proposal" in context_type and "project" not in context_type:
+            # Check both context_type and page_type for page identification
+            is_proposal_page = (
+                ("proposal" in context_type and "project" not in context_type) or
+                "proposal" in page_type or
+                "proposal_list" in page_type
+            )
+            if is_proposal_page:
                 # Only match if explicitly about AOP projects (not proposals)
                 if "proposal" in lower and "aop" not in lower:
                     return None
