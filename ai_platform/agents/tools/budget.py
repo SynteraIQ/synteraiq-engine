@@ -99,12 +99,22 @@ class GetBudgetSummaryTool(BaseTool):
                 )
             )
 
+        # Capture applied filters for UI display
+        applied_filters = {
+            k: v for k, v in {
+                "fiscal_year": payload.fiscal_year,
+                "department_id": str(payload.department_id) if payload.department_id else None,
+                "budget_type": payload.budget_type if payload.budget_type != "capex" else None,
+            }.items() if v is not None
+        }
+
         return GetBudgetSummaryOutput(
             allocations=allocations,
             summary=summary,
             total_count=total_count,
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
+            applied_filters=applied_filters if applied_filters else None,
         )
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
@@ -201,12 +211,22 @@ class GetProjectBudgetTool(BaseTool):
         matched_projects = [project_to_summary(p) for p in projects if matches(p)]
         primary_project = matched_projects[0] if matched_projects else (project_to_summary(projects[0]) if projects else None)
 
+        # Capture applied filters for UI display
+        applied_filters = {
+            k: v for k, v in {
+                "project_name": payload.project_name,
+                "status": payload.status,
+                "fiscal_year": payload.fiscal_year,
+            }.items() if v is not None
+        }
+
         return GetProjectBudgetOutput(
             primary_project=primary_project,
             candidates=matched_projects[:10],
             total_matches=len(matched_projects) if matched_projects else len(projects),
             query=payload.project_name,
             metadata=result.metadata or {},
+            applied_filters=applied_filters if applied_filters else None,
         )
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:

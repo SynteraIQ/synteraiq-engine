@@ -86,7 +86,7 @@ async def run(self, payload: ListUsersInput, context: ToolContext) -> ListUsersO
         department_name=payload.department_name,
         ...
     )
-    
+
     # Capture applied filters for UI
     applied_filters = {
         k: v for k, v in {
@@ -94,7 +94,7 @@ async def run(self, payload: ListUsersInput, context: ToolContext) -> ListUsersO
             "department_name": payload.department_name,
         }.items() if v is not None
     }
-    
+
     return ListUsersOutput(
         users=result.data["users"],
         applied_filters=applied_filters if applied_filters else None,

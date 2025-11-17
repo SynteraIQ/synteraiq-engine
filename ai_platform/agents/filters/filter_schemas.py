@@ -278,7 +278,7 @@ def get_filter_descriptions(entity_type: str) -> str:
     schema = get_filter_schema(entity_type)
     if not schema:
         return "No filters available."
-    
+
     lines = [f"Available filters for {entity_type}:"]
     for filter_key, filter_schema in schema.items():
         line = f"  - {filter_schema.key}: {filter_schema.description}"
@@ -287,6 +287,6 @@ def get_filter_descriptions(entity_type: str) -> str:
         if filter_schema.aliases:
             line += f" (also: {', '.join(filter_schema.aliases)})"
         lines.append(line)
-    
+
     return "\n".join(lines)
 

@@ -250,7 +250,7 @@ class ChatService(BaseService):
         base_metadata = response.metadata if isinstance(response.metadata, dict) else {}
         response_metadata = dict(base_metadata)
         dynamic_components = response_metadata.pop("dynamic_components", [])
-        
+
         # Extract applied_filters if present (from agent result or metadata)
         applied_filters = response.applied_filters or response_metadata.pop("applied_filters", None)
 
@@ -265,11 +265,11 @@ class ChatService(BaseService):
             "metadata": response_metadata,
             "dynamic_components": dynamic_components,
         }
-        
+
         # Only add applied_filters if it exists and is non-empty
         if applied_filters:
             result["applied_filters"] = applied_filters
-        
+
         return result
 
     async def get_suggestions(
@@ -552,7 +552,7 @@ class ChatService(BaseService):
             metadata = agent_result.metadata or {}
             if agent_result.applied_filters:
                 metadata["applied_filters"] = agent_result.applied_filters
-            
+
             return ChatResponse(
                 message=agent_result.message,
                 metadata=metadata,

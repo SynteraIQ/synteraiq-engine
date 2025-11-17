@@ -63,10 +63,21 @@ class ListAOPProjectsTool(BaseTool):
 
         data = result.data or {}
         items = [project_to_summary(project) for project in data.get("items", [])]
+
+        # Capture applied filters for UI display
+        applied_filters = {
+            k: v for k, v in {
+                "search_term": payload.search_term,
+                "fiscal_year": payload.fiscal_year,
+                "department_id": str(payload.department_id) if payload.department_id else None,
+            }.items() if v is not None
+        }
+
         return ListAOPProjectsOutput(
             items=items,
             total=data.get("total", len(items)),
             metadata=result.metadata or {},
+            applied_filters=applied_filters if applied_filters else None,
         )
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:

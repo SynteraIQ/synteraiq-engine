@@ -85,11 +85,20 @@ class ListRolesTool(BaseTool):
                     )
                 )
 
+            # Capture applied filters for UI display
+            applied_filters = {
+                k: v for k, v in {
+                    "scope": payload.scope,
+                    "search_term": payload.search_term,
+                }.items() if v is not None
+            }
+            
             return ListRolesOutput(
                 roles=roles_data,
                 total_count=total_count,
                 metadata=result.metadata or {},
-                dynamic_components=dynamic_components
+                dynamic_components=dynamic_components,
+                applied_filters=applied_filters if applied_filters else None,
             )
 
         except ToolExecutionError:

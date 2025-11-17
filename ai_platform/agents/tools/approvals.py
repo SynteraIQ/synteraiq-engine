@@ -69,10 +69,22 @@ class ListApprovalsTool(BaseTool):
             )
 
         data = result.data or {}
+        
+        # Capture applied filters for UI display
+        applied_filters = {
+            k: v for k, v in {
+                "status": payload.status,
+                "category": payload.category,
+                "my_approvals": payload.my_approvals if payload.my_approvals else None,
+                "search_term": payload.search_term,
+            }.items() if v is not None
+        }
+        
         return ListApprovalsOutput(
             items=data.get("items", []),
             total=data.get("total", 0),
             metadata=result.metadata or {},
+            applied_filters=applied_filters if applied_filters else None,
         )
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
