@@ -41,12 +41,12 @@ Bot: [UsersTable with all users - user must filter manually via UI]
 **After:**
 ```
 User: "show active users in Engineering"
-Bot: 
+Bot:
   Filtered by: [Status: Active ×] [Department: Engineering ×]
   [UsersTable with 12 active Engineering users]
 
 User clicks × on Status chip
-Bot: 
+Bot:
   Filtered by: [Department: Engineering ×]
   [UsersTable with 18 all Engineering users]
 ```

@@ -27,6 +27,21 @@ logger = get_logger(__name__)
 _chat_llm_client_cache: Optional[LLMClient] = None
 
 
+class ChatServiceError(Exception):
+    """Exception raised by ChatService for errors during chat processing."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: Optional[str] = None,
+        details: Optional[Dict[str, Any]] = None,
+    ):
+        super().__init__(message)
+        self.code = code or "CHAT_SERVICE_ERROR"
+        self.details = details or {}
+
+
 def _get_default_chat_llm_client() -> LLMClient:
     global _chat_llm_client_cache
     if _chat_llm_client_cache is None:
