@@ -532,6 +532,9 @@ class ChatService(BaseService):
             },
         )
 
+        # Extract row_context for page/entity disambiguation
+        row_context = context.get("row_context") or {}
+
         agent_result = await agent.maybe_handle(
             message,
             user_id=parsed_user,
@@ -540,6 +543,7 @@ class ChatService(BaseService):
             playbook_id=_parse_uuid(context.get("playbook_id")),
             locale=context.get("locale"),
             request_id=self.request_id,
+            row_context=row_context,
         )
         if agent_result:
             self.logger.info(

@@ -80,12 +80,17 @@ class BaseTool(ABC):
     async def run(self, payload: InputT, context: ToolContext) -> OutputT:
         """Execute the tool and return structured output."""
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+    def match_intent(self, message: str, context: Optional[ToolContext] = None) -> Optional[Dict[str, Any]]:
         """
         Optionally map a free-form message to a tool payload.
 
-        Returns a dictionary payload when the message should invoke this tool,
-        otherwise None.
+        Args:
+            message: User's natural language message
+            context: Optional tool context for page/entity disambiguation
+
+        Returns:
+            Dictionary payload when the message should invoke this tool,
+            otherwise None.
         """
         return None
 

@@ -45,6 +45,7 @@ class PlaybookAgent(ABC):
         playbook_id: Optional[UUID] = None,
         locale: Optional[str] = None,
         request_id: Optional[str] = None,
+        row_context: Optional[Dict[str, Any]] = None,
     ) -> Optional[AgentHandleResult]:
         context = self._registry.build_tool_context(
             user_id=user_id,
@@ -53,10 +54,12 @@ class PlaybookAgent(ABC):
             playbook_id=playbook_id,
             locale=locale,
             request_id=request_id,
+            row_context=row_context,
         )
 
         for tool in await self._registry.list_accessible_tool_instances(context):
-            payload = tool.match_intent(message)
+            # Pass context to match_intent for page/entity disambiguation
+            payload = tool.match_intent(message, context=context)
             if payload is None:
                 continue
 

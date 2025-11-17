@@ -179,12 +179,21 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
         data = result.data or {}
         return GetAOPProjectStatusSummaryOutput(summary=data, metadata=result.metadata or {})
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+    def match_intent(self, message: str, context: Optional[ToolContext] = None) -> Optional[Dict[str, Any]]:
         lower = message.lower()
+
+        # Use context to disambiguate: if we're on proposals page, prioritize proposals
+        if context and context.row_context:
+            context_type = context.row_context.get("context_type", "").lower()
+            # If context indicates proposals page, only match if clearly about projects
+            if "proposal" in context_type and "project" not in context_type:
+                # Only match if explicitly about AOP projects (not proposals)
+                if "proposal" in lower and "aop" not in lower:
+                    return None
 
         # Don't match if explicitly about proposals (not AOP projects)
         # If user says "proposal status" or "proposal summary", they mean proposals
-        if "proposal" in lower and ("status" in lower or "summary" in lower):
+        if "proposal" in lower and ("status" in lower or "summary" in lower) and "aop" not in lower:
             return None
 
         # Must have "project" and status/summary/health keywords

@@ -334,7 +334,7 @@ class ListProposalsTool(BaseTool):
             applied_filters=applied_filters if applied_filters else None,
         )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+    def match_intent(self, message: str, context: Optional[ToolContext] = None) -> Optional[Dict[str, Any]]:
         lower_message = message.lower()
         payload: Dict[str, Any] = {}
 
@@ -344,6 +344,15 @@ class ListProposalsTool(BaseTool):
         if re.search(r"\([A-Z0-9_\-]{6,}\)", message):
             return None
 
+        # Use context to disambiguate: if we're on AOP projects page, don't match
+        if context and context.row_context:
+            context_type = context.row_context.get("context_type", "").lower()
+            # If context indicates AOP projects page, don't match proposals
+            if "aop" in context_type or "project" in context_type and "proposal" not in context_type:
+                # Only match if explicitly about proposals
+                if "proposal" not in lower_message:
+                    return None
+
         # Don't match if this is clearly about AOP projects (not proposals)
         # - "AOP project" or "AOP projects" → AOP projects
         # - "project status summary" → AOP project status summaries
@@ -351,7 +360,7 @@ class ListProposalsTool(BaseTool):
         # Proposals don't have status summaries, health checks, or portfolios
         if "aop" in lower_message and "project" in lower_message:
             return None
-        
+
         aop_project_keywords = ("status summary", "health", "portfolio", "project status summary")
         if "project" in lower_message and any(keyword in lower_message for keyword in aop_project_keywords):
             return None
