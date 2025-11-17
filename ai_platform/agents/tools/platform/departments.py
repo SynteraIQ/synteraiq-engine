@@ -46,9 +46,30 @@ class ListDepartmentsTool(BaseTool):
     
     async def run(self, payload: ListDepartmentsInput, context: ToolContext) -> ListDepartmentsOutput:
         try:
-            # TODO: DepartmentService needs list_with_result() method
-            logger.warning("ListDepartmentsTool: stub implementation", extra={"request_id": context.request_id})
-            return ListDepartmentsOutput(departments=[], total_count=0, metadata={"status": "stub"})
+            account_id = payload.account_id or context.account_id
+            
+            result = await self._service.list_departments_with_result(
+                account_id=account_id,
+                workspace_id=payload.workspace_id,
+                search_term=payload.search_term,
+                parent_department_id=payload.parent_department_id,
+                limit=50
+            )
+            
+            if not result.success or not result.data:
+                raise ToolExecutionError(
+                    result.message or "Failed to list departments",
+                    code="DEPT_LIST_ERROR",
+                    details={"errors": result.errors}
+                )
+            
+            return ListDepartmentsOutput(
+                departments=result.data.get("departments", []),
+                total_count=result.data.get("total_count", 0),
+                metadata=result.metadata or {}
+            )
+        except ToolExecutionError:
+            raise
         except Exception as exc:
             raise ToolExecutionError(f"Failed to list departments: {exc}", code="DEPT_LIST_ERROR") from exc
     
@@ -64,7 +85,16 @@ class ListDepartmentsTool(BaseTool):
         total = result.get("total_count", 0)
         if total == 0:
             return "No departments found."
-        return f"Found {total} department(s)"
+        departments = result.get("departments", [])
+        lines = [f"Found {total} department(s):"]
+        for i, dept in enumerate(departments[:10], 1):
+            name = dept.get("name", "Unknown")
+            code = dept.get("code", "")
+            member_count = dept.get("member_count", 0)
+            lines.append(f"{i}. {name} ({code}) - {member_count} members")
+        if total > 10:
+            lines.append(f"... and {total - 10} more")
+        return "\n".join(lines)
 
 
 class GetDepartmentDetailInput(ToolInput):
@@ -96,9 +126,25 @@ class GetDepartmentDetailTool(BaseTool):
         if not payload.department_id and not payload.department_name:
             raise ToolExecutionError("department_id or department_name required", code="MISSING_IDENTIFIER")
         
-        # TODO: Service implementation
-        logger.warning("GetDepartmentDetailTool: stub implementation", extra={"request_id": context.request_id})
-        return GetDepartmentDetailOutput(department={}, members=[], sub_departments=[], member_count=0)
+        result = await self._service.get_department_detail_with_result(
+            department_id=payload.department_id,
+            department_name=payload.department_name,
+            account_id=context.account_id
+        )
+        
+        if not result.success or not result.data:
+            raise ToolExecutionError(
+                result.message or "Failed to get department details",
+                code="DEPT_DETAIL_ERROR",
+                details={"errors": result.errors}
+            )
+        
+        return GetDepartmentDetailOutput(
+            department=result.data.get("department", {}),
+            members=result.data.get("members", []),
+            sub_departments=result.data.get("sub_departments", []),
+            member_count=result.data.get("member_count", 0)
+        )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
@@ -133,13 +179,25 @@ class GetDepartmentMembersTool(BaseTool):
         self._service = department_service
     
     async def run(self, payload: GetDepartmentMembersInput, context: ToolContext) -> GetDepartmentMembersOutput:
-        # TODO: Service implementation
-        logger.warning("GetDepartmentMembersTool: stub implementation", extra={"request_id": context.request_id})
-        return GetDepartmentMembersOutput(members=[], total_count=0)
+        result = await self._service.get_department_members_with_result(
+            department_id=payload.department_id,
+            include_sub_departments=payload.include_sub_departments
+        )
+        
+        if not result.success or not result.data:
+            raise ToolExecutionError(
+                result.message or "Failed to get department members",
+                code="DEPT_MEMBERS_ERROR",
+                details={"errors": result.errors}
+            )
+        
+        return GetDepartmentMembersOutput(
+            members=result.data.get("members", []),
+            total_count=result.data.get("total_count", 0)
+        )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
         if "department" not in lower or "member" not in lower:
             return None
         return {}
-

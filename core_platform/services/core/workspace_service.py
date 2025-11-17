@@ -851,3 +851,103 @@ class WorkspaceService(BaseService):
             "attributes": membership.attributes or {},
             "created_at": membership.created_at.isoformat() if membership.created_at else None
         }
+
+    # ========================================================================
+    # Tool-Specific Methods (for AI Platform Integration)
+    # ========================================================================
+
+    async def list_workspaces_with_result(
+        self,
+        *,
+        account_id: UUID,
+        search_term: Optional[str] = None,
+        limit: int = 50
+    ) -> ServiceResult[Dict[str, Any]]:
+        """List workspaces (optimized for tool usage)."""
+        try:
+            result = await self.list_workspaces_paginated(
+                account_id=account_id,
+                limit=limit,
+                offset=0,
+                search=search_term,
+                status="active"
+            )
+
+            if not result.success or not result.data:
+                return result
+
+            workspaces = result.data.get("workspaces", [])
+            
+            return ServiceResult.success_result(
+                message=f"Found {len(workspaces)} workspaces",
+                data={
+                    "workspaces": workspaces,
+                    "total_count": result.data.get("total", len(workspaces)),
+                },
+                metadata={"account_id": str(account_id), "search_term": search_term}
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to list workspaces: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list workspaces",
+                errors=[str(exc)],
+                metadata={}
+            )
+
+    async def get_workspace_detail_with_result(
+        self,
+        *,
+        workspace_id: Optional[UUID] = None,
+        workspace_slug: Optional[str] = None,
+        account_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get workspace details (optimized for tool usage)."""
+        try:
+            if not workspace_id and not workspace_slug:
+                return ServiceResult.error_result(
+                    message="Either workspace_id or workspace_slug is required",
+                    errors=["Missing identifier"],
+                    metadata={}
+                )
+
+            if workspace_id:
+                result = await self.get_workspace_details(workspace_id, account_id)
+            else:
+                result = await self.get_workspace_by_slug(workspace_slug, account_id)
+
+            if not result.success or not result.data:
+                return result
+
+            workspace = result.data
+
+            # Get members (stub for now - would need WorkspaceMembershipService)
+            members_data = []
+            # TODO: Implement member listing
+
+            # Get departments (stub for now)
+            departments_data = []
+            # TODO: Implement department listing
+
+            # Get playbooks (stub for now)
+            playbooks_data = []
+            # TODO: Implement playbook listing
+
+            return ServiceResult.success_result(
+                message="Workspace details retrieved successfully",
+                data={
+                    "workspace": workspace,
+                    "members": members_data,
+                    "departments": departments_data,
+                    "playbooks": playbooks_data,
+                },
+                metadata={"workspace_id": workspace.get("id")}
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to get workspace detail: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get workspace details",
+                errors=[str(exc)],
+                metadata={}
+            )

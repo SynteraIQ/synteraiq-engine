@@ -42,9 +42,25 @@ class ListWorkspacesTool(BaseTool):
         self._service = workspace_service
     
     async def run(self, payload: ListWorkspacesInput, context: ToolContext) -> ListWorkspacesOutput:
-        # TODO: Service implementation
-        logger.warning("ListWorkspacesTool: stub implementation", extra={"request_id": context.request_id})
-        return ListWorkspacesOutput(workspaces=[], total_count=0)
+        account_id = payload.account_id or context.account_id
+        
+        result = await self._service.list_workspaces_with_result(
+            account_id=account_id,
+            search_term=payload.search_term,
+            limit=50
+        )
+        
+        if not result.success or not result.data:
+            raise ToolExecutionError(
+                result.message or "Failed to list workspaces",
+                code="WORKSPACE_LIST_ERROR",
+                details={"errors": result.errors}
+            )
+        
+        return ListWorkspacesOutput(
+            workspaces=result.data.get("workspaces", []),
+            total_count=result.data.get("total_count", 0)
+        )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
@@ -84,9 +100,25 @@ class GetWorkspaceDetailTool(BaseTool):
         if not payload.workspace_id and not payload.workspace_slug:
             raise ToolExecutionError("workspace_id or workspace_slug required", code="MISSING_IDENTIFIER")
         
-        # TODO: Service implementation
-        logger.warning("GetWorkspaceDetailTool: stub implementation", extra={"request_id": context.request_id})
-        return GetWorkspaceDetailOutput(workspace={}, members=[], departments=[], playbooks=[])
+        result = await self._service.get_workspace_detail_with_result(
+            workspace_id=payload.workspace_id,
+            workspace_slug=payload.workspace_slug,
+            account_id=context.account_id
+        )
+        
+        if not result.success or not result.data:
+            raise ToolExecutionError(
+                result.message or "Failed to get workspace details",
+                code="WORKSPACE_DETAIL_ERROR",
+                details={"errors": result.errors}
+            )
+        
+        return GetWorkspaceDetailOutput(
+            workspace=result.data.get("workspace", {}),
+            members=result.data.get("members", []),
+            departments=result.data.get("departments", []),
+            playbooks=result.data.get("playbooks", [])
+        )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
@@ -95,4 +127,3 @@ class GetWorkspaceDetailTool(BaseTool):
         if not any(w in lower for w in ("detail", "info", "about")):
             return None
         return {}
-
