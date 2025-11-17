@@ -64,7 +64,10 @@ class WorkflowOutput(BaseModel):
     error: Optional[str] = None
     duration_seconds: float
 
-    model_config = ConfigDict(use_enum_values=True)
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+        use_enum_values=True
+    )
 
 
 class WorkflowState(BaseModel):
@@ -172,6 +175,7 @@ class ApprovalDecision(BaseModel):
     project_selections: Optional[List[Dict[str, Any]]] = None  # For cross-util HOD allocations
 
     model_config = ConfigDict(
+        arbitrary_types_allowed=True,
         json_schema_extra={
             "example": {
                 "step_id": "approval-1",
@@ -200,6 +204,7 @@ class AgentExecutionInput(BaseModel):
     account_id: UUID
 
     model_config = ConfigDict(
+        arbitrary_types_allowed=True,
         json_schema_extra={
             "example": {
                 "step_id": "budget-check-1",

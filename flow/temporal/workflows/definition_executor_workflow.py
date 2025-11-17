@@ -510,8 +510,8 @@ class DefinitionExecutorWorkflow:
                 }
             )
 
-            # Execute using the approval chain expansion logic
-            await execute_step_with_agent(
+            # Execute approval chain expansion (creates step_runs in DB)
+            expansion_result = await execute_step_with_agent(
                 step=approval_chain_step,
                 workflow_run_id=self.workflow_run_id,
                 workflow_input=workflow_input,
@@ -519,6 +519,58 @@ class DefinitionExecutorWorkflow:
                 approval_decisions=self._approval_decisions,
                 wait_for_approval_func=self._wait_for_approval
             )
+
+            # Get expanded step IDs from result
+            expanded_step_ids = expansion_result.outputs.get("expanded_step_ids", [])
+
+            workflow.logger.info(
+                f"Approval chain expanded - executing {len(expanded_step_ids)} step_runs sequentially",
+                extra={
+                    "approval_chain_id": step_group.id,
+                    "expanded_step_ids": expanded_step_ids
+                }
+            )
+
+            # Execute each expanded step_run sequentially
+            for step_id in expanded_step_ids:
+                # Load step_run from database
+                from flow.core.models import Step as FlowStep, StepType
+
+                step_run_data = await workflow.execute_activity(
+                    "load_step_for_execution",
+                    args=[{
+                        "workflow_run_id": str(self.workflow_run_id),
+                        "step_id": step_id
+                    }],
+                    task_queue=ACTIVITY_TASK_QUEUE,
+                    start_to_close_timeout=timedelta(seconds=10)
+                )
+
+                # Convert to Step object
+                expanded_step = FlowStep(
+                    id=step_run_data["step_id"],
+                    name=step_run_data["step_name"],
+                    type=StepType.APPROVAL,
+                    agent_type=step_run_data.get("agent_type", "approval_agent"),
+                    inputs=step_run_data.get("inputs", {}),
+                    metadata=step_run_data.get("metadata", {})
+                )
+
+                # Execute expanded step (will wait for approval)
+                workflow.logger.info(
+                    f"Executing expanded approval step: {expanded_step.name}",
+                    extra={"step_id": step_id}
+                )
+
+                await self._execute_step(expanded_step, workflow_input, step_group=None)
+
+                # Check if rejected - stop chain
+                if step_id in self.state.failed_steps:
+                    workflow.logger.warning(
+                        f"Approval chain stopped - step rejected",
+                        extra={"rejected_step_id": step_id}
+                    )
+                    break
 
             return  # Done with approval_chain - exit early
 

@@ -1599,7 +1599,38 @@ async def expand_approval_chain(params: Dict[str, Any]) -> Dict[str, Any]:
             if entity_type == "capex_proposal":
                 entity_type = "CapExProposal"
 
-            # Create executor and expand
+            # IDEMPOTENCY CHECK: Check if approval_chain already expanded
+            # Query for existing step_runs with this parent_group_id
+            from core_platform.entities.workflow import StepRun
+            existing_check = await session.execute(
+                select(StepRun)
+                .where(StepRun.workflow_run_id == workflow_run_id)
+                .where(StepRun.parent_group_id == step_id)
+            )
+            existing_step_runs = existing_check.scalars().all()
+
+            if existing_step_runs:
+                # Already expanded - return existing step IDs (idempotent)
+                expanded_step_ids = [str(step.id) for step in existing_step_runs]
+
+                logger.info(
+                    f"expand_approval_chain - Already expanded (idempotent)",
+                    extra={
+                        "workflow_run_id": str(workflow_run_id),
+                        "step_id": step_id,
+                        "expanded_count": len(expanded_step_ids),
+                        "note": "Returning existing step_run IDs"
+                    }
+                )
+
+                return {
+                    "expanded_step_ids": expanded_step_ids,
+                    "expanded_count": len(expanded_step_ids),
+                    "strategy": approval_chain_step.strategy,
+                    "already_expanded": True
+                }
+
+            # Not yet expanded - create new step_runs
             executor = ApprovalChainExecutor(session)
             expanded_step_runs = await executor.expand_and_create_steps(
                 workflow_run_id=workflow_run_id,

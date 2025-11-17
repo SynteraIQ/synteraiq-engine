@@ -259,6 +259,7 @@ async def execute_step_with_agent(
             workflow_run_id=workflow_run_id,
             workflow_input=workflow_input,
             workflow_state=workflow_state,
+            approval_decisions=approval_decisions,
             wait_for_approval_func=wait_for_approval_func
         )
 
@@ -297,6 +298,7 @@ async def execute_approval_chain_expansion(
     workflow_run_id: UUID,
     workflow_input: WorkflowInput,
     workflow_state: Any,
+    approval_decisions: Dict[str, Any],
     wait_for_approval_func
 ) -> StepExecutionResult:
     """
@@ -371,82 +373,31 @@ async def execute_approval_chain_expansion(
                 duration_ms=0
             )
 
-        # Execute each expanded approval step sequentially
-        # Note: For parallel execution, we would launch all at once
-        # For now, implementing sequential execution
-        all_expanded_results = []
-
-        for expanded_step_id in expanded_step_ids:
-            # Load expanded step from database
-            expanded_step_data = await workflow.execute_activity(
-                "load_step_for_execution",
-                args=[{
-                    "workflow_run_id": str(workflow_run_id),
-                    "step_id": expanded_step_id
-                }],
-                task_queue=ACTIVITY_TASK_QUEUE,
-                start_to_close_timeout=timedelta(seconds=10)
-            )
-
-            # Convert to Step object (simplified - would need proper conversion)
-            from flow.core.models import Step as FlowStep, StepType
-            expanded_step = FlowStep(
-                id=expanded_step_data["step_id"],
-                name=expanded_step_data["step_name"],
-                type=StepType.APPROVAL,
-                agent_type=expanded_step_data.get("agent_type", "approval_agent"),
-                inputs=expanded_step_data.get("inputs", {}),
-                metadata=expanded_step_data.get("metadata", {})
-            )
-
-            # Execute expanded approval step
-            expanded_result = await execute_step_with_agent(
-                step=expanded_step,
-                workflow_run_id=workflow_run_id,
-                workflow_input=workflow_input,
-                workflow_state=workflow_state,
-                approval_decisions={},
-                wait_for_approval_func=wait_for_approval_func
-            )
-
-            all_expanded_results.append({
-                "step_id": expanded_step_id,
-                "status": expanded_result.status,
-                "outputs": expanded_result.outputs
-            })
-
-            # If any step failed/rejected, stop execution
-            if expanded_result.status in ["failed", "rejected"]:
-                workflow.logger.warning(
-                    f"Approval chain step {expanded_step_id} failed/rejected, stopping chain",
-                    extra={
-                        "step_id": expanded_step_id,
-                        "status": expanded_result.status
-                    }
-                )
-                break
-
-        # Return result summarizing all expanded steps
-        workflow.logger.info(
-            f"Approval chain completed - {len(all_expanded_results)} steps executed",
-            extra={
-                "step_id": step.id,
-                "total_expanded": len(expanded_step_ids),
-                "completed": len(all_expanded_results)
-            }
-        )
-        # NOTE: No record_step_completed call - approval_chain has no step_run
-
         # Calculate total duration
         end_time = workflow.now()
         duration_ms = int((end_time - start_time).total_seconds() * 1000)
 
+        # Return "in_progress" status immediately after expansion
+        # The main workflow executor will handle executing each expanded step sequentially
+        # Each approval step will be executed through the normal workflow step execution flow
+        workflow.logger.info(
+            f"Approval chain expanded - {len(expanded_step_ids)} steps created (not executed yet)",
+            extra={
+                "step_id": step.id,
+                "total_expanded": len(expanded_step_ids),
+                "expanded_step_ids": expanded_step_ids,
+                "note": "Steps will be executed by main workflow executor"
+            }
+        )
+        # NOTE: No record_step_completed call - approval_chain has no step_run
+
         return StepExecutionResult(
             step_id=step.id,
-            status="completed",
+            status="in_progress",
             outputs={
-                "expanded_steps": all_expanded_results,
-                "total_expanded": len(expanded_step_ids)
+                "expanded_step_ids": expanded_step_ids,
+                "total_expanded": len(expanded_step_ids),
+                "note": "Expanded steps created, awaiting execution by workflow"
             },
             duration_ms=duration_ms
         )
