@@ -23,6 +23,7 @@ click==8.2.1
 click-didyoumean==0.3.1
 click-plugins==1.1.1.2
 click-repl==0.3.0
+typer==0.12.5
 cryptography==45.0.5
 dataclasses-json==0.6.7
 Deprecated==1.2.18
@@ -130,3 +131,4 @@ zstandard==0.23.0
 sendgrid>=6.10.0
 jsonschema
 email-validator>=2.2.0
+pytest

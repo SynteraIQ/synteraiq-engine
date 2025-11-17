@@ -1,236 +1,214 @@
 """
-Event Emitter - Broadcast events to all running workflows.
+Event ingestion helpers for the workflow event system.
 
-This module provides functionality to broadcast events to all running
-Temporal workflows. Events are validated against registered schemas
-and sent as signals to workflows.
+Provides durable event persistence (`emit_event`) and an optional
+`broadcast_event` helper for legacy Temporal signaling flows.
 """
+from __future__ import annotations
+
 import logging
-from typing import Dict, Any, Optional, List
+from typing import Any, Dict, Optional, Tuple, Union
+from uuid import UUID
+
 from temporalio.client import Client
 
+from core_platform.db.async_session import get_async_session_context
+from core_platform.entities.workflow.workflow_event import WorkflowEvent
+from core_platform.services.workflow.execution import WorkflowEventIngestionService
+from flow.events.base import EventContext, EventEnvelope, EventMetadata, EventNotFoundError
 from flow.events.registry import event_registry
-from flow.events.base import EventNotFoundError
 
 logger = logging.getLogger(__name__)
 
 
-async def broadcast_event(
+async def _prepare_event(
     event_name: str,
     payload: Dict[str, Any],
-    client: Optional[Client] = None,
-    workflow_type: Optional[str] = None
-) -> Dict[str, Any]:
+    context: Optional[Union[EventContext, Dict[str, Any]]],
+) -> Tuple[EventEnvelope, EventMetadata]:
     """
-    Broadcast an event to all running workflows.
-    
-    This function:
-    1. Validates the event exists and payload matches schema
-    2. Finds all running workflows (optionally filtered by type)
-    3. Sends signal to each workflow with the event data
-    
+    Validate event registration, payload, and context producing envelope+metadata.
+    """
+    if not event_registry.is_registered(event_name):
+        raise EventNotFoundError(event_name)
+
+    event_cls = event_registry.get_event_class(event_name)
+    envelope = event_cls.build_envelope(payload, context)
+    metadata = event_registry.get_event_metadata(event_name)
+    return envelope, metadata
+
+
+async def persist_event(
+    *,
+    event_name: str,
+    payload: Dict[str, Any],
+    context: Optional[Union[EventContext, Dict[str, Any]]] = None,
+    priority: int = 0,
+    source: Optional[str] = None,
+    target_workflow_id: Optional[str] = None,
+    target_workflow_type: Optional[str] = None,
+) -> WorkflowEvent:
+    """
+    Persist an event into `workflow_events` and return the stored entity.
+
     Args:
-        event_name: Name of the registered event
-        payload: Event payload data
-        client: Optional Temporal client (will be created if not provided)
-        workflow_type: Optional workflow type filter
-        
-    Returns:
-        Dictionary with broadcast results:
-            - event_name: Name of the event
-            - validated: Whether payload was validated
-            - workflows_found: Number of running workflows found
-            - signals_sent: Number of successful signals
-            - errors: List of any errors encountered
-    
-    Example:
-        result = await broadcast_event(
-            "payment_received",
-            {"payment_id": "123", "amount": 100.0}
-        )
-        print(f"Signaled {result['signals_sent']} workflows")
+        event_name: Registered event identifier.
+        payload: Event payload data.
+        context: Optional context dictionary or EventContext.
+        priority: Queue priority (lower numbers processed first).
+        source: Optional identifier of the emitting component.
+        target_workflow_id: Optional target Temporal workflow id.
+        target_workflow_type: Optional workflow type filter.
     """
-    logger.info(f"Broadcasting event '{event_name}'")
-    
-    result = {
-        "event_name": event_name,
-        "validated": False,
-        "workflows_found": 0,
-        "signals_sent": 0,
-        "errors": []
-    }
-    
-    # Step 1: Validate event exists and get metadata
-    try:
-        if not event_registry.is_registered(event_name):
-            error = f"Event '{event_name}' not registered"
-            logger.error(error)
-            result["errors"].append(error)
-            return result
-        
-        event_metadata = event_registry.get_event_metadata(event_name)
-        signal_name = event_metadata.signal_name or event_name
-        
-        # Validate payload
-        validation_error = event_registry.validate_event_payload(event_name, payload)
-        if validation_error:
-            logger.error(f"Payload validation failed: {validation_error}")
-            result["errors"].append(validation_error)
-            return result
-        
-        result["validated"] = True
-        logger.debug(f"Payload validated for event '{event_name}'")
-        
-    except Exception as e:
-        error = f"Event validation error: {str(e)}"
-        logger.error(error)
-        result["errors"].append(error)
-        return result
-    
-    # Step 2: Get Temporal client
-    if client is None:
-        try:
-            from flow.temporal.client import get_temporal_client
-            client = await get_temporal_client()
-        except Exception as e:
-            error = f"Failed to get Temporal client: {str(e)}"
-            logger.error(error)
-            result["errors"].append(error)
-            return result
-    
-    # Step 3: Find running workflows
-    try:
-        # Query for running workflows
-        # Note: This queries all running workflows. In production, you might want to:
-        # - Filter by workflow type
-        # - Use workflow search attributes
-        # - Maintain a registry of active workflows
-        
-        query = "ExecutionStatus='Running'"
-        if workflow_type:
-            query += f" AND WorkflowType='{workflow_type}'"
-        
-        workflows = []
-        async for workflow in client.list_workflows(query=query):
-            workflows.append(workflow)
-        
-        result["workflows_found"] = len(workflows)
-        logger.info(f"Found {len(workflows)} running workflows")
-        
-        if len(workflows) == 0:
-            logger.warning("No running workflows found to signal")
-            return result
-        
-    except Exception as e:
-        error = f"Failed to query workflows: {str(e)}"
-        logger.error(error)
-        result["errors"].append(error)
-        return result
-    
-    # Step 4: Broadcast event to all workflows
-    signals_sent = 0
-    for workflow_info in workflows:
-        try:
-            # Get workflow handle
-            handle = client.get_workflow_handle(workflow_info.id)
-            
-            # Send signal with event data
-            await handle.signal(signal_name, payload)
-            
-            signals_sent += 1
-            logger.debug(f"Sent signal '{signal_name}' to workflow {workflow_info.id}")
-            
-        except Exception as e:
-            error = f"Failed to signal workflow {workflow_info.id}: {str(e)}"
-            logger.warning(error)
-            result["errors"].append(error)
-    
-    result["signals_sent"] = signals_sent
-    
+    envelope, metadata = await _prepare_event(event_name, payload, context)
+
+    async with get_async_session_context() as session:
+        service = WorkflowEventIngestionService(session)
+        workflow_event = await service.enqueue_event(
+            envelope=envelope,
+            metadata=metadata,
+            priority=priority,
+            source=source or "flow.events.emitter",
+            target_workflow_id=target_workflow_id,
+            target_workflow_type=target_workflow_type,
+        )
+
     logger.info(
-        f"Event broadcast complete: "
-        f"{signals_sent}/{len(workflows)} workflows signaled"
+        "Workflow event persisted",
+        extra={
+            "event_id": str(workflow_event.id),
+            "event_name": event_name,
+            "priority": priority,
+            "source": source,
+        },
     )
-    
-    return result
+
+    return workflow_event
 
 
 async def emit_event(
     event_name: str,
     payload: Dict[str, Any],
+    *,
+    context: Optional[Union[EventContext, Dict[str, Any]]] = None,
+    priority: int = 0,
+    source: Optional[str] = None,
     target_workflow_id: Optional[str] = None,
-    client: Optional[Client] = None
-) -> bool:
+    target_workflow_type: Optional[str] = None,
+) -> UUID:
     """
-    Emit an event to a specific workflow or broadcast to all.
-    
-    This is a convenience function that either:
-    - Sends event to a specific workflow if target_workflow_id is provided
-    - Broadcasts to all running workflows if target_workflow_id is None
-    
-    Args:
-        event_name: Name of the registered event
-        payload: Event payload data
-        target_workflow_id: Optional specific workflow ID to target
-        client: Optional Temporal client
-        
+    Persist an event to the durable workflow event store.
+
     Returns:
-        True if event was sent successfully
-    
-    Example:
-        # Broadcast to all
-        await emit_event("payment_received", {"payment_id": "123"})
-        
-        # Send to specific workflow
-        await emit_event(
-            "payment_received",
-            {"payment_id": "123"},
-            target_workflow_id="workflow-123"
-        )
+        UUID identifier of the persisted event.
     """
-    logger.info(f"Emitting event '{event_name}'")
-    
-    # Validate event
-    if not event_registry.is_registered(event_name):
-        logger.error(f"Event '{event_name}' not registered")
-        return False
-    
-    validation_error = event_registry.validate_event_payload(event_name, payload)
-    if validation_error:
-        logger.error(f"Payload validation failed: {validation_error}")
-        return False
-    
-    # Get signal name
-    event_metadata = event_registry.get_event_metadata(event_name)
-    signal_name = event_metadata.signal_name or event_name
-    
-    # Get client
+    workflow_event = await persist_event(
+        event_name=event_name,
+        payload=payload,
+        context=context,
+        priority=priority,
+        source=source,
+        target_workflow_id=target_workflow_id,
+        target_workflow_type=target_workflow_type,
+    )
+    return workflow_event.id
+
+
+async def broadcast_event(
+    event_name: str,
+    payload: Dict[str, Any],
+    *,
+    context: Optional[Union[EventContext, Dict[str, Any]]] = None,
+    priority: int = 0,
+    source: Optional[str] = None,
+    workflow_type: Optional[str] = None,
+    client: Optional[Client] = None,
+) -> Dict[str, Any]:
+    """
+    Persist the event and signal all running workflows (legacy helper).
+
+    Returns a summary dictionary including the persisted event id and
+    signal delivery metrics.
+    """
+    logger.info("Broadcasting event '%s'", event_name)
+
+    result: Dict[str, Any] = {
+        "event_name": event_name,
+        "event_id": None,
+        "validated": False,
+        "workflows_found": 0,
+        "signals_sent": 0,
+        "errors": [],
+    }
+
+    try:
+        workflow_event = await persist_event(
+            event_name=event_name,
+            payload=payload,
+            context=context,
+            priority=priority,
+            source=source or "flow.events.broadcast",
+        )
+        result["event_id"] = str(workflow_event.id)
+        result["validated"] = True
+        metadata = event_registry.get_event_metadata(event_name)
+        signal_name = metadata.signal_name or event_name
+    except Exception as exc:  # noqa: BLE001 - return typed error
+        logger.error("Failed to persist event '%s': %s", event_name, exc)
+        result["errors"].append(str(exc))
+        return result
+
+    # Acquire Temporal client if needed
     if client is None:
         try:
             from flow.temporal.client import get_temporal_client
+
             client = await get_temporal_client()
-        except Exception as e:
-            logger.error(f"Failed to get Temporal client: {e}")
-            return False
-    
+        except Exception as exc:  # noqa: BLE001
+            error = f"Failed to get Temporal client: {exc}"
+            logger.error(error)
+            result["errors"].append(error)
+            return result
+
     try:
-        if target_workflow_id:
-            # Send to specific workflow
-            handle = client.get_workflow_handle(target_workflow_id)
-            await handle.signal(signal_name, payload)
-            logger.info(f"Sent event to workflow {target_workflow_id}")
-            return True
-        else:
-            # Broadcast to all workflows
-            result = await broadcast_event(event_name, payload, client)
-            return result["signals_sent"] > 0
-            
-    except Exception as e:
-        logger.error(f"Failed to emit event: {e}")
-        return False
+        query = "ExecutionStatus='Running'"
+        if workflow_type:
+            query += f" AND WorkflowType='{workflow_type}'"
+
+        workflows = [workflow async for workflow in client.list_workflows(query=query)]
+        result["workflows_found"] = len(workflows)
+
+        if not workflows:
+            logger.info("No running workflows found for broadcast.")
+            return result
+
+        signals_sent = 0
+        for workflow_info in workflows:
+            try:
+                handle = client.get_workflow_handle(workflow_info.id)
+                await handle.signal(signal_name, payload)
+                signals_sent += 1
+            except Exception as exc:  # noqa: BLE001
+                error = f"Failed to signal workflow {workflow_info.id}: {exc}"
+                logger.warning(error)
+                result["errors"].append(error)
+
+        result["signals_sent"] = signals_sent
+        logger.info(
+            "Event broadcast complete (%s/%s signals delivered)",
+            signals_sent,
+            len(workflows),
+        )
+        return result
+    except Exception as exc:  # noqa: BLE001
+        error = f"Failed during workflow broadcast: {exc}"
+        logger.error(error)
+        result["errors"].append(error)
+        return result
 
 
 __all__ = [
-    "broadcast_event",
+    "persist_event",
     "emit_event",
+    "broadcast_event",
 ]

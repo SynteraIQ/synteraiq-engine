@@ -16,6 +16,8 @@ from .workflow_definition import WorkflowDefinition
 from .workflow_run import WorkflowRun
 from .step_run import StepRun
 from .approval_request import ApprovalRequest
+from .workflow_event import WorkflowEvent, WorkflowEventStatus
+from .workflow_event_dlq import WorkflowEventDLQ
 
 # Enterprise Architecture Entities
 from .workflow_tracking_event import WorkflowTrackingEvent, TrackingEventType
@@ -35,6 +37,8 @@ __all__ = [
     "WorkflowDefinition",
     "WorkflowRun",
     "StepRun",
+    "WorkflowEvent",
+    "WorkflowEventDLQ",
     "ApprovalRequest",
 
     # Enterprise architecture entities
@@ -44,6 +48,7 @@ __all__ = [
     "EntityTypeRegistry",
     "AgentRegistry",
     "AgentTypeEnum",
+    "WorkflowEventStatus",
 
     # Status types
     "WorkflowRunStatus",

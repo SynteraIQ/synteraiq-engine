@@ -9,11 +9,15 @@ from .run import WorkflowRunRepository
 from .step_run import StepRunRepository
 from .approval_request import ApprovalRequestRepository
 from .tracking_event import WorkflowTrackingRepository
+from .event import WorkflowEventRepository
+from .dlq import WorkflowEventDLQRepository
 
 __all__ = [
     "WorkflowDefinitionRepository",
     "WorkflowRunRepository",
     "StepRunRepository",
     "ApprovalRequestRepository",
-    "WorkflowTrackingRepository"
+    "WorkflowTrackingRepository",
+    "WorkflowEventRepository",
+    "WorkflowEventDLQRepository",
 ]
