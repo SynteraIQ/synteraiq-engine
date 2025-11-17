@@ -35,6 +35,7 @@ class QueryAuditLogsOutput(ToolOutput):
     events: List[Dict[str, Any]] = Field(default_factory=list)
     total_count: int = 0
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class QueryAuditLogsTool(BaseTool):
@@ -140,6 +141,7 @@ class GetUserActivityOutput(ToolOutput):
     activities: List[Dict[str, Any]] = Field(default_factory=list)
     summary: Dict[str, Any] = Field(default_factory=dict)  # login_count, actions_count, etc.
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetUserActivityTool(BaseTool):

@@ -31,6 +31,13 @@ class CapExPlaybookAgent(PlaybookAgent):
             "• `list_budget_movements` to explain budget transfers, reservations, or reallocations.",
             "• `get_aop_upload_history` for questions about AOP budget file uploads or their outcomes.",
             "• `list_approval_matrices` to describe approval configuration/matrix details.",
+            "",
+            "Filter extraction guidelines:",
+            "• Extract filters from natural language: 'active' → status:active, 'in Engineering' → department:Engineering",
+            "• Support refinement: 'now show only X' adds filters, 'remove X filter' removes them",
+            "• Status values: pending_approval, approved, rejected, draft, on_hold, cancelled",
+            "• All tools return applied filters for UI display as removable chips",
+            "",
             "If workspace context is missing, default to account-level scope; status keywords should map to service-friendly values (pending→pending_approval).",
         ]
 

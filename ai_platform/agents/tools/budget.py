@@ -167,6 +167,7 @@ class GetProjectBudgetOutput(ToolOutput):
     total_matches: int
     query: str
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetProjectBudgetTool(BaseTool):
@@ -299,6 +300,7 @@ class GetDepartmentBudgetOutput(ToolOutput):
     totals: Dict[str, Any]
     total_projects: int
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetDepartmentBudgetTool(BaseTool):
@@ -426,6 +428,7 @@ class ListWorkspaceProjectsOutput(ToolOutput):
     projects: List[Dict[str, Any]]
     total: int
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListWorkspaceProjectsTool(BaseTool):
@@ -509,6 +512,7 @@ class GetWorkspaceBudgetSummaryInput(ToolInput):
 class GetWorkspaceBudgetSummaryOutput(ToolOutput):
     summary: Dict[str, Any]
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetWorkspaceBudgetSummaryTool(BaseTool):
@@ -605,6 +609,7 @@ class GetAOPUploadHistoryOutput(ToolOutput):
     total_count: int
     pagination: Dict[str, Any]
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetAOPUploadHistoryTool(BaseTool):

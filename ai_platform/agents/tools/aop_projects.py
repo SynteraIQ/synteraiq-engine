@@ -29,6 +29,7 @@ class ListAOPProjectsOutput(ToolOutput):
     items: List[Dict[str, Any]]
     total: int
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListAOPProjectsTool(BaseTool):
@@ -141,6 +142,7 @@ class GetAOPProjectStatusSummaryInput(ToolInput):
 class GetAOPProjectStatusSummaryOutput(ToolOutput):
     summary: Dict[str, Any]
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetAOPProjectStatusSummaryTool(BaseTool):

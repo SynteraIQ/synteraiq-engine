@@ -195,24 +195,47 @@ class FilterExtractor:
     ) -> Dict[str, Any]:
         """Merge new filters with previous context for conversational refinement."""
         lower_message = message.lower()
-
-        # If message says "remove" or "clear", remove specific filters
-        if "remove" in lower_message or "clear" in lower_message:
-            # Keep previous filters except those mentioned
+        
+        # Pattern 1: Explicit removal - "remove X filter"
+        if "remove" in lower_message:
+            # Parse what filter to remove
             for key in list(previous_filters.keys()):
-                if key.lower() in lower_message or key.replace("_", " ").lower() in lower_message:
+                filter_name = key.replace("_", " ")
+                if filter_name in lower_message or key in lower_message:
                     previous_filters.pop(key, None)
+                    logger.info(f"Removed filter '{key}' based on user request")
             return {**previous_filters, **new_filters}
-
-        # If message says "show all", clear related filters
-        if "show all" in lower_message or "all" in lower_message:
-            # Clear filters that seem to be negated
-            for key in list(previous_filters.keys()):
-                if key.lower() in lower_message:
-                    previous_filters.pop(key, None)
+        
+        # Pattern 2: "Clear all filters" / "show everything"
+        if ("clear" in lower_message and "filter" in lower_message) or \
+           ("show" in lower_message and ("all" in lower_message or "everything" in lower_message)) or \
+           "without filter" in lower_message:
+            logger.info("Clearing all filters based on user request")
+            return new_filters  # Return only new filters, discard previous
+        
+        # Pattern 3: "Show all [entity]" or "all [entity]" - clear filters but keep entity context
+        if re.search(r'\ball\b.*\b(user|proposal|approval|project|budget|role|department)', lower_message):
+            logger.info("User requested 'all' items - clearing filters")
+            return new_filters
+        
+        # Pattern 4: Additive refinement - "now show only X" / "also filter by X"
+        if any(phrase in lower_message for phrase in ["now show", "also show", "only show", "and", "also filter"]):
+            # Merge: new filters are additions/modifications
+            logger.info(f"Adding/modifying filters: {new_filters}")
             return {**previous_filters, **new_filters}
-
-        # Default: merge (new filters override previous)
+        
+        # Pattern 5: Replacement - "show X instead" / "change to X"
+        if any(phrase in lower_message for phrase in ["instead", "change to", "switch to"]):
+            # Replace matching filter types
+            merged = previous_filters.copy()
+            for key, value in new_filters.items():
+                merged[key] = value  # Override
+                logger.info(f"Replaced filter '{key}' with value '{value}'")
+            return merged
+        
+        # Default: intelligent merge
+        # If new filters have overlapping keys, they override previous
+        # Otherwise, both are kept (additive)
         return {**previous_filters, **new_filters}
 
     def _validate_filters(

@@ -115,6 +115,13 @@ class DefaultPlaybookAgent(PlaybookAgent):
             "• Use `get_user_activity` to see what a specific user has been doing",
             "• Use `check_user_permissions` to verify what a user can access",
             "• Use `list_permissions` to show all available permissions in the system",
+            "",
+            "Filter extraction guidelines:",
+            "• Extract filters from natural language: 'active users' → status:active, 'in Engineering' → department:Engineering",
+            "• Support refinement: 'now show only X' adds filters, 'remove X filter' removes them",
+            "• Status values for users: active, inactive, pending, suspended",
+            "• All tools return applied filters for UI display as removable chips",
+            "",
             "For domain-specific queries (like CapEx proposals or budgets), those are handled by specialized playbook agents.",
         ]
 

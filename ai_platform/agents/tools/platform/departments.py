@@ -33,6 +33,7 @@ class ListDepartmentsOutput(ToolOutput):
     total_count: int = 0
     metadata: Dict[str, Any] = Field(default_factory=dict)
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListDepartmentsTool(BaseTool):
@@ -126,6 +127,7 @@ class GetDepartmentDetailOutput(ToolOutput):
     sub_departments: List[Dict[str, Any]] = Field(default_factory=list)
     member_count: int = 0
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetDepartmentDetailTool(BaseTool):
@@ -205,6 +207,7 @@ class GetDepartmentMembersOutput(ToolOutput):
     members: List[Dict[str, Any]] = Field(default_factory=list)
     total_count: int = 0
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetDepartmentMembersTool(BaseTool):

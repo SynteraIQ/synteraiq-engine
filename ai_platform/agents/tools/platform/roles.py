@@ -38,6 +38,7 @@ class ListRolesOutput(ToolOutput):
     total_count: int = Field(default=0)
     metadata: Dict[str, Any] = Field(default_factory=dict)
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListRolesTool(BaseTool):
@@ -163,6 +164,7 @@ class GetRoleDetailOutput(ToolOutput):
     user_count: int = Field(default=0)
     metadata: Dict[str, Any] = Field(default_factory=dict)
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetRoleDetailTool(BaseTool):
@@ -286,6 +288,7 @@ class GetUserRolesOutput(ToolOutput):
     effective_permissions: List[str] = Field(default_factory=list)
     metadata: Dict[str, Any] = Field(default_factory=dict)
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetUserRolesTool(BaseTool):
