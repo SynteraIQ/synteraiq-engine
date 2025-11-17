@@ -932,4 +932,150 @@ class PermissionService(BaseService):
                 metadata={"user_id": str(user_id)}
             )
 
+    # ========================================================================
+    # Tool-Specific Methods (for AI Platform Integration)
+    # ========================================================================
+
+    async def check_user_permissions_with_result(
+        self,
+        *,
+        user_id: Optional[UUID] = None,
+        email: Optional[str] = None,
+        resource: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Check what permissions a user has (optimized for tool usage).
+
+        Args:
+            user_id: User ID
+            email: User email (requires lookup)
+            resource: Optional resource filter (e.g., "proposals", "users")
+
+        Returns:
+            ServiceResult with user permissions, roles, and access map
+        """
+        try:
+            if not user_id and not email:
+                return ServiceResult.error_result(
+                    message="Either user_id or email is required",
+                    errors=["Missing identifier"],
+                    metadata={}
+                )
+
+            # If email provided, look up user
+            if email and not user_id:
+                from core_platform.repositories.core.user import UserRepository
+                user_repo = UserRepository(self.session)
+                user = await user_repo.get_by_email(email)
+                if not user:
+                    return ServiceResult.error_result(
+                        message="User not found",
+                        errors=["User does not exist"],
+                        metadata={"email": email}
+                    )
+                user_id = user.id
+
+            # Get user permissions
+            result = await self.get_user_permissions(user_id)
+            
+            if not result.success or not result.data:
+                return result
+
+            permissions_list = result.data.get("permissions", [])
+            
+            # Extract unique permission keys and roles
+            permission_keys = [p.get("key") for p in permissions_list if p.get("key")]
+            role_names = list(set([p.get("role_name") for p in permissions_list if p.get("role_name")]))
+
+            # Build can_access map for resource if specified
+            can_access = {}
+            if resource:
+                # Check common actions for the resource
+                common_actions = ["read", "create", "update", "delete"]
+                for action in common_actions:
+                    perm_key = f"{resource}.{action}"
+                    can_access[action] = perm_key in permission_keys
+
+            return ServiceResult.success_result(
+                message=f"Found {len(permission_keys)} permissions for user",
+                data={
+                    "permissions": permission_keys,
+                    "roles": role_names,
+                    "can_access": can_access,
+                },
+                metadata={
+                    "user_id": str(user_id),
+                    "resource": resource,
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to check user permissions: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to check user permissions",
+                errors=[str(exc)],
+                metadata={}
+            )
+
+    async def list_permissions_with_result(
+        self,
+        *,
+        category: Optional[str] = None,
+        search_term: Optional[str] = None,
+        account_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        List all available system permissions (optimized for tool usage).
+
+        Args:
+            category: Filter by category (users, roles, proposals, etc.)
+            search_term: Search by permission key or description
+            account_id: Optional account filter
+
+        Returns:
+            ServiceResult with permissions list and categories
+        """
+        try:
+            filters = {}
+            if category:
+                filters["category"] = category
+            if search_term:
+                filters["search"] = search_term
+
+            result = await self.list_permissions(
+                account_id=account_id,
+                filters=filters,
+                page=1,
+                page_size=200  # Get all permissions (typically < 200)
+            )
+
+            if not result.success or not result.data:
+                return result
+
+            permissions = result.data.get("permissions", [])
+            
+            # Extract unique categories
+            categories = sorted(set([p.get("category") for p in permissions if p.get("category")]))
+
+            return ServiceResult.success_result(
+                message=f"Found {len(permissions)} permissions",
+                data={
+                    "permissions": permissions,
+                    "categories": categories,
+                    "total_count": len(permissions),
+                },
+                metadata={
+                    "category": category,
+                    "search_term": search_term,
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to list permissions: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list permissions",
+                errors=[str(exc)],
+                metadata={}
+            )
+
 

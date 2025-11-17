@@ -324,3 +324,236 @@ class EventStoreService(BaseService):
                 message=f"Failed to query events: {str(e)}",
                 errors=["QUERY_EVENTS_ERROR"]
             )
+
+    # ========================================================================
+    # Tool-Specific Methods (for AI Platform Integration)
+    # ========================================================================
+
+    async def query_audit_logs_with_result(
+        self,
+        *,
+        account_id: UUID,
+        user_id: Optional[UUID] = None,
+        entity_type: Optional[str] = None,
+        action: Optional[str] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        limit: int = 50
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Query audit logs with filtering (optimized for tool usage).
+
+        Args:
+            account_id: Account context
+            user_id: Filter by actor
+            entity_type: Filter by entity type (user, role, proposal, etc.)
+            action: Filter by action (created, updated, deleted)
+            start_date: Start date filter (ISO string or relative like "today", "7_days_ago")
+            end_date: End date filter
+            limit: Maximum results
+
+        Returns:
+            ServiceResult with audit events
+        """
+        try:
+            from datetime import timedelta
+
+            # Parse date filters
+            start_time = None
+            end_time = None
+
+            if start_date:
+                if start_date == "today":
+                    start_time = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+                elif start_date == "7_days_ago":
+                    start_time = datetime.now(timezone.utc) - timedelta(days=7)
+                elif start_date == "30_days_ago":
+                    start_time = datetime.now(timezone.utc) - timedelta(days=30)
+                else:
+                    try:
+                        start_time = datetime.fromisoformat(start_date.replace('Z', '+00:00'))
+                    except:
+                        pass
+
+            if end_date:
+                try:
+                    end_time = datetime.fromisoformat(end_date.replace('Z', '+00:00'))
+                except:
+                    pass
+
+            # Build event type filter from action
+            event_types = None
+            if action:
+                # Map action to event types
+                if "create" in action.lower():
+                    event_types = [f"{entity_type}.created" if entity_type else "*.created"]
+                elif "update" in action.lower():
+                    event_types = [f"{entity_type}.updated" if entity_type else "*.updated"]
+                elif "delete" in action.lower():
+                    event_types = [f"{entity_type}.deleted" if entity_type else "*.deleted"]
+
+            # Query events
+            result = await self.query_events(
+                account_id=account_id,
+                start_time=start_time,
+                end_time=end_time,
+                event_types=event_types,
+                limit=limit,
+                offset=0
+            )
+
+            if not result.success or not result.data:
+                return result
+
+            events = result.data.get("events", [])
+
+            # Filter by user_id if specified
+            if user_id:
+                events = [e for e in events if e.get("actor_id") == str(user_id)]
+
+            # Filter by entity_type if specified and not already filtered
+            if entity_type and not event_types:
+                events = [e for e in events if e.get("entity_type") == entity_type]
+
+            # Serialize events
+            events_data = []
+            for event in events[:limit]:
+                events_data.append({
+                    "id": event.get("id"),
+                    "event_type": event.get("event_type"),
+                    "entity_type": event.get("entity_type"),
+                    "entity_id": event.get("entity_id"),
+                    "actor_id": event.get("actor_id"),
+                    "timestamp": event.get("timestamp"),
+                    "payload": event.get("payload", {}),
+                })
+
+            return ServiceResult.success_result(
+                message=f"Found {len(events_data)} audit events",
+                data={
+                    "events": events_data,
+                    "total_count": len(events_data),
+                },
+                metadata={
+                    "account_id": str(account_id),
+                    "filters": {
+                        "user_id": str(user_id) if user_id else None,
+                        "entity_type": entity_type,
+                        "action": action,
+                        "start_date": start_date,
+                        "end_date": end_date,
+                    }
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to query audit logs: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to query audit logs",
+                errors=[str(exc)],
+                metadata={}
+            )
+
+    async def get_user_activity_with_result(
+        self,
+        *,
+        user_id: Optional[UUID] = None,
+        email: Optional[str] = None,
+        account_id: UUID,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        limit: int = 50
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get activity history for a specific user (optimized for tool usage).
+
+        Args:
+            user_id: User ID
+            email: User email (requires lookup)
+            account_id: Account context
+            start_date: Start date filter
+            end_date: End date filter
+            limit: Maximum results
+
+        Returns:
+            ServiceResult with user activities and summary
+        """
+        try:
+            if not user_id and not email:
+                return ServiceResult.error_result(
+                    message="Either user_id or email is required",
+                    errors=["Missing identifier"],
+                    metadata={}
+                )
+
+            # If email provided, look up user
+            if email and not user_id:
+                from core_platform.repositories.core.user import UserRepository
+                user_repo = UserRepository(self.session)
+                user = await user_repo.get_by_email(email)
+                if not user:
+                    return ServiceResult.error_result(
+                        message="User not found",
+                        errors=["User does not exist"],
+                        metadata={"email": email}
+                    )
+                user_id = user.id
+
+            # Query events for this user
+            result = await self.query_audit_logs_with_result(
+                account_id=account_id,
+                user_id=user_id,
+                start_date=start_date,
+                end_date=end_date,
+                limit=limit
+            )
+
+            if not result.success or not result.data:
+                return result
+
+            activities = result.data.get("events", [])
+
+            # Build summary
+            action_counts = {}
+            entity_counts = {}
+            for activity in activities:
+                event_type = activity.get("event_type", "")
+                entity_type = activity.get("entity_type", "")
+                
+                # Count by action
+                if "." in event_type:
+                    action = event_type.split(".")[-1]
+                    action_counts[action] = action_counts.get(action, 0) + 1
+                
+                # Count by entity
+                entity_counts[entity_type] = entity_counts.get(entity_type, 0) + 1
+
+            summary = {
+                "total_actions": len(activities),
+                "action_counts": action_counts,
+                "entity_counts": entity_counts,
+                "date_range": {
+                    "start": start_date,
+                    "end": end_date,
+                }
+            }
+
+            return ServiceResult.success_result(
+                message=f"Found {len(activities)} activities for user",
+                data={
+                    "activities": activities,
+                    "summary": summary,
+                },
+                metadata={
+                    "user_id": str(user_id),
+                    "account_id": str(account_id),
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to get user activity: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get user activity",
+                errors=[str(exc)],
+                metadata={}
+            )

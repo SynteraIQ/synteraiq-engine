@@ -2,7 +2,6 @@
 Permission Tools
 
 Tools for checking permissions and listing available permissions.
-NOTE: Currently returns simplified stubs - full implementation pending PermissionService enhancement.
 """
 
 from __future__ import annotations
@@ -48,16 +47,23 @@ class CheckUserPermissionsTool(BaseTool):
         if not payload.user_id and not payload.email:
             raise ToolExecutionError("user_id or email required", code="MISSING_IDENTIFIER")
         
-        # TODO: PermissionService needs check_user_permissions_with_result() method
-        logger.info(
-            "CheckUserPermissionsTool: Full implementation pending - returning stub",
-            extra={"request_id": context.request_id}
+        result = await self._service.check_user_permissions_with_result(
+            user_id=payload.user_id,
+            email=payload.email,
+            resource=payload.resource
         )
         
+        if not result.success or not result.data:
+            raise ToolExecutionError(
+                result.message or "Failed to check user permissions",
+                code="PERMISSION_CHECK_ERROR",
+                details={"errors": result.errors}
+            )
+        
         return CheckUserPermissionsOutput(
-            permissions=[],
-            roles=[],
-            can_access={}
+            permissions=result.data.get("permissions", []),
+            roles=result.data.get("roles", []),
+            can_access=result.data.get("can_access", {})
         )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
@@ -69,7 +75,42 @@ class CheckUserPermissionsTool(BaseTool):
         return {}
     
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
-        return "Permission checking is not yet fully implemented. Use 'get_user_detail' to see a user's roles and permissions."
+        if not isinstance(result, dict):
+            return None
+        
+        permissions = result.get("permissions", [])
+        roles = result.get("roles", [])
+        can_access = result.get("can_access", {})
+        
+        if not permissions:
+            return "User has no permissions assigned."
+        
+        lines = [f"User has {len(permissions)} permission(s) via {len(roles)} role(s):"]
+        
+        # Show roles
+        if roles:
+            lines.append(f"\nRoles:")
+            for role in roles:
+                lines.append(f"  • {role}")
+        
+        # Show access for resource if specified
+        if can_access:
+            lines.append(f"\nAccess to resource:")
+            for action, has_access in can_access.items():
+                status = "✓" if has_access else "✗"
+                lines.append(f"  {status} {action}")
+        
+        # Show some permissions
+        if len(permissions) <= 10:
+            lines.append(f"\nPermissions:")
+            for perm in permissions:
+                lines.append(f"  • {perm}")
+        else:
+            lines.append(f"\nShowing first 10 of {len(permissions)} permissions:")
+            for perm in permissions[:10]:
+                lines.append(f"  • {perm}")
+        
+        return "\n".join(lines)
 
 
 class ListPermissionsInput(ToolInput):
@@ -82,6 +123,7 @@ class ListPermissionsOutput(ToolOutput):
     """Output for list permissions."""
     permissions: List[Dict[str, Any]] = Field(default_factory=list)
     categories: List[str] = Field(default_factory=list)
+    total_count: int = 0
 
 
 class ListPermissionsTool(BaseTool):
@@ -96,15 +138,23 @@ class ListPermissionsTool(BaseTool):
         self._service = permission_service
     
     async def run(self, payload: ListPermissionsInput, context: ToolContext) -> ListPermissionsOutput:
-        # TODO: PermissionService needs list_permissions_with_result() method
-        logger.info(
-            "ListPermissionsTool: Full implementation pending - returning stub",
-            extra={"request_id": context.request_id}
+        result = await self._service.list_permissions_with_result(
+            category=payload.category,
+            search_term=payload.search_term,
+            account_id=context.account_id
         )
         
+        if not result.success or not result.data:
+            raise ToolExecutionError(
+                result.message or "Failed to list permissions",
+                code="PERMISSION_LIST_ERROR",
+                details={"errors": result.errors}
+            )
+        
         return ListPermissionsOutput(
-            permissions=[],
-            categories=[]
+            permissions=result.data.get("permissions", []),
+            categories=result.data.get("categories", []),
+            total_count=result.data.get("total_count", 0)
         )
     
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
@@ -116,4 +166,42 @@ class ListPermissionsTool(BaseTool):
         return {}
     
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
-        return "Permission listing is not yet fully implemented. This feature will show all available system permissions organized by category."
+        if not isinstance(result, dict):
+            return None
+        
+        total = result.get("total_count", 0)
+        categories = result.get("categories", [])
+        permissions = result.get("permissions", [])
+        
+        if total == 0:
+            return "No permissions found."
+        
+        lines = [f"Found {total} permission(s) across {len(categories)} categories:"]
+        
+        # Show categories
+        if categories:
+            lines.append(f"\nCategories: {', '.join(categories)}")
+        
+        # Group permissions by category
+        by_category = {}
+        for perm in permissions:
+            cat = perm.get("category", "uncategorized")
+            if cat not in by_category:
+                by_category[cat] = []
+            by_category[cat].append(perm)
+        
+        # Show first few from each category
+        lines.append("")
+        for cat, perms in sorted(by_category.items())[:5]:  # Show first 5 categories
+            lines.append(f"{cat}:")
+            for perm in perms[:3]:  # Show first 3 from each
+                key = perm.get("key", "")
+                desc = perm.get("description", "")
+                lines.append(f"  • {key} - {desc}" if desc else f"  • {key}")
+            if len(perms) > 3:
+                lines.append(f"  ... and {len(perms) - 3} more in this category")
+        
+        if len(by_category) > 5:
+            lines.append(f"\n... and {len(by_category) - 5} more categories")
+        
+        return "\n".join(lines)
