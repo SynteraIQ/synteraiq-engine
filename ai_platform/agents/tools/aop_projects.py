@@ -181,8 +181,15 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
         lower = message.lower()
+
+        # Don't match if explicitly about proposals (not AOP projects)
+        # If user says "proposal status" or "proposal summary", they mean proposals
+        if "proposal" in lower and ("status" in lower or "summary" in lower):
+            return None
+
+        # Must have "project" and status/summary/health keywords
         if "project" not in lower or not any(
-            keyword in lower for keyword in ("status", "summary", "health", "overview")
+            keyword in lower for keyword in ("status", "summary", "health", "overview", "portfolio")
         ):
             return None
 

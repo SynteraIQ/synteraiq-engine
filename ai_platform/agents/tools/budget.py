@@ -137,17 +137,17 @@ class GetBudgetSummaryTool(BaseTool):
     async def extract_filters(self, message: str, context: ToolContext) -> Dict[str, Any]:
         """
         Override to handle fiscal_year vs fiscal_year_filter mismatch.
-        
+
         Budget filter schema uses fiscal_year_filter, but this tool uses fiscal_year.
         Also handles "latest" / "current" keywords.
         """
         # First try base implementation for department filters
         filters = await super().extract_filters(message, context)
-        
+
         # Convert fiscal_year_filter to fiscal_year if present
         if "fiscal_year_filter" in filters:
             filters["fiscal_year"] = filters.pop("fiscal_year_filter")
-        
+
         # Handle "latest", "current", "recent" keywords
         lower = message.lower()
         if any(word in lower for word in ("latest", "current", "recent")):
@@ -159,7 +159,7 @@ class GetBudgetSummaryTool(BaseTool):
             if "budget" in lower and any(token in lower for token in ("summary", "allocation", "overview")):
                 fiscal_year = extract_first_fiscal_year(lower)
                 filters["fiscal_year"] = fiscal_year if fiscal_year else datetime.utcnow().year
-        
+
         return filters
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:

@@ -344,6 +344,18 @@ class ListProposalsTool(BaseTool):
         if re.search(r"\([A-Z0-9_\-]{6,}\)", message):
             return None
 
+        # Don't match if this is clearly about AOP projects (not proposals)
+        # - "AOP project" or "AOP projects" → AOP projects
+        # - "project status summary" → AOP project status summaries
+        # - "project health" or "project portfolio" → AOP concepts
+        # Proposals don't have status summaries, health checks, or portfolios
+        if "aop" in lower_message and "project" in lower_message:
+            return None
+        
+        aop_project_keywords = ("status summary", "health", "portfolio", "project status summary")
+        if "project" in lower_message and any(keyword in lower_message for keyword in aop_project_keywords):
+            return None
+
         if "proposal" not in lower_message and "project" not in lower_message:
             return None
 
