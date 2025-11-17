@@ -1,8 +1,28 @@
 # Cross-Utilization Testing Checklist
 
-**Date**: 2025-11-08
+**Date**: 2025-11-08 (Updated: 2025-11-16)
 **Purpose**: Complete testing guide for cross-utilization feature
 **Tester**: Ready for tomorrow's testing
+
+---
+
+## ⚠️ IMPORTANT UPDATE (2025-11-16)
+
+**Cross-Util Approval Matrix Architecture Simplified**
+
+### Key Changes:
+1. **ONE matrix per playbook** (not 4 with different amount ranges)
+2. **NO amount fields** required in cross-util matrix conditions
+3. **Uniqueness enforced** - system blocks duplicate cross-util matrices
+4. **Simpler testing** - fewer matrices to configure
+
+### What This Means for Testing:
+- Instead of creating 4 cross-util matrices (₹5-10L, ₹10-15L, ₹15-20L, >₹20L), create just **ONE**
+- The single matrix handles ALL cross-util requests regardless of amount
+- Senior approval (VP/EVP/CEO) happens in the regular proposal approval chain, not in cross-util matrix
+- All test scenarios below remain valid with this simpler architecture
+
+**See Section 5 below for updated matrix configuration**
 
 ---
 
@@ -58,33 +78,33 @@ For at least 3 test departments:
 
 **Navigate to**: Playbooks > [Your Playbook] > Approval Matrix
 
-Create 4 cross-util matrices:
+⚠️ **IMPORTANT CHANGE (2025-11-16)**: Cross-util matrices have been simplified. You now need only **ONE** cross-util matrix per playbook (not multiple matrices for different amount ranges).
 
-**Matrix 1: Cross-Util ₹5-10L**
-- [ ] Name: "Cross-Util: ₹5L - ₹10L"
-- [ ] Priority: 60
+**Create ONE Cross-Util Matrix:**
+
+**Matrix: Cross-Utilization Approvals**
+- [ ] Name: "Cross-Utilization Approvals"
+- [ ] Priority: 100
 - [ ] Conditions:
   ```json
   {
     "workflow_type": "cross_utilization",
-    "amount_min": 500000,
-    "amount_max": 1000000
+    "is_budgeted": true
   }
   ```
-- [ ] Approval Levels (4 levels):
-  - Level 1: HOD (initiator_hod)
-  - Level 2: SPG (spg_allocation, conditional)
-  - Level 3: HOD (donor_hod, parallel, dynamic)
-  - Level 4: VP (senior_approval)
+  **Note**: NO `amount_min` or `amount_max` fields - this matrix applies to ALL cross-util requests
 
-**Matrix 2: Cross-Util ₹10-15L**
-- [ ] Same structure, amount_max: 1500000, Level 4: EVP
+- [ ] Approval Levels (3 levels):
+  - Level 1: HOD (requesting_department) - Always executes
+  - Level 2: SPG (account level) - Conditional (when shortfall exists)
+  - Level 3: HOD (donor_departments, parallel) - Conditional (when shortfall exists)
 
-**Matrix 3: Cross-Util ₹15-20L**
-- [ ] Same structure, amount_max: 2000000, Level 4: DY_CEO
-
-**Matrix 4: Cross-Util >₹20L**
-- [ ] Same structure, amount_max: null, Level 4: CEO
+**Key Changes:**
+- ✅ Only ONE cross-util matrix per playbook (not 4)
+- ✅ No amount ranges needed
+- ✅ System will block creation of duplicate cross-util matrices
+- ✅ Simpler to configure and test
+- ✅ Senior approval level (VP/EVP/CEO) is now part of the regular proposal approval chain (after cross-util budget assembly)
 
 ### 6. Test Data Setup
 
