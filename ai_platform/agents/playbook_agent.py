@@ -19,6 +19,7 @@ class AgentHandleResult:
     message: str
     metadata: Optional[Dict[str, Any]] = None
     dynamic_components: Optional[list[Dict[str, Any]]] = None
+    applied_filters: Optional[Dict[str, Any]] = None  # For filter chips display
 
 
 class PlaybookAgent(ABC):
@@ -72,18 +73,21 @@ class PlaybookAgent(ABC):
             rendered = tool.render_result(raw_result)
             if rendered:
                 dynamic_components = raw_result.get("dynamic_components", [])
+                applied_filters = raw_result.get("applied_filters")  # Extract from tool output
                 logger.info(
                     f"🎯 PLAYBOOK_AGENT: Creating AgentHandleResult with dynamic_components",
                     extra={
                         "tool_name": tool.name,
                         "dynamic_components_extracted": dynamic_components,
                         "dynamic_components_count": len(dynamic_components) if isinstance(dynamic_components, list) else 0,
+                        "applied_filters": applied_filters,
                     }
                 )
                 return AgentHandleResult(
                     message=rendered,
                     metadata={"tool": tool.name, "auto_generated": True},
                     dynamic_components=dynamic_components,
+                    applied_filters=applied_filters,
                 )
         return None
 

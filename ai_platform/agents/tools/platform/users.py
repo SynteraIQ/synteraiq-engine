@@ -63,17 +63,20 @@ class ListUsersTool(BaseTool):
             account_id = payload.account_id or context.account_id
             workspace_id = payload.workspace_id or context.workspace_id
 
+            # Build effective filters from payload
+            effective_filters = {
+                "account_id": account_id,
+                "workspace_id": workspace_id,
+                "department_id": payload.department_id,
+                "status": payload.status,
+                "search_term": payload.search_term,
+                "role_id": payload.role_id,
+                "limit": payload.limit,
+                "offset": 0,
+            }
+
             # Call service
-            result = await self._service.list_users_with_result(
-                account_id=account_id,
-                workspace_id=workspace_id,
-                department_id=payload.department_id,
-                status=payload.status,
-                search_term=payload.search_term,
-                role_id=payload.role_id,
-                limit=payload.limit,
-                offset=0,
-            )
+            result = await self._service.list_users_with_result(**effective_filters)
 
             if not result.success or not result.data:
                 raise ToolExecutionError(
@@ -95,11 +98,22 @@ class ListUsersTool(BaseTool):
                     )
                 )
 
+            # Capture applied filters for UI display (exclude None/empty values)
+            applied_filters = {
+                k: v for k, v in {
+                    "status": payload.status,
+                    "department_id": str(payload.department_id) if payload.department_id else None,
+                    "role_id": str(payload.role_id) if payload.role_id else None,
+                    "search_term": payload.search_term,
+                }.items() if v is not None
+            }
+
             return ListUsersOutput(
                 users=users_data,
                 total_count=total_count,
                 metadata=result.metadata or {},
-                dynamic_components=dynamic_components
+                dynamic_components=dynamic_components,
+                applied_filters=applied_filters if applied_filters else None,
             )
 
         except Exception as exc:

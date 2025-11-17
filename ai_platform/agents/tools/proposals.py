@@ -312,6 +312,18 @@ class ListProposalsTool(BaseTool):
                 )
             )
 
+        # Capture applied filters for UI display
+        applied_filters = {
+            k: v for k, v in {
+                "status": payload.status,
+                "priority": payload.priority,
+                "category": payload.category,
+                "department_id": str(payload.department_id) if payload.department_id else None,
+                "search_term": payload.search_term,
+                "created_by_me": payload.created_by_me if payload.created_by_me else None,
+            }.items() if v is not None
+        }
+
 
         return ListProposalsOutput(
             items=serialized_items,
@@ -319,6 +331,7 @@ class ListProposalsTool(BaseTool):
             workspace=data.get("workspace"),
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
+            applied_filters=applied_filters if applied_filters else None,
         )
 
     def match_intent(self, message: str) -> Optional[Dict[str, Any]]:

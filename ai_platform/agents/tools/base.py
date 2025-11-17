@@ -29,6 +29,9 @@ class ToolInput(BaseModel):
 
 class ToolOutput(BaseModel):
     """Base class for tool response payloads."""
+    
+    # Optional field for applied filters (for UI feedback)
+    applied_filters: Optional[Dict[str, Any]] = Field(default=None, description="Filters applied to this result")
 
 
 class ToolContext(BaseModel):
@@ -88,4 +91,75 @@ class BaseTool(ABC):
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Optionally format the tool result into a user-facing string."""
+        return None
+    
+    async def extract_filters(self, message: str, context: ToolContext) -> Dict[str, Any]:
+        """
+        Extract filters from natural language message.
+        
+        Default implementation uses FilterExtractor for common entity types.
+        Tools can override for custom extraction logic.
+        
+        Args:
+            message: User's natural language query
+            context: Tool execution context
+        
+        Returns:
+            Dictionary of extracted filters
+        """
+        # Import here to avoid circular dependency
+        from ai_platform.agents.filters import extract_filters
+        
+        # Determine entity type from tool name
+        entity_type = self._get_entity_type()
+        if not entity_type:
+            return {}
+        
+        # Extract filters using conversation context if available
+        conversation_context = None
+        if context.row_context and context.row_context.get("active_filters"):
+            conversation_context = {"active_filters": context.row_context["active_filters"]}
+        
+        try:
+            filters = await extract_filters(
+                message=message,
+                entity_type=entity_type,
+                conversation_context=conversation_context,
+            )
+            return filters
+        except Exception as e:
+            # Log but don't fail - filter extraction is best-effort
+            import logging
+            logging.getLogger(__name__).warning(
+                f"Filter extraction failed for {self.name}: {e}",
+                exc_info=True,
+            )
+            return {}
+    
+    def _get_entity_type(self) -> Optional[str]:
+        """
+        Infer entity type from tool name.
+        
+        Override in subclasses for custom entity types.
+        """
+        name_lower = self.name.lower()
+        
+        # Map tool names to entity types
+        if "user" in name_lower:
+            return "users"
+        elif "role" in name_lower:
+            return "roles"
+        elif "department" in name_lower:
+            return "departments"
+        elif "audit" in name_lower:
+            return "audit"
+        elif "proposal" in name_lower:
+            return "proposals"
+        elif "approval" in name_lower:
+            return "approvals"
+        elif "budget" in name_lower:
+            return "budgets"
+        elif "project" in name_lower:
+            return "projects"
+        
         return None
