@@ -185,19 +185,34 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
         # Use context to disambiguate: if we're on proposals page, prioritize proposals
         if context and context.row_context:
             context_type = context.row_context.get("context_type", "").lower()
+            agent_type = context.row_context.get("agent_type", "").lower()
+            current_page = context.row_context.get("current_page", "").lower()
+            current_module = context.row_context.get("current_module", "").lower()
             page_type = context.row_context.get("page_type", "").lower()
 
-            # If context indicates proposals page, only match if clearly about projects
-            # Check both context_type and page_type for page identification
+            # If agent_type is NOT "aop" and context indicates proposals page, be more careful
+            # agent_type="aop" is a strong signal we're on AOP page, so don't exclude
             is_proposal_page = (
-                ("proposal" in context_type and "project" not in context_type) or
-                "proposal" in page_type or
-                "proposal_list" in page_type
+                agent_type != "aop" and  # Not on AOP page
+                (
+                    ("proposal" in context_type and "project" not in context_type) or
+                    current_module == "proposal" or
+                    "/proposal" in current_page or
+                    "proposal" in page_type or
+                    "proposal_list" in page_type
+                )
             )
             if is_proposal_page:
                 # Only match if explicitly about AOP projects (not proposals)
                 if "proposal" in lower and "aop" not in lower:
                     return None
+
+        # If agent_type is "aop", we're definitely on AOP page - always match if message is about projects
+        if context and context.row_context:
+            agent_type = context.row_context.get("agent_type", "").lower()
+            if agent_type == "aop" and "project" in lower:
+                # On AOP page, project queries should match this tool
+                pass  # Continue to match
 
         # Don't match if explicitly about proposals (not AOP projects)
         # If user says "proposal status" or "proposal summary", they mean proposals

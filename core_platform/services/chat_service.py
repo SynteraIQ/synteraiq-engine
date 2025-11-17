@@ -533,15 +533,21 @@ class ChatService(BaseService):
         )
 
         # Extract row_context for page/entity disambiguation
-        # Also include agent_type and page metadata for better disambiguation
+        # agent_type and context contain page information
         row_context = context.get("row_context") or {}
         agent_type = context.get("agent_type", "general")
 
-        # Enhance row_context with agent_type and page metadata if available
+        # Enhance row_context with agent_type and page metadata from context
+        # Frontend passes: context.current_page, context.current_module, agent_type
         enhanced_row_context = dict(row_context)
         if agent_type:
             enhanced_row_context["agent_type"] = agent_type
-        # Check for page metadata in context (if frontend passes it)
+        # Extract page info from context (frontend passes current_page, current_module)
+        if context.get("current_page"):
+            enhanced_row_context["current_page"] = context.get("current_page")
+        if context.get("current_module"):
+            enhanced_row_context["current_module"] = context.get("current_module")
+        # Also check for page_type if frontend passes it
         if context.get("page_type"):
             enhanced_row_context["page_type"] = context.get("page_type")
 
