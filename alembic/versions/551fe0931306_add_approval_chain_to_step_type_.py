@@ -24,27 +24,16 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # Drop the restrictive check constraint on step_type
-    # Use raw SQL with IF EXISTS to handle different environments gracefully
-    from sqlalchemy import text
-
+    # Use direct SQL to avoid Alembic's name mangling issues
     conn = op.get_bind()
 
-    # Try multiple possible constraint names that might exist
-    possible_constraint_names = [
-        'ck_step_runs_ck_step_type_valid',
-        'ck_step_type_valid',
-        'step_runs_step_type_check',
-    ]
+    # Drop the constraint if it exists
+    # Using direct SQL because Alembic has issues with constraint name handling
+    conn.execute(sa.text(
+        "ALTER TABLE step_runs DROP CONSTRAINT IF EXISTS ck_step_runs_ck_step_type_valid"
+    ))
 
-    for constraint_name in possible_constraint_names:
-        try:
-            # Use raw SQL with IF EXISTS (PostgreSQL 9.6+)
-            sql = text(f"ALTER TABLE step_runs DROP CONSTRAINT IF EXISTS {constraint_name}")
-            conn.execute(sql)
-            print(f"✅ Attempted to drop constraint: {constraint_name}")
-        except Exception as e:
-            # Ignore errors - constraint might not exist
-            print(f"⚠️  Skipped constraint {constraint_name}: {e}")
+    print("✅ Dropped step_type check constraint (if it existed)")
 
 
 def downgrade() -> None:
