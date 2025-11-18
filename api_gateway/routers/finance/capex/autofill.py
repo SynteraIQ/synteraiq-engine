@@ -92,8 +92,18 @@ async def autofill(
 
     start_time = time.time()
 
+    # Helper function to clean up files
+    async def cleanup_files(file_list: List[UploadFile]) -> None:
+        """Close and clean up all uploaded files."""
+        for file in file_list:
+            try:
+                await file.close()
+            except Exception as cleanup_error:
+                logger.warning(f"Error closing file {file.filename if file.filename else 'unknown'}: {cleanup_error}")
+
     # Validate number of files (max 10)
     if len(files) > 10:
+        await cleanup_files(files)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Maximum 10 files allowed"
@@ -102,6 +112,7 @@ async def autofill(
     # Validate total file size (max 100MB combined)
     total_size = sum(file.size for file in files if file.size)
     if total_size > 100 * 1024 * 1024:
+        await cleanup_files(files)
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail="Combined file size exceeds 100MB limit"
@@ -115,6 +126,7 @@ async def autofill(
         # Check file extension
         file_ext = Path(filename).suffix.lower()
         if file_ext not in SUPPORTED_EXTENSIONS:
+            await cleanup_files(files)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
@@ -143,6 +155,7 @@ async def autofill(
             field=field
         )
     except ValueError as e:
+        await cleanup_files(files)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
@@ -160,6 +173,7 @@ async def autofill(
     # Initialize service (without passing session - it will create its own LLM client)
     service = CapExAutofillService()
 
+    # Ensure files are cleaned up on error
     try:
         logger.info(f"🔍 Autofill Request Started - Processing {len(files)} files")
         logger.info(f"📋 Request context: proposal_type={proposal_type}, category={category}, priority={priority}, field={field}")
@@ -173,6 +187,8 @@ async def autofill(
             )
         except ValueError as e:
             # Structure extraction failed - provide clear error message
+            # Clean up files before raising error
+            await cleanup_files(files)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(e)
@@ -374,9 +390,19 @@ async def autofill(
             status="success"
         )
 
+    except HTTPException:
+        # Re-raise HTTP exceptions (they already have proper status codes)
+        # But ensure files are cleaned up first
+        await cleanup_files(files)
+        raise
     except Exception as e:
         logger.error(f"Autofill processing error: {e}", exc_info=True)
+        # Clean up files on any error
+        await cleanup_files(files)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to process document"
         )
+    finally:
+        # Ensure all files are closed even if no exception occurred
+        await cleanup_files(files)
