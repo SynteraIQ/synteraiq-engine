@@ -260,6 +260,16 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         )
 
         config = self.get_config()
+
+        # Check if this step type has an assignment
+        # Group steps (like approval_chain) don't have direct assignments
+        if not hasattr(config, 'assignment'):
+            return {
+                'type': 'group',
+                'is_dynamic': getattr(config, 'is_dynamic', False),
+                'strategy': getattr(config, 'strategy', None)
+            }
+
         assignment = config.assignment
 
         result = {'type': assignment.type}
