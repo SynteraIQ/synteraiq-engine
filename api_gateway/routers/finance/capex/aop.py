@@ -49,9 +49,9 @@ async def list_projects(
     # Pagination
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    # Sorting
-    sort_by: Optional[str] = Query("created_at", description="Sort field"),
-    sort_order: Optional[str] = Query("desc", description="Sort order: asc, desc"),
+    # Sorting (default: created_at ASC for insertion order matching spreadsheet)
+    sort_by: Optional[str] = Query("created_at", description="Sort field (created_at, updated_at, name, project_no, status, type, priority, fiscal_year)"),
+    sort_order: Optional[str] = Query("asc", description="Sort order: asc, desc"),
     # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -85,7 +85,9 @@ async def list_projects(
             status=status,
             fiscal_year=fiscal_year,
             limit=page_size,
-            offset=offset
+            offset=offset,
+            sort_by=sort_by,
+            sort_order=sort_order
         )
 
         if not result.success:

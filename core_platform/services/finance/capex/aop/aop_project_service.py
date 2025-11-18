@@ -192,6 +192,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 wbs_number=project_data.get('wbs_number') or project_data.get('io_wbs_number'),
                 category=project_data.get('category'),
                 location=project_data.get('location'),
+                project_cost=project_data.get('project_cost'),  # NEW: Store project_cost (optional, for reference)
                 fiscal_year=project_data.get('fiscal_year'),
                 created_by=user_id,
                 updated_by=user_id
@@ -386,7 +387,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         status: Optional[str] = None,
         fiscal_year: Optional[int] = None,
         limit: int = 100,
-        offset: int = 0
+        offset: int = 0,
+        sort_by: Optional[str] = "created_at",
+        sort_order: Optional[str] = "asc"
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List projects with filters using repository pagination.
@@ -432,7 +435,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 fiscal_year=fiscal_year,  # Now properly handled in repository
                 search=search,
                 limit=limit,
-                offset=offset
+                offset=offset,
+                sort_by=sort_by,
+                sort_order=sort_order
             )
 
             # Get total count with same filters
@@ -1022,7 +1027,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             f"  🆕 Auto-creating budget allocation for project year:\n"
             f"    Project: {project.name} ({project.project_no})\n"
             f"    Year: {year_entity.fiscal_year}\n"
-            f"    Planned: ₹{year_entity.planned:,.2f}"
+            f"    Planned: ₹{year_entity.planned:,.2f}\n"
+            f"    Approved: ₹{year_entity.approved:,.2f}"
         )
 
         # Check if budget allocation already exists for this project year (use repository)
@@ -1036,8 +1042,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             logger.info(f"    → Budget allocation already exists: {existing.id}")
             logger.info(f"      Current total: ₹{existing.total_budget:,.2f}")
             logger.info(f"      Updating to: ₹{year_entity.planned:,.2f}")
+            logger.info(f"      Setting allocated_amount to: ₹{year_entity.approved:,.2f}")
 
             existing.total_budget = year_entity.planned
+            existing.allocated_amount = year_entity.approved or Decimal(0)  # NEW: Set from approved
             existing.updated_by = user_id
             existing.updated_at = datetime.utcnow()
 
@@ -1054,7 +1062,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 budget_type='capex',
                 category='project_budget',
                 total_budget=year_entity.planned,  # ← From AOP planned
-                allocated_amount=Decimal(0),
+                allocated_amount=year_entity.approved or Decimal(0),  # NEW: Set from approved
                 reserved=Decimal(0),
                 spent_amount=Decimal(0),
                 is_active=True,
@@ -1070,6 +1078,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 f"    ✓ Created budget allocation:\n"
                 f"      ID: {budget_alloc.id}\n"
                 f"      Total: ₹{budget_alloc.total_budget:,.2f}\n"
+                f"      Allocated: ₹{budget_alloc.allocated_amount:,.2f}\n"
                 f"      Available: ₹{budget_alloc.available_budget:,.2f}"
             )
 

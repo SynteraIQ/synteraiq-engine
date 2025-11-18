@@ -120,7 +120,9 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         fiscal_year: Optional[int] = None,
         search: Optional[str] = None,
         limit: int = 100,
-        offset: int = 0
+        offset: int = 0,
+        sort_by: Optional[str] = "created_at",
+        sort_order: Optional[str] = "asc"
     ) -> List[AOPProject]:
         """
         List all projects for an account with filters including budget range.
@@ -211,7 +213,29 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             if max_budget is not None:
                 stmt = stmt.where(budget_subq.c.total_budget <= max_budget)
 
-        stmt = stmt.order_by(AOPProject.created_at.desc())
+        # Apply sorting (default: created_at ASC for insertion order matching spreadsheet)
+        sort_field = sort_by or "created_at"
+        sort_direction = sort_order or "asc"
+
+        # Map sort field to actual column
+        sort_mapping = {
+            "created_at": AOPProject.created_at,
+            "updated_at": AOPProject.updated_at,
+            "name": AOPProject.name,
+            "project_no": AOPProject.project_no,
+            "status": AOPProject.status,
+            "type": AOPProject.type,
+            "priority": AOPProject.priority,
+            "fiscal_year": AOPProject.fiscal_year,
+        }
+
+        sort_column = sort_mapping.get(sort_field, AOPProject.created_at)
+
+        if sort_direction.lower() == "desc":
+            stmt = stmt.order_by(sort_column.desc())
+        else:
+            stmt = stmt.order_by(sort_column.asc())
+
         stmt = stmt.limit(limit).offset(offset)
 
         result = await self.session.execute(stmt)
