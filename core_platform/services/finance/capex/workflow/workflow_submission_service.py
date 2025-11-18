@@ -723,11 +723,12 @@ class WorkflowSubmissionService(BaseService):
 
             # Add resolver-specific context
             if resolver_code == "requesting_department":
-                level_context["department_id"] = proposal.department_id
+                level_context["department_id"] = str(proposal.department_id) if proposal.department_id else None
             elif resolver_code == "donor_departments":
                 # Get donor department IDs from allocations
                 donor_dept_ids = await self._get_donor_department_ids(proposal)
-                level_context["department_ids"] = donor_dept_ids
+                # Convert UUIDs to strings for JSON serialization
+                level_context["department_ids"] = [str(dept_id) for dept_id in donor_dept_ids]
 
             # Check if resolver can resolve now
             if resolver.can_resolve(level_context):
@@ -756,25 +757,49 @@ class WorkflowSubmissionService(BaseService):
 
     async def _get_donor_department_ids(self, proposal: CapExProposal) -> List[UUID]:
         """
-        Extract donor department IDs from proposal allocations.
+        Extract donor department IDs from proposal's cross-util project selections.
+
+        For cross-util proposals, users select projects during proposal creation.
+        These selections are stored in `cross_util_initiator_selections` as JSONB.
+        We need to find which departments own those projects.
 
         Args:
-            proposal: The proposal with allocations
+            proposal: The cross-util proposal with project selections
 
         Returns:
-            List of donor department UUIDs
+            List of unique donor department UUIDs
         """
-        # Check if allocations exist in proposal context
-        allocations = proposal.context.get('allocations', []) if proposal.context else []
+        from core_platform.repositories.finance.capex.aop.aop_project import AOPProjectRepository
 
-        donor_dept_ids = []
-        for allocation in allocations:
-            donor_dept_id = allocation.get('donor_department_id')
-            if donor_dept_id:
-                donor_dept_ids.append(UUID(donor_dept_id) if isinstance(donor_dept_id, str) else donor_dept_id)
+        # Get project selections from proposal
+        selections = proposal.cross_util_initiator_selections or []
+        if not selections:
+            logger.info("  No project selections - donor HOD steps will be placeholders")
+            return []
 
-        logger.info(f"  Found {len(donor_dept_ids)} donor department(s)")
-        return donor_dept_ids
+        # Extract unique project IDs
+        project_ids = []
+        for selection in selections:
+            project_id = selection.get('project_id')
+            if project_id:
+                project_ids.append(UUID(project_id) if isinstance(project_id, str) else project_id)
+
+        if not project_ids:
+            logger.info("  No valid project IDs in selections")
+            return []
+
+        # Query projects to get their department IDs
+        project_repo = AOPProjectRepository(self.session)
+        donor_dept_ids = set()
+
+        for project_id in project_ids:
+            project = await project_repo.get_by_id(project_id)
+            if project and project.department_id:
+                donor_dept_ids.add(project.department_id)
+
+        donor_dept_ids_list = list(donor_dept_ids)
+        logger.info(f"  Found {len(donor_dept_ids_list)} unique donor department(s) from {len(project_ids)} project selection(s)")
+        return donor_dept_ids_list
 
     async def _create_concrete_steps_from_level(
         self,
@@ -826,7 +851,7 @@ class WorkflowSubmissionService(BaseService):
                     'parent_group_id': chain_id,
                     'assignment': {
                         'type': 'user',
-                        'users': [user.id]
+                        'users': [str(user.id)]
                     },
                     'status': 'pending',
                     'metadata': {
@@ -848,7 +873,7 @@ class WorkflowSubmissionService(BaseService):
                 'parent_group_id': chain_id,
                 'assignment': {
                     'type': 'user',
-                    'users': [user.id]
+                    'users': [str(user.id)]
                 },
                 'status': 'pending',
                 'metadata': {
@@ -888,19 +913,43 @@ class WorkflowSubmissionService(BaseService):
         if level_config:
             step_name = level_config.get('name', step_name)
 
+        # Extract required fields for ApprovalChainStep Pydantic model
+        # Extract level: from level_idx, level_config, or approval_chain_item
+        if level_idx is not None:
+            level = level_idx + 1
+        elif level_config and 'level' in level_config:
+            level = level_config['level']
+        else:
+            level = approval_chain_item.get('level', 1)  # Fallback to 1
+
+        # Extract strategy from approval_chain_item (required field)
+        strategy = approval_chain_item.get('strategy', 'approval_matrix')
+
+        # Extract execution_type (has default in Pydantic, but be explicit)
+        execution_type = approval_chain_item.get('execution_type', 'sequential')
+
+        # Extract expansion_config
+        expansion_config = approval_chain_item.get('expansion_config', {})
+
         return {
             'id': step_id,
             'name': step_name,
             'type': 'approval_chain',
-            'sequence': level_idx if level_idx is not None else 0,
+            'execution_type': execution_type,
+            'steps': [],  # Empty - will be populated at runtime
+            'strategy': strategy,  # REQUIRED for ApprovalChainStep
+            'expansion_config': expansion_config,
+            'level': level,  # REQUIRED for ApprovalChainStep
+            'sequence': level_idx if level_idx is not None else approval_chain_item.get('sequence', 0),
             'parent_group_id': approval_chain_item.get('id'),
             'status': 'pending',
+            'icon': approval_chain_item.get('icon', '🔗'),
+            'color': approval_chain_item.get('color', 'purple'),
             'metadata': {
                 'placeholder': True,
                 'reason': reason,
-                'level': (level_idx + 1) if level_idx is not None else None,
-                'level_config': level_config,
                 'pending_expansion': True,
+                'level_config': level_config,
                 **approval_chain_item.get('metadata', {})
             }
         }
