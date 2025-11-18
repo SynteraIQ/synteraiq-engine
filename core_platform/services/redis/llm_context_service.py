@@ -78,6 +78,7 @@ class ConversationContext:
     last_updated: Optional[str] = None
     total_tokens: int = 0
     metadata: Optional[Dict[str, Any]] = None
+    active_filters: Optional[Dict[str, Any]] = None  # For conversational filter refinement
     
     @property
     def message_count(self) -> int:
@@ -97,14 +98,16 @@ class ConversationContext:
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for caching"""
-        return {
+        result = {
             "conversation_id": self.conversation_id,
             "messages": [msg.to_dict() for msg in self.messages],
             "system_prompt": self.system_prompt,
             "last_updated": self.last_updated,
             "total_tokens": self.total_tokens,
-            "metadata": self.metadata or {}
+            "metadata": self.metadata or {},
+            "active_filters": self.active_filters or {}
         }
+        return result
     
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "ConversationContext":
@@ -115,7 +118,8 @@ class ConversationContext:
             system_prompt=data.get("system_prompt"),
             last_updated=data.get("last_updated"),
             total_tokens=data.get("total_tokens", 0),
-            metadata=data.get("metadata")
+            metadata=data.get("metadata"),
+            active_filters=data.get("active_filters")
         )
 
 
@@ -335,6 +339,64 @@ class LLMContextService:
         except Exception as e:
             logger.error(f"Error updating conversation context {conversation_id}: {e}")
             return False
+    
+    async def update_active_filters(
+        self,
+        conversation_id: str,
+        entity_type: str,
+        filters: Dict[str, Any]
+    ) -> bool:
+        """
+        Update active filters for conversational refinement.
+        
+        Args:
+            conversation_id: Conversation identifier
+            entity_type: Entity type (users, proposals, etc.)
+            filters: Active filters for this entity
+            
+        Returns:
+            True if successful
+        """
+        try:
+            context = await self.get_conversation_context(conversation_id)
+            if not context:
+                context = ConversationContext(
+                    conversation_id=conversation_id,
+                    messages=[],
+                    active_filters={"entity_type": entity_type, "filters": filters}
+                )
+            else:
+                if not context.active_filters:
+                    context.active_filters = {}
+                context.active_filters["entity_type"] = entity_type
+                context.active_filters["filters"] = filters
+            
+            # Save updated context
+            key = self.key_config.get_key("conversation", "context", conversation_id)
+            await self.redis.set(key, context.to_dict(), ttl=self.ttl)
+            
+            logger.info(f"Updated active filters for {conversation_id}: entity={entity_type}, filters={filters}")
+            return True
+        except Exception as e:
+            logger.error(f"Error updating active filters for {conversation_id}: {e}")
+            return False
+    
+    async def get_active_filters(self, conversation_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Get active filters from conversation context.
+        
+        Args:
+            conversation_id: Conversation identifier
+            
+        Returns:
+            Active filters dict with entity_type and filters, or None
+        """
+        try:
+            context = await self.get_conversation_context(conversation_id)
+            return context.active_filters if context else None
+        except Exception as e:
+            logger.error(f"Error getting active filters for {conversation_id}: {e}")
+            return None
     
     def _trim_context(self, context: ConversationContext) -> None:
         """

@@ -13,6 +13,11 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.core.permission_service import PermissionService
+from core_platform.services.core.user_service import UserService
+from core_platform.services.core.role_service import RoleService
+from core_platform.services.core.department_service import DepartmentService
+from core_platform.services.core.workspace_service import WorkspaceService
+from core_platform.services.audit.event_store_service import EventStoreService
 from core_platform.services.finance.capex import BudgetQueryService, CapExProposalService
 from core_platform.services.finance.capex.approval.approval_query_service import ApprovalQueryService
 from core_platform.services.finance.capex.approval.approval_matrix_service import ApprovalMatrixService
@@ -47,6 +52,22 @@ from .proposals import (
 from .approvals import ListApprovalsTool
 from .aop_projects import ListAOPProjectsTool, GetAOPProjectStatusSummaryTool
 from .approval_matrix import ListApprovalMatricesTool
+from .platform import (
+    ListUsersTool,
+    GetUserDetailTool,
+    ListRolesTool,
+    GetRoleDetailTool,
+    GetUserRolesTool,
+    ListDepartmentsTool,
+    GetDepartmentDetailTool,
+    GetDepartmentMembersTool,
+    ListWorkspacesTool,
+    GetWorkspaceDetailTool,
+    QueryAuditLogsTool,
+    GetUserActivityTool,
+    CheckUserPermissionsTool,
+    ListPermissionsTool,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +93,14 @@ class ToolRegistry:
         self._session = session
         self._permission_service = PermissionService(session)
 
+        # Core platform services
+        user_service = UserService(session)
+        role_service = RoleService(session)
+        department_service = DepartmentService(session)
+        workspace_service = WorkspaceService(session)
+        audit_service = EventStoreService(session)
+
+        # CapEx services
         proposal_service = CapExProposalService(session)
         budget_service = BudgetQueryService(session)
         approval_service = ApprovalQueryService(session)
@@ -184,6 +213,91 @@ class ToolRegistry:
                 description=ProposalWorkflowStepActionTool.description,
                 required_permissions=tuple(ProposalWorkflowStepActionTool.required_permissions),
                 instance=ProposalWorkflowStepActionTool(),
+            ),
+            # Core platform tools
+            ListUsersTool.name: ToolDescriptor(
+                name=ListUsersTool.name,
+                description=ListUsersTool.description,
+                required_permissions=tuple(ListUsersTool.required_permissions),
+                instance=ListUsersTool(user_service),
+            ),
+            GetUserDetailTool.name: ToolDescriptor(
+                name=GetUserDetailTool.name,
+                description=GetUserDetailTool.description,
+                required_permissions=tuple(GetUserDetailTool.required_permissions),
+                instance=GetUserDetailTool(user_service),
+            ),
+            ListRolesTool.name: ToolDescriptor(
+                name=ListRolesTool.name,
+                description=ListRolesTool.description,
+                required_permissions=tuple(ListRolesTool.required_permissions),
+                instance=ListRolesTool(role_service),
+            ),
+            GetRoleDetailTool.name: ToolDescriptor(
+                name=GetRoleDetailTool.name,
+                description=GetRoleDetailTool.description,
+                required_permissions=tuple(GetRoleDetailTool.required_permissions),
+                instance=GetRoleDetailTool(role_service),
+            ),
+            GetUserRolesTool.name: ToolDescriptor(
+                name=GetUserRolesTool.name,
+                description=GetUserRolesTool.description,
+                required_permissions=tuple(GetUserRolesTool.required_permissions),
+                instance=GetUserRolesTool(role_service),
+            ),
+            ListDepartmentsTool.name: ToolDescriptor(
+                name=ListDepartmentsTool.name,
+                description=ListDepartmentsTool.description,
+                required_permissions=tuple(ListDepartmentsTool.required_permissions),
+                instance=ListDepartmentsTool(department_service),
+            ),
+            GetDepartmentDetailTool.name: ToolDescriptor(
+                name=GetDepartmentDetailTool.name,
+                description=GetDepartmentDetailTool.description,
+                required_permissions=tuple(GetDepartmentDetailTool.required_permissions),
+                instance=GetDepartmentDetailTool(department_service),
+            ),
+            GetDepartmentMembersTool.name: ToolDescriptor(
+                name=GetDepartmentMembersTool.name,
+                description=GetDepartmentMembersTool.description,
+                required_permissions=tuple(GetDepartmentMembersTool.required_permissions),
+                instance=GetDepartmentMembersTool(department_service),
+            ),
+            ListWorkspacesTool.name: ToolDescriptor(
+                name=ListWorkspacesTool.name,
+                description=ListWorkspacesTool.description,
+                required_permissions=tuple(ListWorkspacesTool.required_permissions),
+                instance=ListWorkspacesTool(workspace_service),
+            ),
+            GetWorkspaceDetailTool.name: ToolDescriptor(
+                name=GetWorkspaceDetailTool.name,
+                description=GetWorkspaceDetailTool.description,
+                required_permissions=tuple(GetWorkspaceDetailTool.required_permissions),
+                instance=GetWorkspaceDetailTool(workspace_service),
+            ),
+            QueryAuditLogsTool.name: ToolDescriptor(
+                name=QueryAuditLogsTool.name,
+                description=QueryAuditLogsTool.description,
+                required_permissions=tuple(QueryAuditLogsTool.required_permissions),
+                instance=QueryAuditLogsTool(audit_service),
+            ),
+            GetUserActivityTool.name: ToolDescriptor(
+                name=GetUserActivityTool.name,
+                description=GetUserActivityTool.description,
+                required_permissions=tuple(GetUserActivityTool.required_permissions),
+                instance=GetUserActivityTool(audit_service),
+            ),
+            CheckUserPermissionsTool.name: ToolDescriptor(
+                name=CheckUserPermissionsTool.name,
+                description=CheckUserPermissionsTool.description,
+                required_permissions=tuple(CheckUserPermissionsTool.required_permissions),
+                instance=CheckUserPermissionsTool(self._permission_service),
+            ),
+            ListPermissionsTool.name: ToolDescriptor(
+                name=ListPermissionsTool.name,
+                description=ListPermissionsTool.description,
+                required_permissions=tuple(ListPermissionsTool.required_permissions),
+                instance=ListPermissionsTool(self._permission_service),
             ),
         }
 
@@ -418,6 +532,7 @@ class ToolRegistry:
         playbook_id: Optional[UUID] = None,
         locale: Optional[str] = None,
         request_id: Optional[str] = None,
+        row_context: Optional[Dict[str, Any]] = None,
     ) -> ToolContext:
         return ToolContext(
             user_id=user_id,
@@ -426,4 +541,5 @@ class ToolRegistry:
             playbook_id=playbook_id,
             locale=locale,
             request_id=request_id,
+            row_context=row_context,
         )

@@ -5,7 +5,6 @@ Production-ready service for handling chat interactions with AI assistants.
 Provides context-aware responses for business workflows and data queries.
 """
 
-import asyncio
 import json
 import logging
 from typing import Any, Dict, List, Optional, Type
@@ -15,12 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
-from core_platform.services.redis import LLMContextService, chat_cache
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger
 from ai_platform.agents.tools import ToolContext, ToolExecutionError, ToolRegistry
 from ai_platform.agents.playbook_agent import PlaybookAgentRegistry
 from ai_platform.agents.playbooks import CapExPlaybookAgent
+from ai_platform.agents.unified_agent import UnifiedAgent
 from ai_platform.llm_gateway import create_llm_client
 from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
 
@@ -28,30 +27,58 @@ logger = get_logger(__name__)
 
 _chat_llm_client_cache: Optional[LLMClient] = None
 
+
 class ChatServiceError(Exception):
-    """Domain-specific exception with standardized metadata."""
+    """Exception raised by ChatService for errors during chat processing."""
 
     def __init__(
         self,
         message: str,
         *,
-        code: str = "CHAT_SERVICE_ERROR",
-        status_code: int = 500,
+        code: Optional[str] = None,
         details: Optional[Dict[str, Any]] = None,
-    ) -> None:
+    ):
         super().__init__(message)
-        self.message = message
-        self.code = code
-        self.status_code = status_code
+        self.code = code or "CHAT_SERVICE_ERROR"
         self.details = details or {}
 
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "message": self.message,
-            "code": self.code,
-            "status_code": self.status_code,
-            "details": self.details,
-        }
+
+def _map_agent_type_to_playbook(agent_type: str, current_module: Optional[str] = None) -> Optional[str]:
+    """
+    Map frontend agent_type to backend playbook identifier.
+
+    Mapping Rules:
+    - CapEx modules (aop, proposal, budget, approval) → "capex"
+    - Explicit "capex" → "capex"
+    - "platform" → "platform"
+    - "general" or missing → None (indicates UnifiedAgent for account-level)
+
+    Args:
+        agent_type: Frontend agent type identifier (e.g., "aop", "proposal", "capex", "platform", "general")
+        current_module: Optional current module for additional context
+
+    Returns:
+        Playbook ID string ("capex", "platform") or None (for UnifiedAgent)
+    """
+    if not agent_type or agent_type == "general":
+        return None
+
+    agent_type_lower = agent_type.lower()
+
+    # CapEx playbook modules
+    if agent_type_lower in ("aop", "proposal", "budget", "approval") or agent_type_lower == "capex":
+        return "capex"
+
+    # Platform tools
+    if agent_type_lower == "platform":
+        return "platform"
+
+    # If current_module is provided and is a CapEx module, use CapEx playbook
+    if current_module and current_module.lower() in ("aop", "proposal", "budget", "approval"):
+        return "capex"
+
+    # Default to None (UnifiedAgent for account-level)
+    return None
 
 
 def _get_default_chat_llm_client() -> LLMClient:
@@ -88,13 +115,15 @@ class ChatResponse:
         suggestions: Optional[List[str]] = None,
         actions: Optional[List[Dict[str, Any]]] = None,
         metadata: Optional[Dict[str, Any]] = None,
-        dynamic_components: Optional[List[Dict[str, Any]]] = None
+        dynamic_components: Optional[List[Dict[str, Any]]] = None,
+        applied_filters: Optional[Dict[str, Any]] = None,
     ):
         self.message = message
         self.suggestions = suggestions or []
         self.actions = actions or []
         self.metadata = metadata or {}
         self.dynamic_components = dynamic_components or []
+        self.applied_filters = applied_filters
 
 
 class ChatService(BaseService):
@@ -118,9 +147,7 @@ class ChatService(BaseService):
         self._llm_client = llm_client
         self._playbook_agents: Optional[PlaybookAgentRegistry] = None
         self._tool_registry: Optional[ToolRegistry] = None
-        self._context_service: Optional[LLMContextService] = None
-        self._context_service_lock = asyncio.Lock()
-        self._chat_cache = chat_cache
+        self._unified_agent: Optional[UnifiedAgent] = None
 
         # Add ChatSessionService for database persistence
         from core_platform.services.chat.chat_session_service import ChatSessionService
@@ -146,6 +173,12 @@ class ChatService(BaseService):
             registry.register(CapExPlaybookAgent(self._get_tool_registry()))
             self._playbook_agents = registry
         return self._playbook_agents
+
+    def _get_unified_agent(self) -> UnifiedAgent:
+        """Get or create UnifiedAgent instance."""
+        if self._unified_agent is None:
+            self._unified_agent = UnifiedAgent(self._get_tool_registry())
+        return self._unified_agent
 
     def _build_tool_context(
         self,
@@ -217,20 +250,22 @@ class ChatService(BaseService):
         message: str,
         agent_type: str,
         user_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         account_id: UUID,
-        context: Optional[Dict[str, Any]] = None
+        context: Optional[Dict[str, Any]] = None,
+        session_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
         """
         Process a chat message and return AI response.
 
         Args:
             message: User's message
-            agent_type: Type[Any]of AI agent to use
+            agent_type: Type of AI agent to use
             user_id: ID of the user sending the message
-            # workspace_id: Current workspace context
+            workspace_id: Optional workspace context (None for account-level)
             account_id: Account for multi-tenant isolation
             context: Additional context (current page, entity data, etc.)
+            session_id: Optional chat session ID for persistence
 
         Returns:
             Dictionary with AI-generated response content and metadata
@@ -239,73 +274,46 @@ class ChatService(BaseService):
             "Processing chat message",
             extra={
                 "user_id": str(user_id),
-                "workspace_id": str(workspace_id),
+                "workspace_id": str(workspace_id) if workspace_id else None,
                 "account_id": str(account_id),
                 "agent_type": agent_type,
-                "message_length": len(message),
-                "request_id": self.request_id,
+                "session_id": str(session_id) if session_id else None,
+                "message_length": len(message)
             }
         )
 
-        # For MVP, use a simplified approach without workspace_id
-        # In production, you'd get workspace_id from user context
-        # workspace_id = account_id  # Temporary workaround
+        # Build context for AI
+        ai_context = await self._build_context(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            account_id=account_id,
+            additional_context=context,
+            agent_type=agent_type
+        )
 
-        try:
-            ai_context = await self._build_context(
-                user_id=user_id,
-                workspace_id=workspace_id,
-                account_id=account_id,
-                additional_context=context,
-                agent_type=agent_type
-            )
+        # Process message with AI
+        response = await self._process_with_ai(
+            message=message,
+            context=ai_context
+        )
 
-            response = await self._process_with_ai(
-                message=message,
-                context=ai_context
-            )
-
-            await self._log_interaction(
-                session=self.session,
-                user_id=user_id,
-                workspace_id=workspace_id,
-                message=message,
-                response=response.message
-            )
-        except ChatServiceError:
-            raise
-        except Exception as exc:
-            self.logger.error(
-                "CHAT: process_message failed",
-                exc_info=True,
-                extra={
-                    "user_id": str(user_id),
-                    "workspace_id": str(workspace_id),
-                    "account_id": str(account_id),
-                    "agent_type": agent_type,
-                },
-            )
-            raise ChatServiceError(
-                "Failed to process chat message",
-                code="CHAT_PROCESSING_FAILED",
-                details={"error": str(exc)},
-            ) from exc
+        # Log interaction for audit (with session_id if provided)
+        await self._log_interaction(
+            session=self.session,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            message=message,
+            response=response.message,
+            session_id=session_id
+        )
 
         # Return format expected by the router
         base_metadata = response.metadata if isinstance(response.metadata, dict) else {}
         response_metadata = dict(base_metadata)
+        dynamic_components = response_metadata.pop("dynamic_components", [])
 
-        # CRITICAL: dynamic_components is an attribute of ChatResponse, NOT in metadata
-        dynamic_components = response.dynamic_components or []
-
-        logger.info(
-            f"📊 CHAT_SERVICE: Preparing response dictionary"
-        )
-        
-        logger.info(
-            f"response_dynamic_components: {response.dynamic_components if response.dynamic_components else None}",
-            f"dynamic_components_count: {len(response.dynamic_components)}"
-        )
+        # Extract applied_filters if present (from agent result or metadata)
+        applied_filters = response.applied_filters or response_metadata.pop("applied_filters", None)
 
         response_metadata.update({
             "suggestions": response.suggestions,
@@ -313,22 +321,17 @@ class ChatService(BaseService):
             "agent_type": agent_type
         })
 
-        result_dict = {
+        result = {
             "content": response.message,
             "metadata": response_metadata,
-            "dynamic_components": dynamic_components
+            "dynamic_components": dynamic_components,
         }
 
-        logger.info(
-            f"✅ CHAT_SERVICE: Returning response dictionary",
-            extra={
-                "result_has_dynamic_components": "dynamic_components" in result_dict,
-                "dynamic_components_in_result": result_dict.get("dynamic_components"),
-                "dynamic_components_count": len(result_dict.get("dynamic_components", [])),
-            }
-        )
+        # Only add applied_filters if it exists and is non-empty
+        if applied_filters:
+            result["applied_filters"] = applied_filters
 
-        return result_dict
+        return result
 
     async def get_suggestions(
         self,
@@ -497,32 +500,6 @@ class ChatService(BaseService):
             locale=locale,
         )
 
-        cache_payload = {
-            "payload": payload,
-            "playbook_id": str(playbook_id) if playbook_id else None,
-            "locale": locale,
-        }
-        account_id_str = str(account_id)
-        workspace_id_str = str(workspace_id) if workspace_id else None
-
-        cached_tool_result = await self._get_cached_tool_result(
-            tool_name=tool_name,
-            payload=cache_payload,
-            account_id=account_id_str,
-            workspace_id=workspace_id_str,
-        )
-        if cached_tool_result is not None:
-            self.logger.info(
-                "CHAT: Returning cached tool result",
-                extra={
-                    "tool": tool_name,
-                    "user_id": str(user_id),
-                    "workspace_id": workspace_id_str,
-                    "request_id": self.request_id,
-                },
-            )
-            return {"success": True, "result": cached_tool_result, "cached": True}
-
         try:
             result = await self._get_tool_registry().execute(tool_name, payload, tool_context)
         except ToolExecutionError as exc:
@@ -533,40 +510,30 @@ class ChatService(BaseService):
                     "code": exc.code,
                     "details": exc.details,
                     "user_id": str(user_id),
-                    "workspace_id": workspace_id_str,
-                    "request_id": self.request_id,
+                    "workspace_id": str(workspace_id) if workspace_id else None,
                 },
             )
-            raise ChatServiceError(
-                str(exc),
-                code=exc.code or "TOOL_EXECUTION_ERROR",
-                status_code=400,
-                details={"tool": tool_name, "details": exc.details},
-            ) from exc
+            return {
+                "success": False,
+                "error": str(exc),
+                "code": exc.code,
+                "details": exc.details,
+            }
         except Exception as exc:  # pragma: no cover - unexpected failure path
             self.logger.exception(
                 "Unexpected tool execution error",
                 extra={
                     "tool": tool_name,
                     "user_id": str(user_id),
-                    "workspace_id": workspace_id_str,
-                    "request_id": self.request_id,
+                    "workspace_id": str(workspace_id) if workspace_id else None,
                 },
             )
-            raise ChatServiceError(
-                "Unexpected error during tool execution",
-                code="UNEXPECTED_TOOL_ERROR",
-                status_code=500,
-                details={"tool": tool_name, "error": str(exc)},
-            ) from exc
-
-        await self._set_cached_tool_result(
-            tool_name=tool_name,
-            payload=cache_payload,
-            account_id=account_id_str,
-            workspace_id=workspace_id_str,
-            result=result,
-        )
+            return {
+                "success": False,
+                "error": "Unexpected error during tool execution",
+                "code": "UNEXPECTED_TOOL_ERROR",
+                "details": {"error": str(exc)},
+            }
 
         return {"success": True, "result": result}
 
@@ -608,19 +575,51 @@ class ChatService(BaseService):
                 "account_id": str(parsed_account),
                 "workspace_id": str(parsed_workspace) if parsed_workspace else None,
                 "playbook_id": context.get("playbook_id"),
-                "request_id": self.request_id,
             },
         )
 
-        agent_result = await agent.maybe_handle(
-            message,
-            user_id=parsed_user,
-            account_id=parsed_account,
-            workspace_id=parsed_workspace,
-            playbook_id=_parse_uuid(context.get("playbook_id")),
-            locale=context.get("locale"),
-            request_id=self.request_id,
-        )
+        # Extract row_context for page/entity disambiguation
+        # agent_type and context contain page information
+        row_context = context.get("row_context") or {}
+        agent_type = context.get("agent_type", "general")
+
+        # Enhance row_context with agent_type and page metadata from context
+        # Frontend passes: context.current_page, context.current_module, agent_type
+        enhanced_row_context = dict(row_context)
+        if agent_type:
+            enhanced_row_context["agent_type"] = agent_type
+        # Extract page info from context (frontend passes current_page, current_module)
+        if context.get("current_page"):
+            enhanced_row_context["current_page"] = context.get("current_page")
+        if context.get("current_module"):
+            enhanced_row_context["current_module"] = context.get("current_module")
+        # Also check for page_type if frontend passes it
+        if context.get("page_type"):
+            enhanced_row_context["page_type"] = context.get("page_type")
+
+        # Handle UnifiedAgent vs PlaybookAgent
+        if isinstance(agent, UnifiedAgent):
+            agent_result = await agent.handle(
+                message,
+                user_id=parsed_user,
+                account_id=parsed_account,
+                workspace_id=parsed_workspace,  # Typically None for account-level
+                locale=context.get("locale"),
+                request_id=self.request_id,
+                row_context=enhanced_row_context,
+            )
+        else:
+            # PlaybookAgent
+            agent_result = await agent.maybe_handle(
+                message,
+                user_id=parsed_user,
+                account_id=parsed_account,
+                workspace_id=parsed_workspace,
+                playbook_id=_parse_uuid(context.get("playbook_id")),
+                locale=context.get("locale"),
+                request_id=self.request_id,
+                row_context=enhanced_row_context,
+            )
         if agent_result:
             self.logger.info(
                 "🛠️ CHAT: Playbook agent matched intent and executed a tool",
@@ -630,17 +629,6 @@ class ChatService(BaseService):
                     "workspace_id": str(parsed_workspace) if parsed_workspace else None,
                     "playbook_id": context.get("playbook_id"),
                     "auto_tool": agent_result.metadata.get("tools") if agent_result.metadata else None,
-                    "request_id": self.request_id,
-                }
-            )
-            self.logger.info(
-                "✅ CHAT_SERVICE: Playbook agent returned result",
-                extra={
-                    "has_message": bool(agent_result.message),
-                    "has_metadata": bool(agent_result.metadata),
-                    "has_dynamic_components": bool(agent_result.dynamic_components),
-                    "dynamic_components": agent_result.dynamic_components,
-                    "dynamic_components_count": len(agent_result.dynamic_components) if agent_result.dynamic_components else 0,
                 }
             )
         else:
@@ -651,28 +639,65 @@ class ChatService(BaseService):
                     "account_id": str(parsed_account),
                     "workspace_id": str(parsed_workspace) if parsed_workspace else None,
                     "playbook_id": context.get("playbook_id"),
-                    "request_id": self.request_id,
                 }
             )
         if agent_result:
-            self.logger.info(
-                "🎨 CHAT_SERVICE: Creating ChatResponse from agent_result",
-                extra={
-                    "agent_result_dynamic_components": agent_result.dynamic_components,
-                    "dynamic_components_count": len(agent_result.dynamic_components) if agent_result.dynamic_components else 0,
-                }
-            )
+            # Include applied_filters in metadata if available
+            metadata = agent_result.metadata or {}
+            if agent_result.applied_filters:
+                metadata["applied_filters"] = agent_result.applied_filters
+
             return ChatResponse(
                 message=agent_result.message,
-                metadata=agent_result.metadata or {},
+                metadata=metadata,
                 dynamic_components=agent_result.dynamic_components or [],
+                applied_filters=agent_result.applied_filters,
             )
         return None
 
-    def _resolve_playbook_agent(self, context: Dict[str, Any]):
+    def _resolve_agent(self, context: Dict[str, Any]):
+        """
+        Resolve the appropriate agent based on context.
+
+        Returns:
+            UnifiedAgent for account-level queries (playbook_id=None, workspace_id=None)
+            PlaybookAgent for workspace-level queries (playbook_id set)
+        """
+        # Extract agent_type and current_module from context
+        agent_type = context.get("agent_type", "general")
+        current_module = context.get("current_module")
+        workspace_id = _parse_uuid(context.get("workspace_id"))
         playbook_id = context.get("playbook_id")
+
+        # Map agent_type to playbook_id
+        mapped_playbook_id = _map_agent_type_to_playbook(agent_type, current_module)
+
+        # If workspace_id is None (account-level) and playbook_id is None, use UnifiedAgent
+        if workspace_id is None and (mapped_playbook_id is None or playbook_id is None):
+            return self._get_unified_agent()
+
+        # Otherwise, use playbook agent
+        # Use mapped_playbook_id if available, otherwise use playbook_id from context (if string)
+        final_playbook_id = mapped_playbook_id
+        if final_playbook_id is None and playbook_id:
+            # If playbook_id is a UUID string, convert to playbook identifier
+            # For now, assume playbook_id in context might be a string identifier
+            if isinstance(playbook_id, str) and playbook_id not in ("capex", "platform", "default"):
+                # It's likely a UUID, try to map based on context
+                final_playbook_id = _map_agent_type_to_playbook(agent_type, current_module) or "default"
+            else:
+                final_playbook_id = playbook_id
+
         agent_registry = self._get_playbook_agents()
-        return agent_registry.get(playbook_id)
+        return agent_registry.get(final_playbook_id or "default")
+
+    def _resolve_playbook_agent(self, context: Dict[str, Any]):
+        """
+        Legacy method for backward compatibility.
+
+        Deprecated: Use _resolve_agent() instead.
+        """
+        return self._resolve_agent(context)
 
     async def _process_with_llm(
         self,
@@ -687,21 +712,11 @@ class ChatService(BaseService):
                 "user_id": context.get("user_id"),
                 "workspace_id": context.get("workspace_id"),
                 "playbook_id": context.get("playbook_id"),
-                "request_id": self.request_id,
             }
         )
 
         conversation_id = f"chat_{context.get('user_id')}_{context.get('workspace_id')}"
         chat_history = await self._get_chat_history(conversation_id)
-        playbook_id_str = context.get("playbook_id")
-        account_id_str = context.get("account_id")
-        workspace_id_str = context.get("workspace_id")
-
-        history_digest = [
-            {"role": entry.get("role"), "content": entry.get("content")}
-            for entry in chat_history[-5:]
-            if entry.get("content")
-        ]
 
         history_lines: List[str] = []
         for entry in chat_history[-10:]:
@@ -711,6 +726,12 @@ class ChatService(BaseService):
                 history_lines.append(f"{role}: {content}")
         history_text = "\n".join(history_lines) if history_lines else "(No prior conversation.)"
 
+        try:
+            context_snapshot = json.dumps(context, default=str, indent=2)
+        except TypeError:
+            serializable_context = {k: str(v) for k, v in context.items()}
+            context_snapshot = json.dumps(serializable_context, indent=2)
+
         tool_section = self._format_tool_instructions(context.get("tool_catalog", []))
 
         prompt_parts = [
@@ -718,20 +739,15 @@ class ChatService(BaseService):
             "enterprise workflow and CapEx knowledge. Cite system capabilities when relevant.",
         ]
 
-        playbook_agent = self._resolve_playbook_agent(context)
-        system_prompt_chunks = playbook_agent.get_system_prompt() if playbook_agent else []
-        prompt_parts.extend(system_prompt_chunks)
+        agent = self._resolve_agent(context)
+        # UnifiedAgent doesn't have get_system_prompt, but PlaybookAgent does
+        if hasattr(agent, "get_system_prompt"):
+            system_prompt = agent.get_system_prompt()
+            if system_prompt:
+                prompt_parts.extend(system_prompt)
 
         if tool_section:
             prompt_parts.append(f"Available Tools:\n{tool_section}")
-
-        cache_context_snapshot = {
-            "history": history_digest,
-            "tool_catalog": context.get("tool_catalog", []),
-            "system_prompt": system_prompt_chunks,
-        }
-        if context.get("page_context"):
-            cache_context_snapshot["page_context"] = context["page_context"]
 
         prompt_parts.append(f"Conversation History:\n{history_text}")
         prompt_parts.append(f"User: {message}\nAssistant:")
@@ -739,7 +755,7 @@ class ChatService(BaseService):
         prompt = "\n\n".join(prompt_parts)
 
         auto_tool_response = await self._auto_execute_tool_from_intent(
-            message, context, playbook_agent
+            message, context, agent
         )
         if auto_tool_response:
             self.logger.info(
@@ -748,36 +764,9 @@ class ChatService(BaseService):
                     "user_id": context.get("user_id"),
                     "workspace_id": context.get("workspace_id"),
                     "playbook_id": context.get("playbook_id"),
-                    "request_id": self.request_id,
                 }
             )
             return auto_tool_response
-
-        cached_llm_response = await self._get_cached_llm_response(
-            playbook_id=playbook_id_str,
-            account_id=account_id_str,
-            workspace_id=workspace_id_str,
-            message=message,
-            context_snapshot=cache_context_snapshot,
-        )
-        if cached_llm_response:
-            metadata = cached_llm_response.get("metadata", {}) or {}
-            metadata = {**metadata, "cached_response": True}
-            self.logger.info(
-                "CHAT: Returning cached LLM response",
-                extra={
-                    "user_id": context.get("user_id"),
-                    "workspace_id": context.get("workspace_id"),
-                    "playbook_id": context.get("playbook_id"),
-                    "request_id": self.request_id,
-                },
-            )
-            return ChatResponse(
-                message=cached_llm_response.get("message", ""),
-                suggestions=cached_llm_response.get("suggestions", []),
-                actions=cached_llm_response.get("actions", []),
-                metadata=metadata,
-            )
 
         self.logger.info(
             "🤖 CHAT: Falling back to LLM gateway",
@@ -787,8 +776,7 @@ class ChatService(BaseService):
                 "workspace_id": context.get("workspace_id"),
                 "playbook_id": context.get("playbook_id"),
                 "llm_used": True,
-                "response_type": "llm_gateway",
-                "request_id": self.request_id,
+                "response_type": "llm_gateway"
             }
         )
 
@@ -832,21 +820,6 @@ class ChatService(BaseService):
             "response_type": "llm_gateway",
             "conversation_id": conversation_id
         }
-
-        response_payload = {
-            "message": output_message,
-            "suggestions": suggestions,
-            "actions": [],
-            "metadata": metadata,
-        }
-        await self._set_cached_llm_response(
-            playbook_id=playbook_id_str,
-            account_id=account_id_str,
-            workspace_id=workspace_id_str,
-            message=message,
-            context_snapshot=cache_context_snapshot,
-            response_payload=response_payload,
-        )
 
         return ChatResponse(
             message=output_message,
@@ -953,7 +926,7 @@ class ChatService(BaseService):
         self,
         session: AsyncSession,
         user_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         message: str,
         response: str,
         session_id: Optional[UUID] = None
@@ -1076,19 +1049,6 @@ class ChatService(BaseService):
                 data=response
             )
 
-        except ChatServiceError as exc:
-            status = (
-                ServiceResultStatus.SERVER_ERROR
-                if exc.status_code >= 500
-                else ServiceResultStatus.VALIDATION_ERROR
-            )
-            return ServiceResult(
-                success=False,
-                status=status,
-                message=exc.message,
-                errors=[exc.code],
-                data=exc.details,
-            )
         except Exception as e:
             logger.error(f"Unexpected error in process_message_clean: {e}", exc_info=True)
             return ServiceResult(
@@ -1358,131 +1318,22 @@ class ChatService(BaseService):
                 errors=["Internal server error"]
             )
 
-    async def _get_cached_tool_result(self, *, tool_name: str, payload: Dict[str, Any], account_id: str, workspace_id: Optional[str]) -> Optional[Dict[str, Any]]:
-        try:
-            return await self._chat_cache.get_tool_result(
-                tool_name=tool_name,
-                payload=payload,
-                account_id=account_id,
-                workspace_id=workspace_id,
-            )
-        except Exception as exc:  # pragma: no cover - defensive
-            self.logger.warning(
-                "CACHE_READ_FAILED",
-                exc_info=True,
-                extra={
-                    "kind": "tool",
-                    "tool": tool_name,
-                    "account_id": account_id,
-                    "workspace_id": workspace_id,
-                    "request_id": self.request_id,
-                    "error": str(exc),
-                },
-            )
-            return None
-
-    async def _set_cached_tool_result(self, *, tool_name: str, payload: Dict[str, Any], account_id: str, workspace_id: Optional[str], result: Dict[str, Any]) -> None:
-        try:
-            await self._chat_cache.set_tool_result(
-                tool_name=tool_name,
-                payload=payload,
-                account_id=account_id,
-                workspace_id=workspace_id,
-                result=result,
-            )
-        except Exception as exc:  # pragma: no cover - defensive
-            self.logger.warning(
-                "CACHE_STORE_FAILED",
-                exc_info=True,
-                extra={
-                    "kind": "tool",
-                    "tool": tool_name,
-                    "account_id": account_id,
-                    "workspace_id": workspace_id,
-                    "request_id": self.request_id,
-                    "error": str(exc),
-                },
-            )
-
-    async def _get_cached_llm_response(self, *, playbook_id: Optional[str], account_id: Optional[str], workspace_id: Optional[str], message: str, context_snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        try:
-            return await self._chat_cache.get_llm_response(
-                playbook_id=playbook_id,
-                account_id=account_id,
-                workspace_id=workspace_id,
-                message=message,
-                context_snapshot=context_snapshot,
-            )
-        except Exception as exc:  # pragma: no cover - defensive
-            self.logger.warning(
-                "CACHE_READ_FAILED",
-                exc_info=True,
-                extra={
-                    "kind": "llm",
-                    "playbook_id": playbook_id,
-                    "account_id": account_id,
-                    "workspace_id": workspace_id,
-                    "request_id": self.request_id,
-                    "error": str(exc),
-                },
-            )
-            return None
-
-    async def _set_cached_llm_response(self, *, playbook_id: Optional[str], account_id: Optional[str], workspace_id: Optional[str], message: str, context_snapshot: Dict[str, Any], response_payload: Dict[str, Any]) -> None:
-        try:
-            await self._chat_cache.set_llm_response(
-                playbook_id=playbook_id,
-                account_id=account_id,
-                workspace_id=workspace_id,
-                message=message,
-                context_snapshot=context_snapshot,
-                response_payload=response_payload,
-            )
-        except Exception as exc:  # pragma: no cover - defensive
-            self.logger.warning(
-                "CACHE_STORE_FAILED",
-                exc_info=True,
-                extra={
-                    "kind": "llm",
-                    "playbook_id": playbook_id,
-                    "account_id": account_id,
-                    "workspace_id": workspace_id,
-                    "request_id": self.request_id,
-                    "error": str(exc),
-                },
-            )
-
-
-    async def _get_llm_context_service(self) -> Optional[LLMContextService]:
-        """Lazily initialize and cache the LLM context service."""
-        if self._context_service is not None:
-            return self._context_service
-
-        async with self._context_service_lock:
-            if self._context_service is not None:
-                return self._context_service
-
-            service = LLMContextService()
-            initialized = await service.initialize()
-            if not initialized:
-                self.logger.error("Failed to initialize LLMContextService")
-                return None
-
-            self._context_service = service
-            return self._context_service
-
     async def _get_chat_history(self, conversation_id: str) -> List[Dict[str, str]]:
         """Get chat history for a conversation using Redis context service"""
         try:
-            context_service = await self._get_llm_context_service()
-            if not context_service:
-                return []
+            from core_platform.services.redis import LLMContextService
 
+            context_service = LLMContextService()
+            await context_service.initialize()
+
+            # Get conversation context
             context = await context_service.get_conversation_context(conversation_id)
 
             if not context:
+                await context_service.close()
                 return []
 
+            # Convert context messages to LangChain format
             chat_history = []
             for msg in context.messages:
                 if msg.role == "user":
@@ -1490,6 +1341,7 @@ class ChatService(BaseService):
                 elif msg.role == "assistant":
                     chat_history.append({"role": "ai", "content": msg.content})
 
+            await context_service.close()
             self.logger.info(f"💾 CHAT: Retrieved {len(chat_history)} messages from Redis for {conversation_id}")
             return chat_history
 
@@ -1500,16 +1352,20 @@ class ChatService(BaseService):
     async def _save_chat_interaction(self, conversation_id: str, user_message: str, assistant_response: str):
         """Save chat interaction to Redis for conversation continuity"""
         try:
-            context_service = await self._get_llm_context_service()
-            if not context_service:
-                return
+            from core_platform.services.redis import LLMContextService
 
+            context_service = LLMContextService()
+            await context_service.initialize()
+
+            # Save the interaction
             success = await context_service.update_conversation_context(
                 conversation_id=conversation_id,
                 user_message=user_message,
                 assistant_response=assistant_response,
                 system_prompt="You are a helpful business assistant for SynteraIQ."
             )
+
+            await context_service.close()
 
             if success:
                 self.logger.info(f"💾 CHAT: Saved interaction to Redis for {conversation_id}")
@@ -1518,7 +1374,6 @@ class ChatService(BaseService):
 
         except Exception as e:
             self.logger.error(f"Error saving chat interaction for {conversation_id}: {e}")
-
 
 
 def _auto_execute_tool_from_intent(message: str, context: Dict[str, Any]) -> Optional[ChatResponse]:

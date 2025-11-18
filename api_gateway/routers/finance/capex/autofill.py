@@ -5,6 +5,7 @@ CapEx Autofill Router - AI-powered document extraction and form filling.
 
 import time
 import logging
+from pathlib import Path
 from typing import Optional, List
 
 from fastapi import APIRouter, Depends, File, UploadFile, Form, HTTPException, status
@@ -29,6 +30,17 @@ from ai_platform.core.document_ingestion import DocumentIngestionService
 
 
 logger = logging.getLogger(__name__)
+
+# Supported file formats for autofill
+SUPPORTED_FORMATS = {
+    "application/pdf": "PDF",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "DOCX",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "XLSX",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PPTX",
+    "text/plain": "TXT",
+}
+
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".pptx", ".txt"}
 
 
 async def get_document_ingestion_service() -> DocumentIngestionService:
@@ -95,6 +107,31 @@ async def autofill(
             detail="Combined file size exceeds 100MB limit"
         )
 
+    # EARLY FILE TYPE VALIDATION - reject unsupported formats before processing
+    for file in files:
+        filename = file.filename or "unknown"
+        content_type = file.content_type or ""
+
+        # Check file extension
+        file_ext = Path(filename).suffix.lower()
+        if file_ext not in SUPPORTED_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Unsupported file type: {filename}. "
+                    f"Supported formats: PDF (.pdf), DOCX (.docx), XLSX (.xlsx), PPTX (.pptx), TXT (.txt). "
+                    f"Please convert your file to one of these formats."
+                )
+            )
+
+        # Check content type if provided (optional check - extension is primary)
+        if content_type and content_type not in SUPPORTED_FORMATS:
+            logger.warning(
+                f"Content type mismatch for {filename}: {content_type} (extension: {file_ext})"
+            )
+            # Don't reject based on content type alone (browsers can misreport)
+            # Extension check is the primary validation
+
     # Validate request data using contract
     try:
         request_data = AutoFillRequest(
@@ -128,10 +165,18 @@ async def autofill(
         logger.info(f"📋 Request context: proposal_type={proposal_type}, category={category}, priority={priority}, field={field}")
 
         # Normalize documents via shared ingestion service
-        documents_payloads = await document_ingestion_service.normalize(
-            files=files,
-            additional_context=additional_context,
-        )
+        # This enforces structure extraction - will raise ValueError if extraction fails
+        try:
+            documents_payloads = await document_ingestion_service.normalize(
+                files=files,
+                additional_context=additional_context,
+            )
+        except ValueError as e:
+            # Structure extraction failed - provide clear error message
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(e)
+            ) from e
         for payload in documents_payloads:
             logger.info("📝 Raw text preview for %s: %s...", payload.filename, payload.raw_text[:500])
 

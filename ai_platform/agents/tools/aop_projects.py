@@ -29,6 +29,7 @@ class ListAOPProjectsOutput(ToolOutput):
     items: List[Dict[str, Any]]
     total: int
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListAOPProjectsTool(BaseTool):
@@ -63,41 +64,22 @@ class ListAOPProjectsTool(BaseTool):
 
         data = result.data or {}
         items = [project_to_summary(project) for project in data.get("items", [])]
+
+        # Capture applied filters for UI display
+        applied_filters = {
+            k: v for k, v in {
+                "search_term": payload.search_term,
+                "fiscal_year": payload.fiscal_year,
+                "department_id": str(payload.department_id) if payload.department_id else None,
+            }.items() if v is not None
+        }
+
         return ListAOPProjectsOutput(
             items=items,
             total=data.get("total", len(items)),
             metadata=result.metadata or {},
+            applied_filters=applied_filters if applied_filters else None,
         )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower_message = message.lower()
-        action_words = ("list", "show", "view", "display", "see", "find")
-        if (
-            "project" not in lower_message
-            and "aop" not in lower_message
-        ) or not any(word in lower_message for word in action_words):
-            return None
-
-        payload: Dict[str, Any] = {}
-        fiscal_year = extract_first_fiscal_year(lower_message)
-        if fiscal_year:
-            payload["fiscal_year"] = fiscal_year
-
-        search_term = extract_phrase_after(
-            message,
-            "projects",
-            stop_words={"for", "in", "from", "with", "status", "budget"},
-        )
-        if not search_term:
-            search_term = extract_phrase_after(
-                message,
-                "for",
-                stop_words={"projects", "project", "in", "status", "budget"},
-            )
-        if search_term:
-            payload["search_term"] = search_term
-
-        return payload
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None
@@ -130,6 +112,7 @@ class GetAOPProjectStatusSummaryInput(ToolInput):
 class GetAOPProjectStatusSummaryOutput(ToolOutput):
     summary: Dict[str, Any]
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetAOPProjectStatusSummaryTool(BaseTool):
@@ -165,37 +148,6 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
 
         data = result.data or {}
         return GetAOPProjectStatusSummaryOutput(summary=data, metadata=result.metadata or {})
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "project" not in lower or not any(
-            keyword in lower for keyword in ("status", "summary", "health", "overview")
-        ):
-            return None
-
-        payload: Dict[str, Any] = {}
-
-        fiscal_year = extract_first_fiscal_year(lower)
-        if fiscal_year:
-            payload["fiscal_year_filter"] = fiscal_year
-
-        department = extract_phrase_after(
-            message,
-            "department",
-            stop_words={"status", "summary", "projects", "for", "in", "overview"},
-        )
-        if department:
-            payload["department_filter"] = department
-
-        status_term = extract_phrase_after(
-            message,
-            "status",
-            stop_words={"summary", "overview", "for", "of", "in"},
-        )
-        if status_term:
-            payload["status_filter"] = status_term.split()[0]
-
-        return payload
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         summary = result.get("summary") if isinstance(result, dict) else None

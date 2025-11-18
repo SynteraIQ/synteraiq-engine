@@ -944,3 +944,266 @@ class DepartmentService(BaseService):
         except Exception as e:
             logger.error(f"Error in get_or_create_by_name for '{department_name}': {e}", exc_info=True)
             raise
+
+    # ========================================================================
+    # Tool-Specific Methods (for AI Platform Integration)
+    # ========================================================================
+
+    async def list_departments_with_result(
+        self,
+        *,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        search_term: Optional[str] = None,
+        parent_department_id: Optional[UUID] = None,
+        limit: int = 50
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        List departments with filtering (optimized for tool usage).
+
+        Args:
+            account_id: Account ID
+            workspace_id: Optional workspace filter (for future use)
+            search_term: Search by name or code
+            parent_department_id: Filter by parent department
+            limit: Maximum results
+
+        Returns:
+            ServiceResult with list of departments
+        """
+        try:
+            # Use existing list_departments method
+            result = await self.list_departments(
+                account_id=account_id,
+                page=1,
+                page_size=limit,
+                search=search_term,
+                is_active=True,
+                parent_id=parent_department_id
+            )
+
+            if not result.success or not result.data:
+                return result
+
+            items = result.data.get("items", [])
+            
+            # Serialize departments
+            departments_data = []
+            for dept_dict in items:
+                departments_data.append({
+                    "id": str(dept_dict.get("id")),
+                    "code": dept_dict.get("code"),
+                    "name": dept_dict.get("name"),
+                    "description": dept_dict.get("description"),
+                    "parent_id": str(dept_dict.get("parent_id")) if dept_dict.get("parent_id") else None,
+                    "manager_id": str(dept_dict.get("manager_id")) if dept_dict.get("manager_id") else None,
+                    "member_count": dept_dict.get("member_count", 0),
+                    "is_active": dept_dict.get("is_active", True),
+                })
+
+            return ServiceResult.success_result(
+                message=f"Found {len(departments_data)} departments",
+                data={
+                    "departments": departments_data,
+                    "total_count": result.data.get("pagination", {}).get("total_count", len(departments_data)),
+                },
+                metadata={
+                    "account_id": str(account_id),
+                    "search_term": search_term,
+                    "parent_department_id": str(parent_department_id) if parent_department_id else None,
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to list departments: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list departments",
+                errors=[str(exc)],
+                metadata={}
+            )
+
+    async def get_department_detail_with_result(
+        self,
+        *,
+        department_id: Optional[UUID] = None,
+        department_name: Optional[str] = None,
+        account_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get detailed information about a department.
+
+        Args:
+            department_id: Department ID
+            department_name: Department name
+            account_id: Account context
+
+        Returns:
+            ServiceResult with department details including members and sub-departments
+        """
+        try:
+            if not department_id and not department_name:
+                return ServiceResult.error_result(
+                    message="Either department_id or department_name is required",
+                    errors=["Missing identifier"],
+                    metadata={}
+                )
+
+            # Fetch department
+            if department_id:
+                result = await self.find_by_account(account_id, department_id)
+                department = result.data if result.success else None
+            else:
+                # Look up by name
+                result = await self.find_by_name(account_id, department_name)
+                department = result.data if result.success else None
+
+            if not department:
+                return ServiceResult.error_result(
+                    message="Department not found",
+                    errors=["Department does not exist"],
+                    metadata={"department_id": str(department_id) if department_id else None, "department_name": department_name}
+                )
+
+            # Get members
+            from core_platform.repositories.core.department_membership import DepartmentMembershipRepository
+            from core_platform.repositories.core.user import UserRepository
+            
+            membership_repo = DepartmentMembershipRepository(self.session)
+            user_repo = UserRepository(self.session)
+            
+            # Get member count
+            member_count = await membership_repo.count_users(department.id, active_only=True)
+            
+            # Get members with user details
+            memberships = await membership_repo.list_users_in_department(
+                department_id=department.id,
+                active_only=True
+            )
+            
+            members_data = []
+            for membership in memberships[:10]:  # Limit to first 10 for performance
+                if membership.user_id:
+                    user = await user_repo.get_by_id(membership.user_id)
+                    if user:
+                        members_data.append({
+                            "id": str(user.id),
+                            "email": user.email,
+                            "full_name": f"{user.first_name} {user.last_name}" if user.first_name and user.last_name else user.email,
+                            "role": membership.role,
+                        })
+
+            # Get sub-departments
+            sub_depts_result = await self.list_departments(
+                account_id=account_id,
+                page=1,
+                page_size=100,
+                parent_id=department.id
+            )
+            
+            sub_departments_data = []
+            if sub_depts_result.success and sub_depts_result.data:
+                for sub_dept_dict in sub_depts_result.data.get("items", []):
+                    sub_departments_data.append({
+                        "id": str(sub_dept_dict.get("id")),
+                        "name": sub_dept_dict.get("name"),
+                        "code": sub_dept_dict.get("code"),
+                    })
+
+            department_detail = {
+                "id": str(department.id),
+                "code": department.code,
+                "name": department.name,
+                "description": department.description,
+                "parent_id": str(department.parent_id) if department.parent_id else None,
+                "manager_id": str(department.manager_id) if department.manager_id else None,
+                "is_active": department.is_active,
+                "created_at": department.created_at.isoformat() if department.created_at else None,
+            }
+
+            return ServiceResult.success_result(
+                message="Department details retrieved successfully",
+                data={
+                    "department": department_detail,
+                    "members": members_data,
+                    "sub_departments": sub_departments_data,
+                    "member_count": member_count,
+                },
+                metadata={
+                    "department_id": str(department.id),
+                    "sub_department_count": len(sub_departments_data),
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to get department detail: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get department details",
+                errors=[str(exc)],
+                metadata={}
+            )
+
+    async def get_department_members_with_result(
+        self,
+        *,
+        department_id: UUID,
+        include_sub_departments: bool = False
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get all members of a department.
+
+        Args:
+            department_id: Department ID
+            include_sub_departments: Include members from sub-departments
+
+        Returns:
+            ServiceResult with list of members
+        """
+        try:
+            from core_platform.repositories.core.department_membership import DepartmentMembershipRepository
+            from core_platform.repositories.core.user import UserRepository
+            
+            membership_repo = DepartmentMembershipRepository(self.session)
+            user_repo = UserRepository(self.session)
+            
+            # Get memberships
+            memberships = await membership_repo.list_users_in_department(
+                department_id=department_id,
+                active_only=True
+            )
+            
+            members_data = []
+            for membership in memberships:
+                if membership.user_id:
+                    user = await user_repo.get_by_id(membership.user_id)
+                    if user:
+                        members_data.append({
+                            "id": str(user.id),
+                            "email": user.email,
+                            "full_name": f"{user.first_name} {user.last_name}" if user.first_name and user.last_name else user.email,
+                            "role": membership.role,
+                            "status": membership.status,
+                        })
+
+            # TODO: Implement sub-department member collection if include_sub_departments is True
+            if include_sub_departments:
+                logger.warning("Sub-department member inclusion not yet implemented")
+
+            return ServiceResult.success_result(
+                message=f"Found {len(members_data)} members",
+                data={
+                    "members": members_data,
+                    "total_count": len(members_data),
+                },
+                metadata={
+                    "department_id": str(department_id),
+                    "include_sub_departments": include_sub_departments,
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to get department members: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get department members",
+                errors=[str(exc)],
+                metadata={}
+            )

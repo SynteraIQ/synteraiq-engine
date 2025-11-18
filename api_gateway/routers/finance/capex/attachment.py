@@ -42,33 +42,68 @@ def transform_attachments_to_response(attachments: List[Any]) -> List[Dict[str, 
 
 
 # ============================================================================
-# Download Attachment
+# Download Attachment (Presigned URL or Direct Download)
 # ============================================================================
 @router.get("/{attachment_id}/download")
 async def download_attachment(
     attachment_id: UUID,
+    expiration: Optional[int] = Query(3600, ge=300, le=86400, description="URL expiration in seconds (5 min - 24 hours)"),
     # Authentication only - READ is public to all authenticated users
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
-) -> FileResponse:
-    """Download an attachment file."""
+):
+    """
+    Download an attachment file or get a presigned URL.
+
+    For S3-stored files, returns a JSON response with a presigned download URL.
+    For locally-stored files, returns the file directly via FileResponse.
+
+    Response (S3):
+        {
+            "download_url": "https://s3.amazonaws.com/...",
+            "filename": "document.pdf",
+            "content_type": "application/pdf",
+            "file_size": 12345,
+            "expires_in": 3600,
+            "storage_type": "s3"
+        }
+
+    Response (Local): FileResponse with binary content
+    """
 
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
         service_class=AttachmentService,
-        method_name="get_attachment_file",
+        method_name="generate_download_url",
         attachment_id=attachment_id,
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id
+        workspace_id=current_user.workspace_id,
+        expiration=expiration
     )
 
     if not service_result.success:
+        error_code = service_result.errors[0] if service_result.errors else "DOWNLOAD_ERROR"
+        status_code = 404 if error_code in ["ATTACHMENT_NOT_FOUND", "FILE_NOT_FOUND"] else 403 if error_code == "UNAUTHORIZED" else 500
         raise HTTPException(
-            status_code=404,
-            detail={"message": "Attachment not found", "code": "NOT_FOUND"}
+            status_code=status_code,
+            detail={"message": service_result.message, "code": error_code}
         )
 
+    storage_type = service_result.data.get("storage_type")
+
+    # For S3 files, return presigned URL in JSON
+    if storage_type == "s3":
+        return AttachmentMapper.to_presigned_url_dict({
+            "download_url": service_result.data.get("download_url"),
+            "filename": service_result.data.get("filename"),
+            "content_type": service_result.data.get("content_type"),
+            "file_size": service_result.data.get("file_size"),
+            "expires_in_seconds": service_result.data.get("expires_in", expiration),
+            "storage_type": "s3"
+        })
+
+    # For local files, return FileResponse
     file_path = service_result.data.get("file_path")
     filename = service_result.data.get("filename", "attachment")
     content_type = service_result.data.get("content_type", "application/octet-stream")

@@ -2075,6 +2075,242 @@ class UserService(BaseService):
                 metadata={'user_id': str(user_id)}
             )
 
+    async def list_users_with_result(
+        self,
+        *,
+        account_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None,
+        status: Optional[str] = None,
+        search_term: Optional[str] = None,
+        role_id: Optional[UUID] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        List users with optional filtering.
+
+        Args:
+            account_id: Filter by account
+            workspace_id: Filter by workspace
+            department_id: Filter by department
+            status: Filter by status (active, inactive, pending)
+            search_term: Search by name or email
+            role_id: Filter by assigned role
+            limit: Maximum results
+            offset: Pagination offset
+
+        Returns:
+            ServiceResult with list of users
+        """
+        try:
+            user_repo = UserRepository(self.session)
+            
+            # Build filters based on scope
+            if workspace_id:
+                users = await user_repo.get_users_by_workspace(
+                    workspace_id=workspace_id,
+                    status=UserStatus(status) if status else None,
+                    role_id=role_id,
+                    limit=limit,
+                    offset=offset
+                )
+            elif account_id:
+                users = await user_repo.get_users_by_account(
+                    account_id=account_id,
+                    status=UserStatus(status) if status else None,
+                    role_id=role_id,
+                    limit=limit,
+                    offset=offset
+                )
+            else:
+                # No scope provided - return error for security
+                return ServiceResult.error_result(
+                    message="Either account_id or workspace_id is required",
+                    errors=["Missing scope filter"],
+                    metadata={}
+                )
+            
+            # Filter by department if specified
+            if department_id:
+                users = [
+                    u for u in users
+                    if any(dm.department_id == department_id for dm in u.department_memberships)
+                ]
+            
+            # Filter by search term if specified
+            if search_term:
+                search_lower = search_term.lower()
+                users = [
+                    u for u in users
+                    if search_lower in u.email.lower() or
+                       (u.first_name and search_lower in u.first_name.lower()) or
+                       (u.last_name and search_lower in u.last_name.lower())
+                ]
+            
+            # Serialize users
+            user_data = []
+            for user in users:
+                user_data.append({
+                    "id": str(user.id),
+                    "email": user.email,
+                    "first_name": user.first_name,
+                    "last_name": user.last_name,
+                    "full_name": f"{user.first_name} {user.last_name}" if user.first_name and user.last_name else user.email,
+                    "status": user.status.value if isinstance(user.status, UserStatus) else str(user.status),
+                    "created_at": user.created_at.isoformat() if user.created_at else None,
+                    "role_count": len(user.user_roles) if user.user_roles else 0,
+                    "department_count": len(user.department_memberships) if user.department_memberships else 0,
+                })
+            
+            return ServiceResult.success_result(
+                message=f"Found {len(user_data)} users",
+                data={
+                    "users": user_data,
+                    "total_count": len(user_data),
+                    "offset": offset,
+                    "limit": limit,
+                },
+                metadata={
+                    "account_id": str(account_id) if account_id else None,
+                    "workspace_id": str(workspace_id) if workspace_id else None,
+                    "department_id": str(department_id) if department_id else None,
+                    "filters_applied": {
+                        "status": status,
+                        "search_term": search_term,
+                        "role_id": str(role_id) if role_id else None,
+                    }
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to list users: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list users",
+                errors=[str(exc)],
+                metadata={}
+            )
+
+    async def get_user_detail_with_result(
+        self,
+        *,
+        user_id: Optional[UUID] = None,
+        email: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get detailed information about a user.
+
+        Args:
+            user_id: User ID to look up
+            email: Email address to look up
+
+        Returns:
+            ServiceResult with user details including roles, departments, workspaces, permissions
+        """
+        try:
+            if not user_id and not email:
+                return ServiceResult.error_result(
+                    message="Either user_id or email is required",
+                    errors=["Missing identifier"],
+                    metadata={}
+                )
+
+            user_repo = UserRepository(self.session)
+            
+            # Fetch user
+            if user_id:
+                user = await user_repo.get_by_id(user_id)
+            else:
+                user = await user_repo.get_by_email(email)
+            
+            if not user:
+                return ServiceResult.error_result(
+                    message="User not found",
+                    errors=["User does not exist"],
+                    metadata={"user_id": str(user_id) if user_id else None, "email": email}
+                )
+            
+            # Collect all permissions from roles
+            permissions_set = set()
+            roles_data = []
+            
+            for user_role in user.user_roles:
+                if not user_role.role:
+                    continue
+                
+                roles_data.append({
+                    "id": str(user_role.role.id),
+                    "name": user_role.role.name,
+                    "slug": user_role.role.slug,
+                    "scope": user_role.role.scope,
+                })
+                
+                # Collect permissions from this role
+                if user_role.role.role_permissions:
+                    for role_perm in user_role.role.role_permissions:
+                        if role_perm.permission:
+                            permissions_set.add(role_perm.permission.key)
+            
+            # Collect departments
+            departments_data = []
+            for dept_membership in user.department_memberships:
+                if dept_membership.status == 'active' and dept_membership.department:
+                    departments_data.append({
+                        "id": str(dept_membership.department.id),
+                        "name": dept_membership.department.name,
+                        "slug": dept_membership.department.slug,
+                        "role": dept_membership.role,
+                    })
+            
+            # Collect workspaces
+            workspaces_data = []
+            for ws_membership in user.workspace_memberships:
+                if ws_membership.status == 'active' and ws_membership.workspace:
+                    workspaces_data.append({
+                        "id": str(ws_membership.workspace.id),
+                        "name": ws_membership.workspace.name,
+                        "slug": ws_membership.workspace.slug,
+                    })
+            
+            # Build user detail response
+            user_detail = {
+                "id": str(user.id),
+                "email": user.email,
+                "first_name": user.first_name,
+                "last_name": user.last_name,
+                "full_name": f"{user.first_name} {user.last_name}" if user.first_name and user.last_name else user.email,
+                "status": user.status.value if isinstance(user.status, UserStatus) else str(user.status),
+                "created_at": user.created_at.isoformat() if user.created_at else None,
+                "updated_at": user.updated_at.isoformat() if user.updated_at else None,
+                "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+            }
+            
+            return ServiceResult.success_result(
+                message="User details retrieved successfully",
+                data={
+                    "user": user_detail,
+                    "roles": roles_data,
+                    "departments": departments_data,
+                    "workspaces": workspaces_data,
+                    "permissions": sorted(list(permissions_set)),
+                },
+                metadata={
+                    "user_id": str(user.id),
+                    "role_count": len(roles_data),
+                    "department_count": len(departments_data),
+                    "workspace_count": len(workspaces_data),
+                    "permission_count": len(permissions_set),
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to get user detail: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get user details",
+                errors=[str(exc)],
+                metadata={}
+            )
+
     async def _send_welcome_email(
         self,
         user: User,

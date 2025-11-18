@@ -19,6 +19,7 @@ class CapExPlaybookAgent(PlaybookAgent):
         return [
             "CapEx assistant guidance:",
             "• `list_proposals` when the user references proposals (pending, approved, rejected, draft, or created-by-me).",
+            "• `get_proposal_detail` when the user asks about a specific proposal's details and you know its id or proposal number (e.g., CEO_OFFICE-2025-006).",
             "• `list_approvals` for any request about approvals, queues, or \"my approvals\" (non-workflow questions).",
             "• `list_aop_projects` to show AOP project rosters, optionally filtered by search, department, or fiscal year.",
             "• `get_aop_project_status_summary` when users ask about overall project status/health or portfolio performance.",
@@ -30,6 +31,13 @@ class CapExPlaybookAgent(PlaybookAgent):
             "• `list_budget_movements` to explain budget transfers, reservations, or reallocations.",
             "• `get_aop_upload_history` for questions about AOP budget file uploads or their outcomes.",
             "• `list_approval_matrices` to describe approval configuration/matrix details.",
+            "",
+            "Filter extraction guidelines:",
+            "• Extract filters from natural language: 'active' → status:active, 'in Engineering' → department:Engineering",
+            "• Support refinement: 'now show only X' adds filters, 'remove X filter' removes them",
+            "• Status values: pending_approval, approved, rejected, draft, on_hold, cancelled",
+            "• All tools return applied filters for UI display as removable chips",
+            "",
             "If workspace context is missing, default to account-level scope; status keywords should map to service-friendly values (pending→pending_approval).",
         ]
 
@@ -51,6 +59,9 @@ class CapExPlaybookAgent(PlaybookAgent):
             playbook_id=playbook_id,
             locale=locale,
             request_id=request_id,
+            # Try to pass row context if present in message context downstream.
+            # The ChatService will add it into the 'context' dict passed to agents.
+            row_context=(None),
         )
 
         special = await self._handle_pending_approvals(message, tool_context)

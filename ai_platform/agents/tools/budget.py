@@ -99,26 +99,51 @@ class GetBudgetSummaryTool(BaseTool):
                 )
             )
 
+        # Capture applied filters for UI display
+        applied_filters = {
+            k: v for k, v in {
+                "fiscal_year": payload.fiscal_year,
+                "department_id": str(payload.department_id) if payload.department_id else None,
+                "budget_type": payload.budget_type if payload.budget_type != "capex" else None,
+            }.items() if v is not None
+        }
+
         return GetBudgetSummaryOutput(
             allocations=allocations,
             summary=summary,
             total_count=total_count,
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
+            applied_filters=applied_filters if applied_filters else None,
         )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
+    async def extract_filters(self, message: str, context: ToolContext) -> Dict[str, Any]:
+        """
+        Override to handle fiscal_year vs fiscal_year_filter mismatch.
+
+        Budget filter schema uses fiscal_year_filter, but this tool uses fiscal_year.
+        Also handles "latest" / "current" keywords.
+        """
+        # First try base implementation for department filters
+        filters = await super().extract_filters(message, context)
+
+        # Convert fiscal_year_filter to fiscal_year if present
+        if "fiscal_year_filter" in filters:
+            filters["fiscal_year"] = filters.pop("fiscal_year_filter")
+
+        # Handle "latest", "current", "recent" keywords
         lower = message.lower()
-        if "budget" not in lower or not any(
-            token in lower for token in ("summary", "allocation", "overview")
-        ):
-            return None
+        if any(word in lower for word in ("latest", "current", "recent")):
+            # Ensure we use current year for "latest"
+            filters["fiscal_year"] = datetime.utcnow().year
+        elif "fiscal_year" not in filters:
+            # If no year specified and no "latest", check if we should default
+            # Only default if match_intent would have matched this query
+            if "budget" in lower and any(token in lower for token in ("summary", "allocation", "overview")):
+                fiscal_year = extract_first_fiscal_year(lower)
+                filters["fiscal_year"] = fiscal_year if fiscal_year else datetime.utcnow().year
 
-        fiscal_year = extract_first_fiscal_year(lower)
-        if fiscal_year is None:
-            fiscal_year = datetime.utcnow().year
-
-        return {"fiscal_year": fiscal_year}
+        return filters
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         summary = result.get("summary") if isinstance(result, dict) else None
@@ -157,6 +182,7 @@ class GetProjectBudgetOutput(ToolOutput):
     total_matches: int
     query: str
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetProjectBudgetTool(BaseTool):
@@ -201,34 +227,23 @@ class GetProjectBudgetTool(BaseTool):
         matched_projects = [project_to_summary(p) for p in projects if matches(p)]
         primary_project = matched_projects[0] if matched_projects else (project_to_summary(projects[0]) if projects else None)
 
+        # Capture applied filters for UI display
+        applied_filters = {
+            k: v for k, v in {
+                "project_name": payload.project_name,
+                "status": payload.status,
+                "fiscal_year": payload.fiscal_year,
+            }.items() if v is not None
+        }
+
         return GetProjectBudgetOutput(
             primary_project=primary_project,
             candidates=matched_projects[:10],
             total_matches=len(matched_projects) if matched_projects else len(projects),
             query=payload.project_name,
             metadata=result.metadata or {},
+            applied_filters=applied_filters if applied_filters else None,
         )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "project" not in lower or "budget" not in lower:
-            return None
-
-        name = extract_phrase_after(
-            message,
-            "project",
-            stop_words={"budget", "summary", "status", "pending", "for", "details"},
-        )
-        if not name:
-            name = extract_phrase_after(message, "for", stop_words={"budget", "summary"})
-        if not name:
-            return None
-
-        payload: Dict[str, Any] = {"project_name": name}
-        fiscal_year = extract_first_fiscal_year(lower)
-        if fiscal_year:
-            payload["fiscal_year"] = fiscal_year
-        return payload
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         project = result.get("primary_project") if isinstance(result, dict) else None
@@ -279,6 +294,7 @@ class GetDepartmentBudgetOutput(ToolOutput):
     totals: Dict[str, Any]
     total_projects: int
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetDepartmentBudgetTool(BaseTool):
@@ -342,25 +358,6 @@ class GetDepartmentBudgetTool(BaseTool):
             metadata=result.metadata or {},
         )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "department" not in lower or "budget" not in lower:
-            return None
-
-        department = extract_phrase_after(
-            message,
-            "department",
-            stop_words={"budget", "summary", "status", "for", "details"},
-        )
-        if not department:
-            return None
-
-        payload: Dict[str, Any] = {"department_name": department}
-        fiscal_year = extract_first_fiscal_year(lower)
-        if fiscal_year:
-            payload["fiscal_year"] = fiscal_year
-        return payload
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         totals = result.get("totals") if isinstance(result, dict) else None
         projects = result.get("projects") if isinstance(result, dict) else None
@@ -406,6 +403,7 @@ class ListWorkspaceProjectsOutput(ToolOutput):
     projects: List[Dict[str, Any]]
     total: int
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListWorkspaceProjectsTool(BaseTool):
@@ -449,18 +447,6 @@ class ListWorkspaceProjectsTool(BaseTool):
             metadata=result.metadata or {},
         )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        action_words = ("list", "show", "view", "display", "see", "find")
-        if "project" not in lower or not any(word in lower for word in action_words):
-            return None
-
-        payload: Dict[str, Any] = {}
-        fiscal_year = extract_first_fiscal_year(lower)
-        if fiscal_year:
-            payload["fiscal_year"] = fiscal_year
-        return payload
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         projects = result.get("projects") if isinstance(result, dict) else None
         if not projects:
@@ -489,6 +475,7 @@ class GetWorkspaceBudgetSummaryInput(ToolInput):
 class GetWorkspaceBudgetSummaryOutput(ToolOutput):
     summary: Dict[str, Any]
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetWorkspaceBudgetSummaryTool(BaseTool):
@@ -526,19 +513,6 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
             summary=result.data or {},
             metadata=result.metadata or {},
         )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "budget" not in lower or not any(
-            term in lower for term in ("workspace", "overall", "total")
-        ):
-            return None
-
-        payload: Dict[str, Any] = {}
-        fiscal_year = extract_first_fiscal_year(lower)
-        if fiscal_year:
-            payload["fiscal_year_filter"] = fiscal_year
-        return payload
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         summary = result.get("summary") if isinstance(result, dict) else None
@@ -585,6 +559,7 @@ class GetAOPUploadHistoryOutput(ToolOutput):
     total_count: int
     pagination: Dict[str, Any]
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetAOPUploadHistoryTool(BaseTool):
@@ -629,21 +604,6 @@ class GetAOPUploadHistoryTool(BaseTool):
             pagination=pagination,
             metadata=result.metadata or {},
         )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "upload" not in lower:
-            return None
-
-        payload: Dict[str, Any] = {}
-        fiscal_year = extract_first_fiscal_year(lower)
-        if fiscal_year:
-            payload["fiscal_year"] = fiscal_year
-        if "failed" in lower:
-            payload["status"] = "failed"
-        elif "successful" in lower or "completed" in lower:
-            payload["status"] = "success"
-        return payload
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         history = result.get("history") if isinstance(result, dict) else None
