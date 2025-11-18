@@ -28,6 +28,7 @@ class ListBudgetMovementsOutput(ToolOutput):
     movements: List[Dict[str, Any]]
     total: int
     metadata: Dict[str, Any] = {}
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListBudgetMovementsTool(BaseTool):
@@ -76,25 +77,6 @@ class ListBudgetMovementsTool(BaseTool):
                 "has_more": data.get("has_more", False),
             },
         )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "budget" not in lower or not any(
-            word in lower for word in ("movement", "transfer", "shift", "reallocation", "reservation")
-        ):
-            return None
-
-        payload: Dict[str, Any] = {}
-
-        movement_type = extract_phrase_after(
-            message,
-            "movement",
-            stop_words={"for", "on", "in", "of", "type"},
-        )
-        if movement_type:
-            payload["movement_type"] = movement_type.split()[0]
-
-        return payload
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         movements = result.get("movements") if isinstance(result, dict) else None

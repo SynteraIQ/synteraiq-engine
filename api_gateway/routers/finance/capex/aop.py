@@ -270,6 +270,7 @@ async def upload_aop_file(
     file: UploadFile = File(..., description="AOP Excel file"),
     fiscal_year: Optional[int] = Form(None, description="Fiscal year override"),
     version_note: Optional[str] = Form(None, description="Version notes"),
+    update_mode: Optional[str] = Form("incremental", description="Update strategy: incremental (preserve existing years), replace (delete all, replace), hybrid (update existing + add new, preserve others)"),
     _: bool = Depends(PermissionChecker("capex.project.create")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -285,6 +286,11 @@ async def upload_aop_file(
     5. Return upload summary
 
     File Format: Excel with columns mapped in aop_column_mapping.json
+
+    Update Mode:
+    - incremental (default): Only add/update years in upload (preserve existing years not in file)
+    - replace: Delete all existing years, replace with years from upload file
+    - hybrid: Update existing years + add new ones, preserve others not in upload
     """
     handler = ServiceHandler(session, current_user)
 
@@ -299,13 +305,23 @@ async def upload_aop_file(
         )
         currency_unit = 'lakhs'
 
+    # Validate update_mode
+    ALLOWED_UPDATE_MODES = ('incremental', 'replace', 'hybrid')
+    if update_mode not in ALLOWED_UPDATE_MODES:
+        logger.warning(
+            f"Invalid update_mode '{update_mode}', defaulting to 'incremental'. "
+            f"Allowed values: {ALLOWED_UPDATE_MODES}"
+        )
+        update_mode = 'incremental'
+
     logger.info(
         f"AOP Upload initiated\n"
         f"  File: {file.filename}\n"
         f"  User: {current_user.email}\n"
         f"  Playbook: {playbook_slug}\n"
         f"  Fiscal Year: {fiscal_year or 'from file'}\n"
-        f"  Currency Unit: {currency_unit}"
+        f"  Currency Unit: {currency_unit}\n"
+        f"  Update Mode: {update_mode}"
     )
 
     try:
@@ -324,7 +340,7 @@ async def upload_aop_file(
                 status_code=404
             )
 
-        # Process upload with validated currency_unit
+        # Process upload with validated currency_unit and update_mode
         result = await handler.execute_service(
             service_class=AOPUploadService,
             method_name="upload_aop",
@@ -336,7 +352,8 @@ async def upload_aop_file(
             fiscal_year=fiscal_year,
             version_note=version_note,
             workspace_id=ctx.workspace_id,
-            currency_unit=currency_unit  # Validated currency unit from account settings
+            currency_unit=currency_unit,  # Validated currency unit from account settings
+            update_mode=update_mode  # Update strategy for existing projects
         )
 
         if not result.success:

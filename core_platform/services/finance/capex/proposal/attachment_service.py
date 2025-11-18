@@ -986,3 +986,121 @@ class AttachmentService(BaseService):
                     "failed": len(failed_uploads)
                 }
             )
+
+    async def generate_download_url(
+        self,
+        attachment_id: UUID,
+        account_id: UUID,
+        workspace_id: UUID,
+        expiration: int = 3600
+    ) -> ServiceResult:
+        """
+        Generate a presigned download URL for an attachment.
+
+        Args:
+            attachment_id: UUID of the attachment
+            account_id: Account ID for authorization
+            workspace_id: Workspace ID for authorization
+            expiration: URL expiration time in seconds (default 1 hour)
+
+        Returns:
+            ServiceResult with presigned URL data
+        """
+        try:
+            # Fetch the attachment
+            attachment = await self._attachment_repo.get_by_id(attachment_id)
+
+            if not attachment:
+                return ServiceResult.error_result(
+                    message="Attachment not found",
+                    errors=["ATTACHMENT_NOT_FOUND"]
+                )
+
+            # Verify account/workspace access
+            if attachment.account_id != account_id:
+                return ServiceResult.error_result(
+                    message="Access denied",
+                    errors=["UNAUTHORIZED"]
+                )
+
+            if workspace_id and attachment.workspace_id != workspace_id:
+                return ServiceResult.error_result(
+                    message="Access denied",
+                    errors=["UNAUTHORIZED"]
+                )
+
+            # Check if file is stored in S3 (has storage_path)
+            if not attachment.storage_path:
+                # Fall back to local file path for backward compatibility
+                if attachment.file_path and os.path.exists(attachment.file_path):
+                    return ServiceResult.success_result(
+                        data={
+                            "download_url": None,  # No presigned URL for local files
+                            "file_path": attachment.file_path,  # Router will use FileResponse
+                            "filename": attachment.file_name,
+                            "content_type": attachment.file_type,
+                            "file_size": attachment.file_size,
+                            "storage_type": "local"
+                        },
+                        message="Local file access",
+                        metadata={"is_local": True}
+                    )
+                else:
+                    return ServiceResult.error_result(
+                        message="File not found",
+                        errors=["FILE_NOT_FOUND"]
+                    )
+
+            # Generate presigned URL for S3
+            try:
+                from core_platform.services.iq_framework.components.storage import StorageFactory
+
+                # Initialize S3 storage
+                storage = StorageFactory.create_storage("s3")
+                presigned_url = storage.generate_presigned_url(
+                    file_path=attachment.storage_path,
+                    expiration=expiration,
+                    http_method="GET"
+                )
+
+                if not presigned_url:
+                    return ServiceResult.error_result(
+                        message="Failed to generate download URL",
+                        errors=["PRESIGNED_URL_GENERATION_FAILED"]
+                    )
+
+                logger.info(
+                    f"Generated presigned download URL for attachment {attachment_id} "
+                    f"(expires in {expiration}s)"
+                )
+
+                return ServiceResult.success_result(
+                    data={
+                        "download_url": presigned_url,
+                        "filename": attachment.file_name,
+                        "content_type": attachment.file_type,
+                        "file_size": attachment.file_size,
+                        "expires_in": expiration,
+                        "storage_type": "s3"
+                    },
+                    message="Presigned download URL generated",
+                    metadata={
+                        "attachment_id": str(attachment_id),
+                        "storage_path": attachment.storage_path,
+                        "expires_in": expiration
+                    }
+                )
+
+            except ImportError as e:
+                logger.error(f"Storage factory not available: {e}")
+                return ServiceResult.error_result(
+                    message="Storage configuration error",
+                    errors=["STORAGE_UNAVAILABLE"]
+                )
+
+        except Exception as e:
+            logger.error(f"Failed to generate download URL: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to generate download URL",
+                errors=[str(e)]
+            )

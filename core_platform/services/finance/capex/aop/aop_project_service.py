@@ -212,9 +212,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         fiscal_year=year_data['fiscal_year'],
                         planned=Decimal(str(year_data.get('planned', 0))),
                         approved=Decimal(str(year_data.get('approved', 0))),
-                        actuals_till_date=Decimal(str(year_data.get('actuals', 0))),
+                        actuals_till_date=Decimal(str(year_data.get('actuals_till_date', year_data.get('actuals', 0)))),  # Support both 'actuals' and 'actuals_till_date'
+                        estimate=Decimal(str(year_data.get('estimate', 0))),
                         likely=Decimal(str(year_data.get('likely', 0))),
-                        upload_unit=upload_unit,  # Dynamic from account settings (lakhs/crores/absolute)
+                        upload_unit=year_data.get('upload_unit', upload_unit),  # Use from year_data if provided, otherwise from project_data
                         created_by=user_id,
                         updated_by=user_id
                     )
@@ -593,7 +594,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         project_id: UUID,
         account_id: UUID,
         update_data: Dict[str, Any],
-        user_id: UUID
+        user_id: UUID,
+        update_strategy: str = "hybrid"
     ) -> ServiceResult[AOPProject]:
         """
         Update an AOP project using safe update mechanism.
@@ -603,6 +605,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             account_id: Account UUID for validation
             update_data: Update data dictionary
             user_id: User performing update
+            update_strategy: Strategy for year allocations update:
+                - "incremental": Only add/update years in upload (preserve existing)
+                - "replace": Delete all years, replace with upload years
+                - "hybrid" (default): Update existing years + add new ones, preserve others
 
         Returns:
             ServiceResult containing updated AOPProject if found
@@ -610,14 +616,18 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         try:
             # Log update attempt
             logger.info(
-                f"Updating AOP project {project_id}",
+                f"Updating AOP project {project_id}, strategy={update_strategy}",
                 extra={
                     'project_id': str(project_id),
                     'account_id': str(account_id),
                     'update_fields': list(update_data.keys()),
+                    'update_strategy': update_strategy,
                     'user_id': str(user_id)
                 }
             )
+
+            # Extract year_allocations before safe_update (special handling)
+            year_allocations = update_data.pop('year_allocations', None)
 
             # Use safe_update from mixin
             result = await self.safe_update(
@@ -627,29 +637,56 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 verify_ownership={'account_id': account_id}
             )
 
-            if result:
-                # Log successful update with audit trail
-                log_audit_trail(
-                    action="UPDATE",
-                    entity_type="AOPProject",
-                    entity_id=project_id,
-                    user_id=user_id,
-                    changes={
-                        "updated_fields": list(update_data.keys()),
-                        "project_no": result.project_no,
-                        "project_name": result.name
-                    }
-                )
-
-                return ServiceResult.success_result(
-                    message=f"AOP project {result.project_no} updated successfully",
-                    data=result
-                )
-            else:
+            if not result:
                 return ServiceResult.error_result(
                     message=f"AOP project {project_id} not found or access denied",
                     errors=["PROJECT_NOT_FOUND"]
                 )
+
+            # Handle year allocations with strategy
+            if year_allocations is not None:
+                await self._update_year_allocations(
+                    project_id=project_id,
+                    year_allocations=year_allocations,
+                    user_id=user_id,
+                    update_strategy=update_strategy
+                )
+
+                # Recalculate total budget from all years
+                updated_project = await self._project_repo.get_by_id(
+                    project_id,
+                    load_relationships=['years']
+                )
+                if updated_project:
+                    # Recalculate total budget (sum of all planned amounts)
+                    total_budget = sum(
+                        Decimal(str(year.planned or 0))
+                        for year in updated_project.years
+                    )
+                    logger.info(
+                        f"Recalculated total budget for project {project_id}: "
+                        f"₹{total_budget:,.2f} (from {len(updated_project.years)} years)"
+                    )
+                    result = updated_project
+
+            # Log successful update with audit trail
+            log_audit_trail(
+                action="UPDATE",
+                entity_type="AOPProject",
+                entity_id=project_id,
+                user_id=user_id,
+                changes={
+                    "updated_fields": list(update_data.keys()) + (['year_allocations'] if year_allocations else []),
+                    "update_strategy": update_strategy,
+                    "project_no": result.project_no,
+                    "project_name": result.name
+                }
+            )
+
+            return ServiceResult.success_result(
+                message=f"AOP project {result.project_no} updated successfully",
+                data=result
+            )
 
         except Exception as e:
             logger.error(f"Error updating AOP project: {e}", exc_info=True)
@@ -702,23 +739,90 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         self,
         project_id: UUID,
         year_allocations: List[Dict[str, Any]],
-        user_id: Optional[UUID]
+        user_id: Optional[UUID],
+        update_strategy: str = "hybrid"
     ) -> None:
         """
-        Update year allocations for a project using upsert (no duplicates).
+        Update year allocations for a project with strategy-based handling.
 
         Args:
             project_id: Project UUID
-            year_allocations: List of year allocation data
+            year_allocations: List of year allocation data from upload
             user_id: User performing update
+            update_strategy: Strategy for updating:
+                - "incremental": Only add/update years in upload (preserve existing)
+                - "replace": Delete all years, replace with upload years
+                - "hybrid" (default): Update existing years + add new ones, preserve others
         """
         # Get account_id from project (needed for year records)
-        project = await self._project_repo.get_by_id(project_id)
-        account_id = project.account_id if project else None
+        project = await self._project_repo.get_by_id(
+            project_id,
+            load_relationships=['years']
+        )
+        if not project:
+            logger.warning(f"Project {project_id} not found, skipping year allocation update")
+            return
 
-        # Use repository's bulk_upsert for clean insert/update handling
-        # This uses PostgreSQL's ON CONFLICT to handle duplicates gracefully
-        await self._year_repo.bulk_upsert(project_id, year_allocations, account_id)
+        account_id = project.account_id
+        existing_years = {year.fiscal_year: year for year in project.years}
+        upload_years = {year_data['fiscal_year']: year_data for year_data in year_allocations}
+
+        years_to_update = []
+        years_preserved = []
+        years_added = []
+        years_removed = []
+
+        if update_strategy == "replace":
+            # Delete all existing years, replace with upload years
+            for existing_year in existing_years.values():
+                if existing_year.fiscal_year not in upload_years:
+                    years_removed.append(existing_year.fiscal_year)
+                    await self._year_repo.delete_entity(existing_year.id)
+
+            # Add all upload years (will be created new)
+            years_to_update = list(upload_years.values())
+            years_added = list(upload_years.keys())
+
+        elif update_strategy == "incremental":
+            # Only update/add years that are in upload (preserve all others)
+            for fiscal_year, year_data in upload_years.items():
+                if fiscal_year in existing_years:
+                    years_to_update.append(year_data)
+                else:
+                    years_to_update.append(year_data)
+                    years_added.append(fiscal_year)
+
+            years_preserved = [
+                fy for fy in existing_years.keys()
+                if fy not in upload_years
+            ]
+
+        else:  # hybrid (default)
+            # Update existing years + add new ones, preserve others not in upload
+            for fiscal_year, year_data in upload_years.items():
+                if fiscal_year in existing_years:
+                    years_to_update.append(year_data)
+                else:
+                    years_to_update.append(year_data)
+                    years_added.append(fiscal_year)
+
+            years_preserved = [
+                fy for fy in existing_years.keys()
+                if fy not in upload_years
+            ]
+
+        # Perform bulk upsert for years to update/add
+        if years_to_update:
+            await self._year_repo.bulk_upsert(project_id, years_to_update, account_id)
+
+        # Log update summary
+        logger.info(
+            f"Year allocations updated for project {project_id} (strategy={update_strategy}):\n"
+            f"  Added: {len(years_added)} years {years_added}\n"
+            f"  Updated: {len(years_to_update) - len(years_added)} years\n"
+            f"  Preserved: {len(years_preserved)} years {years_preserved}\n"
+            f"  Removed: {len(years_removed)} years {years_removed}"
+        )
 
     async def delete_project(
         self,

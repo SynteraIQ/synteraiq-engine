@@ -96,7 +96,8 @@ class ChatSessionModel(BaseModel):
     """Model for a chat session"""
     id: UUID
     user_id: UUID
-    workspace_id: UUID
+    # workspace_id is optional to support account-level or global sessions
+    workspace_id: Optional[UUID] = None
     title: Optional[str] = None
     context_metadata: Optional[Dict[str, Any]] = None
     created_at: datetime
@@ -147,6 +148,21 @@ class ListChatSessionsResponse(BaseResponse):
     """Response for listing chat sessions"""
     sessions: List[ChatSessionModel]
     total: int = Field(..., description="Total count of sessions")
+
+
+class OpenContextSessionRequest(BaseModel):
+    """Request for opening a context-scoped chat session"""
+    context_type: str = Field(..., min_length=1, description="Type of context (e.g., proposal, approval)")
+    context_id: str = Field(..., min_length=1, description="Unique identifier for the context entity")
+    title: Optional[str] = Field(None, description="Friendly title for the context entity")
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata for the context")
+
+
+class OpenContextSessionResponse(BaseResponse):
+    """Response for opening a context-scoped chat session"""
+    session: ChatSessionModel
+    suggestions: List[str] = Field(default_factory=list, description="Context-aware suggestions")
+    context: Dict[str, Any] = Field(default_factory=dict, description="Echoed context payload")
 
 
 class GetChatSessionResponse(BaseResponse):

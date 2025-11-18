@@ -68,15 +68,6 @@ class ListApprovalMatricesTool(BaseTool):
 
         return ListApprovalMatricesOutput(items=items, total=len(items))
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "approval matrix" in lower or "approval matrices" in lower:
-            payload: Dict[str, Any] = {}
-            if "inactive" in lower or "all matrices" in lower:
-                payload["active_only"] = False
-            return payload
-        return None
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None
         if not items:

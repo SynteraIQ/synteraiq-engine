@@ -17,6 +17,7 @@ import io
 import csv
 import json
 import os
+import re
 import traceback
 from typing import List, Dict, Any, Optional, Set, Tuple
 from uuid import UUID, uuid4
@@ -88,6 +89,7 @@ class UploadSession:
     playbook_id: UUID  # NEW: Required playbook_id for traceability
     stage: ProcessingStage
     start_time: float
+    update_mode: str = 'incremental'  # Strategy for updating existing projects
     total_rows: int = 0
     processed_batches: List[BatchResult] = None
     project_ids_created: List[UUID] = None
@@ -200,13 +202,14 @@ class BatchProcessor:
                         project_no = project_data.get('project_no')
 
                         if project_data.get('_update_existing'):
-                            # Update existing project
+                            # Update existing project with strategy
                             existing_id = project_data.get('_existing_id')
                             update_result = await project_service.update_project(
                                 project_id=existing_id,
                                 account_id=upload_session.account_id,
                                 update_data=project_data,
-                                user_id=upload_session.user_id
+                                user_id=upload_session.user_id,
+                                update_strategy=upload_session.update_mode
                             )
 
                             if update_result.success:
@@ -232,7 +235,7 @@ class BatchProcessor:
                             if create_result.success:
                                 batch_result.created += 1
                                 upload_session.project_ids_created.append(create_result.data.id)
-                                self.logger.debug(f"Created project {project_no} in batch {batch_num}")
+                                self.logger.info(f"Created project {project_no} in batch {batch_num}")
                             else:
                                 batch_result.errors.append(f"Failed to create {project_no}: {create_result.message}")
                                 batch_result.skipped += 1
@@ -281,6 +284,10 @@ class AOPUploadService(BaseService):
         self.batch_processor = BatchProcessor(session, batch_size)
         self.mapping_loader = ColumnMappingLoader(session)
 
+        # Upload configuration (set during upload)
+        self.currency_unit = 'lakhs'
+        self.update_mode = 'incremental'
+
         # Configuration
         self._load_column_mapping()
 
@@ -302,7 +309,8 @@ class AOPUploadService(BaseService):
         fiscal_year: Optional[int] = None,
         version_note: Optional[str] = None,
         workspace_id: Optional[UUID] = None,
-        currency_unit: str = 'lakhs'  # NEW: Currency unit from account settings
+        currency_unit: str = 'lakhs',  # NEW: Currency unit from account settings
+        update_mode: str = 'incremental'  # NEW: Strategy for updating existing projects
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Enhanced upload with proper transaction boundaries.
@@ -317,11 +325,16 @@ class AOPUploadService(BaseService):
 
         Args:
             currency_unit: Unit for amount conversion ('lakhs', 'crores', 'absolute')
+            update_mode: Strategy for updating existing projects:
+                - "incremental" (default): Only add/update years in upload (preserve existing)
+                - "replace": Delete all years, replace with upload years
+                - "hybrid": Update existing years + add new ones, preserve others
         """
 
-        # Store currency_unit for this upload session
+        # Store currency_unit and update_mode for this upload session
         self.currency_unit = currency_unit
-        logger.info(f"Upload currency unit: {currency_unit}")
+        self.update_mode = update_mode
+        logger.info(f"Upload currency unit: {currency_unit}, update mode: {update_mode}")
 
         # Create upload session for tracking
         upload_session = UploadSession(
@@ -332,7 +345,8 @@ class AOPUploadService(BaseService):
             workspace_id=workspace_id,
             playbook_id=playbook_id,  # NEW: Pass playbook_id to session
             stage=ProcessingStage.PARSING,
-            start_time=time.time()
+            start_time=time.time(),
+            update_mode=update_mode  # Pass update mode to session
         )
 
         try:
@@ -579,7 +593,7 @@ class AOPUploadService(BaseService):
                 # Add fiscal_year if provided
                 if fiscal_year:
                     project_data['fiscal_year'] = fiscal_year
-                    self.logger.debug(f"Added fiscal_year {fiscal_year} to project {project_no}")
+                    self.logger.info(f"Added fiscal_year {fiscal_year} to project {project_no}")
 
                 validated_projects.append(project_data)
 
@@ -707,7 +721,14 @@ class AOPUploadService(BaseService):
                 config = json.load(f)
 
             self.COLUMN_MAPPING = config.get('column_mapping', {})
-            self.YEAR_PATTERNS = config.get('year_patterns', {}).get('field_types', {})
+            year_patterns_config = config.get('year_patterns', {})
+            self.YEAR_PATTERNS = year_patterns_config.get('field_types', {})
+            self.YEAR_COLUMN_PATTERNS = year_patterns_config.get('column_patterns', {}).get('fiscal_year_values', [])
+            self.TOTAL_PATTERNS = year_patterns_config.get('column_patterns', {}).get('total_patterns', [])
+            self.VALIDATION_RULES = config.get('validation_rules', {})
+            fiscal_year_range = self.VALIDATION_RULES.get('fiscal_year_range', {})
+            self.FISCAL_YEAR_PAST = fiscal_year_range.get('past_years', 1)
+            self.FISCAL_YEAR_FUTURE = fiscal_year_range.get('future_years', 7)
             self.boolean_values = config.get('boolean_values', {
                 'true': ['true', 'yes', 'y', '1', 'ok', 'done', 'issued', '✓', 'x', 'complete'],
                 'false': ['false', 'no', 'n', '0', 'pending', 'not issued', '-', 'incomplete']
@@ -756,6 +777,21 @@ class AOPUploadService(BaseService):
             'estimate': ['ESTIMATE', 'EST', 'FORECAST'],
             'likely': ['LIKELY', 'PROBABLE', 'EXPECTED']
         }
+        self.YEAR_COLUMN_PATTERNS = [
+            r"Value for\s*FY(\d{2,4})",
+            r"Value for\s*\nFY(\d{2,4})",
+            r"FY\s*(\d{2,4})\s*actual",
+            r"Previously Approved Value for FY(\d{2,4})",
+            r"FY(\d{2,4})\s*likely"
+        ]
+        self.TOTAL_PATTERNS = [
+            "Total for Current B. Plan",
+            "Previous Approved B. Plan Total",
+            "Bal Project Value",
+            "Balance"
+        ]
+        self.FISCAL_YEAR_PAST = 1
+        self.FISCAL_YEAR_FUTURE = 7
 
     # ==========================================================================
     # File Parsing Methods (same as original)
@@ -948,7 +984,15 @@ class AOPUploadService(BaseService):
         final_data['io_wbs_issued'] = extracted_data.get('io_wbs_issued', False)
         final_data['covered_in_mytp'] = extracted_data.get('covered_in_mytp', False)
 
-        # Extract year allocations
+        # Log project cost extraction
+        project_cost = final_data['total_budget']
+        logger.info(
+            f"Project cost extracted for row {row_num}: "
+            f"project_no={final_data['project_no']}, "
+            f"cost=₹{project_cost:,.2f} ({self.currency_unit})"
+        )
+
+        # Extract year allocations (pass total_budget as fallback)
         year_allocations = self._extract_year_allocations(row, final_data['total_budget'])
         final_data['year_allocations'] = year_allocations
 
@@ -963,11 +1007,29 @@ class AOPUploadService(BaseService):
     # ... (abbreviated for brevity)
 
     def _get_field(self, row: Dict[str, Any], field_names: list) -> Optional[str]:
-        """Get field value trying multiple column name variations"""
+        """
+        Get field value trying multiple column name variations.
+
+        Tries exact match first, then case-insensitive match.
+        """
+        # First try exact match (case-sensitive)
         for name in field_names:
             value = row.get(name)
             if value is not None and str(value).strip():
+                logger.debug(f"Matched field '{name}' (exact match) with value: {value}")
                 return str(value).strip()
+
+        # Then try case-insensitive match (common for Excel headers)
+        row_keys_upper = {str(k).upper(): k for k in row.keys()}
+        for name in field_names:
+            name_upper = str(name).upper()
+            if name_upper in row_keys_upper:
+                original_key = row_keys_upper[name_upper]
+                value = row.get(original_key)
+                if value is not None and str(value).strip():
+                    logger.debug(f"Matched field '{name}' (case-insensitive) from column '{original_key}' with value: {value}")
+                    return str(value).strip()
+
         return None
 
     def _parse_amount(self, value: Any, currency_unit: str = 'lakhs') -> Decimal:
@@ -1019,15 +1081,15 @@ class AOPUploadService(BaseService):
             if currency_unit == 'lakhs':
                 # 1 Lakh = 100,000
                 absolute_value = parsed_value * Decimal('100000')
-                logger.debug(f"Amount conversion (Lakhs): {parsed_value}L → {absolute_value:,.2f}")
+                logger.info(f"Amount conversion (Lakhs): {parsed_value}L → {absolute_value:,.2f}")
             elif currency_unit == 'crores':
                 # 1 Crore = 10,000,000
                 absolute_value = parsed_value * Decimal('10000000')
-                logger.debug(f"Amount conversion (Crores): {parsed_value}Cr → {absolute_value:,.2f}")
+                logger.info(f"Amount conversion (Crores): {parsed_value}Cr → {absolute_value:,.2f}")
             else:  # absolute (USD, EUR, GBP)
                 # No conversion needed
                 absolute_value = parsed_value
-                logger.debug(f"Amount conversion (Absolute): {parsed_value} → {absolute_value:,.2f}")
+                logger.info(f"Amount conversion (Absolute): {parsed_value} → {absolute_value:,.2f}")
 
             return absolute_value
         except (ValueError, InvalidOperation) as e:
@@ -1096,44 +1158,156 @@ class AOPUploadService(BaseService):
         return priority_map.get(value_lower, "MEDIUM")
 
     def _extract_year_allocations(self, row: Dict[str, Any], total_budget: Decimal) -> List[Dict[str, Any]]:
-        """Extract year allocations from row"""
+        """
+        Extract year allocations from row using config patterns.
+
+        Supports columns like:
+        - "Value for FY2025" → FY2025, type: planned
+        - "Previously Approved Value for FY2024" → FY2024, type: approved
+        - "FY2025 actual likely" → FY2025, type: actuals/likely
+        - "Bal Project Value" → Total (aggregate)
+        """
         years = {}
         current_year = datetime.now().year
+        year_range_start = current_year - self.FISCAL_YEAR_PAST
+        year_range_end = current_year + self.FISCAL_YEAR_FUTURE
+        key_upper = ""
 
-        # Look for year-specific columns
+        # Get field type keywords from config
+        planned_keywords = [kw.upper() for kw in self.YEAR_PATTERNS.get('planned', [])]
+        approved_keywords = [kw.upper() for kw in self.YEAR_PATTERNS.get('approved', [])]
+        actuals_keywords = [kw.upper() for kw in self.YEAR_PATTERNS.get('actuals', [])]
+        estimate_keywords = [kw.upper() for kw in self.YEAR_PATTERNS.get('estimate', [])]
+        likely_keywords = [kw.upper() for kw in self.YEAR_PATTERNS.get('likely', [])]
+
+        # First pass: Use regex patterns from config to extract years
+        logger.info(f"Starting year extraction from row with {len(row)} columns")
         for key, value in row.items():
-            if not key or not value:
+            if not key or value is None or value == '':
                 continue
 
-            key_upper = str(key).upper()
+            key_str = str(key).strip()
+            key_upper = key_str.upper()
+            logger.info(f"Processing column: '{key}' = {value}")
 
-            for year in range(current_year, current_year + 7):
-                patterns = [f'FY{year}', f'FY_{year}', f'FY-{year}', f'{year}']
+            # Check if this is a total/balance column (skip for year extraction)
+            # But don't skip "Project Cost" as it's the main cost field, not a year allocation
+            is_total = any(pattern.upper() in key_upper for pattern in self.TOTAL_PATTERNS)
+            # Also check if it's the main cost column (already extracted in _validate_row)
+            is_main_cost_column = any(
+                alias.upper() in key_upper
+                for alias in ['PROJECT COST', 'COST', 'BUDGET', 'TOTAL COST', 'TOTAL BUDGET']
+            ) and 'FY' not in key_upper and not any(str(year) in key_upper for year in range(year_range_start, year_range_end + 1))
 
-                for pattern in patterns:
-                    if pattern in key_upper:
-                        if year not in years:
-                            years[year] = {
-                                'fiscal_year': year,
-                                'currency': self._base_currency or 'USD',
-                                'exchange_rate': Decimal('1.0')
-                            }
+            if is_total or is_main_cost_column:
+                logger.debug(f"Skipping column '{key}' - identified as total/cost column, not year-specific")
+                continue
 
-                        if 'PLANNED' in key_upper or 'PLAN' in key_upper:
-                            years[year]['planned'] = self._parse_amount(value, self.currency_unit)
-                        elif 'APPROVED' in key_upper:
-                            years[year]['approved'] = self._parse_amount(value, self.currency_unit)
-                        elif 'ACTUAL' in key_upper:
-                            years[year]['actuals_till_date'] = self._parse_amount(value, self.currency_unit)
-                        else:
-                            years[year]['planned'] = self._parse_amount(value, self.currency_unit)
+            # Try regex patterns from config first (most specific)
+            fiscal_year = None
+            field_type = None
+
+            for pattern in self.YEAR_COLUMN_PATTERNS:
+                match = re.search(pattern, key_upper, re.IGNORECASE)
+                if match:
+                    year_str = match.group(1)
+                    # Convert 2-digit year to 4-digit (e.g., 25 -> 2025)
+                    if len(year_str) == 2:
+                        year_num = int(year_str)
+                        # Assume 2000s if < 50, else 1900s
+                        fiscal_year = 2000 + year_num if year_num < 50 else 1900 + year_num
+                    else:
+                        fiscal_year = int(year_str)
+                    break
+
+            # Fallback: Try simple patterns if regex didn't match
+            if not fiscal_year:
+                for year in range(year_range_start, year_range_end + 1):
+                    # Check for simple patterns: FY2025, FY_2025, FY-2025, 2025
+                    simple_patterns = [f'FY{year}', f'FY_{year}', f'FY-{year}', f'FY {year}', f'{year}']
+                    if any(pattern in key_upper for pattern in simple_patterns):
+                        fiscal_year = year
                         break
+
+            if not fiscal_year:
+                continue
+
+            # Validate fiscal year is in reasonable range
+            if fiscal_year < 2020 or fiscal_year > 2100:
+                logger.warning(f"Invalid fiscal year {fiscal_year} extracted from column '{key}', skipping")
+                continue
+
+            # Determine field type based on column name
+            # Check approved first (since "Previously Approved Value for FY2024" contains both approved and "Value for")
+            if any(kw in key_upper for kw in approved_keywords):
+                field_type = 'approved'
+                logger.info(f"Column '{key}' matched approved keywords")
+            elif any(kw in key_upper for kw in actuals_keywords):
+                # Check if both actuals and likely keywords present
+                if any(kw in key_upper for kw in likely_keywords):
+                    field_type = 'actuals'  # Prioritize actuals
+                else:
+                    field_type = 'actuals_till_date'
+                logger.info(f"Column '{key}' matched actuals keywords")
+            elif any(kw in key_upper for kw in estimate_keywords):
+                field_type = 'estimate'
+                logger.info(f"Column '{key}' matched estimate keywords")
+            elif any(kw in key_upper for kw in likely_keywords):
+                field_type = 'likely'
+                logger.info(f"Column '{key}' matched likely keywords")
+            elif any(kw in key_upper for kw in planned_keywords):
+                field_type = 'planned'
+                logger.info(f"Column '{key}' matched planned keywords: {[kw for kw in planned_keywords if kw in key_upper]}")
+            else:
+                # Default to planned if no field type detected (most common case)
+                field_type = 'planned'
+                logger.info(f"Column '{key}' defaulted to planned (no keyword match)")
+
+            # Initialize year record if not exists
+            if fiscal_year not in years:
+                years[fiscal_year] = {
+                    'fiscal_year': fiscal_year,
+                    'currency': self._base_currency or 'INR',
+                    'exchange_rate': Decimal('1.0'),
+                    'planned': Decimal('0'),
+                    'approved': Decimal('0'),
+                    'actuals_till_date': Decimal('0'),
+                    'estimate': Decimal('0'),
+                    'likely': Decimal('0')
+                }
+
+            # Parse and assign amount based on field type
+            try:
+                amount = self._parse_amount(value, self.currency_unit)
+
+                # Store the amount in the appropriate field
+                if field_type == 'approved':
+                    years[fiscal_year]['approved'] = amount
+                elif field_type == 'actuals_till_date':
+                    years[fiscal_year]['actuals_till_date'] = amount
+                elif field_type == 'estimate':
+                    years[fiscal_year]['estimate'] = amount
+                elif field_type == 'likely':
+                    years[fiscal_year]['likely'] = amount
+                else:  # planned (default or explicit)
+                    years[fiscal_year]['planned'] = amount
+
+                logger.info(
+                    f"✓ Extracted year allocation: Column '{key}' → FY{fiscal_year}, "
+                    f"type={field_type}, amount=₹{amount:,.2f} ({self.currency_unit})"
+                )
+            except (ValueError, InvalidOperation) as e:
+                logger.warning(
+                    f"⚠ Failed to parse amount from column '{key}': value='{value}', "
+                    f"error={e}, defaulting to 0"
+                )
+                # Don't set amount if parsing fails - keep default 0
 
         # If no year allocations found, create default for current FY
         if not years:
             years[current_year] = {
                 'fiscal_year': current_year,
-                'currency': self._base_currency or 'USD',
+                'currency': self._base_currency or 'INR',
                 'exchange_rate': Decimal('1.0'),
                 'planned': total_budget,
                 'approved': Decimal('0'),
@@ -1141,14 +1315,50 @@ class AOPUploadService(BaseService):
                 'estimate': Decimal('0'),
                 'likely': Decimal('0')
             }
+            logger.info(f"No year-specific columns found, using default for FY{current_year} with total_budget: ₹{total_budget:,.2f}")
+        else:
+            # Check if all planned values are zero but total_budget is not
+            total_planned = sum(y.get('planned', Decimal('0')) for y in years.values())
+            if total_planned == 0 and total_budget > 0:
+                logger.warning(
+                    f"⚠ Year allocations extracted but all planned values are zero! "
+                    f"Total budget from 'cost' column: ₹{total_budget:,.2f}. "
+                    f"This might indicate column name mismatch. "
+                    f"Distributing total_budget to first year as planned."
+                )
+                # Distribute total_budget to the first (earliest) fiscal year
+                if years:
+                    first_year = min(years.keys())
+                    years[first_year]['planned'] = total_budget
+                    logger.info(f"Set planned amount for FY{first_year} to total_budget: ₹{total_budget:,.2f}")
 
-        # Ensure all years have required fields
+        # Ensure all years have required fields and upload_unit
         for year_key, year_data in years.items():
             year_data.setdefault('planned', Decimal('0'))
             year_data.setdefault('approved', Decimal('0'))
             year_data.setdefault('actuals_till_date', Decimal('0'))
             year_data.setdefault('estimate', Decimal('0'))
             year_data.setdefault('likely', Decimal('0'))
+            year_data.setdefault('upload_unit', self.currency_unit)
+
+        # Log summary with details
+        total_planned = sum(y.get('planned', Decimal('0')) for y in years.values())
+        logger.info(
+            f"Extracted {len(years)} year allocation(s): {sorted(years.keys())}, "
+            f"total planned budget: ₹{total_planned:,.2f}"
+        )
+
+        # Log each year's breakdown for infoging
+        for fiscal_year in sorted(years.keys()):
+            year_data = years[fiscal_year]
+            logger.info(
+                f"FY{fiscal_year} breakdown: "
+                f"planned=₹{year_data.get('planned', 0):,.2f}, "
+                f"approved=₹{year_data.get('approved', 0):,.2f}, "
+                f"actuals=₹{year_data.get('actuals_till_date', 0):,.2f}, "
+                f"estimate=₹{year_data.get('estimate', 0):,.2f}, "
+                f"likely=₹{year_data.get('likely', 0):,.2f}"
+            )
 
         return list(years.values())
 

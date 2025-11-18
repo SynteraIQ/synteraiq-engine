@@ -233,12 +233,19 @@ class ListProposalsOutput(ToolOutput):
 
 
 class GetProposalDetailInput(ToolInput):
-    proposal_id: UUID
+    """Input for fetching a single proposal's details.
+
+    Prefer proposal_id when available (e.g., from row context). Fall back to proposal_no
+    when only the human-readable number is known.
+    """
+    proposal_id: Optional[UUID] = None
+    proposal_no: Optional[str] = None
 
 
 class GetProposalDetailOutput(ToolOutput):
     proposal: Dict[str, Any]
     metadata: Dict[str, Any] = {}
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class ListProposalsTool(BaseTool):
@@ -305,6 +312,18 @@ class ListProposalsTool(BaseTool):
                 )
             )
 
+        # Capture applied filters for UI display
+        applied_filters = {
+            k: v for k, v in {
+                "status": payload.status,
+                "priority": payload.priority,
+                "category": payload.category,
+                "department_id": str(payload.department_id) if payload.department_id else None,
+                "search_term": payload.search_term,
+                "created_by_me": payload.created_by_me if payload.created_by_me else None,
+            }.items() if v is not None
+        }
+
 
         return ListProposalsOutput(
             items=serialized_items,
@@ -312,42 +331,8 @@ class ListProposalsTool(BaseTool):
             workspace=data.get("workspace"),
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
+            applied_filters=applied_filters if applied_filters else None,
         )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower_message = message.lower()
-        payload: Dict[str, Any] = {}
-
-        if "proposal" not in lower_message and "project" not in lower_message:
-            return None
-
-        for phrase, status in self._STATUS_KEYWORDS.items():
-            if phrase in lower_message:
-                payload["status"] = status
-                break
-
-        for phrase, priority in self._PRIORITY_KEYWORDS.items():
-            if phrase in lower_message:
-                payload["priority"] = priority
-                break
-
-        if "my proposals" in lower_message or "proposals i created" in lower_message:
-            payload["created_by_me"] = True
-
-        if "search" in lower_message and "proposal" in lower_message:
-            # crude extraction: everything after 'for'
-            if "for " in lower_message:
-                term = lower_message.split("for ", 1)[1].strip()
-                if term:
-                    payload["search_term"] = term
-        elif "proposal" in lower_message or "project" in lower_message:
-            tokens = lower_message.split()
-            for i, token in enumerate(tokens):
-                if token in {"proposal", "project"} and i + 1 < len(tokens):
-                    payload["search_term"] = tokens[i + 1]
-                    break
-
-        return payload
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None
@@ -389,23 +374,95 @@ class GetProposalDetailTool(BaseTool):
         self._proposal_service = proposal_service
 
     async def run(self, payload: GetProposalDetailInput, context: ToolContext) -> GetProposalDetailOutput:
-        result = await self._proposal_service.get_proposal_with_result(
-            proposal_id=payload.proposal_id,
-            workspace_id=context.workspace_id,
-            account_id=context.account_id,
-        )
+        """Resolve proposal either by ID (preferred) or by proposal number and return a list-style item."""
+        # Auto-scope: if neither id nor number provided, prefer row_context (proposal)
+        if not payload.proposal_id and not payload.proposal_no and context.row_context:
+            try:
+                rc = context.row_context or {}
+                if isinstance(rc, dict):
+                    if (rc.get("context_type") or rc.get("type")) in ("proposal", "capex_proposal"):
+                        candidate = rc.get("context_id") or rc.get("proposal_no")
+                        if isinstance(candidate, str) and len(candidate) >= 6:
+                            payload.proposal_no = candidate
+            except Exception:
+                pass
+        # Prefer direct ID lookup when provided
+        if payload.proposal_id:
+            result = await self._proposal_service.get_proposal_with_result(
+                proposal_id=payload.proposal_id,
+                workspace_id=context.workspace_id,
+                account_id=context.account_id,
+            )
+        elif payload.proposal_no:
+            # Use proposal number when ID is not known (e.g., from chat text)
+            result = await self._proposal_service.get_proposal_by_number_with_result(
+                proposal_no=payload.proposal_no,
+                workspace_id=context.workspace_id,
+                account_id=context.account_id,
+            )
+        else:
+            raise ToolExecutionError(
+                "Either proposal_id or proposal_no is required to fetch proposal details.",
+                code="MISSING_IDENTIFIER",
+                details={},
+            )
 
         if not result.success or not result.data:
             raise ToolExecutionError(
                 result.message or "Proposal not found",
                 code="PROPOSAL_NOT_FOUND",
-                details={"proposal_id": str(payload.proposal_id)},
+                details={
+                    "proposal_id": str(payload.proposal_id) if payload.proposal_id else None,
+                    "proposal_no": payload.proposal_no,
+                },
             )
 
+        # Normalize to the same shape used by list endpoints (ProposalListItemResponse)
+        enriched = result.data
+        list_item = CapExProposalMapper.to_list_item_response(enriched)
+        proposal_payload = list_item.model_dump()
+
+        # Emit a dynamic component so the UI can render a styled details card
+        dynamic_components: List[Dict[str, Any]] = [
+            build_dynamic_component(
+                component_type="proposal-details-card",
+                data=proposal_payload,
+            )
+        ]
+
         return GetProposalDetailOutput(
-            proposal=result.data,
+            proposal=proposal_payload,
             metadata=result.metadata or {},
+            dynamic_components=dynamic_components,
         )
+
+    def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        raw = result.get("proposal") if isinstance(result, dict) else None
+        if not raw or not isinstance(raw, dict):
+            return "I couldn't retrieve the details for that proposal."
+
+        # At this point `raw` is a ProposalListItemResponse dict from CapExProposalMapper.to_list_item_response
+        number = raw.get("proposal_no") or raw.get("id", "N/A")
+        name = raw.get("name") or ""
+        status = (raw.get("status_display") or raw.get("status") or "unknown").replace("_", " ")
+        dept = raw.get("department_name") or "Unknown department"
+        amount = raw.get("amount_display") or raw.get("total_cost_display") or "N/A"
+        owner = raw.get("submitted_by_name") or raw.get("requester_name") or "Unknown owner"
+
+        lines = [
+            f"Proposal {number}{f' – {name}' if name else ''}:",
+            "",
+            f"• Status: {status}",
+            f"• Department: {dept}",
+            f"• Budget: {amount}",
+            f"• Requester: {owner}",
+        ]
+
+        justification = raw.get("justification")
+        if justification:
+            lines.append(f"• Justification: {justification}")
+
+        return "\n".join(lines)
 
 
 class GetApprovalStepsTool(BaseTool):
@@ -494,29 +551,6 @@ class GetApprovalStepsTool(BaseTool):
                 code="APPROVAL_STEPS_ERROR",
                 details={"error": str(e)}
             )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match approval-related intents."""
-        lower_message = message.lower()
-        approval_keywords = ("approve", "approvals", "approval", "reject", "workflow", "steps", "sign off", "sign-off")
-
-        contains_action_uuid_context = bool(UUID_VALUE_PATTERN.search(message)) and any(
-            keyword in lower_message for keyword in ("reject", "hold", "release")
-        )
-        includes_workflow_ids = any(
-            phrase in lower_message for phrase in ("workflow run id", "workflow_run_id", "step id", "step_id")
-        )
-        if contains_action_uuid_context or includes_workflow_ids:
-            return None
-
-        if not any(keyword in lower_message for keyword in approval_keywords):
-            return None
-
-        proposal_name = self._extract_proposal_name(message)
-        if proposal_name:
-            return {"proposal_name": proposal_name}
-
-        return None
 
     @staticmethod
     def _extract_proposal_name(message: str) -> Optional[str]:
@@ -663,21 +697,6 @@ class CreateProposalTool(BaseTool):
                 code="CREATE_PROPOSAL_FORM_ERROR",
                 details={"error": str(e)}
             )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match proposal creation intents."""
-        lower_message = message.lower()
-
-        # Match creation keywords
-        create_keywords = ["create proposal", "new proposal", "submit proposal", "start proposal", "add proposal"]
-
-        if not any(keyword in lower_message for keyword in create_keywords):
-            return None
-
-        initial_data = self._parse_initial_data_from_message(message)
-        if initial_data:
-            return {"initial_data": initial_data}
-        return {}
 
     def _parse_initial_data_from_message(self, message: str) -> Dict[str, Any]:
         """Extract initial form data from the raw user utterance."""
@@ -869,28 +888,6 @@ Please try searching with a different proposal name or check the list above."""
                 details={"error": str(e)}
             )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match proposal editing intents."""
-        lower_message = message.lower()
-
-        # Match editing keywords
-        edit_keywords = ["edit proposal", "update proposal", "modify proposal", "change proposal"]
-
-        if any(keyword in lower_message for keyword in edit_keywords):
-            # Try to extract proposal name
-            # Look for patterns like "edit proposal X", "update proposal X"
-            if " proposal " in lower_message:
-                parts = lower_message.split(" proposal ", 1)
-                if len(parts) > 1:
-                    proposal_name = parts[1].strip()
-                    # Remove action words from the beginning
-                    for word in ["edit", "update", "modify", "change"]:
-                        proposal_name = proposal_name.replace(word, "").strip()
-                    if proposal_name:
-                        return {"proposal_name": proposal_name}
-
-        return None
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Provide user-facing fallback text for edit requests."""
         if not isinstance(result, dict):
@@ -992,69 +989,6 @@ class ProposalWorkflowStepActionTool(BaseTool):
                 code="WORKFLOW_STEP_ACTION_ERROR",
                 details={"error": str(e)}
             )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match workflow action intents by extracting available parameters."""
-        lower_message = message.lower()
-        action: Optional[WorkflowStepAction] = None
-
-        for keyword, action_value in self._ACTION_KEYWORDS.items():
-            if keyword in lower_message:
-                action = action_value
-                break
-
-        if not action or "proposal" not in lower_message:
-            return None
-
-        payload: Dict[str, Any] = {"action": action.value}
-
-        workflow_run_id = _extract_uuid_with_labels(
-            message,
-            ("workflow run", "workflow_run", "workflow_run_id"),
-        )
-        if workflow_run_id:
-            payload["workflow_run_id"] = workflow_run_id
-
-        step_id = _extract_uuid_with_labels(
-            message,
-            ("step", "step_id", "workflow step"),
-        )
-        if step_id:
-            payload["step_id"] = step_id
-
-        proposal_id = _extract_uuid_with_labels(
-            message,
-            ("proposal", "proposal_id"),
-        )
-        if proposal_id:
-            payload["proposal_id"] = proposal_id
-
-        proposal_name = _extract_proposal_name_from_action(message)
-        if not proposal_name:
-            proposal_name = _extract_text_value(message, self._PROPOSAL_NAME_KEYWORDS)
-        if proposal_name:
-            proposal_name = re.split(r"(?:workflow run|step|action)\b", proposal_name, 1)[0].strip(" ,.;:-")
-
-        if not proposal_name:
-            quoted_match = re.search(r"['\"]([^'\"]+)['\"]", message)
-            if quoted_match:
-                proposal_name = quoted_match.group(1).strip()
-
-        if proposal_name and (proposal_name.lower().startswith("proposal id") or UUID_VALUE_PATTERN.fullmatch(proposal_name)):
-            proposal_name = None
-
-        if proposal_name:
-            payload["proposal_name"] = proposal_name
-
-        has_context = any(
-            key in payload
-            for key in ("workflow_run_id", "step_id", "proposal_id", "proposal_name")
-        )
-
-        if not has_context:
-            return None
-
-        return payload
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Provide user-facing fallback text for workflow step actions."""

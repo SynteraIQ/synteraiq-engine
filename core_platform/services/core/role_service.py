@@ -858,6 +858,255 @@ class RoleService(BaseService):
             logger.error(f"Error getting role {role_id}: {e}")
             raise
 
+    async def list_roles_with_result(
+        self,
+        *,
+        account_id: Optional[UUID] = None,
+        scope: Optional[str] = None,
+        search_term: Optional[str] = None,
+        include_system: bool = True
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        List roles with optional filtering.
+
+        Args:
+            account_id: Filter by account
+            scope: Filter by scope (system, account, workspace)
+            search_term: Search by name
+            include_system: Include system roles
+
+        Returns:
+            ServiceResult with list of roles
+        """
+        try:
+            roles = await self.list_roles(
+                account_id=account_id,
+                include_system=include_system,
+                include_user_counts=True
+            )
+
+            # Filter by scope if specified
+            if scope:
+                roles = [r for r in roles if r.scope == scope]
+
+            # Filter by search term
+            if search_term:
+                search_lower = search_term.lower()
+                roles = [
+                    r for r in roles
+                    if search_lower in r.name.lower() or
+                       (r.description and search_lower in r.description.lower())
+                ]
+
+            # Serialize roles
+            roles_data = []
+            for role in roles:
+                roles_data.append({
+                    "id": str(role.id),
+                    "name": role.name,
+                    "slug": role.slug,
+                    "description": role.description,
+                    "scope": role.scope,
+                    "is_system": role.is_system,
+                    "user_count": getattr(role, 'user_count', 0),
+                    "permission_count": len(role.role_permissions) if role.role_permissions else 0,
+                })
+
+            return ServiceResult.success_result(
+                message=f"Found {len(roles_data)} roles",
+                data={
+                    "roles": roles_data,
+                    "total_count": len(roles_data),
+                },
+                metadata={
+                    "account_id": str(account_id) if account_id else None,
+                    "scope": scope,
+                    "search_term": search_term,
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to list roles: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list roles",
+                errors=[str(exc)],
+                metadata={}
+            )
+
+    async def get_role_detail_with_result(
+        self,
+        *,
+        role_id: Optional[UUID] = None,
+        role_name: Optional[str] = None,
+        account_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get detailed information about a role.
+
+        Args:
+            role_id: Role ID to look up
+            role_name: Role name to look up
+            account_id: Account context for name lookup
+
+        Returns:
+            ServiceResult with role details including permissions and user count
+        """
+        try:
+            if not role_id and not role_name:
+                return ServiceResult.error_result(
+                    message="Either role_id or role_name is required",
+                    errors=["Missing identifier"],
+                    metadata={}
+                )
+
+            role_repo = self._role_repo or RoleRepository(self.session)
+
+            # Fetch role
+            if role_id:
+                role = await role_repo.get_by_id_with_permissions(role_id)
+            elif role_name and account_id:
+                # Try to find by slug first (more efficient)
+                slug = role_name.lower().replace(' ', '_').replace('(', '').replace(')', '')
+                role = await role_repo.get_by_slug(slug, account_id)
+            else:
+                return ServiceResult.error_result(
+                    message="account_id is required when looking up by role_name",
+                    errors=["Missing account context"],
+                    metadata={}
+                )
+
+            if not role:
+                return ServiceResult.error_result(
+                    message="Role not found",
+                    errors=["Role does not exist"],
+                    metadata={"role_id": str(role_id) if role_id else None, "role_name": role_name}
+                )
+
+            # Get user count
+            user_counts = await self.get_role_user_counts([role.id], self.session)
+            user_count = user_counts.get(role.id, 0)
+
+            # Collect permissions
+            permissions = []
+            if role.role_permissions:
+                for role_perm in role.role_permissions:
+                    if role_perm.permission:
+                        permissions.append(role_perm.permission.key)
+
+            role_detail = {
+                "id": str(role.id),
+                "name": role.name,
+                "slug": role.slug,
+                "description": role.description,
+                "scope": role.scope,
+                "is_system": role.is_system,
+                "created_at": role.created_at.isoformat() if role.created_at else None,
+                "updated_at": role.updated_at.isoformat() if role.updated_at else None,
+            }
+
+            return ServiceResult.success_result(
+                message="Role details retrieved successfully",
+                data={
+                    "role": role_detail,
+                    "permissions": sorted(permissions),
+                    "user_count": user_count,
+                },
+                metadata={
+                    "role_id": str(role.id),
+                    "permission_count": len(permissions),
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to get role detail: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get role details",
+                errors=[str(exc)],
+                metadata={}
+            )
+
+    async def get_user_roles_with_result(
+        self,
+        *,
+        user_id: Optional[UUID] = None,
+        email: Optional[str] = None,
+        account_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get all roles assigned to a user.
+
+        Args:
+            user_id: User ID
+            email: User email (requires user lookup first)
+            account_id: Account context
+
+        Returns:
+            ServiceResult with user's roles and effective permissions
+        """
+        try:
+            if not user_id and not email:
+                return ServiceResult.error_result(
+                    message="Either user_id or email is required",
+                    errors=["Missing identifier"],
+                    metadata={}
+                )
+
+            # If email provided, look up user
+            if email and not user_id:
+                from core_platform.repositories.core.user import UserRepository
+                user_repo = UserRepository(self.session)
+                user = await user_repo.get_by_email(email)
+                if not user:
+                    return ServiceResult.error_result(
+                        message="User not found",
+                        errors=["User does not exist"],
+                        metadata={"email": email}
+                    )
+                user_id = user.id
+
+            # Use UserRoleService to get roles
+            user_role_service = UserRoleService(self.session)
+            result = await user_role_service.get_user_roles(
+                user_id=user_id,
+                account_id=account_id
+            )
+
+            if not result.success:
+                return result
+
+            # Collect effective permissions
+            permissions_set = set()
+            roles_data = result.data.get("roles", [])
+
+            for role_data in roles_data:
+                role_id = UUID(role_data["role_id"])
+                role = await self.get_role(role_id)
+                if role and role.role_permissions:
+                    for role_perm in role.role_permissions:
+                        if role_perm.permission:
+                            permissions_set.add(role_perm.permission.key)
+
+            return ServiceResult.success_result(
+                message=f"Retrieved {len(roles_data)} roles for user",
+                data={
+                    "roles": roles_data,
+                    "effective_permissions": sorted(list(permissions_set)),
+                },
+                metadata={
+                    "user_id": str(user_id),
+                    "role_count": len(roles_data),
+                    "permission_count": len(permissions_set),
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to get user roles: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get user roles",
+                errors=[str(exc)],
+                metadata={}
+            )
+
     async def create_role(
         self,
         name: str,
