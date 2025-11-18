@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 class DocumentType(str, Enum):
     PDF = "pdf"
     DOCX = "docx"
+    XLSX = "xlsx"
+    PPTX = "pptx"
     TEXT = "text"
     ENCODED_BINARY = "encoded_binary"
     CONTEXT = "context"
@@ -17,6 +19,8 @@ class DocumentType(str, Enum):
 class ExtractionMethod(str, Enum):
     PDF_EXTRACTOR = "pdf_extractor"
     DOCX_PARSER = "docx_parser"
+    EXCEL_PARSER = "excel_parser"
+    POWERPOINT_PARSER = "powerpoint_parser"
     UTF8_TEXT = "utf8_text"
     BASE64_FALLBACK = "base64_fallback"
     DIRECT_MATCH = "direct_match"

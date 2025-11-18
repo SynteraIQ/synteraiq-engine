@@ -78,14 +78,6 @@ class ListWorkspacesTool(BaseTool):
             dynamic_components=dynamic_components
         )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "workspace" not in lower:
-            return None
-        if not any(w in lower for w in ("list", "show", "all")):
-            return None
-        return {}
-
 
 class GetWorkspaceDetailInput(ToolInput):
     """Input for getting workspace details."""
@@ -159,10 +151,3 @@ class GetWorkspaceDetailTool(BaseTool):
             dynamic_components=dynamic_components
         )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "workspace" not in lower:
-            return None
-        if not any(w in lower for w in ("detail", "info", "about")):
-            return None
-        return {}

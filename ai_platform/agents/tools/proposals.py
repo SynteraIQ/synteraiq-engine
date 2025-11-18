@@ -334,90 +334,6 @@ class ListProposalsTool(BaseTool):
             applied_filters=applied_filters if applied_filters else None,
         )
 
-    def match_intent(self, message: str, context: Optional[ToolContext] = None) -> Optional[Dict[str, Any]]:
-        lower_message = message.lower()
-        payload: Dict[str, Any] = {}
-
-        # If the user is clearly asking about a single specific proposal with an id/number
-        # (e.g. `proposal "Foo" (CEO_OFFICE-2025-006)`), let `get_proposal_detail`
-        # handle it instead of returning a list.
-        if re.search(r"\([A-Z0-9_\-]{6,}\)", message):
-            return None
-
-        # Use context to disambiguate: if we're on AOP projects page, don't match
-        # Use standardized module type checking
-        if context:
-            # Check if we're on AOP module using standardized helper
-            if self._is_module_type(context, "aop"):
-                # Only match if explicitly about proposals
-                if "proposal" not in lower_message:
-                    return None
-
-            # Additional checks for AOP page signals
-            if context.row_context:
-                agent_type = context.row_context.get("agent_type", "").lower()
-                current_page = context.row_context.get("current_page", "").lower()
-                context_type = context.row_context.get("context_type", "").lower()
-                page_type = context.row_context.get("page_type", "").lower()
-
-                # If agent_type is "aop" or context indicates AOP projects page, don't match proposals
-                # agent_type="aop" is a strong signal we're on AOP page
-                is_aop_page = (
-                    agent_type == "aop" or
-                    "/aop" in current_page or
-                    "aop" in context_type or
-                    "aop" in page_type or
-                    ("project" in context_type and "proposal" not in context_type) or
-                    ("aop_project" in page_type or "aop_project_list" in page_type)
-                )
-                if is_aop_page:
-                    # Only match if explicitly about proposals
-                    if "proposal" not in lower_message:
-                        return None
-
-        # Don't match if this is clearly about AOP projects (not proposals)
-        # - "AOP project" or "AOP projects" → AOP projects
-        # - "project status summary" → AOP project status summaries
-        # - "project health" or "project portfolio" → AOP concepts
-        # Proposals don't have status summaries, health checks, or portfolios
-        if "aop" in lower_message and "project" in lower_message:
-            return None
-
-        aop_project_keywords = ("status summary", "health", "portfolio", "project status summary")
-        if "project" in lower_message and any(keyword in lower_message for keyword in aop_project_keywords):
-            return None
-
-        if "proposal" not in lower_message and "project" not in lower_message:
-            return None
-
-        for phrase, status in self._STATUS_KEYWORDS.items():
-            if phrase in lower_message:
-                payload["status"] = status
-                break
-
-        for phrase, priority in self._PRIORITY_KEYWORDS.items():
-            if phrase in lower_message:
-                payload["priority"] = priority
-                break
-
-        if "my proposals" in lower_message or "proposals i created" in lower_message:
-            payload["created_by_me"] = True
-
-        if "search" in lower_message and "proposal" in lower_message:
-            # crude extraction: everything after 'for'
-            if "for " in lower_message:
-                term = lower_message.split("for ", 1)[1].strip()
-                if term:
-                    payload["search_term"] = term
-        elif "proposal" in lower_message or "project" in lower_message:
-            tokens = lower_message.split()
-            for i, token in enumerate(tokens):
-                if token in {"proposal", "project"} and i + 1 < len(tokens):
-                    payload["search_term"] = tokens[i + 1]
-                    break
-
-        return payload
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None
         if not items:
@@ -519,37 +435,6 @@ class GetProposalDetailTool(BaseTool):
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
         )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Trigger when the user asks about a specific proposal's details."""
-        lower = message.lower()
-        if "proposal" not in lower:
-            return None
-
-        detail_keywords = ("detail", "details", "tell me about", "explain", "summary", "overview")
-        if not any(kw in lower for kw in detail_keywords):
-            return None
-
-        # Try to capture a proposal number pattern inside parentheses: (...-2025-001)
-        number_match = re.search(r"\(([A-Z0-9_\-]{6,})\)", message)
-        payload: Dict[str, Any] = {}
-        if number_match:
-            payload["proposal_no"] = number_match.group(1).strip()
-
-        # Also accept formats like: PROPOSAL_NO: CEO_OFFICE-2025-006
-        if "proposal_no" not in payload:
-            label_match = re.search(r"\bPROPOSAL[_\s]*NO\s*[:#-]?\s*([A-Z0-9_\-]{6,})\b", message, re.IGNORECASE)
-            if label_match:
-                payload["proposal_no"] = label_match.group(1).strip()
-
-        # Or any standalone 'DEPT-YYYY-SEQ' like token in the message
-        if "proposal_no" not in payload:
-            free_match = re.search(r"\b[A-Z][A-Z_]+-\d{4}-\d{3,}\b", message)
-            if free_match:
-                payload["proposal_no"] = free_match.group(0).strip()
-
-        # If we didn't find a number, let the LLM fill proposal_id from structured context
-        return payload or {}
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         raw = result.get("proposal") if isinstance(result, dict) else None
@@ -666,29 +551,6 @@ class GetApprovalStepsTool(BaseTool):
                 code="APPROVAL_STEPS_ERROR",
                 details={"error": str(e)}
             )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match approval-related intents."""
-        lower_message = message.lower()
-        approval_keywords = ("approve", "approvals", "approval", "reject", "workflow", "steps", "sign off", "sign-off")
-
-        contains_action_uuid_context = bool(UUID_VALUE_PATTERN.search(message)) and any(
-            keyword in lower_message for keyword in ("reject", "hold", "release")
-        )
-        includes_workflow_ids = any(
-            phrase in lower_message for phrase in ("workflow run id", "workflow_run_id", "step id", "step_id")
-        )
-        if contains_action_uuid_context or includes_workflow_ids:
-            return None
-
-        if not any(keyword in lower_message for keyword in approval_keywords):
-            return None
-
-        proposal_name = self._extract_proposal_name(message)
-        if proposal_name:
-            return {"proposal_name": proposal_name}
-
-        return None
 
     @staticmethod
     def _extract_proposal_name(message: str) -> Optional[str]:
@@ -835,21 +697,6 @@ class CreateProposalTool(BaseTool):
                 code="CREATE_PROPOSAL_FORM_ERROR",
                 details={"error": str(e)}
             )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match proposal creation intents."""
-        lower_message = message.lower()
-
-        # Match creation keywords
-        create_keywords = ["create proposal", "new proposal", "submit proposal", "start proposal", "add proposal"]
-
-        if not any(keyword in lower_message for keyword in create_keywords):
-            return None
-
-        initial_data = self._parse_initial_data_from_message(message)
-        if initial_data:
-            return {"initial_data": initial_data}
-        return {}
 
     def _parse_initial_data_from_message(self, message: str) -> Dict[str, Any]:
         """Extract initial form data from the raw user utterance."""
@@ -1041,28 +888,6 @@ Please try searching with a different proposal name or check the list above."""
                 details={"error": str(e)}
             )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match proposal editing intents."""
-        lower_message = message.lower()
-
-        # Match editing keywords
-        edit_keywords = ["edit proposal", "update proposal", "modify proposal", "change proposal"]
-
-        if any(keyword in lower_message for keyword in edit_keywords):
-            # Try to extract proposal name
-            # Look for patterns like "edit proposal X", "update proposal X"
-            if " proposal " in lower_message:
-                parts = lower_message.split(" proposal ", 1)
-                if len(parts) > 1:
-                    proposal_name = parts[1].strip()
-                    # Remove action words from the beginning
-                    for word in ["edit", "update", "modify", "change"]:
-                        proposal_name = proposal_name.replace(word, "").strip()
-                    if proposal_name:
-                        return {"proposal_name": proposal_name}
-
-        return None
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Provide user-facing fallback text for edit requests."""
         if not isinstance(result, dict):
@@ -1164,69 +989,6 @@ class ProposalWorkflowStepActionTool(BaseTool):
                 code="WORKFLOW_STEP_ACTION_ERROR",
                 details={"error": str(e)}
             )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match workflow action intents by extracting available parameters."""
-        lower_message = message.lower()
-        action: Optional[WorkflowStepAction] = None
-
-        for keyword, action_value in self._ACTION_KEYWORDS.items():
-            if keyword in lower_message:
-                action = action_value
-                break
-
-        if not action or "proposal" not in lower_message:
-            return None
-
-        payload: Dict[str, Any] = {"action": action.value}
-
-        workflow_run_id = _extract_uuid_with_labels(
-            message,
-            ("workflow run", "workflow_run", "workflow_run_id"),
-        )
-        if workflow_run_id:
-            payload["workflow_run_id"] = workflow_run_id
-
-        step_id = _extract_uuid_with_labels(
-            message,
-            ("step", "step_id", "workflow step"),
-        )
-        if step_id:
-            payload["step_id"] = step_id
-
-        proposal_id = _extract_uuid_with_labels(
-            message,
-            ("proposal", "proposal_id"),
-        )
-        if proposal_id:
-            payload["proposal_id"] = proposal_id
-
-        proposal_name = _extract_proposal_name_from_action(message)
-        if not proposal_name:
-            proposal_name = _extract_text_value(message, self._PROPOSAL_NAME_KEYWORDS)
-        if proposal_name:
-            proposal_name = re.split(r"(?:workflow run|step|action)\b", proposal_name, 1)[0].strip(" ,.;:-")
-
-        if not proposal_name:
-            quoted_match = re.search(r"['\"]([^'\"]+)['\"]", message)
-            if quoted_match:
-                proposal_name = quoted_match.group(1).strip()
-
-        if proposal_name and (proposal_name.lower().startswith("proposal id") or UUID_VALUE_PATTERN.fullmatch(proposal_name)):
-            proposal_name = None
-
-        if proposal_name:
-            payload["proposal_name"] = proposal_name
-
-        has_context = any(
-            key in payload
-            for key in ("workflow_run_id", "step_id", "proposal_id", "proposal_name")
-        )
-
-        if not has_context:
-            return None
-
-        return payload
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Provide user-facing fallback text for workflow step actions."""

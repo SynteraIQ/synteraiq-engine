@@ -90,14 +90,6 @@ class ListDepartmentsTool(BaseTool):
         except Exception as exc:
             raise ToolExecutionError(f"Failed to list departments: {exc}", code="DEPT_LIST_ERROR") from exc
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "department" not in lower and "dept" not in lower:
-            return None
-        if not any(w in lower for w in ("list", "show", "all")):
-            return None
-        return {}
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         total = result.get("total_count", 0)
         if total == 0:
@@ -187,14 +179,6 @@ class GetDepartmentDetailTool(BaseTool):
             dynamic_components=dynamic_components
         )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "department" not in lower:
-            return None
-        if not any(w in lower for w in ("detail", "info", "about")):
-            return None
-        return {}
-
 
 class GetDepartmentMembersInput(ToolInput):
     """Input for getting department members."""
@@ -253,8 +237,3 @@ class GetDepartmentMembersTool(BaseTool):
             dynamic_components=dynamic_components
         )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "department" not in lower or "member" not in lower:
-            return None
-        return {}

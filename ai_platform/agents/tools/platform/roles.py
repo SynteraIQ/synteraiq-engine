@@ -108,19 +108,6 @@ class ListRolesTool(BaseTool):
             logger.error(f"Failed to list roles: {exc}", exc_info=True, extra={"request_id": context.request_id})
             raise ToolExecutionError(f"Failed to list roles: {str(exc)}", code="ROLE_LIST_ERROR", details={"error": str(exc)}) from exc
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match role listing intents."""
-        lower = message.lower()
-
-        if "role" not in lower:
-            return None
-
-        action_words = ("list", "show", "what", "all")
-        if not any(word in lower for word in action_words):
-            return None
-
-        return {}
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Render list roles result as text."""
         if not isinstance(result, dict):
@@ -233,19 +220,6 @@ class GetRoleDetailTool(BaseTool):
             logger.error(f"Failed to get role detail: {exc}", exc_info=True, extra={"request_id": context.request_id})
             raise ToolExecutionError(f"Failed to get role detail: {str(exc)}", code="ROLE_DETAIL_ERROR", details={"error": str(exc)}) from exc
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match role detail intents."""
-        lower = message.lower()
-
-        if "role" not in lower:
-            return None
-
-        detail_keywords = ("detail", "info", "about", "what is", "tell me about")
-        if not any(kw in lower for kw in detail_keywords):
-            return None
-
-        return {}
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Render role detail result as text."""
         if not isinstance(result, dict):
@@ -356,19 +330,6 @@ class GetUserRolesTool(BaseTool):
         except Exception as exc:
             logger.error(f"Failed to get user roles: {exc}", exc_info=True, extra={"request_id": context.request_id})
             raise ToolExecutionError(f"Failed to get user roles: {str(exc)}", code="USER_ROLES_ERROR", details={"error": str(exc)}) from exc
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match user roles intents."""
-        lower = message.lower()
-
-        if "role" not in lower or "user" not in lower:
-            return None
-
-        action_words = ("what", "which", "show", "get", "has")
-        if not any(word in lower for word in action_words):
-            return None
-
-        return {}
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Render user roles result as text."""

@@ -23,7 +23,7 @@ from ai_platform.autofill.ports import (
     AutofillFieldResult,
     AutofillSuggestion,
 )
-from ai_platform.core.document_ingestion import DocumentPayload, ExtractionMethod
+from ai_platform.core.document_ingestion import DocumentPayload, DocumentType, ExtractionMethod
 
 logger = logging.getLogger(__name__)
 
@@ -217,17 +217,38 @@ class AutofillAgent(AutofillAgentPort):
         return {"type": ["string", "null"]}
 
     def _build_schema_for_fields(self, field_ids: List[str], use_narrative_keys: bool = False) -> Dict[str, Any]:
+        """
+        Build JSON schema with strict validation.
+
+        Enforces schema strictness: required fields and no additional properties
+        to ensure structure matches expected format.
+        """
         properties: Dict[str, Any] = {}
+        required: List[str] = []
+
         for field_id in field_ids:
             config = self.field_config_map.get(field_id, {})
             key = self.narrative_keys.get(field_id, field_id) if use_narrative_keys else field_id
-            properties[key] = self._schema_for_field(config)
-        return {
+
+            field_schema = self._schema_for_field(config)
+            properties[key] = field_schema
+
+            # Mark high-priority fields as required for schema validation
+            if config.get("priority") == "high":
+                required.append(key)
+
+        schema = {
             "$schema": "http://json-schema.org/draft-07/schema#",
             "type": "object",
             "properties": properties,
-            "additionalProperties": True,
+            "required": required if required else None,  # Only include if non-empty
+            "additionalProperties": False,  # Reject unknown fields to enforce structure
         }
+
+        # Remove None values to keep schema clean
+        schema = {k: v for k, v in schema.items() if v is not None}
+
+        return schema
 
     def _extract_parsed_result(self, result: Dict[str, Any], filename: str, schema: Dict[str, Any]) -> Dict[str, Any]:
         parsed = result.get("parsed")
@@ -303,6 +324,12 @@ class AutofillAgent(AutofillAgentPort):
         return AutofillResult(fields=fields, metadata=metadata, suggestions=suggestions)
 
     async def _extract_with_context(self, document: Dict[str, Any], schema: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """
+        Extract fields from document with context validation.
+
+        Enforces structure→intent boundary: only processes documents that have
+        successfully passed structure extraction phase.
+        """
         content = document.get("content", "")
         filename = document.get("filename", "")
         content_type = document.get("content_type", "")
@@ -311,24 +338,50 @@ class AutofillAgent(AutofillAgentPort):
 
         logger.info("🔍 _extract_with_context for %s", filename)
 
+        # REJECT if structure extraction didn't succeed
+        if extraction_method_override == ExtractionMethod.BASE64_FALLBACK.value:
+            logger.error(
+                f"Received base64-encoded binary for {filename} - structure extraction failed"
+            )
+            raise ValueError(
+                f"Document structure extraction failed for {filename}. "
+                f"Unsupported format. Supported formats: PDF, DOCX, XLSX, PPTX, TXT"
+            )
+
+        if doc_type == DocumentType.ENCODED_BINARY.value:
+            logger.error(f"Received encoded binary document: {filename}")
+            raise ValueError(
+                f"Unsupported document type for {filename}. "
+                f"Structure extraction must succeed before intent processing."
+            )
+
+        # VALIDATE extracted text quality before LLM processing
         if not content:
             logger.warning("⚠️ No content found in %s", filename)
             return None
 
+        if not self._validate_text_for_llm(content, filename):
+            logger.warning(f"Text quality too low for LLM processing: {filename}")
+            return None
+
+        # Skip base64 decoding for PDF extractor (already decoded during structure phase)
         if extraction_method_override == ExtractionMethod.PDF_EXTRACTOR.value:
             logger.debug("Skipping base64 decode for PDF extractor content")
-        elif extraction_method_override != ExtractionMethod.PDF_EXTRACTOR.value and len(content) > 100 and content[:10].replace('/', '').replace('+', '').isalnum():
-            try:
-                decoded = base64.b64decode(content).decode('utf-8', errors='ignore')
-                if decoded and len(decoded) > 10:
-                    content = decoded
-                    extraction_method_override = ExtractionMethod.UTF8_TEXT.value
-            except Exception:
-                logger.warning("Could not decode base64 content for %s", filename)
-                return {
-                    "data": {},
-                    "context": {"source": filename, "doc_type": content_type, "extraction_method": "not_supported"}
-                }
+        # Note: Base64FallbackStrategy is removed, so this legacy decode check is unlikely to trigger
+        # but kept for defensive programming
+        elif extraction_method_override != ExtractionMethod.PDF_EXTRACTOR.value:
+            # Legacy: check if content appears base64-encoded (shouldn't happen anymore)
+            if len(content) > 100 and content[:10].replace('/', '').replace('+', '').isalnum():
+                try:
+                    decoded = base64.b64decode(content).decode('utf-8', errors='ignore')
+                    if decoded and len(decoded) > 10:
+                        logger.warning(f"Unexpected base64 content detected for {filename}")
+                        # This shouldn't happen if structure validation is working
+                        content = decoded
+                        extraction_method_override = ExtractionMethod.UTF8_TEXT.value
+                except Exception:
+                    logger.warning("Could not decode base64 content for %s", filename)
+                    return None
 
         extraction_context = {
             "source": filename,
@@ -364,6 +417,36 @@ class AutofillAgent(AutofillAgentPort):
             "data": extracted_data,
             "context": extraction_context
         }
+
+    def _validate_text_for_llm(self, text: str, filename: str) -> bool:
+        """
+        Validate text quality before sending to LLM.
+
+        This ensures only meaningful, structured text reaches the intent phase.
+
+        Args:
+            text: Text to validate
+            filename: Filename for logging
+
+        Returns:
+            True if text is suitable for LLM processing, False otherwise
+        """
+        if not text or not text.strip():
+            logger.warning(f"Empty text for LLM: {filename}")
+            return False
+
+        # Require minimum length for meaningful extraction
+        if len(text.strip()) < 50:
+            logger.warning(f"Text too short for LLM ({len(text)} chars): {filename}")
+            return False
+
+        # Require minimum word count for meaningful content
+        words = text.split()
+        if len(words) < 10:
+            logger.warning(f"Insufficient words for LLM ({len(words)} words): {filename}")
+            return False
+
+        return True
 
     def _needs_narrative_enrichment(self, data: Dict[str, Any]) -> bool:
         for field_id in self.narrative_field_ids:

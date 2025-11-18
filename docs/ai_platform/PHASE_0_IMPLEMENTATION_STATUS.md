@@ -1,6 +1,6 @@
 # Phase 0: Core Platform Tools - Implementation Status
 
-**Date**: Nov 17, 2025  
+**Date**: Nov 17, 2025
 **Status**: ✅ **100% COMPLETE** - All 14 tools fully functional with real service methods
 
 ## Executive Summary
@@ -17,7 +17,7 @@
 1. **`list_users`** - Lists and filters users by account/workspace/department/status/search
    - Service: `UserService.list_users_with_result()`
    - Status: **✅ WORKING** - Returns real user data with full filtering
-   
+
 2. **`get_user_detail`** - Returns user details with roles, departments, workspaces, permissions
    - Service: `UserService.get_user_detail_with_result()`
    - Status: **✅ WORKING** - Returns complete user profile with relationships
@@ -117,7 +117,7 @@
 - ✅ All 14 tools call real service methods returning actual data
 - ✅ All tools follow `BaseTool` pattern with proper typing
 - ✅ All tools have input/output Pydantic models
-- ✅ All tools have `match_intent()` for LLM-driven selection
+- ✅ All tools use LLM-based tool selection via `ToolSelector`
 - ✅ All tools have `render_result()` for text fallbacks
 - ✅ `DefaultPlaybookAgent` updated with system prompts for all 14 tools
 - ✅ Zero linting errors across all files
@@ -191,13 +191,13 @@ AI: → calls get_user_activity(email="john@example.com", start_date="30_days_ag
 
 ## Benefits Achieved
 
-✅ **100% feature complete** - All 14 tools fully functional  
-✅ **Cross-playbook foundation** - Works for any playbook, not just CapEx  
-✅ **Admin capabilities** - Full management of users, roles, departments, workspaces, audit via chat  
-✅ **Consistent patterns** - Establishes structure all tools follow  
-✅ **Zero technical debt** - Built correctly from the start with proper typing  
-✅ **Production ready** - Error handling, logging, authorization all in place  
-✅ **Audit & compliance** - Full audit trail and permission introspection  
+✅ **100% feature complete** - All 14 tools fully functional
+✅ **Cross-playbook foundation** - Works for any playbook, not just CapEx
+✅ **Admin capabilities** - Full management of users, roles, departments, workspaces, audit via chat
+✅ **Consistent patterns** - Establishes structure all tools follow
+✅ **Zero technical debt** - Built correctly from the start with proper typing
+✅ **Production ready** - Error handling, logging, authorization all in place
+✅ **Audit & compliance** - Full audit trail and permission introspection
 
 ---
 
@@ -222,7 +222,7 @@ AI: → calls get_user_activity(email="john@example.com", start_date="30_days_ag
 
 **Services Enhanced** (6 services, 14 new methods):
 - UserService: +200 LOC
-- RoleService: +250 LOC  
+- RoleService: +250 LOC
 - DepartmentService: +260 LOC
 - WorkspaceService: +100 LOC
 - EventStoreService: +230 LOC
@@ -236,9 +236,9 @@ AI: → calls get_user_activity(email="john@example.com", start_date="30_days_ag
 - Audit: 2 tools (~200 LOC)
 - Permissions: 2 tools (~220 LOC)
 
-**Test Coverage**: Ready for unit/integration testing  
-**Documentation**: Complete with usage examples  
-**Linting**: Zero errors  
+**Test Coverage**: Ready for unit/integration testing
+**Documentation**: Complete with usage examples
+**Linting**: Zero errors
 
 ---
 

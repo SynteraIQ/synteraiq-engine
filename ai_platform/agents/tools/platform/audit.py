@@ -88,23 +88,6 @@ class QueryAuditLogsTool(BaseTool):
             dynamic_components=dynamic_components
         )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "audit" not in lower and "log" not in lower and "history" not in lower:
-            return None
-
-        payload: Dict[str, Any] = {}
-
-        # Extract time range
-        if "today" in lower:
-            payload["start_date"] = "today"
-        elif "week" in lower:
-            payload["start_date"] = "7_days_ago"
-        elif "month" in lower:
-            payload["start_date"] = "30_days_ago"
-
-        return payload
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         if not isinstance(result, dict):
             return None
@@ -196,14 +179,6 @@ class GetUserActivityTool(BaseTool):
             summary=summary_data,
             dynamic_components=dynamic_components
         )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "activity" not in lower and "history" not in lower:
-            return None
-        if "user" not in lower:
-            return None
-        return {}
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         if not isinstance(result, dict):

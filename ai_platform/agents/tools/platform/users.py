@@ -131,31 +131,6 @@ class ListUsersTool(BaseTool):
                 details={"error": str(exc)}
             ) from exc
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match user listing intents."""
-        lower = message.lower()
-
-        # Check for user-related keywords
-        if "user" not in lower and "people" not in lower and "employee" not in lower:
-            return None
-
-        # Check for action words
-        action_words = ("list", "show", "find", "who", "search", "all")
-        if not any(word in lower for word in action_words):
-            return None
-
-        payload: Dict[str, Any] = {}
-
-        # Extract status
-        if "active" in lower:
-            payload["status"] = "active"
-        elif "inactive" in lower:
-            payload["status"] = "inactive"
-        elif "pending" in lower:
-            payload["status"] = "pending"
-
-        return payload
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Render list users result as text."""
         if not isinstance(result, dict):
@@ -289,22 +264,6 @@ class GetUserDetailTool(BaseTool):
                 code="USER_DETAIL_ERROR",
                 details={"error": str(exc)}
             ) from exc
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        """Match user detail intents."""
-        lower = message.lower()
-
-        # Check for user-related keywords
-        if "user" not in lower and "person" not in lower and "employee" not in lower:
-            return None
-
-        # Check for detail keywords
-        detail_keywords = ("detail", "info", "about", "who is", "tell me about", "show me")
-        if not any(kw in lower for kw in detail_keywords):
-            return None
-
-        # Could extract email from message, but let LLM fill it
-        return {}
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Render user detail result as text."""

@@ -87,14 +87,6 @@ class CheckUserPermissionsTool(BaseTool):
             dynamic_components=dynamic_components
         )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "permission" not in lower and "access" not in lower:
-            return None
-        if "user" not in lower:
-            return None
-        return {}
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         if not isinstance(result, dict):
             return None
@@ -196,14 +188,6 @@ class ListPermissionsTool(BaseTool):
             total_count=total_count,
             dynamic_components=dynamic_components
         )
-
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower = message.lower()
-        if "permission" not in lower:
-            return None
-        if not any(w in lower for w in ("list", "show", "all", "what")):
-            return None
-        return {}
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         if not isinstance(result, dict):

@@ -87,35 +87,6 @@ class ListApprovalsTool(BaseTool):
             applied_filters=applied_filters if applied_filters else None,
         )
 
-    def match_intent(self, message: str) -> Optional[Dict[str, Any]]:
-        lower_message = message.lower()
-        payload: Dict[str, Any] = {}
-
-        # Ignore approval workflow/steps queries so other tools can handle them
-        if "approval step" in lower_message or "workflow" in lower_message:
-            return None
-
-        if "approval" not in lower_message:
-            return None
-
-        for phrase, status in self._STATUS_KEYWORDS.items():
-            if phrase in lower_message:
-                payload["status"] = status
-                break
-
-        if "my approvals" in lower_message or "assigned to me" in lower_message:
-            payload["my_approvals"] = True
-
-        if "project" in lower_message or "proposal" in lower_message:
-            tokens = lower_message.split()
-            for i, token in enumerate(tokens):
-                if token in {"project", "proposal"} and i + 1 < len(tokens):
-                    candidate = tokens[i + 1]
-                    payload["search_term"] = candidate
-                    break
-
-        return payload
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None
         if not items:
