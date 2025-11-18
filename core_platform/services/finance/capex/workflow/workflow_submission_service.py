@@ -25,6 +25,8 @@ from core_platform.entities.workflow.workflow_run import WorkflowRun
 from core_platform.entities.workflow.step_run import StepRun
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.repositories.core.user import UserRepository
+from core_platform.repositories.finance.capex.approval.approval_matrix_repository import ApprovalMatrixRepository
+from core_platform.services.finance.capex.workflow.resolver_registry import ResolverRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -630,6 +632,279 @@ class WorkflowSubmissionService(BaseService):
         logger.info(f"✓ Created WorkflowRun: {workflow_run.id}")
         return workflow_run
 
+    async def _expand_approval_chain_step(
+        self,
+        approval_chain_item: Dict[str, Any],
+        proposal: CapExProposal,
+        account_id: UUID,
+        workspace_id: UUID
+    ) -> List[Dict[str, Any]]:
+        """
+        Expand approval_chain item into concrete StepRuns or placeholders.
+
+        Uses resolver system to determine which steps can be resolved now
+        vs. which need to be deferred to runtime.
+
+        Args:
+            approval_chain_item: The approval_chain dict from workflow definition
+            proposal: The proposal being submitted
+            account_id: Account ID for context
+            workspace_id: Workspace ID for context
+
+        Returns:
+            List of step dictionaries (mix of concrete steps and placeholders)
+        """
+        logger.info(f"🔧 Expanding approval_chain: {approval_chain_item.get('name')}")
+
+        # Load approval matrix from metadata
+        matrix_id = approval_chain_item.get('metadata', {}).get('matrix_id')
+        if not matrix_id:
+            logger.warning(f"⚠️ No matrix_id in approval_chain metadata - creating placeholder")
+            return [self._create_placeholder_step(approval_chain_item, "No matrix configured")]
+
+        # Fetch approval matrix
+        matrix_repo = ApprovalMatrixRepository(self.session)
+        approval_matrix = await matrix_repo.get_by_id(UUID(matrix_id))
+        if not approval_matrix:
+            logger.warning(f"⚠️ Approval matrix {matrix_id} not found - creating placeholder")
+            return [self._create_placeholder_step(approval_chain_item, f"Matrix {matrix_id} not found")]
+
+        logger.info(f"📋 Loaded approval matrix: {approval_matrix.name}")
+
+        # Build resolution context
+        context = {
+            "account_id": account_id,
+            "workspace_id": workspace_id,
+            "proposal_id": proposal.id,
+            "department_id": proposal.department_id,
+            "amount": proposal.amount,
+            "cross_util_type": proposal.cross_util_type,
+        }
+
+        # Expand each level
+        expanded_steps = []
+        for level_idx, level_config in enumerate(approval_matrix.approval_levels or []):
+            # Get resolver from level config
+            # If not configured, create placeholder (approval matrix needs to be updated via UI)
+            resolver_code = level_config.get('resolver')
+            business_role_code = level_config.get('business_role_code')
+            level_name = level_config.get('name', f"Level {level_idx + 1}")
+
+            if not resolver_code:
+                logger.warning(f"  ⚠️ Level {level_idx + 1}: {level_name} - No resolver configured in approval matrix")
+                logger.warning(f"     Please update approval matrix '{approval_matrix.name}' via Admin UI to add resolver field")
+                expanded_steps.append(
+                    self._create_placeholder_step(
+                        approval_chain_item,
+                        f"Approval matrix needs resolver configuration",
+                        level_idx,
+                        level_config
+                    )
+                )
+                continue
+
+            logger.info(f"  📍 Level {level_idx + 1}: {level_name} (resolver={resolver_code})")
+
+            # Get resolver
+            resolver = ResolverRegistry.get(resolver_code)
+            if not resolver:
+                logger.warning(f"    ⚠️ Resolver '{resolver_code}' not found - creating placeholder")
+                expanded_steps.append(
+                    self._create_placeholder_step(
+                        approval_chain_item,
+                        f"Resolver '{resolver_code}' not found",
+                        level_idx
+                    )
+                )
+                continue
+
+            # Build level-specific context
+            level_context = {**context, "business_role_code": business_role_code}
+
+            # Add resolver-specific context
+            if resolver_code == "requesting_department":
+                level_context["department_id"] = proposal.department_id
+            elif resolver_code == "donor_departments":
+                # Get donor department IDs from allocations
+                donor_dept_ids = await self._get_donor_department_ids(proposal)
+                level_context["department_ids"] = donor_dept_ids
+
+            # Check if resolver can resolve now
+            if resolver.can_resolve(level_context):
+                logger.info(f"    ✅ Can resolve now - creating concrete step(s)")
+                concrete_steps = await self._create_concrete_steps_from_level(
+                    level_config,
+                    level_context,
+                    approval_chain_item,
+                    level_idx,
+                    resolver_code
+                )
+                expanded_steps.extend(concrete_steps)
+            else:
+                logger.info(f"    ⏸️  Cannot resolve now - creating placeholder")
+                expanded_steps.append(
+                    self._create_placeholder_step(
+                        approval_chain_item,
+                        f"Awaiting {resolver_code} resolution",
+                        level_idx,
+                        level_config
+                    )
+                )
+
+        logger.info(f"✅ Expanded into {len(expanded_steps)} step(s)")
+        return expanded_steps
+
+    async def _get_donor_department_ids(self, proposal: CapExProposal) -> List[UUID]:
+        """
+        Extract donor department IDs from proposal allocations.
+
+        Args:
+            proposal: The proposal with allocations
+
+        Returns:
+            List of donor department UUIDs
+        """
+        # Check if allocations exist in proposal context
+        allocations = proposal.context.get('allocations', []) if proposal.context else []
+
+        donor_dept_ids = []
+        for allocation in allocations:
+            donor_dept_id = allocation.get('donor_department_id')
+            if donor_dept_id:
+                donor_dept_ids.append(UUID(donor_dept_id) if isinstance(donor_dept_id, str) else donor_dept_id)
+
+        logger.info(f"  Found {len(donor_dept_ids)} donor department(s)")
+        return donor_dept_ids
+
+    async def _create_concrete_steps_from_level(
+        self,
+        level_config: Dict[str, Any],
+        context: Dict[str, Any],
+        approval_chain_item: Dict[str, Any],
+        level_idx: int,
+        resolver_code: str
+    ) -> List[Dict[str, Any]]:
+        """
+        Create concrete approval step(s) from a level config.
+
+        Uses resolver to get actual users and creates fully-resolved steps.
+
+        Args:
+            level_config: Approval level configuration
+            context: Resolution context
+            approval_chain_item: Parent approval_chain item
+            level_idx: Level index (for IDs)
+            resolver_code: Resolver code
+
+        Returns:
+            List of concrete step dictionaries
+        """
+        resolver = ResolverRegistry.get(resolver_code)
+        users = await resolver.resolve(self.session, context)
+
+        if not users:
+            logger.warning(f"    ⚠️ Resolver returned no users - creating placeholder")
+            return [self._create_placeholder_step(
+                approval_chain_item,
+                f"No users found for {resolver_code}",
+                level_idx,
+                level_config
+            )]
+
+        steps = []
+        chain_id = approval_chain_item.get('id', 'approval_chain')
+
+        # For donor_departments resolver, create one step per user (parallel)
+        if resolver_code == "donor_departments":
+            for user_idx, user in enumerate(users):
+                step_id = f"{chain_id}_level_{level_idx + 1}_user_{user_idx + 1}"
+                steps.append({
+                    'id': step_id,
+                    'name': f"{level_config.get('name', f'Level {level_idx + 1}')} - {user.full_name or user.email}",
+                    'type': 'approval',
+                    'sequence': level_idx,
+                    'parent_group_id': chain_id,
+                    'assignment': {
+                        'type': 'user',
+                        'users': [user.id]
+                    },
+                    'status': 'pending',
+                    'metadata': {
+                        'level': level_idx + 1,
+                        'resolver': resolver_code,
+                        'business_role_code': context.get('business_role_code'),
+                        'resolved_at_submission': True
+                    }
+                })
+        else:
+            # Single step for single user (requesting_department, account)
+            user = users[0]
+            step_id = f"{chain_id}_level_{level_idx + 1}"
+            steps.append({
+                'id': step_id,
+                'name': level_config.get('name', f'Level {level_idx + 1}'),
+                'type': 'approval',
+                'sequence': level_idx,
+                'parent_group_id': chain_id,
+                'assignment': {
+                    'type': 'user',
+                    'users': [user.id]
+                },
+                'status': 'pending',
+                'metadata': {
+                    'level': level_idx + 1,
+                    'resolver': resolver_code,
+                    'business_role_code': context.get('business_role_code'),
+                    'resolved_at_submission': True
+                }
+            })
+
+        logger.info(f"    Created {len(steps)} concrete step(s) assigned to {len(users)} user(s)")
+        return steps
+
+    def _create_placeholder_step(
+        self,
+        approval_chain_item: Dict[str, Any],
+        reason: str,
+        level_idx: Optional[int] = None,
+        level_config: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        """
+        Create a placeholder approval_chain step for runtime expansion.
+
+        Args:
+            approval_chain_item: Parent approval_chain item
+            reason: Why this is a placeholder
+            level_idx: Optional level index
+            level_config: Optional level configuration
+
+        Returns:
+            Placeholder step dictionary
+        """
+        chain_id = approval_chain_item.get('id', 'approval_chain')
+        step_id = f"{chain_id}_placeholder" if level_idx is None else f"{chain_id}_level_{level_idx + 1}_placeholder"
+
+        step_name = approval_chain_item.get('name', 'Approval Chain')
+        if level_config:
+            step_name = level_config.get('name', step_name)
+
+        return {
+            'id': step_id,
+            'name': step_name,
+            'type': 'approval_chain',
+            'sequence': level_idx if level_idx is not None else 0,
+            'parent_group_id': approval_chain_item.get('id'),
+            'status': 'pending',
+            'metadata': {
+                'placeholder': True,
+                'reason': reason,
+                'level': (level_idx + 1) if level_idx is not None else None,
+                'level_config': level_config,
+                'pending_expansion': True,
+                **approval_chain_item.get('metadata', {})
+            }
+        }
+
     async def _create_step_runs(
         self,
         workflow_def: WorkflowDefinition,
@@ -650,9 +925,23 @@ class WorkflowSubmissionService(BaseService):
             items = workflow_def.definition.get('items', [])
 
             for item in items:
+                # Check if item is an approval_chain (dynamic group)
+                if item.get('type') == 'approval_chain':
+                    # Expand approval_chain into concrete steps or placeholders
+                    logger.info(f"   🔧 Expanding approval_chain: {item.get('name')}")
+                    expanded = await self._expand_approval_chain_step(
+                        item,
+                        proposal,
+                        account_id,
+                        workspace_id
+                    )
+                    workflow_steps.extend(expanded)
+                    logger.info(f"   ✅ Expanded into {len(expanded)} step(s)")
+
                 # Check if item is a StepGroup (has nested 'steps')
-                if 'steps' in item and isinstance(item['steps'], list):
+                elif 'steps' in item and isinstance(item['steps'], list):
                     workflow_steps.extend(item['steps'])
+
                 else:
                     # It's a direct Step
                     workflow_steps.append(item)
@@ -824,11 +1113,14 @@ class WorkflowSubmissionService(BaseService):
                 )
 
             # Map step types to valid database values
+            # Valid step types from STEP_TYPE_REGISTRY: trigger, approval, approval_chain, automation, conditional
             step_type = original_type
             if step_type == 'validation':
-                step_type = 'action'
-            elif step_type not in ['approval', 'notification', 'action', 'condition', 'parallel', 'sequential', 'trigger']:
-                step_type = 'action'
+                step_type = 'automation'  # Map validation to automation (valid type)
+            elif step_type not in ['approval', 'approval_chain', 'trigger', 'automation', 'conditional', 'notification', 'condition', 'parallel', 'sequential']:
+                # Unknown type - map to automation as safe default
+                logger.warning(f"  ⚠️ Unknown step type '{step_type}' - mapping to 'automation'")
+                step_type = 'automation'
 
             # Get initial status from step (typed steps set this)
             initial_status = step.get('status', 'pending')

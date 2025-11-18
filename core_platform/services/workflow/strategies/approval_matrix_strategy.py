@@ -74,11 +74,14 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         """
         Expand into approval steps based on approval matrix.
 
-        CLEAN ARCHITECTURE FLOW:
-        1. Use EntityAdapter to load entity and extract attributes
-        2. Add workflow_type to attributes
-        3. Query approval matrix with attributes
-        4. Generate approval steps from matrix.approval_levels (with resolver support)
+        IMPROVED FLOW:
+        1. Check if matrix_id is pre-selected in approval_chain_step metadata
+        2. If YES: Load that specific matrix directly (skip querying)
+        3. If NO: Fall back to dynamic matching using entity attributes
+
+        This prevents mismatches at runtime where entity attributes might differ
+        from the workflow definition (e.g., cross-util proposals with category='budgeted'
+        need to use cross-util matrices, not regular budgeted matrices).
 
         Args:
             context: Strategy context with entity reference and workflow data
@@ -92,28 +95,59 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         # Validate context
         await self.validate_context(context)
 
-        # 1. Use EntityAdapter to load entity and extract attributes
+        # Load entity first (needed for step generation even if we have matrix_id)
         adapter_registry = get_adapter_registry()
         adapter = adapter_registry.get_adapter(context.entity_type)
-
         entity = await adapter.load_entity(context.entity_id, context.session)
-        attributes = adapter.extract_attributes(entity)
 
-        # 2. Add workflow_type from entity or workflow context
-        if "workflow_type" in context.workflow_context:
-            attributes["workflow_type"] = context.workflow_context["workflow_type"]
+        # Check if matrix was pre-selected during workflow definition creation
+        matrix_id = context.approval_chain_step.metadata.get("matrix_id") if context.approval_chain_step and context.approval_chain_step.metadata else None
+        deferred_resolution = context.approval_chain_step.metadata.get("deferred_resolution", False) if context.approval_chain_step and context.approval_chain_step.metadata else False
+
+        if matrix_id and not deferred_resolution:
+            # Use pre-selected matrix (already determined during workflow definition)
+            logger.info(f"🎯 Using pre-selected approval matrix from workflow definition: matrix_id={matrix_id}")
+
+            approval_matrix = await self.matrix_repo.get_by_id(UUID(matrix_id))
+
+            if not approval_matrix:
+                raise ValueError(f"Pre-selected approval matrix {matrix_id} not found")
+
+            logger.info(f"✅ Loaded pre-selected matrix: {approval_matrix.name} (priority={approval_matrix.priority})")
         else:
-            attributes["workflow_type"] = adapter.extract_workflow_type(entity)
+            # Fall back to dynamic matching
+            if deferred_resolution:
+                logger.info(f"🔍 Deferred resolution - resolving matrix at runtime based on current entity state")
+                logger.info(f"   Reason: Matrix was not determinable at workflow definition time (e.g., cross-util with unknown final amount)")
+            else:
+                logger.info(f"🔍 No pre-selected matrix_id - falling back to dynamic matching (legacy behavior)")
 
-        # 3. Query approval matrix
-        approval_matrix = await self._fetch_approval_matrix(
-            context=context,
-            attributes=attributes
-        )
+            attributes = adapter.extract_attributes(entity)
 
-        if not approval_matrix:
-            # No matching matrix found - return empty (no approvals needed)
-            return []
+            # Add workflow_type from entity or workflow context
+            # For deferred resolution in cross-util proposals, DO NOT add workflow_type="cross_utilization"
+            # because we want to match the REGULAR proposal matrix based on final amount
+            if deferred_resolution:
+                # For deferred resolution, entity.category should be used (e.g., "budgeted")
+                attributes["workflow_type"] = adapter.extract_workflow_type(entity)
+                logger.info(f"   Using entity workflow_type for deferred resolution: {attributes['workflow_type']}")
+            elif "workflow_type" in context.workflow_context:
+                attributes["workflow_type"] = context.workflow_context["workflow_type"]
+            else:
+                attributes["workflow_type"] = adapter.extract_workflow_type(entity)
+
+            # Query approval matrix
+            approval_matrix = await self._fetch_approval_matrix(
+                context=context,
+                attributes=attributes
+            )
+
+            if not approval_matrix:
+                # No matching matrix found - return empty (no approvals needed)
+                logger.warning(f"⚠️ No approval matrix matched for entity {context.entity_id}")
+                logger.warning(f"   Attributes used: {attributes}")
+                logger.warning(f"   Deferred resolution: {deferred_resolution}")
+                return []
 
         # Extract approval levels from matrix
         approval_levels = approval_matrix.approval_levels or []

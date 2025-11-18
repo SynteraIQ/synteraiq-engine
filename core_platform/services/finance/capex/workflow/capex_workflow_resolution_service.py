@@ -232,20 +232,53 @@ class CapExWorkflowResolutionService:
                     f"shortfall={budget_shortfall} | type={proposal.cross_util_type}"
                 )
 
-        # Step 2: Match approval matrix
-        # IMPORTANT: For cross-util, ALWAYS use cross-util matrices (no amount checking needed)
+        # Step 2: Match approval matrices
+        # For cross-util: Match BOTH cross-util matrix AND regular proposal matrix
+        # For regular: Match only regular proposal matrix
+        cross_util_matrix = None
+        regular_matrix = None
+
         if needs_cross_util:
-            # Match cross-util approval matrix based solely on workflow_type (no amount condition)
-            matrix = await self._match_approval_matrix(
+            logger.info(f"🔍 CROSS-UTIL DETECTED - Matching cross-util matrix only...")
+            logger.info(f"   Proposal: {proposal.id} | Amount: {proposal.amount} | Category: {proposal.category}")
+            logger.info(f"   Cross-util type: {proposal.cross_util_type} | Shortfall: {budget_shortfall}")
+            logger.info(f"   NOTE: Regular approval matrix will be resolved at RUNTIME (after budget assembly)")
+
+            # Match cross-util approval matrix for budget assembly (HOD/SPG/Donor HOD)
+            cross_util_matrix = await self._match_approval_matrix(
                 proposal,
                 is_cross_util=True  # Match cross-util approval matrices
             )
-            logger.info(f"Matched CROSS-UTIL approval matrix (workflow_type based, no amount condition)")
-        else:
-            # Match regular proposal approval matrix (may include amount-based conditions)
-            matrix = await self._match_approval_matrix(proposal, is_cross_util=False)
 
+            if cross_util_matrix:
+                logger.info(f"✅ CROSS-UTIL matrix matched: {cross_util_matrix.name} (id={cross_util_matrix.id})")
+                logger.info(f"   Priority: {cross_util_matrix.priority} | Levels: {len(cross_util_matrix.approval_levels)}")
+            else:
+                logger.error(f"❌ NO CROSS-UTIL matrix matched! This will cause issues.")
+
+            # DO NOT match regular matrix for cross-util proposals
+            # It will be resolved at runtime based on final amount (after budget assembly)
+            regular_matrix = None
+            logger.info(f"⏭️  SKIPPING regular matrix matching - will use deferred resolution")
+
+            logger.info(f"📊 MATRIX MATCHING SUMMARY:")
+            logger.info(f"   Cross-util matrix: {'✅ ' + cross_util_matrix.name if cross_util_matrix else '❌ None'}")
+            logger.info(f"   Regular matrix: ⏭️  Deferred (will resolve at runtime)")
+        else:
+            logger.info(f"🔍 REGULAR PROPOSAL - Matching single approval matrix...")
+            # Match regular proposal approval matrix (may include amount-based conditions)
+            regular_matrix = await self._match_approval_matrix(proposal, is_cross_util=False)
+
+            if regular_matrix:
+                logger.info(f"✅ REGULAR matrix matched: {regular_matrix.name} (id={regular_matrix.id})")
+            else:
+                logger.error(f"❌ NO REGULAR matrix matched!")
+
+        # Primary matrix for validation (cross-util if exists, otherwise regular)
+        matrix = cross_util_matrix if cross_util_matrix else regular_matrix
         approval_steps = []
+
+        logger.info(f"🎯 Primary matrix for validation: {matrix.name if matrix else 'None'}")
 
         if not matrix:
             # For ANY proposal (external cross-util or not), approval matrix is required
@@ -300,7 +333,9 @@ class CapExWorkflowResolutionService:
             approval_steps=approval_steps,
             needs_cross_util=needs_cross_util,
             budget_shortfall=budget_shortfall,
-            cross_util_request_id=cross_util_request_id
+            cross_util_request_id=cross_util_request_id,
+            cross_util_matrix=cross_util_matrix,
+            regular_matrix=regular_matrix
         )
 
         logger.info(f"✅ Workflow resolved | steps={len(approval_steps)} | cross_util={needs_cross_util}")
@@ -581,14 +616,23 @@ class CapExWorkflowResolutionService:
         approval_steps: List[Dict[str, Any]],
         needs_cross_util: bool = False,
         budget_shortfall: Decimal = Decimal('0'),
-        cross_util_request_id: Optional[UUID] = None
+        cross_util_request_id: Optional[UUID] = None,
+        cross_util_matrix: Optional[ApprovalMatrix] = None,
+        regular_matrix: Optional[ApprovalMatrix] = None
     ) -> Dict[str, Any]:
         """
         Generate complete workflow definition for Temporal execution.
 
-        For cross-util proposals, generates:
-        1. Initiator submit step (auto-complete)
-        2. Cross-util approval steps (internal/external specific)
+        For cross-util proposals, generates 5-step workflow:
+        1. Trigger step (proposal submitted)
+        2. HOD approval + budget allocation
+        3. SPG intervention (conditional)
+        4. Donor HOD approvals (parallel, conditional)
+        5. Regular proposal approval chain (GM/VP/CEO)
+
+        For regular proposals, generates 2-step workflow:
+        1. Trigger step (proposal submitted)
+        2. Regular proposal approval chain
         3. Placeholder for dynamic donor HOD steps (external only)
         4. Main proposal approval chain
 
@@ -659,15 +703,21 @@ class CapExWorkflowResolutionService:
         # Convert to dict and ensure JSON serializable (UUIDs → strings)
         trigger_step_dict = trigger_step.model_dump()
         steps.append(_ensure_json_serializable(trigger_step_dict))
+        logger.info(f"✅ Step 1 added: TriggerStep (Proposal Submitted)")
 
-        # Create single ApprovalChainStep that will expand at runtime
-        # This replaces the individual approval steps loop
-        logger.info(f"Creating ApprovalChain step for {len(approval_steps)} expected levels from matrix: {matrix.name}")
+        # Create approval chain steps based on proposal type
+        logger.info(f"🏗️ BUILDING APPROVAL CHAINS...")
+        logger.info(f"   needs_cross_util={needs_cross_util}")
+        logger.info(f"   cross_util_matrix={'✅ ' + cross_util_matrix.name if cross_util_matrix else '❌ None'}")
+        logger.info(f"   regular_matrix={'✅ ' + regular_matrix.name if regular_matrix else '❌ None'}")
 
-        # Build strategy config with cross-util metadata if needed
-        strategy_config = {}
-        if needs_cross_util:
-            strategy_config = {
+        if needs_cross_util and cross_util_matrix:
+            # For cross-util proposals: Create cross-util approval chain (HOD/SPG/Donor HOD)
+            logger.info(f"🔧 Creating Cross-Util Approval Chain...")
+            logger.info(f"   Matrix: {cross_util_matrix.name} (id={cross_util_matrix.id})")
+            logger.info(f"   Approval levels: {len(cross_util_matrix.approval_levels)}")
+
+            cross_util_strategy_config = {
                 "cross_util_type": proposal.cross_util_type,
                 "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
                 "shortfall_amount": float(budget_shortfall),
@@ -677,38 +727,114 @@ class CapExWorkflowResolutionService:
                 "initiator_selections": proposal.cross_util_initiator_selections if proposal.cross_util_initiator_selections else None
             }
 
-        # Create single ApprovalChainStep (dynamic step group)
-        approval_chain_step = ApprovalChainStep(
-            id="main_approval_chain",
-            name="Approval Chain" if not needs_cross_util else f"Cross-Util Approval Chain ({proposal.cross_util_type})",
-            type="approval_chain",
-            execution_type="sequential",  # Execute approval steps sequentially
-            steps=[],  # Empty - will be populated at runtime during expansion
-            strategy="approval_matrix",
-            expansion_config=strategy_config,  # Configuration for runtime expansion
-            level=2,  # Approval level (after trigger)
-            sequence=2,  # Sequence in workflow
-            metadata={
-                "matrix_id": str(matrix.id),
-                "matrix_name": matrix.name,
-                "expected_levels": len(approval_steps),  # For UI preview
-                "is_cross_util": needs_cross_util
-            }
-        )
+            cross_util_chain_step = ApprovalChainStep(
+                id="cross_util_approval_chain",
+                name=f"Cross-Util Budget Assembly ({proposal.cross_util_type})",
+                type="approval_chain",
+                execution_type="sequential",  # Execute HOD → SPG → Donor HODs sequentially
+                steps=[],  # Will be populated at runtime
+                strategy="approval_matrix",
+                expansion_config=cross_util_strategy_config,
+                level=2,
+                sequence=2,
+                metadata={
+                    "matrix_id": str(cross_util_matrix.id),
+                    "matrix_name": cross_util_matrix.name,
+                    "expected_levels": len(cross_util_matrix.approval_levels),
+                    "is_cross_util": True,
+                    "phase": "budget_assembly"
+                }
+            )
 
-        # Convert to dict and add to steps
-        approval_chain_dict = _ensure_json_serializable(approval_chain_step.model_dump())
-        steps.append(approval_chain_dict)
+            cross_util_chain_dict = _ensure_json_serializable(cross_util_chain_step.model_dump())
+            steps.append(cross_util_chain_dict)
+            logger.info(f"✅ Step 2 added: Cross-Util ApprovalChainStep")
+            logger.info(f"   - ID: cross_util_approval_chain")
+            logger.info(f"   - Matrix ID in metadata: {cross_util_matrix.id}")
+        elif needs_cross_util and not cross_util_matrix:
+            logger.error(f"❌ PROBLEM: needs_cross_util=True but cross_util_matrix is None!")
+            logger.error(f"   This means cross-util matrix matching failed earlier.")
+
+        # Add regular proposal approval chain (for both cross-util and regular proposals)
+        # IMPORTANT: For cross-util proposals, we ALWAYS add this step even if regular_matrix is None
+        # because we don't know the final amount until after budget assembly completes
+        if regular_matrix or needs_cross_util:
+            if regular_matrix:
+                logger.info(f"🔧 Creating Regular Approval Chain with pre-selected matrix...")
+                logger.info(f"   Matrix: {regular_matrix.name} (id={regular_matrix.id})")
+                logger.info(f"   Approval levels: {len(regular_matrix.approval_levels)}")
+            else:
+                logger.info(f"🔧 Creating Regular Approval Chain PLACEHOLDER (matrix will be resolved at runtime)...")
+                logger.info(f"   Reason: For cross-util proposals, final amount is unknown until budget assembly completes")
+
+            regular_chain_step = ApprovalChainStep(
+                id="regular_approval_chain",
+                name="Proposal Approval Chain",
+                type="approval_chain",
+                execution_type="sequential",  # Execute GM → VP → CEO sequentially
+                steps=[],  # Will be populated at runtime
+                strategy="approval_matrix",
+                expansion_config={
+                    "needs_cross_util": needs_cross_util,
+                    "deferred_resolution": not bool(regular_matrix)  # Flag to resolve matrix at runtime
+                },
+                level=3 if needs_cross_util else 2,  # Level 3 if after cross-util, Level 2 if standalone
+                sequence=3 if needs_cross_util else 2,
+                metadata={
+                    "matrix_id": str(regular_matrix.id) if regular_matrix else None,
+                    "matrix_name": regular_matrix.name if regular_matrix else "To Be Determined",
+                    "expected_levels": len(regular_matrix.approval_levels) if regular_matrix else 0,
+                    "is_cross_util": False,
+                    "phase": "proposal_approval",
+                    "deferred_resolution": not bool(regular_matrix)  # Will resolve matrix at runtime based on final amount
+                }
+            )
+
+            regular_chain_dict = _ensure_json_serializable(regular_chain_step.model_dump())
+            steps.append(regular_chain_dict)
+            step_num = 3 if needs_cross_util else 2
+            logger.info(f"✅ Step {step_num} added: Regular ApprovalChainStep")
+            logger.info(f"   - ID: regular_approval_chain")
+            logger.info(f"   - Matrix ID in metadata: {regular_matrix.id if regular_matrix else 'None (deferred)'}")
+            logger.info(f"   - Deferred resolution: {not bool(regular_matrix)}")
+        elif not regular_matrix and not needs_cross_util:
+            # Only fail if this is a regular proposal and no matrix matched
+            logger.error(f"❌ CRITICAL: Regular proposal has no matching approval matrix!")
+
+        # Log final workflow structure
+        logger.info(f"")
+        logger.info(f"{'='*80}")
+        logger.info(f"📋 WORKFLOW DEFINITION SUMMARY")
+        logger.info(f"{'='*80}")
+        logger.info(f"Total workflow items: {len(steps)}")
+        logger.info(f"Needs cross-util: {needs_cross_util}")
+        logger.info(f"")
+        for idx, step in enumerate(steps, 1):
+            step_type = step.get('type', 'unknown')
+            step_name = step.get('name', 'Unknown')
+            step_id = step.get('id', 'unknown')
+            logger.info(f"  [{idx}] {step_type.upper()}: {step_name}")
+            logger.info(f"      ID: {step_id}")
+            if 'metadata' in step and 'matrix_id' in step['metadata']:
+                logger.info(f"      Matrix ID: {step['metadata']['matrix_id']}")
+                logger.info(f"      Matrix Name: {step['metadata'].get('matrix_name', 'Unknown')}")
+                logger.info(f"      Phase: {step['metadata'].get('phase', 'N/A')}")
+        logger.info(f"")
+        logger.info(f"Matrix Usage:")
+        logger.info(f"  Cross-util matrix: {cross_util_matrix.name if cross_util_matrix else '❌ None'}")
+        logger.info(f"  Regular matrix: {regular_matrix.name if regular_matrix else '❌ None'}")
+        logger.info(f"{'='*80}")
 
         # NOTE: Individual approval steps will be created at RUNTIME by ApprovalChainExecutor
         # The executor will:
-        # 1. Load the proposal entity
-        # 2. Match approval matrix based on proposal attributes
-        # 3. Create individual ApprovalStep instances for each level
-        # 4. Execute them sequentially
+        # 1. Load the approval matrix based on metadata.matrix_id
+        # 2. Create individual ApprovalStep instances for each level in the matrix
+        # 3. Execute them according to execution_type (sequential/parallel)
+        # 4. Apply conditional logic based on level configuration (e.g., "when": "shortfall_exists")
 
-        # Generate complete workflow definition (simplified - no chain references)
-        # CapEx uses simple sequential approval with direct steps in items list
+        # Generate complete workflow definition
+        # For cross-util: includes both cross-util matrix (budget assembly) and regular matrix (proposal approval)
+        # For regular: includes only regular matrix
         workflow_def = {
             "workflow_type": "capex_approval",
             "entity_type": "capex_proposal",
@@ -718,18 +844,27 @@ class CapExWorkflowResolutionService:
             "proposal_name": proposal.name,
             "proposal_amount": float(proposal.amount),
             "proposal_category": proposal.category,
-            "matched_matrix_id": str(matrix.id) if matrix else None,
-            "matched_matrix_name": matrix.name if matrix else "External Cross-Util Only",
-            "approval_levels": matrix.approval_levels if matrix else [],  # Include JSON levels in workflow
 
             # Workflow items: list of steps in execution order
             "items": steps,
 
-            # Approval chain expansion metadata
-            "approval_expansion_strategy": "approval_matrix",  # Strategy used to expand ApprovalChainStep
-            "total_approval_levels": len(approval_steps),  # Expected number of levels from matrix
+            # Matrix information
             "needs_cross_util": needs_cross_util,
-            "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in approval_steps)
+            "cross_util_matrix_id": str(cross_util_matrix.id) if cross_util_matrix else None,
+            "cross_util_matrix_name": cross_util_matrix.name if cross_util_matrix else None,
+            "regular_matrix_id": str(regular_matrix.id) if regular_matrix else None,
+            "regular_matrix_name": regular_matrix.name if regular_matrix else None,
+
+            # Legacy fields (for backward compatibility)
+            "matched_matrix_id": str(cross_util_matrix.id) if cross_util_matrix else (str(regular_matrix.id) if regular_matrix else None),
+            "matched_matrix_name": cross_util_matrix.name if cross_util_matrix else (regular_matrix.name if regular_matrix else None),
+
+            # Approval chain expansion metadata
+            "approval_expansion_strategy": "approval_matrix",
+            "total_workflow_steps": len(steps),
+            "cross_util_levels": len(cross_util_matrix.approval_levels) if cross_util_matrix else 0,
+            "regular_approval_levels": len(regular_matrix.approval_levels) if regular_matrix else 0,
+            "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in approval_steps) if approval_steps else 0
         }
 
         return workflow_def

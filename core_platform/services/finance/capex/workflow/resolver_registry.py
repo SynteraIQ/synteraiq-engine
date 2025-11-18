@@ -32,8 +32,22 @@ class ResolverProtocol(Protocol):
     """
     Protocol for approver resolvers.
 
-    All resolvers must implement the resolve() method.
+    All resolvers must implement:
+    - can_resolve(): Check if resolver can handle given context
+    - resolve(): Resolve approvers based on context
     """
+
+    def can_resolve(self, context: Dict[str, Any]) -> bool:
+        """
+        Check if this resolver can handle the given context.
+
+        Args:
+            context: Resolution context
+
+        Returns:
+            True if all required context is available
+        """
+        ...
 
     async def resolve(
         self,
@@ -94,6 +108,19 @@ class RequestingDepartmentResolver:
     - business_role_code: "HOD"
     - department_id: requesting_department_id
     """
+
+    def can_resolve(self, context: Dict[str, Any]) -> bool:
+        """
+        Check if this resolver can handle the given context.
+
+        Args:
+            context: Resolution context
+
+        Returns:
+            True if all required context is available
+        """
+        required = ["account_id", "business_role_code", "department_id"]
+        return all(key in context and context[key] is not None for key in required)
 
     async def resolve(
         self,
@@ -165,6 +192,20 @@ class DonorDepartmentsResolver:
 
     Returns one approver per department.
     """
+
+    def can_resolve(self, context: Dict[str, Any]) -> bool:
+        """
+        Check if this resolver can handle the given context.
+
+        Args:
+            context: Resolution context
+
+        Returns:
+            True if all required context is available and department_ids is non-empty
+        """
+        required = ["account_id", "business_role_code", "department_ids"]
+        has_required = all(key in context for key in required)
+        return has_required and len(context.get("department_ids", [])) > 0
 
     async def resolve(
         self,
@@ -238,6 +279,19 @@ class AccountResolver:
 
     Returns single account-level approver.
     """
+
+    def can_resolve(self, context: Dict[str, Any]) -> bool:
+        """
+        Check if this resolver can handle the given context.
+
+        Args:
+            context: Resolution context
+
+        Returns:
+            True if all required context is available
+        """
+        required = ["account_id", "business_role_code"]
+        return all(key in context and context[key] is not None for key in required)
 
     async def resolve(
         self,

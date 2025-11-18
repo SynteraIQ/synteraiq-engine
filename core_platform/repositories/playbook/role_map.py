@@ -121,7 +121,7 @@ class RoleMapRepository(BaseRepository[RoleMap]):
         )
 
         result = await self.session.execute(stmt)
-        return result.scalar_first()
+        return result.scalars().first()
 
     async def find_by_user(
         self,
