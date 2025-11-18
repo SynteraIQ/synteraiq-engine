@@ -24,27 +24,27 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # Drop the restrictive check constraint on step_type
-    # Check constraint may not exist in all environments, so use if_exists
-    from sqlalchemy import inspect
+    # Use raw SQL with IF EXISTS to handle different environments gracefully
+    from sqlalchemy import text
 
     conn = op.get_bind()
-    inspector = inspect(conn)
 
-    # Get all constraints on step_runs table
-    constraints = inspector.get_check_constraints('step_runs')
+    # Try multiple possible constraint names that might exist
+    possible_constraint_names = [
+        'ck_step_runs_ck_step_type_valid',
+        'ck_step_type_valid',
+        'step_runs_step_type_check',
+    ]
 
-    # Look for any check constraint on step_type column
-    for constraint in constraints:
-        constraint_name = constraint.get('name', '')
-        # The constraint name varies between environments
-        # Could be: ck_step_runs_ck_step_type_valid or ck_step_type_valid or similar
-        if 'step_type' in constraint_name.lower():
-            try:
-                op.drop_constraint(constraint_name, 'step_runs', type_='check')
-                print(f"✅ Dropped constraint: {constraint_name}")
-            except Exception as e:
-                print(f"⚠️  Could not drop constraint {constraint_name}: {e}")
-                # Continue anyway - constraint might already be dropped
+    for constraint_name in possible_constraint_names:
+        try:
+            # Use raw SQL with IF EXISTS (PostgreSQL 9.6+)
+            sql = text(f"ALTER TABLE step_runs DROP CONSTRAINT IF EXISTS {constraint_name}")
+            conn.execute(sql)
+            print(f"✅ Attempted to drop constraint: {constraint_name}")
+        except Exception as e:
+            # Ignore errors - constraint might not exist
+            print(f"⚠️  Skipped constraint {constraint_name}: {e}")
 
 
 def downgrade() -> None:
