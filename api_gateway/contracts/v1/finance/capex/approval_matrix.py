@@ -17,9 +17,21 @@ class ApprovalLevelData(BaseModel):
 
     level: int = Field(..., ge=1, le=20, description="Sequential order (1-20)")
     business_role_code: str = Field(..., min_length=1, max_length=50, description="Business role code (e.g., 'GM', 'VP')")
+    resolver: Optional[str] = Field(None, description="Resolver type: 'requesting_department', 'donor_departments', 'account'")
     sla_hours: Optional[int] = Field(None, ge=1, description="SLA in hours")
     can_delegate: bool = Field(False, description="Can approver delegate?")
     is_parallel: bool = Field(False, description="Parallel approval at this level?")
+    name: Optional[str] = Field(None, description="Human-readable step name (e.g., 'Source HOD Approval')")
+
+    @field_validator('resolver')
+    @classmethod
+    def validate_resolver(cls, v):
+        """Validate resolver type if provided."""
+        if v is not None:
+            valid_resolvers = ['requesting_department', 'donor_departments', 'account']
+            if v not in valid_resolvers:
+                raise ValueError(f"Resolver must be one of: {', '.join(valid_resolvers)}")
+        return v
 
 
 # ========== ApprovalMatrix Contracts ==========
