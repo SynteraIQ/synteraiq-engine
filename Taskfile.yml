@@ -453,9 +453,9 @@ tasks:
 
   # Docker services
   services:up:
-    desc: "Start PostgreSQL and other services"
+    desc: "Start PostgreSQL and other services (excluding temporal-worker)"
     cmds:
-      - docker compose up -d
+      - docker compose up -d postgres temporal temporal-web redis
       - |
         until docker compose exec -T postgres pg_isready -U postgres; do
           echo "Waiting for PostgreSQL..."

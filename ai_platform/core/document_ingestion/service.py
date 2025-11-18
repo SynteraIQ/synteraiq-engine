@@ -113,7 +113,7 @@ class DocumentIngestionService(DocumentIngestionPort):
             logger.info(
                 f"✅ Structure extraction succeeded for {filename}",
                 extra={
-                    "filename": filename,
+                    "file_name": filename,
                     "extraction_method": extraction_result.extraction_method.value,
                     "document_type": extraction_result.document_type.value,
                     "text_length": len(extraction_result.text),
