@@ -37,8 +37,8 @@
       "required": false,
       "type": "string",
       "db_field": "project_no",
-      "auto_generate": true,
-      "description": "Unique project identifier"
+      "always_auto_generate": true,
+      "description": "Unique project identifier - always auto-generated in format {DEPT_CODE}-{YEAR}-{SEQ}"
     },
     "type": {
       "aliases": [
@@ -129,10 +129,10 @@
         "Sanctioned Amount", "Approved Budget", "Total", "Total Investment",
         "Bal Project Value"
       ],
-      "required": true,
+      "required": false,
       "type": "decimal",
-      "db_field": "total_budget",
-      "description": "Total project budget/cost"
+      "db_field": "project_cost",
+      "description": "Original project cost from Excel (optional, for reference only). Total budget is calculated from sum of planned amounts in year allocations."
     },
     "description": {
       "aliases": [
@@ -157,8 +157,8 @@
     },
     "io_wbs_issued": {
       "aliases": [
-        "IO/WBS Issued (Yes /No) for Carry forward Projects", "IO/WBS Issued", 
-        "IO WBS Issued", "WBS Issued", "io_wbs_issued", "IO Issued", 
+        "IO/WBS Issued (Yes /No) for Carry forward Projects", "IO/WBS Issued",
+        "IO WBS Issued", "WBS Issued", "io_wbs_issued", "IO Issued",
         "Internal Order Issued"
       ],
       "required": false,
@@ -181,7 +181,7 @@
     },
     "category": {
       "aliases": [
-        "Project Category", "Category", "CATEGORY", "category", 
+        "Project Category", "Category", "CATEGORY", "category",
         "Sub Category", "Investment Category"
       ],
       "required": false,
@@ -198,23 +198,16 @@
       "db_field": "status",
       "description": "Current project status"
     },
-    "project_background": {
+    "location": {
       "aliases": [
-        "Project Background", "Background", "PROJECT_BACKGROUND", "project_background"
+        "Location", "Site", "Plant", "Address", "City", "Region",
+        "LOCATION", "location", "Project Location", "Site Location",
+        "Physical Location", "Geographic Location"
       ],
       "required": false,
       "type": "string",
-      "db_field": "background",
-      "description": "Project background information"
-    },
-    "spent_till_date": {
-      "aliases": [
-        "Spent till FY24", "Spent till Date", "Spent Amount", "Amount Spent"
-      ],
-      "required": false,
-      "type": "decimal",
-      "db_field": "spent_amount",
-      "description": "Amount already spent on the project"
+      "db_field": "location",
+      "description": "Project location or site"
     }
   },
   "year_patterns": {

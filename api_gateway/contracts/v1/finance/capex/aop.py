@@ -367,6 +367,11 @@ class AOPProjectResponse(BaseResponse):
     nature: str = Field(..., description="Project nature (INFRASTRUCTURE, SOFTWARE, etc.)")
     priority: str = Field(..., description="Priority (p1, p2, p3, p4)")
     category: Optional[str] = Field(None, description="Project category")
+    location: Optional[str] = Field(None, description="Project location/site")
+
+    # Project cost (from Excel, optional reference only)
+    project_cost: Optional[float] = Field(None, description="Original project cost from Excel (optional, for reference only). Total budget is calculated from sum of planned amounts.")
+    project_cost_display: Optional[str] = Field(None, description="Formatted project cost in Lakhs/Crores (e.g., '50.5 L' or '1.25 Cr')")
 
     # Fiscal Year
     fiscal_year: Optional[int] = Field(None, description="Fiscal year for the project")

@@ -172,6 +172,8 @@ class AOPMapper(BaseDisplayMapper):
             'nature': project.nature or 'new',
             'priority': project.priority or 'medium',
             'category': project.category,
+            'location': project.location,
+            'project_cost': float(project.project_cost) if project.project_cost else None,
             'io_wbs_issued': project.io_wbs_issued or False,
             'wbs_number': project.wbs_number,
             'covered_in_mytp': project.covered_in_mytp or False,
@@ -304,6 +306,12 @@ class AOPMapper(BaseDisplayMapper):
         project_dict['total_allocated_display'] = cls.format_currency(raw_total_allocated, currency)
         project_dict['total_reserved_display'] = cls.format_currency(raw_total_reserved, currency)
         project_dict['total_available_display'] = cls.format_currency(raw_total_available, currency)
+
+        # Format project_cost in Lakhs/Crores if available
+        if project_dict.get('project_cost'):
+            project_dict['project_cost_display'] = cls.format_currency(float(project_dict['project_cost']), currency)
+        else:
+            project_dict['project_cost_display'] = None
 
         logger.info(
             f"  RAW VALUES: total_available={raw_total_available:,.0f}, "

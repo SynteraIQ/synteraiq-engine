@@ -99,6 +99,13 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin):
     # Currency for budget amounts
     currency = Column(String(3), nullable=False, default="INR", comment="Currency code (ISO 4217)")
 
+    # Project Cost (from Excel, optional, for reference only)
+    project_cost = Column(
+        DECIMAL(15, 2),
+        nullable=True,
+        comment="Original project cost from Excel (optional, for reference only). Total budget is always calculated from sum of planned amounts in year allocations."
+    )
+
     # Relationships
     years = relationship(
         "AOPProjectYear",

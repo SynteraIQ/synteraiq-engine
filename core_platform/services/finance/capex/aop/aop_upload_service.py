@@ -295,6 +295,8 @@ class AOPUploadService(BaseService):
         self._existing_projects: Set[str] = set()
         self._existing_project_numbers: Dict[str, UUID] = {}
         self._base_currency: Optional[str] = None
+        # Track sequence numbers per department+year within upload session
+        self._session_sequence_tracker: Dict[str, int] = {}  # Key: "{dept_code}-{year}", Value: current_sequence
 
     def get_service_name(self) -> str:
         return "AOPUploadService"
@@ -334,6 +336,8 @@ class AOPUploadService(BaseService):
         # Store currency_unit and update_mode for this upload session
         self.currency_unit = currency_unit
         self.update_mode = update_mode
+        # Reset sequence tracker for new upload session
+        self._session_sequence_tracker = {}
         logger.info(f"Upload currency unit: {currency_unit}, update mode: {update_mode}")
 
         # Create upload session for tracking
@@ -571,7 +575,15 @@ class AOPUploadService(BaseService):
                     continue
 
                 project_data = validation_result['data']
-                project_no = project_data.get('project_no')
+
+                # Generate project_no (always auto-generated, format: {DEPT_CODE}-{YEAR}-{SEQ})
+                project_no = await self._generate_project_no(
+                    department_name=project_data.get('department', 'General'),
+                    account_id=account_id,
+                    fiscal_year=fiscal_year,
+                    workspace_id=upload_session.workspace_id
+                )
+                project_data['project_no'] = project_no
 
                 # Check for duplicates within file
                 if project_no and project_no in duplicate_check:
@@ -601,6 +613,140 @@ class AOPUploadService(BaseService):
                 errors.append(f"Row {row_num}: {str(e)}")
 
         return validated_projects, errors
+
+    async def _generate_project_no(
+        self,
+        department_name: str,
+        account_id: UUID,
+        fiscal_year: Optional[int] = None,
+        workspace_id: Optional[UUID] = None
+    ) -> str:
+        """
+        Generate project number in format: {DEPARTMENT_CODE}-{YEAR}-{SEQUENCE}
+
+        Example: AR-2025-001, AR-2025-002, ENG-2025-001
+
+        Args:
+            department_name: Department name from Excel
+            account_id: Account UUID
+            fiscal_year: Fiscal year from upload context (or current year)
+            workspace_id: Optional workspace UUID
+
+        Returns:
+            Generated project number string
+        """
+        from datetime import datetime
+        from core_platform.services.core import DepartmentService
+
+        # Get or create department to get code
+        dept_service = DepartmentService(self.session)
+        # Use a dummy user_id for lookup (will be replaced with actual user_id in create_project)
+        # For now, we'll use a system user or get from account
+        # Actually, we need user_id - let's pass it or use a default
+        # For upload service, we can use the upload_session.user_id, but we don't have it here
+        # Let's make it a parameter or get from context
+
+        # For now, let's do a simple lookup without creating
+        # We'll get the department code, and if department doesn't exist, use a default code
+        try:
+            # Try to find existing department by name
+            from core_platform.repositories.core.department import DepartmentRepository
+            dept_repo = DepartmentRepository(self.session)
+
+            # Search for department by name
+            departments, _, _ = await dept_repo.find_by_account_with_pagination(
+                account_id=account_id,
+                page=1,
+                page_size=100,
+                search=department_name.strip(),
+                is_active=True
+            )
+
+            # Find exact match
+            department = None
+            for dept in departments:
+                if dept.name.lower() == department_name.lower():
+                    department = dept
+                    break
+
+            if department:
+                dept_code = department.code.upper()
+            else:
+                # Department doesn't exist yet - generate code from name
+                # Will be created in project_service.create_project
+                # For now, use first 2-3 uppercase letters of department name
+                dept_code = department_name.strip().upper().replace(" ", "")[:3]
+                if len(dept_code) < 2:
+                    dept_code = "GEN"  # Default to GEN for General
+                logger.info(f"Department '{department_name}' not found, using generated code: {dept_code}")
+        except Exception as e:
+            logger.warning(f"Error looking up department '{department_name}': {e}, using default code")
+            dept_code = "GEN"
+
+        # Get fiscal year (from upload context or current year)
+        if fiscal_year:
+            year = fiscal_year
+        else:
+            year = datetime.now().year
+
+        # Query existing projects with pattern {DEPT_CODE}-{YEAR}-*
+        # to find the highest sequence number
+        pattern = f"{dept_code}-{year}-%"
+
+        try:
+            from sqlalchemy import select, func
+            from core_platform.entities.finance.capex import AOPProject
+
+            # Query projects matching the pattern
+            stmt = select(AOPProject.project_no).where(
+                AOPProject.account_id == account_id,
+                AOPProject.project_no.like(pattern)
+            )
+
+            if workspace_id:
+                stmt = stmt.where(AOPProject.workspace_id == workspace_id)
+
+            result = await self.session.execute(stmt)
+            existing_project_nos = [row[0] for row in result.fetchall()]
+
+            # Extract sequence numbers and find max
+            max_sequence = 0
+            for proj_no in existing_project_nos:
+                try:
+                    # Extract sequence from format {DEPT_CODE}-{YEAR}-{SEQ}
+                    parts = proj_no.split('-')
+                    if len(parts) == 3 and parts[0] == dept_code and parts[1] == str(year):
+                        seq = int(parts[2])
+                        max_sequence = max(max_sequence, seq)
+                except (ValueError, IndexError):
+                    continue
+
+            # Next sequence number (start from max found in DB)
+            base_sequence = max_sequence
+        except Exception as e:
+            logger.warning(f"Error querying existing project numbers: {e}, starting from sequence 0")
+            base_sequence = 0
+
+        # Track sequence within this upload session to avoid duplicates
+        session_key = f"{dept_code}-{year}"
+        if session_key in self._session_sequence_tracker:
+            # Increment from last used sequence in this session
+            self._session_sequence_tracker[session_key] += 1
+            next_sequence = self._session_sequence_tracker[session_key]
+        else:
+            # First project for this dept+year in this session
+            next_sequence = base_sequence + 1
+            self._session_sequence_tracker[session_key] = next_sequence
+
+        # Format: {DEPT_CODE}-{YEAR}-{SEQ} (3-digit sequence, zero-padded)
+        project_no = f"{dept_code}-{year}-{next_sequence:03d}"
+
+        logger.info(
+            f"Generated project number: {project_no} "
+            f"(dept={department_name}, code={dept_code}, year={year}, seq={next_sequence})"
+        )
+
+        return project_no
 
     async def _save_upload_history(
         self,
@@ -923,6 +1069,10 @@ class AOPUploadService(BaseService):
 
         # Process each field according to mapping configuration
         for field_key, config in self.COLUMN_MAPPING.items():
+            # Skip project_no extraction - always auto-generated
+            if field_key == 'project_no' and config.get('always_auto_generate', False):
+                continue
+
             value = self._get_field(row, config['aliases'])
 
             if config['required'] and not value:
@@ -964,36 +1114,33 @@ class AOPUploadService(BaseService):
             result['error'] = f"Row {row_num}: Missing required fields: {', '.join(missing_fields)}"
             return result
 
-        # Generate project number if needed
-        if 'project_no' not in extracted_data or not extracted_data.get('project_no'):
-            extracted_data['project_no'] = f"AUTO-{uuid4().hex[:8].upper()}"
-
-        # Map to final data structure (same logic as original)
+        # Map to final data structure
         final_data = {}
-        final_data['project_no'] = extracted_data.get('project_no')
+        # project_no will be generated in _validate_and_prepare_data after department lookup
         final_data['name'] = extracted_data.get('project_name', '')
         final_data['department'] = extracted_data.get('department', '')
-        final_data['total_budget'] = extracted_data.get('cost', Decimal('0'))
+        final_data['project_cost'] = extracted_data.get('cost')  # Store as project_cost (optional, for reference)
         final_data['type'] = extracted_data.get('type', 'capex')
         final_data['nature'] = extracted_data.get('nature', 'NEW')
         final_data['priority'] = extracted_data.get('priority', 'MEDIUM')
         final_data['description'] = extracted_data.get('description')
         final_data['category'] = extracted_data.get('category')
         final_data['status'] = extracted_data.get('project_status') or extracted_data.get('status')
+        final_data['location'] = extracted_data.get('location')  # NEW: Map location field
         final_data['wbs_number'] = extracted_data.get('wbs_number')
         final_data['io_wbs_issued'] = extracted_data.get('io_wbs_issued', False)
         final_data['covered_in_mytp'] = extracted_data.get('covered_in_mytp', False)
 
-        # Log project cost extraction
-        project_cost = final_data['total_budget']
-        logger.info(
-            f"Project cost extracted for row {row_num}: "
-            f"project_no={final_data['project_no']}, "
-            f"cost=₹{project_cost:,.2f} ({self.currency_unit})"
-        )
+        # Log project cost extraction (if provided)
+        if final_data.get('project_cost'):
+            logger.info(
+                f"Project cost extracted for row {row_num}: "
+                f"cost=₹{final_data['project_cost']:,.2f} ({self.currency_unit})"
+            )
 
-        # Extract year allocations (pass total_budget as fallback)
-        year_allocations = self._extract_year_allocations(row, final_data['total_budget'])
+        # Extract year allocations (use project_cost as fallback if available, else 0)
+        fallback_budget = final_data.get('project_cost', Decimal('0'))
+        year_allocations = self._extract_year_allocations(row, fallback_budget)
         final_data['year_allocations'] = year_allocations
 
         # Store upload unit for metadata tracking
