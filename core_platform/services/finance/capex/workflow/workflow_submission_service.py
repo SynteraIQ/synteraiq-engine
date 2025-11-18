@@ -847,6 +847,8 @@ class WorkflowSubmissionService(BaseService):
                     'id': step_id,
                     'name': f"{level_config.get('name', f'Level {level_idx + 1}')} - {user.full_name or user.email}",
                     'type': 'approval',
+                    'level': level_idx + 1,  # REQUIRED for ApprovalStep Pydantic model
+                    'level_order': user_idx + 1,  # REQUIRED for ApprovalStep Pydantic model (order within level)
                     'sequence': level_idx,
                     'parent_group_id': chain_id,
                     'assignment': {
@@ -855,7 +857,6 @@ class WorkflowSubmissionService(BaseService):
                     },
                     'status': 'pending',
                     'metadata': {
-                        'level': level_idx + 1,
                         'resolver': resolver_code,
                         'business_role_code': context.get('business_role_code'),
                         'resolved_at_submission': True
@@ -869,6 +870,8 @@ class WorkflowSubmissionService(BaseService):
                 'id': step_id,
                 'name': level_config.get('name', f'Level {level_idx + 1}'),
                 'type': 'approval',
+                'level': level_idx + 1,  # REQUIRED for ApprovalStep Pydantic model
+                'level_order': 1,  # REQUIRED for ApprovalStep Pydantic model (single user = order 1)
                 'sequence': level_idx,
                 'parent_group_id': chain_id,
                 'assignment': {
@@ -877,7 +880,6 @@ class WorkflowSubmissionService(BaseService):
                 },
                 'status': 'pending',
                 'metadata': {
-                    'level': level_idx + 1,
                     'resolver': resolver_code,
                     'business_role_code': context.get('business_role_code'),
                     'resolved_at_submission': True

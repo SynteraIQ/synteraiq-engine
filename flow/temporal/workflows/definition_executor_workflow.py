@@ -894,9 +894,9 @@ class DefinitionExecutorWorkflow:
             workflow.logger.info(f"🔍 [COMPUTE-STATUS] Found rejected step -> workflow=rejected, entity=rejected")
             return ("rejected", "rejected")
 
-        # Check for waiting steps
-        if any(s["status"] == "waiting" for s in step_statuses.get("steps", [])):
-            workflow.logger.warning(f"⚠️ [COMPUTE-STATUS] Found waiting step -> workflow=incomplete, entity=pending")
+        # Check for waiting or pending steps
+        if any(s["status"] in ("waiting", "pending") for s in step_statuses.get("steps", [])):
+            workflow.logger.warning(f"⚠️ [COMPUTE-STATUS] Found waiting/pending step -> workflow=incomplete, entity=pending")
             return ("incomplete", "pending")
 
         # Check for failed steps
