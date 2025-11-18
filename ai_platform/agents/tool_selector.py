@@ -14,7 +14,7 @@ from uuid import UUID
 
 from ai_platform.llm_gateway.client import LLMClient
 from ai_platform.llm_gateway.client import LLMExecutorRequest
-from ai_platform.llm_gateway.types import LLMMessage, LLMMessageRole
+from ai_platform.llm_gateway.types import LLMMessage, Role
 from ai_platform.llm_gateway.parser import OutputFormat
 from ai_platform.agents.tools.base import BaseTool, ToolContext
 from ai_platform.agents.tools.registry import ToolRegistry
