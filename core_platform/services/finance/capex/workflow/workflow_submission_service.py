@@ -812,7 +812,8 @@ class WorkflowSubmissionService(BaseService):
         """
         Create concrete approval step(s) from a level config.
 
-        Uses resolver to get actual users and creates fully-resolved steps.
+        Creates approval steps based on business role requirement.
+        User assignment happens later (either at submission if users found, or at runtime).
 
         Args:
             level_config: Approval level configuration
@@ -825,19 +826,42 @@ class WorkflowSubmissionService(BaseService):
             List of concrete step dictionaries
         """
         resolver = ResolverRegistry.get(resolver_code)
-        users = await resolver.resolve(self.session, context)
 
-        if not users:
-            logger.warning(f"    ⚠️ Resolver returned no users - creating placeholder")
-            return [self._create_placeholder_step(
-                approval_chain_item,
-                f"No users found for {resolver_code}",
-                level_idx,
-                level_config
-            )]
+        # Try to resolve users, but don't fail if not found
+        users = await resolver.resolve(self.session, context)
 
         steps = []
         chain_id = approval_chain_item.get('id', 'approval_chain')
+        business_role_code = context.get('business_role_code')
+
+        if not users:
+            # No users found - create step with role requirement but no assignment
+            logger.info(f"    ℹ️ No users found for {resolver_code} - creating approval step with role requirement")
+            step_id = f"{chain_id}_level_{level_idx + 1}"
+            steps.append({
+                'id': step_id,
+                'name': level_config.get('name', f'Level {level_idx + 1}'),
+                'type': 'approval',
+                'level': level_idx + 1,
+                'level_order': 1,
+                'sequence': level_idx,
+                'parent_group_id': chain_id,
+                'assignment': {
+                    'type': 'role',
+                    'business_role_code': business_role_code,
+                    'resolver': resolver_code,
+                    'context': context  # Store context for runtime resolution
+                },
+                'status': 'pending',
+                'metadata': {
+                    'resolver': resolver_code,
+                    'business_role_code': business_role_code,
+                    'resolved_at_submission': False,
+                    'requires_runtime_assignment': True
+                }
+            })
+            logger.info(f"    Created 1 approval step with role requirement: {business_role_code}")
+            return steps
 
         # For donor_departments resolver, create one step per user (parallel)
         if resolver_code == "donor_departments":
@@ -847,8 +871,8 @@ class WorkflowSubmissionService(BaseService):
                     'id': step_id,
                     'name': f"{level_config.get('name', f'Level {level_idx + 1}')} - {user.full_name or user.email}",
                     'type': 'approval',
-                    'level': level_idx + 1,  # REQUIRED for ApprovalStep Pydantic model
-                    'level_order': user_idx + 1,  # REQUIRED for ApprovalStep Pydantic model (order within level)
+                    'level': level_idx + 1,
+                    'level_order': user_idx + 1,
                     'sequence': level_idx,
                     'parent_group_id': chain_id,
                     'assignment': {
@@ -858,7 +882,7 @@ class WorkflowSubmissionService(BaseService):
                     'status': 'pending',
                     'metadata': {
                         'resolver': resolver_code,
-                        'business_role_code': context.get('business_role_code'),
+                        'business_role_code': business_role_code,
                         'resolved_at_submission': True
                     }
                 })
@@ -870,8 +894,8 @@ class WorkflowSubmissionService(BaseService):
                 'id': step_id,
                 'name': level_config.get('name', f'Level {level_idx + 1}'),
                 'type': 'approval',
-                'level': level_idx + 1,  # REQUIRED for ApprovalStep Pydantic model
-                'level_order': 1,  # REQUIRED for ApprovalStep Pydantic model (single user = order 1)
+                'level': level_idx + 1,
+                'level_order': 1,
                 'sequence': level_idx,
                 'parent_group_id': chain_id,
                 'assignment': {
@@ -881,12 +905,12 @@ class WorkflowSubmissionService(BaseService):
                 'status': 'pending',
                 'metadata': {
                     'resolver': resolver_code,
-                    'business_role_code': context.get('business_role_code'),
+                    'business_role_code': business_role_code,
                     'resolved_at_submission': True
                 }
             })
 
-        logger.info(f"    Created {len(steps)} concrete step(s) assigned to {len(users)} user(s)")
+        logger.info(f"    Created {len(steps)} approval step(s) assigned to {len(users)} user(s)")
         return steps
 
     def _create_placeholder_step(
