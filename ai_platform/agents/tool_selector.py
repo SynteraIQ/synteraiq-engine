@@ -195,7 +195,7 @@ class ToolSelector:
                     "content_preview": response.content[:200] if response.content else None,
                 }
             )
-            
+
             if response.function_call:
                 # Function call arguments contain the tool selection
                 function_args = response.function_call.arguments

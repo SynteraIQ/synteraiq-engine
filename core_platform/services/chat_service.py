@@ -310,7 +310,8 @@ class ChatService(BaseService):
         # Return format expected by the router
         base_metadata = response.metadata if isinstance(response.metadata, dict) else {}
         response_metadata = dict(base_metadata)
-        dynamic_components = response_metadata.pop("dynamic_components", [])
+        # Extract dynamic_components from response attribute, not metadata
+        dynamic_components = response.dynamic_components or response_metadata.pop("dynamic_components", [])
 
         # Extract applied_filters if present (from agent result or metadata)
         applied_filters = response.applied_filters or response_metadata.pop("applied_filters", None)
