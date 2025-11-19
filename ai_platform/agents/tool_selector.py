@@ -159,6 +159,7 @@ class ToolSelector:
             ]
 
             # Use direct LLM request with function calling
+            # Force function call by using tools API (newer, more reliable)
             from ai_platform.llm_gateway.types import LLMRequest
             llm_request = LLMRequest(
                 messages=messages,
@@ -166,6 +167,7 @@ class ToolSelector:
                 temperature=0.1,  # Low temperature for consistent tool selection
                 functions=[function_schema],
                 max_tokens=500,
+                metadata={"force_function_call": True}  # Signal to force function call
             )
 
             # Execute via router directly to get function call response
@@ -185,9 +187,26 @@ class ToolSelector:
             response = await router.chat(criteria, llm_request)
 
             # Check for function call in response
+            logger.info(
+                "🔍 TOOL_SELECTOR: Checking function call response",
+                extra={
+                    "has_function_call": response.function_call is not None,
+                    "function_call_name": response.function_call.name if response.function_call else None,
+                    "content_preview": response.content[:200] if response.content else None,
+                }
+            )
+            
             if response.function_call:
                 # Function call arguments contain the tool selection
                 function_args = response.function_call.arguments
+                logger.info(
+                    "🔍 TOOL_SELECTOR: Function call received",
+                    extra={
+                        "function_name": response.function_call.name,
+                        "function_args_keys": list(function_args.keys()) if isinstance(function_args, dict) else [],
+                        "function_args": function_args,
+                    }
+                )
                 result = {
                     "success": True,
                     "content": response.content,
@@ -202,6 +221,14 @@ class ToolSelector:
                     "tokens": response.usage,
                 }
             else:
+                # No function call - this shouldn't happen if we forced it
+                logger.warning(
+                    "🔍 TOOL_SELECTOR: No function call in response (expected when forced)",
+                    extra={
+                        "content": response.content,
+                        "finish_reason": getattr(response, "finish_reason", None),
+                    }
+                )
                 # No function call - LLM chose not to select a tool
                 result = {
                     "success": True,
@@ -210,7 +237,7 @@ class ToolSelector:
                         "tool_name": None,
                         "payload": {},
                         "confidence": 0.0,
-                        "reasoning": "No tool selected"
+                        "reasoning": "No tool selected - function call not returned"
                     },
                     "model": response.model,
                     "provider": response.provider,
