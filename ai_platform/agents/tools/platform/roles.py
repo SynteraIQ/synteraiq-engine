@@ -86,20 +86,25 @@ class ListRolesTool(BaseTool):
                     )
                 )
 
-            # Capture applied filters for UI display
-            applied_filters = {
-                k: v for k, v in {
-                    "scope": payload.scope,
-                    "search_term": payload.search_term,
-                }.items() if v is not None
-            }
+            # Capture applied filters for UI display - only when useful for refinement
+            applied_filters = {}
+            filter_count = 0
             
+            if payload.scope:
+                applied_filters["scope"] = payload.scope
+                filter_count += 1
+            if payload.search_term:
+                applied_filters["search"] = payload.search_term  # Use "search" for consistency
+                filter_count += 1
+            
+            # Only return applied_filters if there are 2+ filters (useful for refinement)
+            # or if there's a search term (users might want to clear it)
             return ListRolesOutput(
                 roles=roles_data,
                 total_count=total_count,
                 metadata=result.metadata or {},
                 dynamic_components=dynamic_components,
-                applied_filters=applied_filters if applied_filters else None,
+                applied_filters=applied_filters if len(applied_filters) >= 2 or payload.search_term else None,
             )
 
         except ToolExecutionError:

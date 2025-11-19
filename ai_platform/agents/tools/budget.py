@@ -99,22 +99,28 @@ class GetBudgetSummaryTool(BaseTool):
                 )
             )
 
-        # Capture applied filters for UI display
-        applied_filters = {
-            k: v for k, v in {
-                "fiscal_year": payload.fiscal_year,
-                "department_id": str(payload.department_id) if payload.department_id else None,
-                "budget_type": payload.budget_type if payload.budget_type != "capex" else None,
-            }.items() if v is not None
-        }
+        # Capture applied filters for UI display - only when useful for refinement
+        applied_filters = {}
+        filter_count = 0
 
+        if payload.fiscal_year:
+            applied_filters["fiscal_year"] = payload.fiscal_year
+            filter_count += 1
+        if payload.department_id:
+            applied_filters["department_id"] = str(payload.department_id)
+            filter_count += 1
+        if payload.budget_type and payload.budget_type != "capex":
+            applied_filters["budget_type"] = payload.budget_type
+            filter_count += 1
+
+        # Only return applied_filters if there are 2+ filters (useful for refinement)
         return GetBudgetSummaryOutput(
             allocations=allocations,
             summary=summary,
             total_count=total_count,
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
-            applied_filters=applied_filters if applied_filters else None,
+            applied_filters=applied_filters if len(applied_filters) >= 2 else None,
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:

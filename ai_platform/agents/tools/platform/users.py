@@ -98,22 +98,31 @@ class ListUsersTool(BaseTool):
                     )
                 )
 
-            # Capture applied filters for UI display (exclude None/empty values)
-            applied_filters = {
-                k: v for k, v in {
-                    "status": payload.status,
-                    "department_id": str(payload.department_id) if payload.department_id else None,
-                    "role_id": str(payload.role_id) if payload.role_id else None,
-                    "search_term": payload.search_term,
-                }.items() if v is not None
-            }
-
+            # Capture applied filters for UI display - only when useful for refinement
+            applied_filters = {}
+            filter_count = 0
+            
+            if payload.status:
+                applied_filters["status"] = payload.status
+                filter_count += 1
+            if payload.department_id:
+                applied_filters["department_id"] = str(payload.department_id)
+                filter_count += 1
+            if payload.role_id:
+                applied_filters["role_id"] = str(payload.role_id)
+                filter_count += 1
+            if payload.search_term:
+                applied_filters["search"] = payload.search_term  # Use "search" for consistency
+                filter_count += 1
+            
+            # Only return applied_filters if there are 2+ filters (useful for refinement)
+            # or if there's a search term (users might want to clear it)
             return ListUsersOutput(
                 users=users_data,
                 total_count=total_count,
                 metadata=result.metadata or {},
                 dynamic_components=dynamic_components,
-                applied_filters=applied_filters if applied_filters else None,
+                applied_filters=applied_filters if len(applied_filters) >= 2 or payload.search_term else None,
             )
 
         except Exception as exc:

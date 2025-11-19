@@ -257,23 +257,6 @@ class ListProposalsTool(BaseTool):
     input_model = ListProposalsInput
     output_model = ListProposalsOutput
 
-    _STATUS_KEYWORDS = {
-        "pending proposals": "pending_approval",
-        "pending approval": "pending_approval",
-        "pending": "pending_approval",
-        "waiting for approval": "pending_approval",
-        "on hold": "on_hold",
-        "approved": "approved",
-        "rejected": "rejected",
-        "draft": "draft",
-    }
-
-    _PRIORITY_KEYWORDS = {
-        "high priority": "high",
-        "medium priority": "medium",
-        "low priority": "low",
-    }
-
     def __init__(self, proposal_service: CapExProposalService):
         self._proposal_service = proposal_service
 
@@ -312,26 +295,39 @@ class ListProposalsTool(BaseTool):
                 )
             )
 
-        # Capture applied filters for UI display
-        applied_filters = {
-            k: v for k, v in {
-                "status": payload.status,
-                "priority": payload.priority,
-                "category": payload.category,
-                "department_id": str(payload.department_id) if payload.department_id else None,
-                "search_term": payload.search_term,
-                "created_by_me": payload.created_by_me if payload.created_by_me else None,
-            }.items() if v is not None
-        }
+        # Capture applied filters for UI display - only when useful for refinement
+        # Don't show filters for simple queries - only show when there are multiple filters or search term
+        applied_filters = {}
+        filter_count = 0
 
+        if payload.category:
+            applied_filters["category"] = payload.category
+            filter_count += 1
+        if payload.priority:
+            applied_filters["priority"] = payload.priority
+            filter_count += 1
+        if payload.status:
+            applied_filters["status"] = payload.status
+            filter_count += 1
+        if payload.department_id:
+            applied_filters["department_id"] = str(payload.department_id)
+            filter_count += 1
+        if payload.search_term:
+            applied_filters["search"] = payload.search_term  # Use "search" for consistency
+            filter_count += 1
+        # Only include created_by_me if there are other filters (otherwise it's obvious from context)
+        if payload.created_by_me and filter_count > 0:
+            applied_filters["created_by_me"] = True
 
+        # Only return applied_filters if there are 2+ filters (useful for refinement)
+        # or if there's a search term (users might want to clear it)
         return ListProposalsOutput(
             items=serialized_items,
             total=data.get("total", len(serialized_items)),
             workspace=data.get("workspace"),
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
-            applied_filters=applied_filters if applied_filters else None,
+            applied_filters=applied_filters if len(applied_filters) >= 2 or payload.search_term else None,
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
