@@ -941,7 +941,6 @@ class ChatService(BaseService):
                 # Save user message
                 await self.chat_session_service.add_message(
                     session_id=session_id,
-                    user_id=user_id,
                     role=MessageRole.USER,
                     content=message
                 )
@@ -949,7 +948,6 @@ class ChatService(BaseService):
                 # Save assistant response
                 await self.chat_session_service.add_message(
                     session_id=session_id,
-                    user_id=user_id,
                     role=MessageRole.ASSISTANT,
                     content=response
                 )

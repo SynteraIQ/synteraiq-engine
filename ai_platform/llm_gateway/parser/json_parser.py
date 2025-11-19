@@ -10,7 +10,7 @@ from .base import ParseResult, OutputFormat
 
 class JSONParser:
     """Specialized JSON parser with error recovery"""
-    
+
     def parse(
         self,
         text: str,
@@ -20,11 +20,11 @@ class JSONParser:
         """Parse JSON from text with error recovery"""
         # Try to extract JSON from text
         json_text = self._extract_json(text)
-        
+
         if not json_text:
             # Try to find JSON-like structure
             json_text = self._find_json_block(text)
-        
+
         if not json_text:
             return ParseResult(
                 success=False,
@@ -33,10 +33,10 @@ class JSONParser:
                 confidence=0.0,
                 format=OutputFormat.JSON
             )
-        
+
         try:
             data = json.loads(json_text)
-            
+
             # Validate against schema if provided
             if schema:
                 validation_result = self._validate_schema(data, schema, strict)
@@ -60,7 +60,7 @@ class JSONParser:
                             format=OutputFormat.JSON,
                             metadata={"warnings": validation_result['errors']}
                         )
-            
+
             return ParseResult(
                 success=True,
                 data=data,
@@ -68,7 +68,7 @@ class JSONParser:
                 confidence=1.0,
                 format=OutputFormat.JSON
             )
-            
+
         except json.JSONDecodeError as e:
             # Try to fix common JSON errors
             fixed = self._fix_json_errors(json_text)
@@ -85,7 +85,7 @@ class JSONParser:
                     )
                 except:
                     pass
-            
+
             return ParseResult(
                 success=False,
                 error=f"JSON decode error: {e}",
@@ -93,7 +93,7 @@ class JSONParser:
                 confidence=0.0,
                 format=OutputFormat.JSON
             )
-    
+
     def _extract_json(self, text: str) -> Optional[str]:
         """Extract JSON from text"""
         # Look for JSON between code blocks
@@ -101,42 +101,42 @@ class JSONParser:
         match = re.search(code_block_pattern, text, re.DOTALL)
         if match:
             return match.group(1).strip()
-        
+
         # Look for JSON starting with { or [
         json_pattern = r"(\{.*?\}|\[.*?\])"
         match = re.search(json_pattern, text, re.DOTALL)
         if match:
             return match.group(1)
-        
+
         return None
-    
+
     def _find_json_block(self, text: str) -> Optional[str]:
         """Find JSON-like structure in text using brace matching"""
         start_idx = text.find("{")
         if start_idx == -1:
             start_idx = text.find("[")
-        
+
         if start_idx == -1:
             return None
-        
+
         # Find matching closing brace
         brace_count = 0
         in_string = False
         escape_next = False
-        
+
         for i, char in enumerate(text[start_idx:], start_idx):
             if escape_next:
                 escape_next = False
                 continue
-                
+
             if char == "\\":
                 escape_next = True
                 continue
-                
+
             if char == '"' and not escape_next:
                 in_string = not in_string
                 continue
-            
+
             if not in_string:
                 if char in "{[":
                     brace_count += 1
@@ -144,11 +144,57 @@ class JSONParser:
                     brace_count -= 1
                     if brace_count == 0:
                         return text[start_idx:i+1]
-        
+
         return None
-    
+
     def _fix_json_errors(self, json_text: str) -> str:
-        """Try to fix common JSON errors"""
+        """Try to fix common JSON errors including unterminated strings and missing commas"""
+        # First, try to fix missing commas (common issue: "key": "value" "key2": "value2")
+        # This regex looks for patterns like: "value" "key" or "value" } or "value" ]
+        json_text = re.sub(r'"\s+"([^"]+)"\s*:', r'", "\1":', json_text)  # Missing comma between string values
+        json_text = re.sub(r'"\s+([}\]])', r'", \1', json_text)  # Missing comma before closing brace/bracket
+        json_text = re.sub(r'([}\]])\s+"([^"]+)"\s*:', r'\1, "\2":', json_text)  # Missing comma after closing brace/bracket
+        
+        # Fix unterminated strings by closing them at the end of the line or before next quote
+        # This handles cases where a string is not properly closed
+        lines = json_text.split('\n')
+        fixed_lines = []
+        for i, line in enumerate(lines):
+            # Count unescaped quotes
+            quote_count = 0
+            escape_next = False
+            for char in line:
+                if escape_next:
+                    escape_next = False
+                    continue
+                if char == '\\':
+                    escape_next = True
+                    continue
+                if char == '"':
+                    quote_count += 1
+            
+            # If odd number of quotes, string might be unterminated
+            # Try to close it at the end of the line if it looks like a string value
+            if quote_count % 2 == 1:
+                # Check if this looks like an unterminated string value
+                # (not a key, which would have a colon after)
+                if ':' in line and line.rstrip().endswith('"'):
+                    # This might be a key, skip
+                    fixed_lines.append(line)
+                elif line.strip().startswith('"') or '":' in line:
+                    # Try to close the string
+                    if not line.rstrip().endswith('"'):
+                        # Add closing quote if not already there
+                        fixed_lines.append(line.rstrip() + '"')
+                    else:
+                        fixed_lines.append(line)
+                else:
+                    fixed_lines.append(line)
+            else:
+                fixed_lines.append(line)
+        
+        json_text = '\n'.join(fixed_lines)
+        
         # Remove trailing commas
         json_text = re.sub(r",\s*([}\]])", r"\1", json_text)
         
@@ -170,7 +216,7 @@ class JSONParser:
         json_text = json_text.replace("None", "null")
         
         return json_text
-    
+
     def _validate_schema(
         self,
         data: Any,
@@ -179,20 +225,20 @@ class JSONParser:
     ) -> Dict[str, Any]:
         """Validate data against schema"""
         errors = []
-        
+
         # Simple validation - check required fields
         if "required" in schema:
             for field in schema["required"]:
                 if isinstance(data, dict) and field not in data:
                     errors.append(f"Missing required field: {field}")
-        
+
         # Check types if specified
         if "properties" in schema and isinstance(data, dict):
             for field, field_schema in schema["properties"].items():
                 if field in data and "type" in field_schema:
                     expected_type = field_schema["type"]
                     actual_type = type(data[field]).__name__
-                    
+
                     # Simple type mapping
                     type_map = {
                         "string": "str",
@@ -203,7 +249,7 @@ class JSONParser:
                         "object": "dict",
                         "null": "NoneType"
                     }
-                    
+
                     expected = type_map.get(expected_type, expected_type)
                     if isinstance(expected, tuple):
                         if actual_type not in expected:
@@ -216,29 +262,29 @@ class JSONParser:
                             f"Field '{field}' type mismatch: "
                             f"expected {expected_type}, got {actual_type}"
                         )
-                
+
                 # Check enum values
                 if "enum" in field_schema and field in data:
                     if data[field] not in field_schema["enum"]:
                         errors.append(
                             f"Field '{field}' value not in allowed values: {field_schema['enum']}"
                         )
-                
+
                 # Check nested objects
                 if "properties" in field_schema and field in data and isinstance(data[field], dict):
                     nested_result = self._validate_schema(data[field], field_schema, strict)
                     if not nested_result["valid"]:
                         errors.extend([f"{field}.{e}" for e in nested_result["errors"]])
-        
+
         return {
             "valid": len(errors) == 0,
             "errors": errors
         }
-    
+
     def parse_streaming(self, text_stream) -> ParseResult:
         """Parse JSON from a streaming response"""
         buffer = ""
-        
+
         for chunk in text_stream:
             buffer += chunk
             # Try to parse when we might have complete JSON
@@ -246,6 +292,6 @@ class JSONParser:
                 result = self.parse(buffer)
                 if result.success:
                     return result
-        
+
         # Final attempt
         return self.parse(buffer)

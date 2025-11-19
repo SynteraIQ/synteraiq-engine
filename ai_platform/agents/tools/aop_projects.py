@@ -11,6 +11,7 @@ from collections import defaultdict
 from datetime import datetime
 from pydantic import Field
 
+from core_platform.dynamic_components import build_dynamic_component
 from core_platform.services.finance.capex.aop.aop_project_service import AOPProjectService
 from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
 from .utils import extract_first_fiscal_year, extract_phrase_after, project_to_summary
@@ -113,6 +114,7 @@ class GetAOPProjectStatusSummaryOutput(ToolOutput):
     summary: Dict[str, Any]
     metadata: Dict[str, Any] = {}
     applied_filters: Optional[Dict[str, Any]] = None
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class GetAOPProjectStatusSummaryTool(BaseTool):
@@ -147,7 +149,74 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
             )
 
         data = result.data or {}
-        return GetAOPProjectStatusSummaryOutput(summary=data, metadata=result.metadata or {})
+        summary = data
+
+        # Build dynamic component for status summary
+        dynamic_components: List[Dict[str, Any]] = []
+
+        # Create status breakdown component
+        status_breakdown = summary.get("status_breakdown", {})
+        department_budgets = summary.get("department_budgets", {})
+
+        if status_breakdown or department_budgets:
+            # Prepare data for the component
+            status_rows = []
+            for status, info in status_breakdown.items():
+                status_rows.append({
+                    "status": status.title(),
+                    "count": info.get("count", 0),
+                    "budget": info.get("budget", 0.0),
+                    "budget_display": format_inr(info.get("budget", 0.0)),
+                })
+
+            department_rows = []
+            for dept_name, info in department_budgets.items():
+                department_rows.append({
+                    "department": dept_name,
+                    "count": info.get("count", 0),
+                    "budget": info.get("budget", 0.0),
+                    "budget_display": format_inr(info.get("budget", 0.0)),
+                    "actuals": info.get("actuals", 0.0),
+                    "actuals_display": format_inr(info.get("actuals", 0.0)),
+                    "balance": info.get("balance", 0.0),
+                    "balance_display": format_inr(info.get("balance", 0.0)),
+                })
+
+            dynamic_components.append(
+                build_dynamic_component(
+                    component_type="aop-project-status-summary",
+                    data={
+                        "status_breakdown": status_rows,
+                        "department_budgets": department_rows,
+                        "totals": {
+                            "total_projects": summary.get("total_projects", 0),
+                            "total_budget": summary.get("total_budget", 0.0),
+                            "total_budget_display": format_inr(summary.get("total_budget", 0.0)),
+                            "total_actuals": summary.get("total_actuals", 0.0),
+                            "total_actuals_display": format_inr(summary.get("total_actuals", 0.0)),
+                            "total_balance": summary.get("total_balance", 0.0),
+                            "total_balance_display": format_inr(summary.get("total_balance", 0.0)),
+                            "currency": summary.get("currency", "INR"),
+                        },
+                    },
+                )
+            )
+
+        # Capture applied filters
+        applied_filters = {
+            k: v for k, v in {
+                "fiscal_year": fiscal_year,
+                "department_filter": payload.department_filter,
+                "status_filter": payload.status_filter,
+            }.items() if v is not None
+        }
+
+        return GetAOPProjectStatusSummaryOutput(
+            summary=data,
+            metadata=result.metadata or {},
+            dynamic_components=dynamic_components,
+            applied_filters=applied_filters if applied_filters else None,
+        )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         summary = result.get("summary") if isinstance(result, dict) else None

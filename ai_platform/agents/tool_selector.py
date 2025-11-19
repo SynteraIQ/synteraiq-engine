@@ -133,6 +133,16 @@ class ToolSelector:
         # Use LLM Gateway to select tool
         llm_client = self._get_llm_client()
 
+        logger.info(
+            "🔍 TOOL_SELECTOR: Starting tool selection",
+            extra={
+                "user_message": message[:200],
+                "available_tools_count": len(available_tools),
+                "available_tools": [t.name for t in available_tools],
+                "user_id": str(context.user_id),
+            }
+        )
+
         try:
             # Use LLMExecutorRequest for provider-agnostic execution
             request = LLMExecutorRequest(
@@ -148,6 +158,17 @@ class ToolSelector:
 
             result = await llm_client.execute(request)
 
+            logger.info(
+                "🔍 TOOL_SELECTOR: Received LLM response",
+                extra={
+                    "result_keys": list(result.keys()) if isinstance(result, dict) else [],
+                    "has_parsed": "parsed" in result if isinstance(result, dict) else False,
+                    "has_content": "content" in result if isinstance(result, dict) else False,
+                    "parsed_value": result.get("parsed") if isinstance(result, dict) else None,
+                    "content_preview": result.get("content", "")[:200] if isinstance(result, dict) else None,
+                }
+            )
+
             # Extract parsed JSON from result
             # LLM Gateway execute() returns "parsed" key (see client.py line 322)
             selection_data = result.get("parsed") or result.get("parsed_result") or result.get("data")
@@ -157,12 +178,28 @@ class ToolSelector:
                 if content:
                     try:
                         selection_data = json.loads(content)
-                    except json.JSONDecodeError:
-                        logger.error("Failed to parse tool selection response", extra={
-                            "content": content[:200],
-                            "user_id": str(context.user_id),
-                        })
-                        return None
+                    except json.JSONDecodeError as e:
+                        logger.error(
+                            "Failed to parse tool selection response",
+                            extra={
+                                "content": content[:500],
+                                "content_full": content,  # Log full content for debugging
+                                "error": str(e),
+                                "error_pos": getattr(e, "pos", None),
+                                "user_id": str(context.user_id),
+                            }
+                        )
+                        # Try to extract JSON from markdown code blocks as fallback
+                        import re
+                        json_match = re.search(r'```(?:json)?\s*\n(.*?)\n```', content, re.DOTALL)
+                        if json_match:
+                            try:
+                                selection_data = json.loads(json_match.group(1))
+                                logger.info("Successfully extracted JSON from markdown code block")
+                            except json.JSONDecodeError:
+                                pass
+                        if not selection_data:
+                            return None
                 else:
                     logger.error("No content or parsed result in LLM response", extra={
                         "result_keys": list(result.keys()),
@@ -173,10 +210,16 @@ class ToolSelector:
             # Handle null tool_name (no tool selected)
             tool_name = selection_data.get("tool_name")
             if tool_name is None:
-                logger.debug("LLM determined no tool is needed", extra={
-                    "reasoning": selection_data.get("reasoning", ""),
-                    "user_id": str(context.user_id),
-                })
+                logger.warning(
+                    "LLM determined no tool is needed",
+                    extra={
+                        "user_message": message[:200],
+                        "reasoning": selection_data.get("reasoning", ""),
+                        "user_id": str(context.user_id),
+                        "available_tools": [t.name for t in available_tools],
+                        "selection_data": selection_data,
+                    }
+                )
                 return None
 
             payload = selection_data.get("payload", {})
@@ -185,7 +228,7 @@ class ToolSelector:
 
             # Skip if confidence too low
             if confidence < 0.5:
-                logger.debug(
+                logger.info(
                     f"Tool selection confidence too low: {confidence}",
                     extra={
                         "tool_name": tool_name,
@@ -245,7 +288,7 @@ class ToolSelector:
                 exc_info=True,
                 extra={
                     "user_id": str(context.user_id),
-                    "message": message[:100],
+                    "user_message": message[:100],
                 }
             )
             return None

@@ -280,6 +280,30 @@ class LLMClient:
                 # Try to get from metadata first (router may have parsed)
                 if "json" in response.metadata:
                     parsed_result = response.metadata["json"]
+                elif "json_parse_error" in response.metadata:
+                    # JSON parsing failed - log and try to parse anyway as fallback
+                    logger.warning(
+                        "JSON parsing failed in router, attempting fallback parse",
+                        extra={
+                            "error": response.metadata.get("json_parse_error"),
+                            "content_preview": response.content[:500],
+                        }
+                    )
+                    parse_result = self.output_parser.parse(
+                        response.content,
+                        request.output_format,
+                        request.schema
+                    )
+                    if parse_result.success:
+                        parsed_result = parse_result.data
+                    else:
+                        logger.error(
+                            "Fallback JSON parsing also failed",
+                            extra={
+                                "error": parse_result.error,
+                                "content_full": response.content,
+                            }
+                        )
                 else:
                     parse_result = self.output_parser.parse(
                         response.content,

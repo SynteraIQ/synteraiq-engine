@@ -670,27 +670,27 @@ class IntelligentRouter:
         response: LLMResponse
     ) -> LLMResponse:
         """Ensure response contains valid JSON, with one self-heal attempt"""
+        from ai_platform.llm_gateway.parser.json_parser import JSONParser
         
-        # Try to parse JSON
-        try:
-            # First attempt - direct parse
-            json_data = json.loads(response.content)
-            response.metadata["json"] = json_data
+        json_parser = JSONParser()
+        
+        # Try to parse JSON using the robust parser
+        parse_result = json_parser.parse(response.content)
+        if parse_result.success:
+            response.metadata["json"] = parse_result.data
+            if parse_result.metadata and parse_result.metadata.get("auto_fixed"):
+                response.metadata["json_auto_fixed"] = True
             return response
-        except json.JSONDecodeError as e:
-            self.logger.debug(f"Initial JSON parse failed: {e}")
-            self.logger.debug(f"Response content (first 200 chars): {response.content[:200]}")
         
-        # Try to extract JSON from markdown code blocks
-        import re
-        json_match = re.search(r'```(?:json)?\s*\n(.*?)\n```', response.content, re.DOTALL)
-        if json_match:
-            try:
-                json_data = json.loads(json_match.group(1))
-                response.metadata["json"] = json_data
-                return response
-            except json.JSONDecodeError:
-                pass
+        # If parser found JSON but couldn't fix it, log the error
+        self.logger.warning(
+            f"JSON parse failed: {parse_result.error}",
+            extra={
+                "response_preview": response.content[:500],
+                "response_full": response.content,  # Log full content for debugging
+                "error": parse_result.error,
+            }
+        )
         
         # Self-heal attempt
         self.logger.warning("Invalid JSON response, attempting self-heal")
@@ -706,7 +706,8 @@ class IntelligentRouter:
                 role="user",
                 content="The previous response was not valid JSON. "
                         "Please provide ONLY valid JSON matching the schema, "
-                        "with no additional text or markdown."
+                        "with no additional text or markdown. "
+                        "Ensure all strings are properly quoted and closed."
             )
         ])
         
@@ -719,18 +720,42 @@ class IntelligentRouter:
         )
         
         # Try once more
-        healed_response = await provider.chat(heal_request)
-        
         try:
-            json_data = json.loads(healed_response.content)
-            healed_response.metadata["json"] = json_data
-            healed_response.metadata["self_healed"] = True
-            return healed_response
-        except json.JSONDecodeError as e:
-            # Give up and return original
-            self.logger.error(f"JSON self-heal failed: {e}")
-            self.logger.debug(f"Failed to parse (first 500 chars): {healed_response.content[:500]}")
-            return response
+            healed_response = await provider.chat(heal_request)
+            
+            # Try parsing the healed response
+            healed_parse_result = json_parser.parse(healed_response.content)
+            if healed_parse_result.success:
+                healed_response.metadata["json"] = healed_parse_result.data
+                healed_response.metadata["self_healed"] = True
+                return healed_response
+            else:
+                self.logger.error(
+                    f"JSON self-heal failed: {healed_parse_result.error}",
+                    extra={
+                        "original_error": parse_result.error,
+                        "original_content": response.content,  # Log full original content
+                        "healed_preview": healed_response.content[:500],
+                        "healed_content": healed_response.content,  # Log full healed content
+                    }
+                )
+        except Exception as e:
+            self.logger.error(
+                f"JSON self-heal request failed: {e}",
+                extra={"original_error": parse_result.error},
+                exc_info=True
+            )
+        
+        # Give up - return original response but mark it as invalid
+        response.metadata["json_parse_error"] = parse_result.error
+        self.logger.error(
+            f"JSON self-heal failed, returning original response with parse error",
+            extra={
+                "error": parse_result.error,
+                "response_preview": response.content[:500]
+            }
+        )
+        return response
     
     async def stream(
         self,
