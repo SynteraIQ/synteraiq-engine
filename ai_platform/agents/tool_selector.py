@@ -144,19 +144,78 @@ class ToolSelector:
         )
 
         try:
-            # Use LLMExecutorRequest for provider-agnostic execution
-            request = LLMExecutorRequest(
-                task_type="classification",  # Tool selection is a classification task
-                prompt=full_prompt,
-                conversation_id=conversation_id or f"tool_selection_{context.user_id}",
-                user_id=str(context.user_id),
-                output_format=OutputFormat.JSON,
-                schema=TOOL_SELECTION_SCHEMA,
-                cache_enabled=True,  # Cache tool selection decisions
-                max_cost=0.01,  # Limit cost for tool selection
+            # Use function calling instead of JSON mode for more reliable structured output
+            # Convert tool selection to a function call
+            function_schema = {
+                "name": "select_tool",
+                "description": "Select the most appropriate tool to handle the user's request",
+                "parameters": TOOL_SELECTION_SCHEMA
+            }
+
+            # Build messages for function calling
+            messages = [
+                LLMMessage(role="system", content=system_prompt),
+                LLMMessage(role="user", content=message)
+            ]
+
+            # Use direct LLM request with function calling
+            from ai_platform.llm_gateway.types import LLMRequest
+            llm_request = LLMRequest(
+                messages=messages,
+                model="gpt-4o-mini",  # Use fast model for tool selection
+                temperature=0.1,  # Low temperature for consistent tool selection
+                functions=[function_schema],
+                max_tokens=500,
             )
 
-            result = await llm_client.execute(request)
+            # Execute via router directly to get function call response
+            router = llm_client.router
+            from ai_platform.llm_gateway.router import RoutingCriteria, TaskType as RouterTaskType
+            criteria = RoutingCriteria(
+                task_type=RouterTaskType.CLASSIFICATION,
+                context_length=len(full_prompt),
+                required_accuracy=0.8,
+                max_latency_ms=2000,
+                max_cost_usd=0.01,
+                structured_output=False,  # Using function calling, not JSON mode
+                streaming_required=False,
+                compliance_hint="any"
+            )
+
+            response = await router.chat(criteria, llm_request)
+
+            # Check for function call in response
+            if response.function_call:
+                # Function call arguments contain the tool selection
+                function_args = response.function_call.arguments
+                result = {
+                    "success": True,
+                    "content": response.content,
+                    "parsed": {
+                        "tool_name": function_args.get("tool_name"),
+                        "payload": function_args.get("payload", {}),
+                        "confidence": function_args.get("confidence", 0.9),
+                        "reasoning": function_args.get("reasoning", "Selected via function calling")
+                    },
+                    "model": response.model,
+                    "provider": response.provider,
+                    "tokens": response.usage,
+                }
+            else:
+                # No function call - LLM chose not to select a tool
+                result = {
+                    "success": True,
+                    "content": response.content,
+                    "parsed": {
+                        "tool_name": None,
+                        "payload": {},
+                        "confidence": 0.0,
+                        "reasoning": "No tool selected"
+                    },
+                    "model": response.model,
+                    "provider": response.provider,
+                    "tokens": response.usage,
+                }
 
             logger.info(
                 "🔍 TOOL_SELECTOR: Received LLM response",
@@ -169,43 +228,15 @@ class ToolSelector:
                 }
             )
 
-            # Extract parsed JSON from result
-            # LLM Gateway execute() returns "parsed" key (see client.py line 322)
-            selection_data = result.get("parsed") or result.get("parsed_result") or result.get("data")
+            # Extract selection data from result
+            selection_data = result.get("parsed")
             if not selection_data:
-                # Try to parse from content if not in parsed_result
-                content = result.get("content", "")
-                if content:
-                    try:
-                        selection_data = json.loads(content)
-                    except json.JSONDecodeError as e:
-                        logger.error(
-                            "Failed to parse tool selection response",
-                            extra={
-                                "content": content[:500],
-                                "content_full": content,  # Log full content for debugging
-                                "error": str(e),
-                                "error_pos": getattr(e, "pos", None),
-                                "user_id": str(context.user_id),
-                            }
-                        )
-                        # Try to extract JSON from markdown code blocks as fallback
-                        import re
-                        json_match = re.search(r'```(?:json)?\s*\n(.*?)\n```', content, re.DOTALL)
-                        if json_match:
-                            try:
-                                selection_data = json.loads(json_match.group(1))
-                                logger.info("Successfully extracted JSON from markdown code block")
-                            except json.JSONDecodeError:
-                                pass
-                        if not selection_data:
-                            return None
-                else:
-                    logger.error("No content or parsed result in LLM response", extra={
-                        "result_keys": list(result.keys()),
-                        "user_id": str(context.user_id),
-                    })
-                    return None
+                logger.error("No parsed result in LLM response", extra={
+                    "result_keys": list(result.keys()),
+                    "has_function_call": "function_call" in result,
+                    "user_id": str(context.user_id),
+                })
+                return None
 
             # Handle null tool_name (no tool selected)
             tool_name = selection_data.get("tool_name")

@@ -70,21 +70,41 @@ class JSONParser:
             )
 
         except json.JSONDecodeError as e:
-            # Try to fix common JSON errors
-            fixed = self._fix_json_errors(json_text)
-            if fixed != json_text:
-                try:
-                    data = json.loads(fixed)
-                    return ParseResult(
-                        success=True,
-                        data=data,
-                        raw_text=text,
-                        confidence=0.8,
-                        format=OutputFormat.JSON,
-                        metadata={"auto_fixed": True}
-                    )
-                except:
-                    pass
+            # Try to fix common JSON errors with multiple passes
+            fixed = json_text
+            max_attempts = 3
+
+            for attempt in range(max_attempts):
+                fixed = self._fix_json_errors(fixed)
+                if fixed != json_text or attempt == 0:  # Always try at least once
+                    try:
+                        data = json.loads(fixed)
+                        return ParseResult(
+                            success=True,
+                            data=data,
+                            raw_text=text,
+                            confidence=0.8 - (attempt * 0.1),  # Lower confidence for more fixes
+                            format=OutputFormat.JSON,
+                            metadata={"auto_fixed": True, "fix_attempts": attempt + 1}
+                        )
+                    except json.JSONDecodeError:
+                        if attempt < max_attempts - 1:
+                            continue  # Try again with more fixes
+                        else:
+                            # Last attempt failed, try one more aggressive fix
+                            fixed = self._aggressive_json_fix(fixed)
+                            try:
+                                data = json.loads(fixed)
+                                return ParseResult(
+                                    success=True,
+                                    data=data,
+                                    raw_text=text,
+                                    confidence=0.6,
+                                    format=OutputFormat.JSON,
+                                    metadata={"auto_fixed": True, "fix_attempts": max_attempts + 1, "aggressive": True}
+                                )
+                            except:
+                                pass
 
             return ParseResult(
                 success=False,
@@ -149,12 +169,31 @@ class JSONParser:
 
     def _fix_json_errors(self, json_text: str) -> str:
         """Try to fix common JSON errors including unterminated strings and missing commas"""
-        # First, try to fix missing commas (common issue: "key": "value" "key2": "value2")
-        # This regex looks for patterns like: "value" "key" or "value" } or "value" ]
-        json_text = re.sub(r'"\s+"([^"]+)"\s*:', r'", "\1":', json_text)  # Missing comma between string values
-        json_text = re.sub(r'"\s+([}\]])', r'", \1', json_text)  # Missing comma before closing brace/bracket
-        json_text = re.sub(r'([}\]])\s+"([^"]+)"\s*:', r'\1, "\2":', json_text)  # Missing comma after closing brace/bracket
-        
+        # More aggressive comma fixing - handle multiple patterns
+        # Pattern 1: "value" followed by "key" (missing comma between properties)
+        json_text = re.sub(r'"\s+"([^"]+)"\s*:', r'", "\1":', json_text)
+
+        # Pattern 2: "value" followed by closing brace/bracket (missing comma before closing)
+        json_text = re.sub(r'"\s+([}\]])', r'", \1', json_text)
+
+        # Pattern 3: closing brace/bracket followed by "key" (missing comma after closing)
+        json_text = re.sub(r'([}\]])\s+"([^"]+)"\s*:', r'\1, "\2":', json_text)
+
+        # Pattern 4: number/null/true/false followed by "key" (missing comma)
+        json_text = re.sub(r'(\d+|null|true|false)\s+"([^"]+)"\s*:', r'\1, "\2":', json_text)
+
+        # Pattern 5: "value" followed by number/null/true/false (missing comma)
+        json_text = re.sub(r'"\s+(\d+|null|true|false)(\s*[,\]}])', r'", \1\2', json_text)
+
+        # Pattern 6: } or ] followed by "key" (missing comma after nested object/array)
+        json_text = re.sub(r'([}\]])"([^"]+)"\s*:', r'\1, "\2":', json_text)
+
+        # Pattern 7: More specific - "key": "value" "key2" (missing comma between properties)
+        json_text = re.sub(r'(":\s*"[^"]*")\s+"([^"]+)"\s*:', r'\1, "\2":', json_text)
+
+        # Pattern 8: "key": value "key2" (missing comma when value is not a string)
+        json_text = re.sub(r'(":\s*[^",}\]]+)\s+"([^"]+)"\s*:', r'\1, "\2":', json_text)
+
         # Fix unterminated strings by closing them at the end of the line or before next quote
         # This handles cases where a string is not properly closed
         lines = json_text.split('\n')
@@ -172,7 +211,7 @@ class JSONParser:
                     continue
                 if char == '"':
                     quote_count += 1
-            
+
             # If odd number of quotes, string might be unterminated
             # Try to close it at the end of the line if it looks like a string value
             if quote_count % 2 == 1:
@@ -192,29 +231,29 @@ class JSONParser:
                     fixed_lines.append(line)
             else:
                 fixed_lines.append(line)
-        
+
         json_text = '\n'.join(fixed_lines)
-        
+
         # Remove trailing commas
         json_text = re.sub(r",\s*([}\]])", r"\1", json_text)
-        
+
         # Add missing quotes to keys (but preserve already quoted keys)
         # This regex is more careful to avoid double-quoting
         json_text = re.sub(r'(?<!")(\b\w+)\b(?!")(\s*):', r'"\1"\2:', json_text)
-        
+
         # Fix single quotes (but preserve escaped quotes)
         # Only replace single quotes that are likely string delimiters
         json_text = re.sub(r"(?<=[:\[\{,]\s)'([^']*)'", r'"\1"', json_text)
-        
+
         # Remove comments
         json_text = re.sub(r'//.*$', '', json_text, flags=re.MULTILINE)
         json_text = re.sub(r'/\*.*?\*/', '', json_text, flags=re.DOTALL)
-        
+
         # Fix common typos
         json_text = json_text.replace("True", "true")
         json_text = json_text.replace("False", "false")
         json_text = json_text.replace("None", "null")
-        
+
         return json_text
 
     def _validate_schema(

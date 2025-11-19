@@ -134,10 +134,11 @@ class OpenAIProvider(BaseLLMProvider):
             # Handle function calling
             function_call = None
             if choice.message.function_call:
-                function_call = {
-                    "name": choice.message.function_call.name,
-                    "arguments": json.loads(choice.message.function_call.arguments)
-                }
+                from ..types import FunctionCall
+                function_call = FunctionCall(
+                    name=choice.message.function_call.name,
+                    arguments=json.loads(choice.message.function_call.arguments)
+                )
             
             # Calculate cost
             estimated_cost = self.estimate_cost(
