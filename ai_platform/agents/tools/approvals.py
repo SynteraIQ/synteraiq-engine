@@ -26,6 +26,8 @@ class ListApprovalsOutput(ToolOutput):
     items: List[Dict[str, Any]]
     total: int
     metadata: Dict[str, Any] = {}
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListApprovalsTool(BaseTool):
