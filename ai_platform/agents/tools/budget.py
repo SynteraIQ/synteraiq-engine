@@ -119,19 +119,8 @@ class GetBudgetSummaryTool(BaseTool):
 
     # DEPRECATED: Filter extraction removed - LLM sets parameters directly via function calling
     # The tool's input_model schema and field descriptions guide the LLM to set correct parameters
-    # async def extract_filters(self, message: str, context: ToolContext) -> Dict[str, Any]:
-    #     """DEPRECATED - LLM sets parameters directly"""
-    #     return {}
-
-    # Note: The LLM should understand "latest", "current", "recent" from the field descriptions
+    # The LLM should understand "latest", "current", "recent" from the field descriptions
     # and set fiscal_year to the current year automatically
-            # If no year specified and no "latest", check if we should default
-            # Only default if match_intent would have matched this query
-            if "budget" in lower and any(token in lower for token in ("summary", "allocation", "overview")):
-                fiscal_year = extract_first_fiscal_year(lower)
-                filters["fiscal_year"] = fiscal_year if fiscal_year else datetime.utcnow().year
-
-        return filters
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         summary = result.get("summary") if isinstance(result, dict) else None
