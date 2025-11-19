@@ -190,15 +190,18 @@ class AOPMapper(BaseDisplayMapper):
             'years': []
         }
 
-        # Add department name if the relationship is loaded
+        # Add department name and code if the relationship is loaded
         try:
             if hasattr(project, 'department_entity') and project.department_entity:
                 project_dict['department_name'] = project.department_entity.name
+                project_dict['department_code'] = project.department_entity.code
             else:
                 project_dict['department_name'] = None
+                project_dict['department_code'] = None
         except Exception as e:
             logger.warning(f"Failed to access department entity: {e}")
             project_dict['department_name'] = None
+            project_dict['department_code'] = None
 
         # Add year allocations if present (uses default INR currency for formatting)
         try:

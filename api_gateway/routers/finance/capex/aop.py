@@ -44,6 +44,8 @@ async def list_projects(
     fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     status: Optional[str] = Query(None, description="Filter by status"),
+    type: Optional[str] = Query(None, description="Filter by project type"),
+    priority: Optional[str] = Query(None, description="Filter by priority"),
     # Search
     search_term: Optional[str] = Query(None, description="Search in name, project_no, description"),
     # Pagination
@@ -83,6 +85,8 @@ async def list_projects(
             search=search_term,
             department_id=department_id,
             status=status,
+            project_type=type,
+            priority=priority,
             fiscal_year=fiscal_year,
             limit=page_size,
             offset=offset,
@@ -384,6 +388,67 @@ async def upload_aop_file(
         logger.error(f"Unexpected error during AOP upload: {str(e)}", exc_info=True)
         return handler.error_response(
             message="An unexpected error occurred during upload",
+            code="INTERNAL_ERROR"
+        )
+
+
+@router.get("/metadata")
+async def get_metadata(
+    playbook_slug: str,
+    ctx: ResolvedContext = Depends(resolve_context),
+    # Authentication only - READ is public to all authenticated users
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get metadata for filtering and displaying projects.
+
+    Returns:
+    - Departments (names)
+    - Statuses (with counts)
+    - Types (with counts)
+    - Natures (with counts)
+    - Priorities (with counts)
+    - Budget range (min/max)
+    - Fiscal years
+    - Summary statistics
+    """
+    handler = ServiceHandler(session, current_user)
+
+    try:
+        logger.info(f"Fetching project metadata for playbook: {playbook_slug}")
+
+        result = await handler.execute_service(
+            service_class=AOPProjectService,
+            method_name="get_metadata",
+            account_id=current_user.account_id,
+            workspace_id=ctx.workspace_id
+        )
+
+        if not result.success:
+            logger.warning(f"Failed to get metadata: {result.message}")
+            return handler.error_response(
+                message=result.message,
+                code="METADATA_ERROR"
+            )
+
+        metadata = result.data
+
+        logger.info(
+            f"✅ Retrieved metadata: {len(metadata.get('departments', []))} departments, "
+            f"{len(metadata.get('statuses', []))} statuses, "
+            f"{len(metadata.get('types', []))} types"
+        )
+
+        return handler.success_response(
+            data=metadata,
+            message="Metadata retrieved successfully"
+        )
+
+    except Exception as e:
+        logger.error(f"Unexpected error fetching metadata: {str(e)}", exc_info=True)
+        return handler.error_response(
+            message="An unexpected error occurred while fetching metadata",
             code="INTERNAL_ERROR"
         )
 

@@ -385,6 +385,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         search: Optional[str] = None,
         department_id: Optional[UUID] = None,
         status: Optional[str] = None,
+        project_type: Optional[str] = None,
+        priority: Optional[str] = None,
         fiscal_year: Optional[int] = None,
         limit: int = 100,
         offset: int = 0,
@@ -432,6 +434,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 playbook_id=playbook_id,  # NEW: Pass playbook filter
                 dept_id=department_id,
                 status=status,
+                project_type=project_type,
                 fiscal_year=fiscal_year,  # Now properly handled in repository
                 search=search,
                 limit=limit,
@@ -446,7 +449,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 account_id=account_id,
                 workspace_id=workspace_id,
                 dept_id=department_id,
-                status=status
+                status=status,
+                project_type=project_type,
+                priority=priority
             )
             total_pages = (total + page_size - 1) // page_size if total > 0 else 1
 
@@ -591,6 +596,42 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             return ServiceResult.error_result(
                 message="Failed to calculate insights",
                 errors=[f"Calculation error: {str(e)}"]
+            )
+
+    @log_timing("get_project_metadata")
+    async def get_metadata(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get metadata for filtering projects including departments, statuses, types, natures, priorities.
+
+        Args:
+            account_id: Account UUID
+            workspace_id: Optional workspace UUID for filtering
+
+        Returns:
+            ServiceResult with metadata dictionary
+        """
+        try:
+            logger.info(f"Fetching project metadata for account {account_id}, workspace {workspace_id}")
+
+            metadata = await self._project_repo.get_filter_metadata(
+                account_id=account_id,
+                workspace_id=workspace_id
+            )
+
+            return ServiceResult.success_result(
+                message="Metadata retrieved successfully",
+                data=metadata
+            )
+
+        except Exception as e:
+            logger.error(f"Error fetching metadata: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to fetch metadata",
+                errors=[f"Metadata error: {str(e)}"]
             )
 
     @log_timing("update_aop_project")

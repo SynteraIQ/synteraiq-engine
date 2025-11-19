@@ -361,6 +361,7 @@ class AOPProjectResponse(BaseResponse):
     # Department information
     department_id: Optional[str] = Field(None, description="Department UUID")
     department_name: str = Field(..., description="Department name")
+    department_code: Optional[str] = Field(None, description="Department code")
 
     # Classification
     type: str = Field(..., description="Project type (GROWTH, MAINTENANCE, etc.)")
@@ -630,7 +631,7 @@ class AOPUploadHistoryResponse(BaseResponse):
 class AOPProjectMetadataResponse(BaseResponse):
     """Response contract for project metadata and filter options"""
 
-    departments: List[str] = Field(..., description="List of unique department names")
+    departments: List[Dict[str, Any]] = Field(..., description="List of departments with code, name, and label")
 
     statuses: List[Dict[str, Any]] = Field(..., description="Status options with counts")
     types: List[Dict[str, Any]] = Field(..., description="Type options with counts")
