@@ -49,12 +49,24 @@ class ListApprovalsTool(BaseTool):
         self._approval_service = approval_service
 
     async def run(self, payload: ListApprovalsInput, context: ToolContext) -> ListApprovalsOutput:
+        # Normalize status value - map common terms to workflow status values
+        normalized_status = payload.status
+        if normalized_status:
+            normalized_status_lower = normalized_status.lower()
+            # Map proposal status terms to workflow status
+            if normalized_status_lower in ("pending", "pending approval", "pending approvals", "awaiting approval"):
+                normalized_status = "running"  # Workflow runs with pending steps are "running"
+            elif normalized_status_lower in ("approved", "completed"):
+                normalized_status = "completed"
+            elif normalized_status_lower in ("rejected", "failed"):
+                normalized_status = "failed"
+        
         result = await self._approval_service.list_approvals_for_user(
             user_id=context.user_id if payload.my_approvals else None,
             account_id=context.account_id,
             workspace_id=context.workspace_id,
             my_approvals=payload.my_approvals,
-            status=payload.status,
+            status=normalized_status,
             category=payload.category,
             search_term=payload.search_term,
             limit=payload.limit,
@@ -69,11 +81,27 @@ class ListApprovalsTool(BaseTool):
             )
 
         data = result.data or {}
+        items = data.get("items", [])
+        
+        # Build dynamic component if we have items
+        dynamic_components: List[Dict[str, Any]] = []
+        if items:
+            # Use proposals-table component for approvals (they're enriched proposals)
+            from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
+            serialized_items = [CapExProposalMapper.transform_entity_to_response_dict(item) if isinstance(item, dict) and "proposal" in item else item for item in items]
+            
+            dynamic_components.append(
+                build_dynamic_component(
+                    component_type="proposals-table",
+                    data=serialized_items,
+                    actions=['details', 'approval']
+                )
+            )
         
         # Capture applied filters for UI display
         applied_filters = {
             k: v for k, v in {
-                "status": payload.status,
+                "status": payload.status,  # Show original status, not normalized
                 "category": payload.category,
                 "my_approvals": payload.my_approvals if payload.my_approvals else None,
                 "search_term": payload.search_term,
@@ -81,26 +109,45 @@ class ListApprovalsTool(BaseTool):
         }
         
         return ListApprovalsOutput(
-            items=data.get("items", []),
+            items=items,
             total=data.get("total", 0),
             metadata=result.metadata or {},
+            dynamic_components=dynamic_components,
             applied_filters=applied_filters if applied_filters else None,
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None
+        applied_filters = result.get("applied_filters", {})
+        
         if not items:
-            return "I couldn't find any approvals matching that filter."
+            # More helpful empty state message
+            filter_parts = []
+            if applied_filters.get("my_approvals"):
+                filter_parts.append("assigned to you")
+            if applied_filters.get("status"):
+                status = applied_filters["status"]
+                filter_parts.append(f"with status '{status}'")
+            
+            if filter_parts:
+                return f"I couldn't find any approvals {' '.join(filter_parts)}. Try removing filters or checking a different status."
+            else:
+                return "I couldn't find any approvals. There may be no active approval workflows in this workspace."
 
         total = result.get("total", len(items))
         lines = [f"Found {total} approval{'s' if total != 1 else ''}:", ""]
 
         for item in items[:10]:
-            proposal = item.get("proposal", {})
+            # Handle both enriched proposal format and direct proposal format
+            proposal = item.get("proposal") if isinstance(item.get("proposal"), dict) else item
             number = proposal.get("proposal_no") or proposal.get("id", "N/A")
             title = proposal.get("name", "Unnamed")
             status = proposal.get("status", "unknown").replace("_", " ")
-            lines.append(f"• {number} – {title} (status: {status})")
+            amount = proposal.get("total_cost") or proposal.get("amount")
+            if amount:
+                lines.append(f"• {number} – {title} (₹{amount:,.0f}, status: {status})")
+            else:
+                lines.append(f"• {number} – {title} (status: {status})")
 
         if total > 10:
             lines.extend(["", f"…and {total - 10} more"])
