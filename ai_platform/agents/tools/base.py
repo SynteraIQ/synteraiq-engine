@@ -101,48 +101,24 @@ class BaseTool(ABC):
         """Optionally format the tool result into a user-facing string."""
         return None
 
+    # DEPRECATED: Filter extraction is no longer used.
+    # The LLM directly sets tool parameters via function calling.
+    # This method is kept for backward compatibility but should not be called.
     async def extract_filters(self, message: str, context: ToolContext) -> Dict[str, Any]:
         """
-        Extract filters from natural language message.
+        DEPRECATED: Filter extraction is no longer used.
 
-        Default implementation uses FilterExtractor for common entity types.
-        Tools can override for custom extraction logic.
+        The tool selector uses LLM function calling to directly extract parameters
+        from the user's message. Tools should rely on their input_model schema
+        and description to guide the LLM, not filter extraction.
 
-        Args:
-            message: User's natural language query
-            context: Tool execution context
-
-        Returns:
-            Dictionary of extracted filters
+        This method is kept for backward compatibility but returns empty dict.
         """
-        # Import here to avoid circular dependency
-        from ai_platform.agents.filters import extract_filters
-
-        # Determine entity type from tool name
-        entity_type = self._get_entity_type()
-        if not entity_type:
-            return {}
-
-        # Extract filters using conversation context if available
-        conversation_context = None
-        if context.row_context and context.row_context.get("active_filters"):
-            conversation_context = {"active_filters": context.row_context["active_filters"]}
-
-        try:
-            filters = await extract_filters(
-                message=message,
-                entity_type=entity_type,
-                conversation_context=conversation_context,
-            )
-            return filters
-        except Exception as e:
-            # Log but don't fail - filter extraction is best-effort
-            import logging
-            logging.getLogger(__name__).warning(
-                f"Filter extraction failed for {self.name}: {e}",
-                exc_info=True,
-            )
-            return {}
+        import logging
+        logging.getLogger(__name__).debug(
+            f"extract_filters called for {self.name} but is deprecated - LLM sets parameters directly"
+        )
+        return {}
 
     def _get_module_type(self, context: Optional[ToolContext]) -> Optional[str]:
         """

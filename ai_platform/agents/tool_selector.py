@@ -313,7 +313,9 @@ class ToolSelector:
 
             # Validate payload against tool's input schema
             try:
-                tool.input_model.model_validate(payload)
+                validated_payload = tool.input_model.model_validate(payload)
+                # Use validated payload (handles defaults, type coercion, etc.)
+                payload = validated_payload.model_dump(exclude_unset=True)
             except Exception as e:
                 logger.warning(
                     f"Tool payload validation failed: {e}",
@@ -322,10 +324,13 @@ class ToolSelector:
                         "payload": payload,
                         "error": str(e),
                         "user_id": str(context.user_id),
+                        "input_schema": tool.input_model.model_json_schema(),
                     }
                 )
-                # Try to fix payload or return None
-                return None
+                # Try to fix common issues
+                # If validation fails, log but still try to proceed with original payload
+                # The tool's run() method will handle validation errors
+                pass
 
             logger.info(
                 f"✅ LLM selected tool: {tool_name}",

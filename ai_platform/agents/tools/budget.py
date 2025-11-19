@@ -117,26 +117,14 @@ class GetBudgetSummaryTool(BaseTool):
             applied_filters=applied_filters if applied_filters else None,
         )
 
-    async def extract_filters(self, message: str, context: ToolContext) -> Dict[str, Any]:
-        """
-        Override to handle fiscal_year vs fiscal_year_filter mismatch.
+    # DEPRECATED: Filter extraction removed - LLM sets parameters directly via function calling
+    # The tool's input_model schema and field descriptions guide the LLM to set correct parameters
+    # async def extract_filters(self, message: str, context: ToolContext) -> Dict[str, Any]:
+    #     """DEPRECATED - LLM sets parameters directly"""
+    #     return {}
 
-        Budget filter schema uses fiscal_year_filter, but this tool uses fiscal_year.
-        Also handles "latest" / "current" keywords.
-        """
-        # First try base implementation for department filters
-        filters = await super().extract_filters(message, context)
-
-        # Convert fiscal_year_filter to fiscal_year if present
-        if "fiscal_year_filter" in filters:
-            filters["fiscal_year"] = filters.pop("fiscal_year_filter")
-
-        # Handle "latest", "current", "recent" keywords
-        lower = message.lower()
-        if any(word in lower for word in ("latest", "current", "recent")):
-            # Ensure we use current year for "latest"
-            filters["fiscal_year"] = datetime.utcnow().year
-        elif "fiscal_year" not in filters:
+    # Note: The LLM should understand "latest", "current", "recent" from the field descriptions
+    # and set fiscal_year to the current year automatically
             # If no year specified and no "latest", check if we should default
             # Only default if match_intent would have matched this query
             if "budget" in lower and any(token in lower for token in ("summary", "allocation", "overview")):

@@ -14,12 +14,25 @@ from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutp
 
 
 class ListApprovalsInput(ToolInput):
-    status: Optional[str] = None
-    category: Optional[str] = None
-    my_approvals: bool = False
-    search_term: Optional[str] = None
-    limit: int = 20
-    offset: int = 0
+    status: Optional[str] = Field(
+        default=None,
+        description=(
+            "Workflow status filter. Use 'running' for pending approvals (workflows with active steps), "
+            "'completed' for approved workflows, 'failed' for rejected. "
+            "For pending approvals assigned to user, set my_approvals=true instead."
+        )
+    )
+    category: Optional[str] = Field(default=None, description="Proposal category filter")
+    my_approvals: bool = Field(
+        default=False,
+        description=(
+            "If true, return only approvals assigned to the current user (pending approvals they need to act on). "
+            "This is the primary way to get 'my pending approvals'."
+        )
+    )
+    search_term: Optional[str] = Field(default=None, description="Search term for proposal name or number")
+    limit: int = Field(default=20, description="Maximum number of results to return")
+    offset: int = Field(default=0, description="Offset for pagination")
 
 
 class ListApprovalsOutput(ToolOutput):
@@ -34,7 +47,12 @@ class ListApprovalsTool(BaseTool):
     """Return CapEx approvals awaiting action."""
 
     name = "list_approvals"
-    description = "List CapEx approvals with optional status, ownership, and category filters."
+    description = (
+        "List CapEx approvals (proposals with active workflows). "
+        "Use my_approvals=true to get approvals assigned to the current user. "
+        "For pending approvals, set my_approvals=true (status filter is handled automatically). "
+        "The tool returns enriched proposal data with workflow information."
+    )
     required_permissions: tuple[str, ...] = ()
     input_model = ListApprovalsInput
     output_model = ListApprovalsOutput
@@ -64,7 +82,7 @@ class ListApprovalsTool(BaseTool):
                 normalized_status = "completed"
             elif normalized_status_lower in ("rejected", "failed"):
                 normalized_status = "failed"
-        
+
         result = await self._approval_service.list_approvals_for_user(
             user_id=context.user_id if payload.my_approvals else None,
             account_id=context.account_id,
@@ -86,14 +104,14 @@ class ListApprovalsTool(BaseTool):
 
         data = result.data or {}
         items = data.get("items", [])
-        
+
         # Build dynamic component if we have items
         dynamic_components: List[Dict[str, Any]] = []
         if items:
             # Use proposals-table component for approvals (they're enriched proposals)
             from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
             serialized_items = [CapExProposalMapper.transform_entity_to_response_dict(item) if isinstance(item, dict) and "proposal" in item else item for item in items]
-            
+
             dynamic_components.append(
                 build_dynamic_component(
                     component_type="proposals-table",
@@ -101,7 +119,7 @@ class ListApprovalsTool(BaseTool):
                     actions=['details', 'approval']
                 )
             )
-        
+
         # Capture applied filters for UI display
         applied_filters = {
             k: v for k, v in {
@@ -111,7 +129,7 @@ class ListApprovalsTool(BaseTool):
                 "search_term": payload.search_term,
             }.items() if v is not None
         }
-        
+
         return ListApprovalsOutput(
             items=items,
             total=data.get("total", 0),
@@ -123,7 +141,7 @@ class ListApprovalsTool(BaseTool):
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None
         applied_filters = result.get("applied_filters", {})
-        
+
         if not items:
             # More helpful empty state message
             filter_parts = []
@@ -132,7 +150,7 @@ class ListApprovalsTool(BaseTool):
             if applied_filters.get("status"):
                 status = applied_filters["status"]
                 filter_parts.append(f"with status '{status}'")
-            
+
             if filter_parts:
                 return f"I couldn't find any approvals {' '.join(filter_parts)}. Try removing filters or checking a different status."
             else:
