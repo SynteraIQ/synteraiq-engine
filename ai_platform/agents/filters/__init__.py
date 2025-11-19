@@ -1,33 +1,18 @@
-"""Filter extraction and management for AI agents."""
+"""
+Filter extraction and management for AI agents.
 
-from .filter_schemas import (
-    FilterSchema,
-    FilterType,
-    USER_FILTERS,
-    ROLE_FILTERS,
-    DEPARTMENT_FILTERS,
-    AUDIT_FILTERS,
-    PROPOSAL_FILTERS,
-    APPROVAL_FILTERS,
-    BUDGET_FILTERS,
-    PROJECT_FILTERS,
-    get_filter_schema,
-)
-from .filter_extractor import FilterExtractor, extract_filters
+NOTE: This module has been REMOVED. Tool selection now uses LLM function calling
+to directly extract parameters from user messages, eliminating the need for separate
+filter extraction logic.
 
-__all__ = [
-    "FilterSchema",
-    "FilterType",
-    "USER_FILTERS",
-    "ROLE_FILTERS",
-    "DEPARTMENT_FILTERS",
-    "AUDIT_FILTERS",
-    "PROPOSAL_FILTERS",
-    "APPROVAL_FILTERS",
-    "BUDGET_FILTERS",
-    "PROJECT_FILTERS",
-    "get_filter_schema",
-    "FilterExtractor",
-    "extract_filters",
-]
+The entire filters module (filter_extractor.py and filter_schemas.py) has been
+deleted as it's no longer used in the codebase.
+
+See: docs/ai_platform/FILTER_CLEANUP_SUMMARY.md for details.
+"""
+
+# This module is now empty - all filter extraction code has been removed
+# Tool selection uses LLM function calling directly via ToolSelector
+
+__all__ = []
 

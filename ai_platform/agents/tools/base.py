@@ -101,25 +101,6 @@ class BaseTool(ABC):
         """Optionally format the tool result into a user-facing string."""
         return None
 
-    # DEPRECATED: Filter extraction is no longer used.
-    # The LLM directly sets tool parameters via function calling.
-    # This method is kept for backward compatibility but should not be called.
-    async def extract_filters(self, message: str, context: ToolContext) -> Dict[str, Any]:
-        """
-        DEPRECATED: Filter extraction is no longer used.
-
-        The tool selector uses LLM function calling to directly extract parameters
-        from the user's message. Tools should rely on their input_model schema
-        and description to guide the LLM, not filter extraction.
-
-        This method is kept for backward compatibility but returns empty dict.
-        """
-        import logging
-        logging.getLogger(__name__).debug(
-            f"extract_filters called for {self.name} but is deprecated - LLM sets parameters directly"
-        )
-        return {}
-
     def _get_module_type(self, context: Optional[ToolContext]) -> Optional[str]:
         """
         Extract standardized module type from context.

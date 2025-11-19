@@ -57,38 +57,33 @@ class ListApprovalsTool(BaseTool):
     input_model = ListApprovalsInput
     output_model = ListApprovalsOutput
 
-    _STATUS_KEYWORDS = {
-        "pending approval": "pending_approval",
-        "pending approvals": "pending_approval",
-        "awaiting approval": "pending_approval",
-        "waiting for approval": "pending_approval",
-        "approved": "approved",
-        "rejected": "rejected",
-        "on hold": "on_hold",
-    }
-
     def __init__(self, approval_service: ApprovalQueryService):
         self._approval_service = approval_service
 
     async def run(self, payload: ListApprovalsInput, context: ToolContext) -> ListApprovalsOutput:
-        # Normalize status value - map common terms to workflow status values
-        normalized_status = payload.status
-        if normalized_status:
-            normalized_status_lower = normalized_status.lower()
-            # Map proposal status terms to workflow status
-            if normalized_status_lower in ("pending", "pending approval", "pending approvals", "awaiting approval"):
-                normalized_status = "running"  # Workflow runs with pending steps are "running"
-            elif normalized_status_lower in ("approved", "completed"):
-                normalized_status = "completed"
-            elif normalized_status_lower in ("rejected", "failed"):
-                normalized_status = "failed"
+        # For "pending approvals assigned to me", the LLM should set my_approvals=true
+        # The service handles the workflow status filtering internally
+        # Only pass status if explicitly provided and not for pending approvals
+        status_to_use = None
+        if payload.status and not payload.my_approvals:
+            # Only use status filter if not filtering by my_approvals
+            # Normalize common terms
+            status_lower = payload.status.lower()
+            if status_lower in ("pending", "pending approval", "pending approvals", "awaiting approval"):
+                status_to_use = "running"  # Workflow runs with pending steps are "running"
+            elif status_lower in ("approved", "completed"):
+                status_to_use = "completed"
+            elif status_lower in ("rejected", "failed"):
+                status_to_use = "failed"
+            else:
+                status_to_use = payload.status
 
         result = await self._approval_service.list_approvals_for_user(
             user_id=context.user_id if payload.my_approvals else None,
             account_id=context.account_id,
             workspace_id=context.workspace_id,
             my_approvals=payload.my_approvals,
-            status=normalized_status,
+            status=status_to_use,
             category=payload.category,
             search_term=payload.search_term,
             limit=payload.limit,
@@ -120,41 +115,52 @@ class ListApprovalsTool(BaseTool):
                 )
             )
 
-        # Capture applied filters for UI display
-        applied_filters = {
-            k: v for k, v in {
-                "status": payload.status,  # Show original status, not normalized
-                "category": payload.category,
-                "my_approvals": payload.my_approvals if payload.my_approvals else None,
-                "search_term": payload.search_term,
-            }.items() if v is not None
-        }
+        # Capture applied filters for UI display - only when useful for refinement
+        # Don't show filters for simple queries (e.g., "my pending approvals" = just my_approvals)
+        # Only show when there are multiple filters or when it adds value
+        applied_filters = {}
+        filter_count = 0
 
+        if payload.category:
+            applied_filters["category"] = payload.category
+            filter_count += 1
+        if payload.search_term:
+            applied_filters["search"] = payload.search_term
+            filter_count += 1
+        # Only include status if it's user-friendly and not redundant with my_approvals
+        if payload.status and not payload.my_approvals:
+            # Map internal status back to user-friendly terms
+            status_lower = payload.status.lower()
+            if status_lower == "running":
+                applied_filters["status"] = "pending"
+            elif status_lower in ("completed", "approved"):
+                applied_filters["status"] = "approved"
+            elif status_lower in ("failed", "rejected"):
+                applied_filters["status"] = "rejected"
+            else:
+                applied_filters["status"] = payload.status
+            filter_count += 1
+
+        # Only include my_approvals if there are other filters (otherwise it's obvious from context)
+        if payload.my_approvals and filter_count > 0:
+            applied_filters["my_approvals"] = True
+
+        # Only return applied_filters if there are 2+ filters (useful for refinement)
+        # or if there's a search term (users might want to clear it)
         return ListApprovalsOutput(
             items=items,
             total=data.get("total", 0),
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
-            applied_filters=applied_filters if applied_filters else None,
+            applied_filters=applied_filters if len(applied_filters) >= 2 or payload.search_term else None,
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None
-        applied_filters = result.get("applied_filters", {})
 
         if not items:
-            # More helpful empty state message
-            filter_parts = []
-            if applied_filters.get("my_approvals"):
-                filter_parts.append("assigned to you")
-            if applied_filters.get("status"):
-                status = applied_filters["status"]
-                filter_parts.append(f"with status '{status}'")
-
-            if filter_parts:
-                return f"I couldn't find any approvals {' '.join(filter_parts)}. Try removing filters or checking a different status."
-            else:
-                return "I couldn't find any approvals. There may be no active approval workflows in this workspace."
+            # Simple, helpful message without mentioning filters
+            return "I couldn't find any approvals matching your request. There may be no pending approvals assigned to you, or no active approval workflows in this workspace."
 
         total = result.get("total", len(items))
         lines = [f"Found {total} approval{'s' if total != 1 else ''}:", ""]

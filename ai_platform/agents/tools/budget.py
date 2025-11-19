@@ -117,11 +117,6 @@ class GetBudgetSummaryTool(BaseTool):
             applied_filters=applied_filters if applied_filters else None,
         )
 
-    # DEPRECATED: Filter extraction removed - LLM sets parameters directly via function calling
-    # The tool's input_model schema and field descriptions guide the LLM to set correct parameters
-    # The LLM should understand "latest", "current", "recent" from the field descriptions
-    # and set fiscal_year to the current year automatically
-
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         summary = result.get("summary") if isinstance(result, dict) else None
         if not summary:
