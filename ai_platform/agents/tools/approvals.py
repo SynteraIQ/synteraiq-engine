@@ -6,7 +6,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 from uuid import UUID
+from pydantic import Field
 
+from core_platform.dynamic_components import build_dynamic_component
 from core_platform.services.finance.capex.approval.approval_query_service import ApprovalQueryService
 from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
 
