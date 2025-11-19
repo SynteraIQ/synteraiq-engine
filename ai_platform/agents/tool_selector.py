@@ -341,6 +341,8 @@ Instructions:
 
 If no tool matches the request well (confidence < 0.5), return null for tool_name.
 
+CRITICAL: You MUST return ONLY valid JSON. No markdown, no code blocks, no explanatory text. Just the raw JSON object.
+
 Response Format (JSON):
 {{
     "tool_name": "name_of_tool" or null,
@@ -348,6 +350,8 @@ Response Format (JSON):
     "confidence": 0.0-1.0,
     "reasoning": "Brief explanation"
 }}
+
+Remember: Return ONLY the JSON object, nothing else. Ensure all strings are properly quoted, all commas are present, and all braces are closed.
 
 Examples:
 - User: "show me active users" → {{"tool_name": "list_users", "payload": {{"status": "active"}}, "confidence": 0.9}}

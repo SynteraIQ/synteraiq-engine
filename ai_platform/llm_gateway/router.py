@@ -707,7 +707,10 @@ class IntelligentRouter:
                 content="The previous response was not valid JSON. "
                         "Please provide ONLY valid JSON matching the schema, "
                         "with no additional text or markdown. "
-                        "Ensure all strings are properly quoted and closed."
+                        "CRITICAL: Ensure all strings are properly quoted and closed, "
+                        "all commas are present between object properties, "
+                        "and all braces/brackets are properly matched. "
+                        "Return ONLY the raw JSON object, nothing else."
             )
         ])
         
