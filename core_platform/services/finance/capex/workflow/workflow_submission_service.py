@@ -753,6 +753,11 @@ class WorkflowSubmissionService(BaseService):
                 )
 
         logger.info(f"✅ Expanded into {len(expanded_steps)} step(s)")
+
+        # Enrich steps with cross-util metadata (if applicable)
+        from .cross_util_metadata_enricher import enrich_steps_with_cross_util_metadata
+        enrich_steps_with_cross_util_metadata(expanded_steps, proposal, approval_matrix.approval_levels or [])
+
         return expanded_steps
 
     async def _get_donor_department_ids(self, proposal: CapExProposal) -> List[UUID]:
