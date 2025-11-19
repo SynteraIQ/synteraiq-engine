@@ -22,6 +22,7 @@ class ApprovalLevelData(BaseModel):
     can_delegate: bool = Field(False, description="Can approver delegate?")
     is_parallel: bool = Field(False, description="Parallel approval at this level?")
     name: Optional[str] = Field(None, description="Human-readable step name (e.g., 'Source HOD Approval')")
+    can_edit_allocations: Optional[bool] = Field(None, description="Allow editing project allocations (cross-util only)")
 
     @field_validator('resolver')
     @classmethod
