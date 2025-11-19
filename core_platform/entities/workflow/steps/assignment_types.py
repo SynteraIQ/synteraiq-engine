@@ -57,6 +57,10 @@ class BusinessRoleAssignment(BaseModel):
     role_id: Optional[UUID] = Field(None, description="Business role UUID (for faster resolution)")
     role_name: Optional[str] = Field(None, description="Display name (Chief Financial Officer)")
 
+    # Cross-utilization support (optional fields for runtime resolution)
+    resolver: Optional[str] = Field(None, description="Resolver code for cross-util (requesting_department, donor_departments, account)")
+    context: Optional[Any] = Field(None, description="Resolution context for runtime assignment")
+
 
 class DynamicAssignment(BaseModel):
     """

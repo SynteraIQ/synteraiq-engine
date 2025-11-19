@@ -451,7 +451,8 @@ class WorkflowQueryService(BaseService):
                 is_assigned = False
 
                 if assignment.type == 'user':
-                    if str(assignment.user_id) == str(user_id):
+                    # UserAssignment has 'users' (list), not 'user_id'
+                    if str(user_id) in [str(uid) for uid in assignment.users]:
                         is_assigned = True
                         logger.debug(
                             f"✓ USER match: step '{step_run.step_name}' "

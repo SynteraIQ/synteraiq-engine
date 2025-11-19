@@ -529,8 +529,9 @@ class CapExWorkflowResolutionService:
                     }
                 )
 
-                # Convert to dict for workflow definition
-                approval_step_dict = _ensure_json_serializable(approval_step.model_dump())
+                # Convert to dict for workflow definition (exclude computed properties)
+                approval_step_dict = approval_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action'})
+                approval_step_dict = _ensure_json_serializable(approval_step_dict)
                 approval_steps.append(approval_step_dict)
 
             except BusinessException as e:
@@ -700,8 +701,8 @@ class CapExWorkflowResolutionService:
             }
         )
 
-        # Convert to dict and ensure JSON serializable (UUIDs → strings)
-        trigger_step_dict = trigger_step.model_dump()
+        # Convert to dict and ensure JSON serializable (UUIDs → strings, exclude computed properties)
+        trigger_step_dict = trigger_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action'})
         steps.append(_ensure_json_serializable(trigger_step_dict))
         logger.info(f"✅ Step 1 added: TriggerStep (Proposal Submitted)")
 
@@ -746,7 +747,8 @@ class CapExWorkflowResolutionService:
                 }
             )
 
-            cross_util_chain_dict = _ensure_json_serializable(cross_util_chain_step.model_dump())
+            cross_util_chain_dict = cross_util_chain_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action', 'is_dynamic'})
+            cross_util_chain_dict = _ensure_json_serializable(cross_util_chain_dict)
             steps.append(cross_util_chain_dict)
             logger.info(f"✅ Step 2 added: Cross-Util ApprovalChainStep")
             logger.info(f"   - ID: cross_util_approval_chain")
@@ -790,7 +792,8 @@ class CapExWorkflowResolutionService:
                 }
             )
 
-            regular_chain_dict = _ensure_json_serializable(regular_chain_step.model_dump())
+            regular_chain_dict = regular_chain_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action', 'is_dynamic'})
+            regular_chain_dict = _ensure_json_serializable(regular_chain_dict)
             steps.append(regular_chain_dict)
             step_num = 3 if needs_cross_util else 2
             logger.info(f"✅ Step {step_num} added: Regular ApprovalChainStep")

@@ -673,11 +673,11 @@ class WorkflowSubmissionService(BaseService):
 
         # Build resolution context
         context = {
-            "account_id": account_id,
-            "workspace_id": workspace_id,
-            "proposal_id": proposal.id,
-            "department_id": proposal.department_id,
-            "amount": proposal.amount,
+            "account_id": str(account_id) if account_id else None,
+            "workspace_id": str(workspace_id) if workspace_id else None,
+            "proposal_id": str(proposal.id),
+            "department_id": str(proposal.department_id) if proposal.department_id else None,
+            "amount": float(proposal.amount),
             "cross_util_type": proposal.cross_util_type,
         }
 
@@ -835,8 +835,8 @@ class WorkflowSubmissionService(BaseService):
         business_role_code = context.get('business_role_code')
 
         if not users:
-            # No users found - create step with role requirement but no assignment
-            logger.info(f"    ℹ️ No users found for {resolver_code} - creating approval step with role requirement")
+            # No users found - create step with business role requirement but no assignment
+            logger.info(f"    ℹ️ No users found for {resolver_code} - creating approval step with business role requirement")
             step_id = f"{chain_id}_level_{level_idx + 1}"
             steps.append({
                 'id': step_id,
@@ -847,8 +847,8 @@ class WorkflowSubmissionService(BaseService):
                 'sequence': level_idx,
                 'parent_group_id': chain_id,
                 'assignment': {
-                    'type': 'role',
-                    'business_role_code': business_role_code,
+                    'type': 'business_role',
+                    'role_code': business_role_code,
                     'resolver': resolver_code,
                     'context': context  # Store context for runtime resolution
                 },
@@ -860,7 +860,7 @@ class WorkflowSubmissionService(BaseService):
                     'requires_runtime_assignment': True
                 }
             })
-            logger.info(f"    Created 1 approval step with role requirement: {business_role_code}")
+            logger.info(f"    Created 1 approval step with business role requirement: {business_role_code}")
             return steps
 
         # For donor_departments resolver, create one step per user (parallel)
