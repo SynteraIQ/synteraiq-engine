@@ -153,6 +153,60 @@ async def search_proposals_get(
 
 
 # ============================================================================
+# Metadata Endpoint - Slug-based routing
+# ============================================================================
+@router.get("/metadata")
+async def get_metadata(
+    playbook_slug: str,
+    ctx: ResolvedContext = Depends(resolve_context),
+    # Authentication only - READ is public to all authenticated users
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get metadata for filtering and displaying proposals.
+
+    Returns:
+    - Departments (with code and name)
+    - Statuses (with counts)
+    - Priorities (with counts)
+    - Categories (with counts)
+    - Cross-util types (with counts)
+    - Amount range (min/max)
+    - Summary statistics
+    """
+    handler = ServiceHandler(session, current_user)
+
+    try:
+        logger.info(f"Fetching proposal metadata for playbook: {playbook_slug}")
+
+        service_result = await handler.execute_service(
+            service_class=CapExProposalService,
+            method_name="get_metadata",
+            account_id=current_user.account_id,
+            workspace_id=ctx.workspace_id
+        )
+
+        if not service_result.success:
+            return handler.error_response(
+                message=service_result.message,
+                code="METADATA_ERROR"
+            )
+
+        return handler.success_response(
+            data=service_result.data,
+            message="Proposal metadata retrieved successfully"
+        )
+
+    except Exception as e:
+        logger.error(f"Unexpected error fetching proposal metadata: {str(e)}", exc_info=True)
+        return handler.error_response(
+            message="An unexpected error occurred while fetching proposal metadata",
+            code="INTERNAL_ERROR"
+        )
+
+
+# ============================================================================
 # Get Single Proposal - Slug-based routing
 # ============================================================================
 @router.get("/{proposal_id}")

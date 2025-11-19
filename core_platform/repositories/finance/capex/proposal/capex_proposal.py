@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, joinedload
 
 from core_platform.entities.finance.capex import CapExProposal
+from core_platform.entities.core.department import Department
 from core_platform.constants import PROPOSAL_STATUS_PENDING_APPROVAL
 from core_platform.repositories.base_repository import BaseRepository
 
@@ -333,6 +334,132 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
 
         result = await self.session.execute(stmt)
         return result.scalar() or 0
+
+    async def get_filter_metadata(self, account_id: UUID, workspace_id: Optional[UUID] = None) -> Dict[str, Any]:
+        """
+        Get metadata for filtering proposals including available departments, statuses, priorities, categories, cross_util_types.
+
+        Args:
+            account_id: Account UUID
+            workspace_id: Optional workspace UUID for filtering
+
+        Returns:
+            Dictionary with filter options and counts
+        """
+        # Base filter for account and workspace
+        base_filter = [CapExProposal.account_id == account_id]
+        if workspace_id:
+            base_filter.append(CapExProposal.workspace_id == workspace_id)
+
+        # Get distinct departments with code and name (join with Department table)
+        dept_stmt = (
+            select(Department.code, Department.name, func.count(CapExProposal.id).label('count'))
+            .select_from(
+                CapExProposal.__table__.join(Department.__table__, CapExProposal.department_id == Department.id)
+            )
+            .where(and_(*base_filter, CapExProposal.department_id.is_not(None)))
+            .group_by(Department.code, Department.name)
+        )
+        dept_result = await self.session.execute(dept_stmt)
+        departments = []
+        for row in dept_result.all():
+            code = row.code or ""
+            name = row.name or ""
+            departments.append({
+                "code": code,
+                "name": name,
+                "count": row.count
+            })
+
+        # Get distinct statuses with counts
+        status_stmt = (
+            select(CapExProposal.status, func.count(CapExProposal.id).label('count'))
+            .where(and_(*base_filter, CapExProposal.status.is_not(None)))
+            .group_by(CapExProposal.status)
+        )
+        status_result = await self.session.execute(status_stmt)
+        statuses = [
+            {"value": row.status, "label": row.status, "count": row.count}
+            for row in status_result.all()
+        ]
+
+        # Get distinct priorities with counts
+        priority_stmt = (
+            select(CapExProposal.priority, func.count(CapExProposal.id).label('count'))
+            .where(and_(*base_filter, CapExProposal.priority.is_not(None)))
+            .group_by(CapExProposal.priority)
+        )
+        priority_result = await self.session.execute(priority_stmt)
+        priorities = [
+            {"value": row.priority, "label": row.priority, "count": row.count}
+            for row in priority_result.all()
+        ]
+
+        # Get distinct categories with counts
+        category_stmt = (
+            select(CapExProposal.category, func.count(CapExProposal.id).label('count'))
+            .where(and_(*base_filter, CapExProposal.category.is_not(None)))
+            .group_by(CapExProposal.category)
+        )
+        category_result = await self.session.execute(category_stmt)
+        categories = [
+            {"value": row.category, "label": row.category, "count": row.count}
+            for row in category_result.all()
+        ]
+
+        # Get distinct cross_util_types with counts (excluding 'none')
+        cross_util_stmt = (
+            select(CapExProposal.cross_util_type, func.count(CapExProposal.id).label('count'))
+            .where(and_(*base_filter, CapExProposal.cross_util_type.is_not(None), CapExProposal.cross_util_type != 'none'))
+            .group_by(CapExProposal.cross_util_type)
+        )
+        cross_util_result = await self.session.execute(cross_util_stmt)
+        cross_util_types = [
+            {"value": row.cross_util_type, "label": row.cross_util_type, "count": row.count}
+            for row in cross_util_result.all()
+        ]
+
+        # Get amount range (min/max)
+        amount_stmt = (
+            select(
+                func.min(CapExProposal.amount).label('min_amount'),
+                func.max(CapExProposal.amount).label('max_amount')
+            )
+            .where(and_(*base_filter, CapExProposal.amount.is_not(None)))
+        )
+        amount_result = await self.session.execute(amount_stmt)
+        amount_row = amount_result.first()
+
+        # Get summary statistics
+        total_proposals_stmt = select(func.count(CapExProposal.id)).where(and_(*base_filter))
+        total_result = await self.session.execute(total_proposals_stmt)
+        total_proposals = total_result.scalar() or 0
+
+        total_amount_stmt = (
+            select(func.sum(CapExProposal.amount))
+            .where(and_(*base_filter, CapExProposal.amount.is_not(None)))
+        )
+        total_amount_result = await self.session.execute(total_amount_stmt)
+        total_amount = float(total_amount_result.scalar() or 0)
+
+        return {
+            "departments": sorted(departments, key=lambda d: (d.get("code", ""), d.get("name", ""))),
+            "statuses": statuses,
+            "priorities": priorities,
+            "categories": categories,
+            "cross_util_types": cross_util_types,
+            "amount_range": {
+                "min": float(amount_row.min_amount) if amount_row and amount_row.min_amount else 0.0,
+                "max": float(amount_row.max_amount) if amount_row and amount_row.max_amount else 0.0
+            },
+            "time_ranges": [],  # Empty for now - can be added later
+            "summary": {
+                "total_proposals": total_proposals,
+                "total_amount": total_amount,
+                "avg_amount": float(total_amount / total_proposals) if total_proposals > 0 else 0.0,
+                "proposals_by_status": {s["value"]: s["count"] for s in statuses}
+            }
+        }
 
     async def count_by_pattern(
         self,

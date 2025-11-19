@@ -1509,12 +1509,45 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     "page_size": limit
                 }
             )
+
         except Exception as e:
             logger.error(f"Error listing proposals: {e}", exc_info=True)
             return ServiceResult.error_result(
-                message="Failed to list proposals",
-                errors=["SYSTEM_ERROR"],
-                metadata={"error_type": type(e).__name__}
+                message=f"Failed to list proposals: {str(e)}",
+                errors=["LIST_PROPOSALS_ERROR"]
+            )
+
+    @log_timing("get_metadata")
+    async def get_metadata(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get metadata for filtering proposals.
+
+        Args:
+            account_id: Account UUID
+            workspace_id: Optional workspace UUID for filtering
+
+        Returns:
+            ServiceResult with metadata dictionary
+        """
+        try:
+            metadata = await self._proposal_repo.get_filter_metadata(
+                account_id=account_id,
+                workspace_id=workspace_id
+            )
+
+            return ServiceResult.success_result(
+                message="Proposal metadata retrieved successfully",
+                data=metadata
+            )
+        except Exception as e:
+            logger.error(f"Error getting proposal metadata: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to get proposal metadata: {str(e)}",
+                errors=["GET_METADATA_ERROR"]
             )
 
     @transactional()
