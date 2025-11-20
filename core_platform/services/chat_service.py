@@ -690,7 +690,7 @@ class ChatService(BaseService):
                 final_playbook_id = playbook_id
 
         agent_registry = self._get_playbook_agents()
-        return agent_registry.get(final_playbook_id or "default")
+        return agent_registry.get(final_playbook_id or "platform")
 
     def _resolve_playbook_agent(self, context: Dict[str, Any]):
         """

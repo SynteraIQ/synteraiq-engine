@@ -112,11 +112,16 @@ class PlaybookAgent(ABC):
         return None
 
 
-class DefaultPlaybookAgent(PlaybookAgent):
-    """Default agent providing core platform management capabilities."""
+class PlatformAgent(PlaybookAgent):
+    """Platform agent providing core platform management capabilities.
+
+    This agent handles account-level and workspace-level queries for platform
+    tools (users, roles, departments, audit logs, permissions). It is distinct
+    from playbook-specific agents (e.g., CapExPlaybookAgent).
+    """
 
     def playbook_id(self) -> str:
-        return "default"
+        return "platform"
 
     def get_system_prompt(self) -> Sequence[str]:
         return [
@@ -150,12 +155,13 @@ class PlaybookAgentRegistry:
     def __init__(self, registry: ToolRegistry):
         self._registry = registry
         self._agents: dict[str, PlaybookAgent] = {
-            "default": DefaultPlaybookAgent(registry),
+            "platform": PlatformAgent(registry),
         }
 
     def register(self, agent: PlaybookAgent) -> None:
         self._agents[agent.playbook_id()] = agent
 
     def get(self, playbook_id: Optional[str]) -> PlaybookAgent:
-        key = playbook_id or "default"
-        return self._agents.get(key, self._agents["default"])
+        # Default to platform agent if playbook_id is None or not found
+        key = playbook_id or "platform"
+        return self._agents.get(key, self._agents["platform"])
