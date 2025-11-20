@@ -671,6 +671,7 @@ class AOPUploadService(BaseService):
 
             if department:
                 dept_code = department.code.upper()
+                logger.debug(f"Found department '{department_name}' with code: {dept_code}")
             else:
                 # Department doesn't exist yet - generate code from name
                 # Will be created in project_service.create_project
@@ -678,9 +679,18 @@ class AOPUploadService(BaseService):
                 dept_code = department_name.strip().upper().replace(" ", "")[:3]
                 if len(dept_code) < 2:
                     dept_code = "GEN"  # Default to GEN for General
-                logger.info(f"Department '{department_name}' not found, using generated code: {dept_code}")
+
+                logger.warning(
+                    f"Department '{department_name}' not found in system, using generated code: {dept_code}. "
+                    f"For consistent project numbering, consider either: "
+                    f"(1) creating the department in the system before upload, or "
+                    f"(2) adding a 'Dept_Code' column to your Excel with explicit codes."
+                )
         except Exception as e:
-            logger.warning(f"Error looking up department '{department_name}': {e}, using default code")
+            logger.warning(
+                f"Error looking up department '{department_name}': {e}. "
+                f"Using default code 'GEN'. Please check your Excel file for data quality issues."
+            )
             dept_code = "GEN"
 
         # Get fiscal year (from upload context or current year)
@@ -987,7 +997,8 @@ class AOPUploadService(BaseService):
                 df = pd.read_excel(io.BytesIO(content), sheet_name=0, header=header_row_idx)
 
             # Clean and process
-            df.columns = df.columns.str.strip()
+            # Sanitize column headers to handle newlines, extra spaces, duplicate suffixes
+            df.columns = [self._sanitize_header(col) for col in df.columns]
             df = df.dropna(how='all')
             df = df.dropna(axis=1, how='all')
             df = df.where(pd.notnull(df), None)
@@ -1059,6 +1070,60 @@ class AOPUploadService(BaseService):
 
         return best_match_row
 
+    def _build_validation_error(
+        self,
+        row_num: int,
+        field_name: str,
+        value: Any,
+        issue: str,
+        suggestion: str = None
+    ) -> str:
+        """
+        Build user-friendly validation error with context.
+
+        Args:
+            row_num: Row number in Excel (1-indexed)
+            field_name: Name of the field with error
+            value: Current value causing the error
+            issue: Description of the problem
+            suggestion: Optional suggestion for fixing the issue
+
+        Returns:
+            Formatted error message with context
+
+        Examples:
+            _build_validation_error(
+                row_num=5,
+                field_name='Project Cost',
+                value='10.5abc',
+                issue='Contains non-numeric characters',
+                suggestion='Remove text and enter numeric value only (e.g., 10.5 for ₹10.5 Lakhs)'
+            )
+            → "Row 5, Column 'Project Cost': Contains non-numeric characters
+               Current value: '10.5abc'
+               Suggestion: Remove text and enter numeric value only (e.g., 10.5 for ₹10.5 Lakhs)"
+        """
+        # Format field name nicely (replace underscores, title case)
+        display_field = field_name.replace('_', ' ').title()
+
+        # Build error message
+        error = f"Row {row_num}, Column '{display_field}': {issue}"
+
+        # Add current value preview (truncate if too long)
+        if value is not None:
+            value_str = str(value)
+            if len(value_str) > 100:
+                value_preview = value_str[:100] + '...'
+            else:
+                value_preview = value_str
+            error += f"\n  Current value: '{value_preview}'"
+
+        # Add suggestion if provided
+        if suggestion:
+            error += f"\n  Suggestion: {suggestion}"
+
+        return error
+
     def _validate_row(self, row: Dict[str, Any], row_num: int) -> Dict[str, Any]:
         """Validate a single row - same logic as original"""
         # This method would contain the same validation logic as the original
@@ -1086,23 +1151,28 @@ class AOPUploadService(BaseService):
 
             # Process by type
             if config['type'] == 'string':
-                extracted_data[field_key] = str(value).strip()
+                # Use sanitization to clean tabs, extra whitespace, non-printable chars
+                sanitized_value = self._sanitize_string_value(value)
+                extracted_data[field_key] = sanitized_value if sanitized_value else str(value).strip()
             elif config['type'] == 'decimal':
                 try:
                     extracted_data[field_key] = self._parse_amount(value, self.currency_unit)
                 except Exception as e:
                     # Provide currency-aware error message with examples
                     unit_examples = {
-                        'lakhs': 'Example: Enter 10.5 for ₹10.5 Lakhs (₹1,050,000)',
-                        'crores': 'Example: Enter 1.5 for ₹1.5 Crores (₹15,000,000)',
-                        'absolute': 'Example: Enter 50000 for $50,000 or €50,000',
-                        'millions': 'Example: Enter 0.5 for $0.5 Million ($500,000)'
+                        'lakhs': 'Enter 10.5 for ₹10.5 Lakhs (₹1,050,000)',
+                        'crores': 'Enter 1.5 for ₹1.5 Crores (₹15,000,000)',
+                        'absolute': 'Enter 50000 for $50,000 or €50,000',
+                        'millions': 'Enter 0.5 for $0.5 Million ($500,000)'
                     }
-                    example = unit_examples.get(self.currency_unit, 'Example: Enter numeric value')
+                    example = unit_examples.get(self.currency_unit, 'Enter numeric value')
 
-                    result['error'] = (
-                        f"Row {row_num}: Invalid {field_key.replace('_', ' ')} format: '{value}'. "
-                        f"Expected numeric value in {self.currency_unit}. {example}"
+                    result['error'] = self._build_validation_error(
+                        row_num=row_num,
+                        field_name=field_key,
+                        value=value,
+                        issue=f"Contains invalid characters or format (currency unit: {self.currency_unit})",
+                        suggestion=example
                     )
                     return result
             elif config['type'] == 'boolean':
@@ -1152,6 +1222,93 @@ class AOPUploadService(BaseService):
     # Include other helper methods from original implementation
     # (_get_field, _parse_amount, _parse_boolean, etc.)
     # ... (abbreviated for brevity)
+
+    def _sanitize_header(self, header: str) -> str:
+        """
+        Normalize Excel header to match column mapping aliases.
+
+        Handles real-world Excel header issues:
+        - Remove newlines and replace with spaces
+        - Strip leading/trailing whitespace
+        - Collapse multiple spaces to single space
+        - Remove .1, .2 suffixes from duplicate columns (Pandas auto-naming)
+
+        Args:
+            header: Raw column header from Excel
+
+        Returns:
+            Sanitized header string
+
+        Examples:
+            "Value for \\nFY26" → "Value for FY26"
+            "IO/WBS Issued.1" → "IO/WBS Issued"
+            "  Dept  " → "Dept"
+        """
+        if not header or pd.isna(header):
+            return header
+
+        header_str = str(header)
+
+        # Remove newlines and carriage returns
+        header_str = header_str.replace('\n', ' ').replace('\r', ' ')
+
+        # Strip and collapse whitespace
+        header_str = ' '.join(header_str.split())
+
+        # Remove pandas duplicate suffixes (e.g., .1, .2)
+        header_str = re.sub(r'\.\d+$', '', header_str)
+
+        result = header_str.strip()
+
+        # Log if sanitization made changes
+        if result != str(header).strip():
+            logger.debug(f"Sanitized header: '{header}' → '{result}'")
+
+        return result
+
+    def _sanitize_string_value(self, value: Any) -> Optional[str]:
+        """
+        Clean string values from Excel.
+
+        Handles real-world Excel data issues:
+        - Remove leading/trailing whitespace (including tabs)
+        - Collapse multiple spaces to single space
+        - Remove non-printable characters (except newlines in descriptions)
+
+        Args:
+            value: Raw value from Excel cell
+
+        Returns:
+            Sanitized string or None if empty
+
+        Examples:
+            "\\tNight Parking" → "Night Parking"
+            "Project  Name  " → "Project Name"
+        """
+        if value is None or pd.isna(value):
+            return None
+
+        str_value = str(value).strip()
+
+        # Remove leading tabs (common Excel formatting issue)
+        str_value = str_value.lstrip('\t')
+
+        # Collapse multiple spaces to single space
+        str_value = ' '.join(str_value.split())
+
+        # Remove non-printable characters (keep newlines for descriptions)
+        str_value = ''.join(char for char in str_value if char.isprintable() or char == '\n')
+
+        result = str_value if str_value else None
+
+        # Log if sanitization made significant changes (tabs, excessive whitespace)
+        if result and value and str(value) != result:
+            original_preview = str(value)[:50]
+            result_preview = result[:50]
+            if original_preview != result_preview:
+                logger.debug(f"Sanitized value: '{original_preview}...' → '{result_preview}...'")
+
+        return result
 
     def _get_field(self, row: Dict[str, Any], field_names: list) -> Optional[str]:
         """
@@ -1205,6 +1362,13 @@ class AOPUploadService(BaseService):
 
         str_value = str(value).strip()
         if not str_value or str_value.lower() in ['nan', 'null', 'none', '']:
+            return Decimal('0')
+
+        # Handle dash and other placeholder values (common in Excel for zero/null)
+        # These are commonly used in cash flow columns when no value is entered
+        placeholder_values = ['-', '—', '–', 'na', 'n/a', 'nil']
+        if str_value.lower() in placeholder_values:
+            logger.debug(f"Converted placeholder '{str_value}' to 0")
             return Decimal('0')
 
         # Remove currency symbols
