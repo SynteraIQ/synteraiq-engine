@@ -49,6 +49,7 @@ class LLMExecutorRequest:
     user_id: Optional[str] = None
     output_format: Optional[OutputFormat] = None
     schema: Optional[Dict[str, Any]] = None
+    functions: Optional[List[Dict[str, Any]]] = None  # Function calling support
     max_cost: Optional[float] = None
     max_latency_ms: Optional[int] = None
     cache_enabled: bool = True
@@ -245,13 +246,15 @@ class LLMClient:
                 model=None,  # Router will select
                 temperature=temperature,
                 max_tokens=max_tokens,
-                response_format={"type": "json_object"} if request.output_format == OutputFormat.JSON else None,
+                functions=request.functions,  # Support function calling
+                response_format={"type": "json_object"} if request.output_format == OutputFormat.JSON and not request.functions else None,  # Only use JSON mode if not using function calling
                 stream=request.stream,
                 user_id=request.user_id,
                 request_id=request.conversation_id,
                 metadata={
                     "task_type": request.task_type,
-                    "user_id": request.user_id
+                    "user_id": request.user_id,
+                    "force_function_call": True if request.functions else False  # Force function call if functions are provided
                 }
             )
             
@@ -274,9 +277,22 @@ class LLMClient:
                 # Regular execution with all router features
                 response = await self.router.chat(criteria, llm_request)
             
-            # Parse output if format specified
+            # Parse output if format specified or function calling was used
             parsed_result = None
-            if request.output_format:
+            
+            # Check for function call first (preferred method)
+            if response.function_call:
+                # Function calling guarantees valid JSON
+                parsed_result = response.function_call.arguments
+                logger.debug(
+                    "Extracted result from function call",
+                    extra={
+                        "function_name": response.function_call.name,
+                        "has_arguments": bool(parsed_result),
+                    }
+                )
+            elif request.output_format:
+                # Fallback to JSON mode parsing (legacy)
                 # Try to get from metadata first (router may have parsed)
                 if "json" in response.metadata:
                     parsed_result = response.metadata["json"]
