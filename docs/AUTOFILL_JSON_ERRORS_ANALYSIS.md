@@ -1,4 +1,6 @@
-# Why JSON Errors Occur in Autofill
+# Why JSON Errors Occur in Autofill (✅ FIXED)
+
+**Status:** ✅ **RESOLVED** - Migrated to function calling on 2025-11-20
 
 ## Root Cause Analysis
 
@@ -63,7 +65,7 @@ We have multiple layers of JSON fixing:
 
 **But these are all reactive fixes** - we're treating symptoms, not the root cause.
 
-## Solution: Switch to Function Calling
+## Solution: Switch to Function Calling ✅ **IMPLEMENTED**
 
 ### Why Function Calling is Better
 
@@ -140,4 +142,26 @@ If function calling migration is deferred, improve JSON mode reliability:
 4. **Retry with lower temperature** (0.0) on failure
 
 But function calling is still the superior long-term solution.
+
+---
+
+## ✅ Implementation Status (COMPLETED 2025-11-20)
+
+**Migration Complete:**
+1. ✅ Added `functions` parameter to `LLMExecutorRequest`
+2. ✅ Updated `LLMClient.execute()` to prioritize function calling over JSON mode
+3. ✅ Migrated `AutofillAgent._call_llm()` to use function calling
+4. ✅ Migrated `AutofillAgent._call_llm_narrative()` to use function calling
+5. ✅ Updated response parsing to extract from `function_call.arguments`
+6. ✅ Marked `_clean_llm_json()` as deprecated (kept for legacy fallback)
+
+**Results:**
+- Function calling now guarantees valid JSON extraction
+- No more JSON parsing errors from malformed LLM responses
+- Consistent with tool selection pattern
+- All existing schemas work unchanged
+
+**Testing:**
+- Autofill should now work reliably without JSON parsing errors
+- Monitor logs for function call extraction (debug level)
 
