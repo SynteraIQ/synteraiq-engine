@@ -797,12 +797,37 @@ Narrative:
         return value
 
     def _set_nested_value(self, data: Dict[str, Any], path: str, value: Any) -> None:
+        """
+        Set a nested value in a dictionary using dot notation path.
+        If intermediate path segments exist as non-dict values, they are skipped.
+        """
         if not path:
             return
         parts = path.split('.')
         target = data
         for part in parts[:-1]:
-            target = target.setdefault(part, {})
+            # Check if the key exists and is a dict
+            if part in target:
+                if isinstance(target[part], dict):
+                    target = target[part]
+                else:
+                    # Path conflict: intermediate part is not a dict
+                    # Skip setting nested value to avoid overwriting existing data
+                    logger.warning(
+                        "Cannot set nested value: intermediate path segment is not a dict",
+                        extra={
+                            "path": path,
+                            "conflicting_part": part,
+                            "existing_value_type": type(target[part]).__name__,
+                            "existing_value_preview": str(target[part])[:100] if isinstance(target[part], str) else None
+                        }
+                    )
+                    return
+            else:
+                # Key doesn't exist, create a new dict
+                target[part] = {}
+                target = target[part]
+        # Set the final value
         target[parts[-1]] = value
 
     def _is_missing_value(self, value: Any) -> bool:
