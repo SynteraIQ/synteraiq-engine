@@ -256,6 +256,88 @@ class JSONParser:
 
         return json_text
 
+    def _aggressive_json_fix(self, json_text: str) -> str:
+        """
+        Aggressive JSON fixing as a last resort.
+        This method attempts more aggressive fixes when standard fixes fail.
+        """
+        # Try to extract just the JSON object/array by finding matching braces
+        start_idx = json_text.find('{')
+        if start_idx == -1:
+            start_idx = json_text.find('[')
+
+        if start_idx != -1:
+            # Find the matching closing brace/bracket more carefully
+            brace_count = 0
+            in_string = False
+            escape_next = False
+
+            for i, char in enumerate(json_text[start_idx:], start_idx):
+                if escape_next:
+                    escape_next = False
+                    continue
+
+                if char == '\\':
+                    escape_next = True
+                    continue
+
+                if char == '"' and not escape_next:
+                    in_string = not in_string
+                    continue
+
+                if not in_string:
+                    if char in '{[':
+                        brace_count += 1
+                    elif char in '}]':
+                        brace_count -= 1
+                        if brace_count == 0:
+                            json_text = json_text[start_idx:i+1]
+                            break
+
+            # If we didn't find a match, try to close it manually
+            if brace_count > 0:
+                # Try to close unclosed braces
+                for _ in range(brace_count):
+                    if json_text.rstrip().endswith('}'):
+                        json_text += '}'
+                    elif json_text.rstrip().endswith(']'):
+                        json_text += ']'
+                    else:
+                        json_text += '}'
+
+        # More aggressive string fixing - try to balance quotes
+        # If odd number of quotes, try to close the last string
+        quote_count = json_text.count('"') - json_text.count('\\"')
+        if quote_count % 2 == 1:
+            # Find the last quote and see if we need to close it
+            last_quote_idx = json_text.rfind('"')
+            if last_quote_idx != -1:
+                # Check if it's likely an unclosed string
+                remaining = json_text[last_quote_idx+1:].strip()
+                if remaining and not remaining.startswith((':','}',']',',')):
+                    # Might be an unclosed string, try to close it
+                    json_text = json_text[:last_quote_idx+1] + '"' + json_text[last_quote_idx+1:]
+
+        # Try to fix common structural issues
+        # Remove any content before first { or [
+        if '{' in json_text:
+            json_text = json_text[json_text.find('{'):]
+        elif '[' in json_text:
+            json_text = json_text[json_text.find('['):]
+
+        # Remove any content after last } or ]
+        if '}' in json_text:
+            last_brace = json_text.rfind('}')
+            json_text = json_text[:last_brace+1]
+        elif ']' in json_text:
+            last_bracket = json_text.rfind(']')
+            json_text = json_text[:last_bracket+1]
+
+        # Final cleanup - remove any trailing garbage
+        json_text = json_text.strip()
+
+        return json_text
+
     def _validate_schema(
         self,
         data: Any,

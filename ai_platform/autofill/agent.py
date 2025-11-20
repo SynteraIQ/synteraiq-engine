@@ -251,13 +251,40 @@ class AutofillAgent(AutofillAgentPort):
         return schema
 
     def _extract_parsed_result(self, result: Dict[str, Any], filename: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Extract parsed result from LLM response.
+        Supports both function calling (preferred) and JSON mode (legacy fallback).
+        """
+        # First try parsed result (from function calling or JSON parsing)
         parsed = result.get("parsed")
-        if parsed is None:
-            raw = result.get("content", "")
+        if parsed is not None:
+            if not isinstance(parsed, dict):
+                raise RuntimeError(f"Parsed LLM response for {filename} is not an object")
+            return parsed
+
+        # Legacy fallback: try to parse content (shouldn't happen with function calling)
+        raw = result.get("content", "")
+        if raw:
+            logger.warning(
+                "Falling back to content parsing (function calling should provide parsed result)",
+                extra={"filename": filename, "content_preview": raw[:200]}
+            )
             try:
-                parsed = json.loads(self._clean_llm_json(raw)) if raw else {}
-            except Exception as exc:
-                raise RuntimeError(f"Failed to parse LLM response for {filename}") from exc
+                # Try direct JSON parse first (function calling arguments are already dict)
+                if isinstance(raw, dict):
+                    parsed = raw
+                else:
+                    # Legacy JSON mode response - use JSONParser if available
+                    parsed = json.loads(raw) if raw else {}
+            except json.JSONDecodeError:
+                # Last resort: try the deprecated cleaning method
+                try:
+                    parsed = json.loads(self._clean_llm_json(raw)) if raw else {}
+                except Exception as exc:
+                    raise RuntimeError(f"Failed to parse LLM response for {filename}") from exc
+        else:
+            parsed = {}
+
         if not isinstance(parsed, dict):
             raise RuntimeError(f"Parsed LLM response for {filename} is not an object")
         return parsed
@@ -479,7 +506,36 @@ class AutofillAgent(AutofillAgentPort):
 
             paths = self.struct_paths.get(field_id, [])
             if paths:
-                self._set_nested_value(data, paths[0], value)
+                # Ensure paths is a list and get first path
+                if isinstance(paths, list) and len(paths) > 0:
+                    path_str = paths[0]
+                    if isinstance(path_str, str):
+                        self._set_nested_value(data, path_str, value)
+                    else:
+                        logger.warning(
+                            "Cannot set nested value: path is not a string",
+                            extra={
+                                "field_id": field_id,
+                                "path": path_str,
+                                "path_type": type(path_str).__name__,
+                            }
+                        )
+                        # Fallback to direct assignment
+                        data[field_id] = value
+                elif isinstance(paths, str):
+                    # paths is a string, use it directly
+                    self._set_nested_value(data, paths, value)
+                else:
+                    # Invalid paths format, fallback to direct assignment
+                    logger.warning(
+                        "Invalid paths format for field",
+                        extra={
+                            "field_id": field_id,
+                            "paths": paths,
+                            "paths_type": type(paths).__name__,
+                        }
+                    )
+                    data[field_id] = value
             else:
                 data[field_id] = value
 
@@ -487,6 +543,10 @@ class AutofillAgent(AutofillAgentPort):
                 narrative_fields.append(field_id)
 
     async def _call_llm_narrative(self, content: str, filename: str, schema: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """
+        Summarize narrative into proposal details using function calling (guarantees valid JSON).
+        Migrated from JSON mode to function calling for reliability.
+        """
         if not self.narrative_field_ids:
             return None
 
@@ -499,7 +559,7 @@ class AutofillAgent(AutofillAgentPort):
 
         prompt = f"""You are assisting with CapEx proposal preparation.
 Summarize the following narrative into key proposal details.
-Return a valid JSON object with the following keys:
+Extract the following fields:
 {instruction_text}
 If a value cannot be determined, use null.
 
@@ -507,11 +567,18 @@ Narrative:
 {content}
 """
 
+        # Use function calling instead of JSON mode for reliable structured output
+        extraction_function = {
+            "name": "extract_narrative_fields",
+            "description": "Extract proposal fields from narrative content",
+            "parameters": schema
+        }
+
         llm_request = LLMExecutorRequest(
             task_type="summary",
             prompt=prompt,
-            output_format=OutputFormat.JSON,
-            schema=schema,
+            functions=[extraction_function],  # Use function calling instead of output_format
+            schema=schema,  # Keep for backward compatibility
             context={
                 "temperature": 0.2,
                 "max_tokens": 800,
@@ -527,6 +594,10 @@ Narrative:
         logger.info("🧩 Narrative summary for %s: %s", filename, parsed)
         return parsed
     async def _call_llm(self, content: str, filename: str, schema: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """
+        Extract proposal fields from document using function calling (guarantees valid JSON).
+        Migrated from JSON mode to function calling for reliability.
+        """
         extraction_prompt = self.capex_extractor.extraction_template
         max_content_length = 8000
         if len(content) > max_content_length:
@@ -536,11 +607,18 @@ Narrative:
 
         formatted_prompt = extraction_prompt.template.format(document_content=truncated_content)
 
+        # Use function calling instead of JSON mode for reliable structured output
+        extraction_function = {
+            "name": "extract_proposal_fields",
+            "description": "Extract CapEx proposal fields from document content",
+            "parameters": schema
+        }
+
         llm_request = LLMExecutorRequest(
             task_type="extraction",
             prompt=formatted_prompt,
-            output_format=OutputFormat.JSON,
-            schema=schema,
+            functions=[extraction_function],  # Use function calling instead of output_format
+            schema=schema,  # Keep for backward compatibility
             context={
                 "temperature": extraction_prompt.temperature or 0.1,
                 "max_tokens": 4000,
@@ -557,6 +635,11 @@ Narrative:
         return parsed
 
     def _clean_llm_json(self, result: str) -> str:
+        """
+        DEPRECATED: Legacy JSON cleaning method.
+        This should no longer be needed with function calling.
+        Kept for backward compatibility with legacy responses.
+        """
         import re
         json_str = result
         if "```json" in result:
@@ -743,12 +826,48 @@ Narrative:
         return value
 
     def _set_nested_value(self, data: Dict[str, Any], path: str, value: Any) -> None:
+        """
+        Set a nested value in a dictionary using dot notation path.
+        If intermediate path segments exist as non-dict values, they are skipped.
+        """
+        # Validate path is a string
+        if not isinstance(path, str):
+            logger.warning(
+                "Cannot set nested value: path is not a string",
+                extra={
+                    "path": path,
+                    "path_type": type(path).__name__,
+                }
+            )
+            return
+        
         if not path:
             return
         parts = path.split('.')
         target = data
         for part in parts[:-1]:
-            target = target.setdefault(part, {})
+            # Check if the key exists and is a dict
+            if part in target:
+                if isinstance(target[part], dict):
+                    target = target[part]
+                else:
+                    # Path conflict: intermediate part is not a dict
+                    # Skip setting nested value to avoid overwriting existing data
+                    logger.warning(
+                        "Cannot set nested value: intermediate path segment is not a dict",
+                        extra={
+                            "path": path,
+                            "conflicting_part": part,
+                            "existing_value_type": type(target[part]).__name__,
+                            "existing_value_preview": str(target[part])[:100] if isinstance(target[part], str) else None
+                        }
+                    )
+                    return
+            else:
+                # Key doesn't exist, create a new dict
+                target[part] = {}
+                target = target[part]
+        # Set the final value
         target[parts[-1]] = value
 
     def _is_missing_value(self, value: Any) -> bool:
