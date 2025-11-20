@@ -90,21 +90,7 @@ class JSONParser:
                     except json.JSONDecodeError:
                         if attempt < max_attempts - 1:
                             continue  # Try again with more fixes
-                        else:
-                            # Last attempt failed, try one more aggressive fix
-                            fixed = self._aggressive_json_fix(fixed)
-                            try:
-                                data = json.loads(fixed)
-                                return ParseResult(
-                                    success=True,
-                                    data=data,
-                                    raw_text=text,
-                                    confidence=0.6,
-                                    format=OutputFormat.JSON,
-                                    metadata={"auto_fixed": True, "fix_attempts": max_attempts + 1, "aggressive": True}
-                                )
-                            except:
-                                pass
+                        # All attempts failed, will return error below
 
             return ParseResult(
                 success=False,
