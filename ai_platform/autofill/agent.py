@@ -261,7 +261,7 @@ class AutofillAgent(AutofillAgentPort):
             if not isinstance(parsed, dict):
                 raise RuntimeError(f"Parsed LLM response for {filename} is not an object")
             return parsed
-        
+
         # Legacy fallback: try to parse content (shouldn't happen with function calling)
         raw = result.get("content", "")
         if raw:
@@ -284,7 +284,7 @@ class AutofillAgent(AutofillAgentPort):
                     raise RuntimeError(f"Failed to parse LLM response for {filename}") from exc
         else:
             parsed = {}
-        
+
         if not isinstance(parsed, dict):
             raise RuntimeError(f"Parsed LLM response for {filename} is not an object")
         return parsed
@@ -506,7 +506,36 @@ class AutofillAgent(AutofillAgentPort):
 
             paths = self.struct_paths.get(field_id, [])
             if paths:
-                self._set_nested_value(data, paths[0], value)
+                # Ensure paths is a list and get first path
+                if isinstance(paths, list) and len(paths) > 0:
+                    path_str = paths[0]
+                    if isinstance(path_str, str):
+                        self._set_nested_value(data, path_str, value)
+                    else:
+                        logger.warning(
+                            "Cannot set nested value: path is not a string",
+                            extra={
+                                "field_id": field_id,
+                                "path": path_str,
+                                "path_type": type(path_str).__name__,
+                            }
+                        )
+                        # Fallback to direct assignment
+                        data[field_id] = value
+                elif isinstance(paths, str):
+                    # paths is a string, use it directly
+                    self._set_nested_value(data, paths, value)
+                else:
+                    # Invalid paths format, fallback to direct assignment
+                    logger.warning(
+                        "Invalid paths format for field",
+                        extra={
+                            "field_id": field_id,
+                            "paths": paths,
+                            "paths_type": type(paths).__name__,
+                        }
+                    )
+                    data[field_id] = value
             else:
                 data[field_id] = value
 
@@ -801,6 +830,17 @@ Narrative:
         Set a nested value in a dictionary using dot notation path.
         If intermediate path segments exist as non-dict values, they are skipped.
         """
+        # Validate path is a string
+        if not isinstance(path, str):
+            logger.warning(
+                "Cannot set nested value: path is not a string",
+                extra={
+                    "path": path,
+                    "path_type": type(path).__name__,
+                }
+            )
+            return
+        
         if not path:
             return
         parts = path.split('.')
