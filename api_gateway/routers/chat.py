@@ -114,31 +114,51 @@ async def send_message(
         account_id = current_user.account_id
         workspace_id = current_user.workspace_id
 
-        # If no session_id provided, get or create playbook session based on agent_type
+        # If no session_id provided, get or create page-scoped session based on context
         from core_platform.services.chat_service import _map_agent_type_to_playbook
         from core_platform.services.chat.chat_session_service import ChatSessionService
 
         if not session_id:
+            # Extract context information
+            context = validated_data.get("context", {})
+            current_module = context.get("current_module")
+            page_path = context.get("page_path")
+            page_type = context.get("page_type")
+
             # Map agent_type to playbook_id for session scoping
-            current_module = validated_data.get("context", {}).get("current_module")
             playbook_id = _map_agent_type_to_playbook(agent_type, current_module)
 
             # If playbook_id is None (unified) or workspace_id is None, use "unified"
             if playbook_id is None or workspace_id is None:
                 playbook_id = "unified"
 
-            # Get or create playbook session
+            # Get or create page-scoped session
             chat_session_service = ChatSessionService(
                 session=session,
                 current_user_id=current_user.id,
                 request_id=request_id
             )
-            chat_session = await chat_session_service.get_or_create_playbook_session(
-                user_id=user_id,
-                workspace_id=workspace_id,
-                account_id=account_id,
-                playbook_id=playbook_id
-            )
+
+            # Use page-scoped session creation if page_path is provided, otherwise fall back to playbook session
+            if page_path:
+                chat_session = await chat_session_service.get_or_create_page_session(
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    account_id=account_id,
+                    playbook_id=playbook_id,
+                    page_path=page_path,
+                    page_type=page_type,
+                    agent_type=agent_type,
+                )
+            else:
+                # Fall back to general playbook session (no page scoping)
+                chat_session = await chat_session_service.get_or_create_playbook_session(
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    account_id=account_id,
+                    playbook_id=playbook_id
+                )
+
             session_id = chat_session.id
             await session.commit()  # Commit session creation
 

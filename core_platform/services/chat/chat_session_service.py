@@ -369,6 +369,94 @@ Respond with ONLY the title, nothing else."""
             context_metadata=metadata,
         )
 
+    async def get_or_create_page_session(
+        self,
+        user_id: UUID,
+        workspace_id: Optional[UUID],
+        account_id: UUID,
+        playbook_id: str,
+        *,
+        page_path: Optional[str] = None,
+        page_type: Optional[str] = None,
+        agent_type: Optional[str] = None,
+        title: Optional[str] = None,
+    ) -> ChatSession:
+        """
+        Find an existing page-scoped session or create a new one.
+
+        This method provides page-level session isolation, ensuring that sessions
+        on different pages (e.g., /capex/aop-projects vs /capex/proposals) are
+        kept separate. If page_path is None, falls back to general playbook session.
+
+        Args:
+            user_id: User ID who owns the session
+            workspace_id: Optional workspace ID (None for account-level sessions)
+            account_id: Account ID for metadata
+            playbook_id: Playbook identifier (e.g., "capex", "platform", "unified")
+            page_path: Optional page path (e.g., "/capex/aop-projects"). If None,
+                      creates a general playbook session (no page scoping)
+            page_type: Optional page type (e.g., "list", "detail", "general")
+            agent_type: Optional agent type for this session
+            title: Optional session title (auto-generated if not provided)
+
+        Returns:
+            Existing or newly created chat session
+        """
+        session_repo = await self._get_chat_session_repo()
+
+        # Try to find existing page-scoped session
+        existing = await session_repo.get_by_page_context(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            playbook_id=playbook_id,
+            page_path=page_path,
+        )
+        if existing:
+            return existing
+
+        # Create new session with page context in metadata
+        metadata: Dict[str, Any] = {
+            "playbook_id": playbook_id,
+            "account_id": str(account_id),
+        }
+
+        # Add page context if provided
+        if page_path:
+            metadata["page_path"] = page_path
+        if page_type:
+            metadata["page_type"] = page_type
+        if agent_type:
+            metadata["agent_type"] = agent_type
+
+        # Generate default title based on playbook and page
+        if not title:
+            if page_path:
+                # Extract page name from path (e.g., "/capex/aop-projects" -> "AOP Projects")
+                page_name = page_path.split("/")[-1].replace("-", " ").title()
+                if playbook_id == "capex":
+                    title = f"CapEx: {page_name}"
+                elif playbook_id == "platform":
+                    title = f"Platform: {page_name}"
+                else:
+                    title = f"{playbook_id.title()}: {page_name}"
+            else:
+                # General playbook session (no page_path)
+                if playbook_id == "unified":
+                    title = "General Chat"
+                elif playbook_id == "platform":
+                    title = "Platform Chat"
+                elif playbook_id == "capex":
+                    title = "CapEx Chat"
+                else:
+                    title = f"{playbook_id.title()} Chat"
+
+        return await self.create_session(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            title=title,
+            context_metadata=metadata,
+        )
+
     async def update_session_title(
         self,
         session_id: UUID,

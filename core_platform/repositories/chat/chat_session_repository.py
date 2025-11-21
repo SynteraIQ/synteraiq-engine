@@ -144,6 +144,62 @@ class ChatSessionRepository(BaseRepository[ChatSession]):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def get_by_page_context(
+        self,
+        user_id: UUID,
+        workspace_id: Optional[UUID],
+        playbook_id: str,
+        page_path: Optional[str] = None,
+    ) -> Optional[ChatSession]:
+        """
+        Get a chat session for a specific user/playbook/page combination.
+
+        This method provides page-scoped session isolation, ensuring that sessions
+        on different pages (e.g., /capex/aop-projects vs /capex/proposals) are
+        kept separate.
+
+        Args:
+            user_id: User ID
+            workspace_id: Optional workspace ID (None for account-level sessions)
+            playbook_id: Playbook identifier (e.g., "capex", "platform", "unified")
+            page_path: Optional page path (e.g., "/capex/aop-projects"). If None,
+                       falls back to playbook-level session (general chat)
+
+        Returns:
+            Chat session if found, None otherwise
+        """
+        stmt = select(ChatSession).where(ChatSession.user_id == user_id)
+
+        if workspace_id:
+            stmt = stmt.where(ChatSession.workspace_id == workspace_id)
+        else:
+            # For account-level sessions, workspace_id must be None
+            stmt = stmt.where(ChatSession.workspace_id.is_(None))
+
+        # Must have context_metadata with playbook_id
+        stmt = stmt.where(
+            ChatSession.context_metadata.isnot(None),
+            ChatSession.context_metadata['playbook_id'].cast(String) == playbook_id,
+        )
+
+        # If page_path is provided, filter by it
+        if page_path:
+            stmt = stmt.where(
+                ChatSession.context_metadata['page_path'].cast(String) == page_path
+            )
+        else:
+            # For general playbook sessions (no page_path), filter out sessions with page_path
+            # In PostgreSQL JSONB, accessing a non-existent key returns NULL
+            # So we check if page_path is NULL (which includes non-existent keys)
+            stmt = stmt.where(
+                ChatSession.context_metadata['page_path'].is_(None)
+            )
+
+        stmt = stmt.order_by(desc(ChatSession.updated_at)).limit(1)
+
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def get_by_workspace(
         self,
         workspace_id: UUID,

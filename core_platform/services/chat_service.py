@@ -683,14 +683,14 @@ class ChatService(BaseService):
         if final_playbook_id is None and playbook_id:
             # If playbook_id is a UUID string, convert to playbook identifier
             # For now, assume playbook_id in context might be a string identifier
-            if isinstance(playbook_id, str) and playbook_id not in ("capex", "platform", "default"):
+            if isinstance(playbook_id, str) and playbook_id not in ("capex", "platform"):
                 # It's likely a UUID, try to map based on context
-                final_playbook_id = _map_agent_type_to_playbook(agent_type, current_module) or "default"
+                final_playbook_id = _map_agent_type_to_playbook(agent_type, current_module) or "platform"
             else:
                 final_playbook_id = playbook_id
 
         agent_registry = self._get_playbook_agents()
-        return agent_registry.get(final_playbook_id or "default")
+        return agent_registry.get(final_playbook_id or "platform")
 
     def _resolve_playbook_agent(self, context: Dict[str, Any]):
         """
