@@ -309,7 +309,7 @@ class AOPProjectYearResponse(BaseResponse):
     currency: str = Field("USD", description="Currency code")
     exchange_rate: Decimal = Field(Decimal("1.0"), description="Exchange rate")
 
-    # Amounts
+    # Amounts (raw values)
     amount_in_currency: Optional[Decimal] = None
     amount_in_base: Optional[Decimal] = None
     planned: Decimal = Decimal("0")
@@ -318,10 +318,17 @@ class AOPProjectYearResponse(BaseResponse):
     likely: Decimal = Decimal("0")
     approved: Decimal = Decimal("0")
 
-    # Budget breakdown fields
+    # Budget breakdown fields (raw values)
     reserved: Optional[Decimal] = Field(Decimal("0"), description="Budget reserved by draft proposals")
     allocated: Optional[Decimal] = Field(Decimal("0"), description="Budget allocated to approved proposals")
     available_budget: Optional[Decimal] = Field(Decimal("0"), description="Available budget for new proposals")
+
+    # Display fields for amounts
+    planned_display: Optional[str] = Field(None, description="Formatted planned amount")
+    actuals_till_date_display: Optional[str] = Field(None, description="Formatted actuals amount")
+    estimate_display: Optional[str] = Field(None, description="Formatted estimate amount")
+    likely_display: Optional[str] = Field(None, description="Formatted likely amount")
+    approved_display: Optional[str] = Field(None, description="Formatted approved amount")
 
     # Display fields for budget breakdown
     reserved_display: Optional[str] = Field(None, description="Formatted reserved amount")
@@ -386,7 +393,8 @@ class AOPProjectResponse(BaseResponse):
     total_budget: float = Field(0.0, description="Total budget amount")
     total_budget_display: Optional[str] = Field(None, description="Formatted: ₹1,234,567.89")
     total_planned: float = Field(0.0, description="Total planned amount")
-    total_approved: float = Field(0.0, description="Total approved amount")
+    total_approved: float = Field(0.0, description="Total approved amount (historical years only)")
+    total_likely: float = Field(0.0, description="Total likely amount (sum of FY likely values for board approval)")
     total_actuals: float = Field(0.0, description="Total actual spent")
     balance: float = Field(0.0, description="Remaining budget (planned - actuals)")
 
@@ -394,6 +402,7 @@ class AOPProjectResponse(BaseResponse):
     budget_display: str = Field("₹0", description="Formatted total budget")
     planned_display: str = Field("₹0", description="Formatted planned amount")
     approved_display: str = Field("₹0", description="Formatted approved amount")
+    total_likely_display: str = Field("₹0", description="Formatted total likely amount")
     actuals_display: str = Field("₹0", description="Formatted actuals")
     balance_display: str = Field("₹0", description="Formatted balance")
 
@@ -403,6 +412,8 @@ class AOPProjectResponse(BaseResponse):
     total_available: Optional[float] = Field(0.0, description="Available budget for new proposals")
 
     # Display-formatted budget breakdown fields
+    total_planned_display: Optional[str] = Field("₹0", description="Formatted total planned amount")
+    total_approved_display: Optional[str] = Field("₹0", description="Formatted total approved amount")
     total_allocated_display: Optional[str] = Field("₹0", description="Formatted allocated amount")
     total_reserved_display: Optional[str] = Field("₹0", description="Formatted reserved amount")
     total_available_display: Optional[str] = Field("₹0", description="Formatted available amount")

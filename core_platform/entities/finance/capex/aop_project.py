@@ -237,11 +237,11 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin):
     actuals_till_date = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Actual spend (absolute value in ₹)")
     estimate = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Estimated remaining (absolute value in ₹)")
     likely = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Likely total (absolute value in ₹)")
-    approved = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Approved amount (absolute value in ₹)")
+    approved = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Approved amount for HISTORICAL YEARS ONLY (FY ≤ 2025). For current/future years, use 'planned'. (absolute value in ₹)")
 
-    # Budget Tracking Fields (for proposals)
-    allocated_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Amount allocated to draft proposals (budget requested)")
-    reserved_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Amount reserved by submitted/pending proposals")
+    # Budget Tracking Fields (for proposals) - DEPRECATED: Use budget_allocations table via VIEW
+    allocated_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="⚠️ DEPRECATED: Use budget_allocations table. Amount allocated to approved proposals (computed from budget_allocations via aop_project_years_with_budget view)")
+    reserved_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="⚠️ DEPRECATED: Use budget_allocations table. Amount reserved by pending proposals (computed from budget_allocations via aop_project_years_with_budget view)")
 
     # Upload metadata
     upload_unit = Column(String(10), nullable=False, default='L', comment="Unit used during upload: lakhs/crores (INR) or absolute (USD/EUR/GBP) - derived from account currency")

@@ -1072,6 +1072,35 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             f"    Approved: ₹{year_entity.approved:,.2f}"
         )
 
+        # Determine current fiscal year (simple calendar-based for now)
+        # TODO: Make this configurable based on organization's fiscal year definition
+        from datetime import datetime
+        current_calendar_year = datetime.now().year
+        current_fiscal_year = current_calendar_year + 1  # FY26 for 2025
+
+        # For historical years (FY ≤ 2025): use approved as total budget (already allocated in the past)
+        # For current/future years (FY >= 2026): use planned as total budget (new allocations)
+        is_historical_year = year_entity.fiscal_year < current_fiscal_year
+
+        if is_historical_year:
+            # Historical year: approved budget represents what was already allocated
+            total_budget = year_entity.approved or year_entity.planned or Decimal(0)
+            allocated_amount = year_entity.approved or Decimal(0)
+            logger.info(
+                f"    📅 Historical year detected (FY{year_entity.fiscal_year} < FY{current_fiscal_year})\n"
+                f"    → Using approved (₹{total_budget:,.2f}) as total_budget\n"
+                f"    → Marking as allocated (₹{allocated_amount:,.2f})"
+            )
+        else:
+            # Current/Future year: planned budget is available for new allocations
+            total_budget = year_entity.planned or Decimal(0)
+            allocated_amount = Decimal(0)  # Nothing allocated yet for future years
+            logger.info(
+                f"    📅 Current/Future year detected (FY{year_entity.fiscal_year} >= FY{current_fiscal_year})\n"
+                f"    → Using planned (₹{total_budget:,.2f}) as total_budget\n"
+                f"    → Starting with allocated = ₹0 (new year)"
+            )
+
         # Check if budget allocation already exists for this project year (use repository)
         existing = await self._budget_repo.find_by_aop_project_and_year(
             aop_project_id=project.id,
@@ -1082,11 +1111,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             # Update existing allocation
             logger.info(f"    → Budget allocation already exists: {existing.id}")
             logger.info(f"      Current total: ₹{existing.total_budget:,.2f}")
-            logger.info(f"      Updating to: ₹{year_entity.planned:,.2f}")
-            logger.info(f"      Setting allocated_amount to: ₹{year_entity.approved:,.2f}")
+            logger.info(f"      Updating to: ₹{total_budget:,.2f}")
+            logger.info(f"      Setting allocated_amount to: ₹{allocated_amount:,.2f}")
 
-            existing.total_budget = year_entity.planned
-            existing.allocated_amount = year_entity.approved or Decimal(0)  # NEW: Set from approved
+            existing.total_budget = total_budget
+            existing.allocated_amount = allocated_amount
             existing.updated_by = user_id
             existing.updated_at = datetime.utcnow()
 
@@ -1102,8 +1131,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 fiscal_year=year_entity.fiscal_year,
                 budget_type='capex',
                 category='project_budget',
-                total_budget=year_entity.planned,  # ← From AOP planned
-                allocated_amount=year_entity.approved or Decimal(0),  # NEW: Set from approved
+                total_budget=total_budget,  # ← Historical: approved, Future: planned
+                allocated_amount=allocated_amount,  # ← Historical: approved, Future: 0
                 reserved=Decimal(0),
                 spent_amount=Decimal(0),
                 is_active=True,

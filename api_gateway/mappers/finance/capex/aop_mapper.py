@@ -171,8 +171,6 @@ class AOPMapper(BaseDisplayMapper):
             'type': project.type or 'capex',
             'nature': project.nature or 'new',
             'priority': project.priority or 'medium',
-            'category': project.category,
-            'location': project.location,
             'project_cost': float(project.project_cost) if project.project_cost else None,
             'io_wbs_issued': project.io_wbs_issued or False,
             'wbs_number': project.wbs_number,
@@ -232,6 +230,7 @@ class AOPMapper(BaseDisplayMapper):
         raw_total_allocated = 0.0  # Budget allocated to proposals
         raw_total_reserved = 0.0   # Budget reserved by proposals
         raw_total_available = 0.0  # Available budget for new proposals
+        raw_total_likely = 0.0     # Total likely amount (sum of FY likely values for board approval)
 
         # Debug: Check if years are loaded
         has_years_attr = hasattr(project, 'years')
@@ -248,16 +247,19 @@ class AOPMapper(BaseDisplayMapper):
         if hasattr(project, 'years') and project.years:
             for year in project.years:
                 year_planned = float(year.planned or 0)
+                year_approved = float(year.approved or 0)
                 year_allocated = float(year.allocated_amount or 0)
                 year_reserved = float(year.reserved_amount or 0)
                 year_actuals = float(year.actuals_till_date or 0)
                 year_available = float(year.available_amount)
+                year_likely = float(year.likely or 0)
 
                 # Debug: Check if reserved is being subtracted
                 calculated_available = year_planned - year_allocated - year_reserved - year_actuals
 
                 logger.info(
                     f"  FY{year.fiscal_year}: planned={year_planned:,.0f}, "
+                    f"approved={year_approved:,.0f}, likely={year_likely:,.0f}, "
                     f"allocated={year_allocated:,.0f}, reserved={year_reserved:,.0f}, "
                     f"available={year_available:,.0f}, actuals={year_actuals:,.0f}"
                 )
@@ -269,11 +271,12 @@ class AOPMapper(BaseDisplayMapper):
                 )
 
                 raw_total_planned += year_planned
-                raw_total_approved += float(year.approved or 0)
+                raw_total_approved += year_approved
                 raw_total_actuals += year_actuals
                 raw_total_allocated += year_allocated
                 raw_total_reserved += year_reserved
                 raw_total_available += year_available
+                raw_total_likely += year_likely
             raw_total_budget = raw_total_planned  # Total budget = planned
 
         # Calculate raw balance
@@ -302,10 +305,15 @@ class AOPMapper(BaseDisplayMapper):
         project_dict['total_allocated'] = raw_total_allocated
         project_dict['total_reserved'] = raw_total_reserved
         project_dict['total_available'] = raw_total_available
+        project_dict['total_likely'] = raw_total_likely
 
-        # Create display strings with automatic L/Cr formatting
+        # Create display strings with automatic L/Cr formatting for ALL amount fields
         project_dict['total_budget_display'] = cls.format_currency(raw_total_budget, currency)
+        project_dict['total_planned_display'] = cls.format_currency(raw_total_planned, currency)
+        project_dict['total_approved_display'] = cls.format_currency(raw_total_approved, currency)
+        project_dict['total_likely_display'] = cls.format_currency(raw_total_likely, currency)
         project_dict['total_actuals_display'] = cls.format_currency(raw_total_actuals, currency)
+        project_dict['balance_display'] = cls.format_currency(raw_balance, currency)
         project_dict['total_allocated_display'] = cls.format_currency(raw_total_allocated, currency)
         project_dict['total_reserved_display'] = cls.format_currency(raw_total_reserved, currency)
         project_dict['total_available_display'] = cls.format_currency(raw_total_available, currency)
@@ -319,13 +327,15 @@ class AOPMapper(BaseDisplayMapper):
         logger.info(
             f"  RAW VALUES: total_available={raw_total_available:,.0f}, "
             f"total_allocated={raw_total_allocated:,.0f}, "
-            f"total_reserved={raw_total_reserved:,.0f}"
+            f"total_reserved={raw_total_reserved:,.0f}, "
+            f"total_likely={raw_total_likely:,.0f}"
         )
         logger.info(
             f"  DISPLAY VALUES: allocated={project_dict['total_allocated_display']}, "
             f"reserved={project_dict['total_reserved_display']}, "
             f"available={project_dict['total_available_display']}, "
-            f"budget={project_dict['total_budget_display']}"
+            f"budget={project_dict['total_budget_display']}, "
+            f"likely={project_dict['total_likely_display']}"
         )
 
         return AOPProjectResponse.model_validate(project_dict)
