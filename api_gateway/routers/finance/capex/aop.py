@@ -50,7 +50,7 @@ async def list_projects(
     search_term: Optional[str] = Query(None, description="Search in name, project_no, description"),
     # Pagination
     page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    page_size: int = Query(20, ge=1, le=1000, description="Items per page (max 1000 for export)"),
     # Sorting (default: created_at ASC for insertion order matching spreadsheet)
     sort_by: Optional[str] = Query("created_at", description="Sort field (created_at, updated_at, name, project_no, status, type, priority, fiscal_year)"),
     sort_order: Optional[str] = Query("asc", description="Sort order: asc, desc"),
@@ -463,7 +463,7 @@ async def list_upload_history(
     status: Optional[str] = Query(None, description="Filter by status"),
     # Pagination
     page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    page_size: int = Query(20, ge=1, le=1000, description="Items per page (max 1000 for export)"),
     # Sorting (for search endpoint)
     sort_by: Optional[str] = Query("uploaded_at", description="Sort field"),
     sort_order: Optional[str] = Query("desc", description="Sort order"),
