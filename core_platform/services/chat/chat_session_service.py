@@ -403,7 +403,7 @@ Respond with ONLY the title, nothing else."""
             Existing or newly created chat session
         """
         session_repo = await self._get_chat_session_repo()
-        
+
         # Try to find existing page-scoped session
         existing = await session_repo.get_by_page_context(
             user_id=user_id,
@@ -419,7 +419,7 @@ Respond with ONLY the title, nothing else."""
             "playbook_id": playbook_id,
             "account_id": str(account_id),
         }
-        
+
         # Add page context if provided
         if page_path:
             metadata["page_path"] = page_path

@@ -124,7 +124,7 @@ async def send_message(
             current_module = context.get("current_module")
             page_path = context.get("page_path")
             page_type = context.get("page_type")
-            
+
             # Map agent_type to playbook_id for session scoping
             playbook_id = _map_agent_type_to_playbook(agent_type, current_module)
 
@@ -138,7 +138,7 @@ async def send_message(
                 current_user_id=current_user.id,
                 request_id=request_id
             )
-            
+
             # Use page-scoped session creation if page_path is provided, otherwise fall back to playbook session
             if page_path:
                 chat_session = await chat_session_service.get_or_create_page_session(
@@ -158,7 +158,7 @@ async def send_message(
                     account_id=account_id,
                     playbook_id=playbook_id
                 )
-            
+
             session_id = chat_session.id
             await session.commit()  # Commit session creation
 
