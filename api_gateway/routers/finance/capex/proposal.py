@@ -15,6 +15,7 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, Body, File, UploadFile, Form, Response, HTTPException, status
+from api_gateway.validators.playbook_validator import validate_playbook
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.service_handler import ServiceHandler
@@ -334,6 +335,27 @@ async def create_proposal(
     validated_data["account_id"] = current_user.account_id
     validated_data["playbook_id"] = ctx.playbook_id  # From resolved context
 
+    # Explicitly validate playbook (ensure it's active and belongs to account)
+    # This follows the Playbook Validation Rollout plan for data integrity
+    from api_gateway.validators.playbook_validator import validate_playbook
+    try:
+        await validate_playbook(
+            playbook_id=ctx.playbook_id,
+            account_id=current_user.account_id,
+            session=session,
+            require_active=True  # Only active playbooks can be used
+        )
+        logger.info(f"✅ Playbook validated: {ctx.playbook_id} (slug: {ctx.playbook_slug})")
+    except HTTPException:
+        raise  # Re-raise HTTPException from validator
+    except Exception as e:
+        logger.error(f"Playbook validation error: {e}", exc_info=True)
+        handler.error_response(
+            message=f"Playbook validation failed: {str(e)}",
+            code="PLAYBOOK_VALIDATION_ERROR",
+            status_code=400
+        )
+
     # Log context and validated data for debugging
     logger.info(f"[CREATE_PROPOSAL] Context - playbook_slug: {ctx.playbook_slug}, playbook_id: {ctx.playbook_id}, workspace_id: {ctx.workspace_id}")
     logger.info(f"[CREATE_PROPOSAL] User - id: {current_user.id}, account_id: {current_user.account_id}")
@@ -515,6 +537,26 @@ async def update_proposal(
         handler.error_response(
             message="playbook_id cannot be changed after proposal creation",
             code="PLAYBOOK_IMMUTABLE",
+            status_code=400
+        )
+
+    # Validate playbook is active (for data integrity)
+    # Note: playbook_id comes from context (resolved from URL slug), not from request body
+    try:
+        await validate_playbook(
+            playbook_id=ctx.playbook_id,
+            account_id=current_user.account_id,
+            session=session,
+            require_active=True
+        )
+        logger.info(f"✅ Playbook validated for update: {ctx.playbook_id}")
+    except HTTPException:
+        raise  # Re-raise HTTPException from validator
+    except Exception as e:
+        logger.error(f"Playbook validation error during update: {e}", exc_info=True)
+        handler.error_response(
+            message=f"Playbook validation failed: {str(e)}",
+            code="PLAYBOOK_VALIDATION_ERROR",
             status_code=400
         )
 

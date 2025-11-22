@@ -684,26 +684,22 @@ class WorkflowSubmissionService(BaseService):
         # Expand each level
         expanded_steps = []
         for level_idx, level_config in enumerate(approval_matrix.approval_levels or []):
-            # Get resolver from level config
-            # If not configured, create placeholder (approval matrix needs to be updated via UI)
-            resolver_code = level_config.get('resolver')
+            # Get required fields from level config
+            # Default resolver to "account" if not configured (for both budgeted and unbudgeted proposals, most roles like VP, EVP, CEO are account-level)
+            resolver_code = level_config.get('resolver') or 'account'
             business_role_code = level_config.get('business_role_code')
             level_name = level_config.get('name', f"Level {level_idx + 1}")
 
-            if not resolver_code:
-                logger.warning(f"  ⚠️ Level {level_idx + 1}: {level_name} - No resolver configured in approval matrix")
-                logger.warning(f"     Please update approval matrix '{approval_matrix.name}' via Admin UI to add resolver field")
-                expanded_steps.append(
-                    self._create_placeholder_step(
-                        approval_chain_item,
-                        f"Approval matrix needs resolver configuration",
-                        level_idx,
-                        level_config
-                    )
+            # Validate required fields
+            if not business_role_code:
+                logger.error(f"  ❌ Level {level_idx + 1}: {level_name} - No business_role_code configured in approval matrix")
+                logger.error(f"     Please update approval matrix '{approval_matrix.name}' via Admin UI to add business_role_code field")
+                raise BusinessException(
+                    message=f"Approval matrix '{approval_matrix.name}' level {level_idx + 1} ({level_name}) is missing required 'business_role_code' field. Please configure it via Admin UI.",
+                    code="MISSING_BUSINESS_ROLE_CONFIG"
                 )
-                continue
 
-            logger.info(f"  📍 Level {level_idx + 1}: {level_name} (resolver={resolver_code})")
+            logger.info(f"  📍 Level {level_idx + 1}: {level_name} (resolver={resolver_code}, role={business_role_code})")
 
             # Get resolver
             resolver = ResolverRegistry.get(resolver_code)
@@ -918,6 +914,45 @@ class WorkflowSubmissionService(BaseService):
         logger.info(f"    Created {len(steps)} approval step(s) assigned to {len(users)} user(s)")
         return steps
 
+    def _format_business_role_label(self, role_code: Optional[str]) -> Optional[str]:
+        """Return human-friendly label for a business role code."""
+        if not role_code:
+            return None
+        label = str(role_code).replace("_", " ").replace("-", " ").strip()
+        if not label:
+            return None
+        if label.isupper():
+            return label
+        return label.title()
+
+    def _derive_step_name(self, step: Dict[str, Any], idx: int) -> str:
+        """
+        Derive a meaningful fallback step name when explicit name is missing.
+        Priority:
+        1. Business role label (metadata.assignment)
+        2. Step type
+        3. Generic Step N
+        """
+        metadata = step.get('metadata', {}) or {}
+        assignment = step.get('assignment', {}) or {}
+        role_code = (
+            metadata.get('business_role_code')
+            or assignment.get('role_code')
+            or assignment.get('role_slug')
+            or assignment.get('role')
+            or step.get('assigned_to_role')
+            or step.get('assigned_to_business_role')
+        )
+
+        role_label = self._format_business_role_label(role_code)
+        step_type = step.get('type') or 'Step'
+        step_type_label = step_type.title() if isinstance(step_type, str) else 'Step'
+
+        if role_label:
+            return f"{role_label} {step_type_label}".strip()
+
+        return f"{step_type_label} {idx + 1}".strip()
+
     def _create_placeholder_step(
         self,
         approval_chain_item: Dict[str, Any],
@@ -940,9 +975,31 @@ class WorkflowSubmissionService(BaseService):
         chain_id = approval_chain_item.get('id', 'approval_chain')
         step_id = f"{chain_id}_placeholder" if level_idx is None else f"{chain_id}_level_{level_idx + 1}_placeholder"
 
-        step_name = approval_chain_item.get('name', 'Approval Chain')
+        chain_name = approval_chain_item.get('name')
+        chain_name = chain_name.strip() if isinstance(chain_name, str) else None
+        if not chain_name:
+            chain_name = "Approval Chain"
+
+        level_label: Optional[str] = None
         if level_config:
-            step_name = level_config.get('name', step_name)
+            raw_level_name = level_config.get('name')
+            if isinstance(raw_level_name, str) and raw_level_name.strip():
+                level_label = raw_level_name.strip()
+            else:
+                level_label = self._format_business_role_label(level_config.get('business_role_code'))
+
+        # Fallback to approval chain metadata business role if level config absent
+        if not level_label:
+            level_label = self._format_business_role_label(
+                approval_chain_item.get('metadata', {}).get('business_role_code')
+            )
+
+        if level_label and chain_name:
+            step_name = f"{chain_name} - {level_label}"
+        elif level_label:
+            step_name = level_label
+        else:
+            step_name = chain_name
 
         # Extract required fields for ApprovalChainStep Pydantic model
         # Extract level: from level_idx, level_config, or approval_chain_item
@@ -1178,7 +1235,10 @@ class WorkflowSubmissionService(BaseService):
             idempotency_key = f"step_run:{str(workflow_run.id)}:{step_id}"
             step_run_id = uuid5(NAMESPACE_DNS, idempotency_key)
 
-            step_name = step.get('name', f'Step {idx+1}')
+            raw_step_name = step.get('name')
+            step_name = raw_step_name.strip() if isinstance(raw_step_name, str) else None
+            if not step_name:
+                step_name = self._derive_step_name(step, idx)
             original_type = step.get('type', 'approval')
 
             # Debug: Log step structure for approval steps
@@ -1348,10 +1408,25 @@ class WorkflowSubmissionService(BaseService):
                 # Legacy format or no assignment
                 resolved_assignees = assigned_to
 
+            # Ensure step_name is valid before creating context
+            if not step_name or not step_name.strip():
+                step_name = self._derive_step_name(step, idx)
+                logger.warning(
+                    "Step definition missing valid name, using fallback",
+                    extra={
+                        "step_id": step_id,
+                        "original_name": raw_step_name,
+                        "fallback_name": step_name,
+                        "step_type": step_type
+                    }
+                )
+
             # Flatten: all step fields + type + resolved_assignees at root level
+            # IMPORTANT: Ensure 'name' is always a valid string in context (required by Pydantic ApprovalStep model)
             step_context = {
                 **step,  # Spread all step configuration fields
                 'type': step_type,  # Ensure type is present (discriminator for deserialization)
+                'name': step_name,  # Ensure name is always a valid string (overrides any None value from step dict)
                 'resolved_assignees': resolved_assignees or []
             }
 
