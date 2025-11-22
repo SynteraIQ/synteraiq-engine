@@ -746,6 +746,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         fiscal_year: Optional[int] = None,
         budget_type: Optional[str] = None,
         is_active: Optional[bool] = None,
+        search: Optional[str] = None,
         sort_by: str = "created_at",
         sort_order: str = "desc",
         limit: int = 50,
@@ -763,6 +764,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             fiscal_year: Filter by fiscal year
             budget_type: Filter by budget type
             is_active: Filter by active status
+            search: Search by project_no, project_name, or department_name
             sort_by: Field to sort by
             sort_order: Sort direction ('asc' or 'desc')
             limit: Page size
@@ -771,6 +773,8 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         Returns:
             Tuple of (allocations list, total count)
         """
+        from core_platform.entities.finance.capex.aop_project import AOPProject
+
         # Build filters
         filters = [BudgetAllocation.account_id == account_id]
 
@@ -789,8 +793,22 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         if is_active is not None:
             filters.append(BudgetAllocation.is_active == is_active)
 
-        # Build query
-        stmt = select(BudgetAllocation).where(and_(*filters))
+        # Build base query with outer joins for search
+        stmt = select(BudgetAllocation).outerjoin(
+            AOPProject, BudgetAllocation.aop_project_id == AOPProject.id
+        ).outerjoin(
+            Department, BudgetAllocation.department_id == Department.id
+        ).where(and_(*filters))
+
+        # Add search filter (searches project_no, project_name, department_name)
+        if search:
+            search_term = f"%{search.lower()}%"
+            search_conditions = or_(
+                AOPProject.project_no.ilike(search_term),
+                AOPProject.name.ilike(search_term),
+                Department.name.ilike(search_term),
+            )
+            stmt = stmt.where(search_conditions)
 
         # Eager load relationships to avoid lazy loading in async context
         stmt = stmt.options(
@@ -798,10 +816,23 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             selectinload(BudgetAllocation.aop_project)
         )
 
-        # Count total
-        count_stmt = select(func.count()).select_from(
-            select(BudgetAllocation).where(and_(*filters)).subquery()
-        )
+        # Count total (must include search filter for accurate count)
+        count_base = select(BudgetAllocation).outerjoin(
+            AOPProject, BudgetAllocation.aop_project_id == AOPProject.id
+        ).outerjoin(
+            Department, BudgetAllocation.department_id == Department.id
+        ).where(and_(*filters))
+
+        if search:
+            search_term = f"%{search.lower()}%"
+            search_conditions = or_(
+                AOPProject.project_no.ilike(search_term),
+                AOPProject.name.ilike(search_term),
+                Department.name.ilike(search_term),
+            )
+            count_base = count_base.where(search_conditions)
+
+        count_stmt = select(func.count()).select_from(count_base.subquery())
         count_result = await self.session.execute(count_stmt)
         total = count_result.scalar() or 0
 
