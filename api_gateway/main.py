@@ -21,12 +21,24 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from fastapi.staticfiles import StaticFiles
 
-# Configure logging
+# Configure logging from environment variable
+log_level_str = os.getenv("LOG_LEVEL", "INFO").upper()
+# Map string to logging level constant
+log_level_map = {
+    "DEBUG": logging.DEBUG,
+    "INFO": logging.INFO,
+    "WARNING": logging.WARNING,
+    "ERROR": logging.ERROR,
+    "CRITICAL": logging.CRITICAL
+}
+log_level = log_level_map.get(log_level_str, logging.INFO)
+
 logging.basicConfig(
-    level=logging.INFO,
+    level=log_level,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+logger.info(f"Logging level set to: {log_level_str} ({log_level})")
 
 # Suppress noisy ASGI errors from anyio
 logging.getLogger("anyio").setLevel(logging.WARNING)

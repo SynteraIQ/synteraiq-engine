@@ -36,12 +36,14 @@ class ApprovalStep(BaseStep):
     )
 
     # Approval level (for ordering)
-    level: int = Field(
-        description="Approval level (1, 2, 3, ...)"
+    level: Optional[int] = Field(
+        default=None,
+        description="Approval level (1, 2, 3, ...). Defaults to sequence number if not provided."
     )
 
-    level_order: int = Field(
-        description="Order within level (for parallel approvals at same level)"
+    level_order: Optional[int] = Field(
+        default=1,
+        description="Order within level (for parallel approvals at same level). Defaults to 1 if not provided."
     )
 
     # Status (approval-specific)
@@ -105,7 +107,8 @@ class ApprovalStep(BaseStep):
         elif isinstance(self.assignment, UserAssignment):
             return f"Approval required from {len(self.assignment.users)} user(s)"
         else:
-            return f"Approval required at level {self.level}"
+            level_str = f"level {self.level}" if self.level is not None else "pending level assignment"
+            return f"Approval required at {level_str}"
 
     class Config:
         """Pydantic config with examples."""

@@ -217,7 +217,15 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
 
         # Context IS the config now (flattened structure - no config/data wrappers)
         # All step fields are directly in context
-        return parse_step_config(self.context)
+
+        # CRITICAL: Ensure 'name' is always a valid string (required by Pydantic BaseStep model)
+        # Use step_name from database if name is missing or None in context
+        context = dict(self.context) if isinstance(self.context, dict) else self.context
+        if isinstance(context, dict):
+            if 'name' not in context or context.get('name') is None or not isinstance(context.get('name'), str) or not context.get('name', '').strip():
+                context['name'] = self.step_name or 'Unnamed Step'
+
+        return parse_step_config(context)
 
     def get_assignment_type(self) -> str:
         """

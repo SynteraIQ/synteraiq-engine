@@ -143,6 +143,13 @@ class ApprovalChainExecutor:
             # default=str handles any edge cases (UUIDs, dates, etc.)
             step_context = json.loads(json.dumps(base_context, default=str))
 
+            # CRITICAL: For approval steps, ensure 'level' and 'level_order' are set (optional fields but provide defaults for better UX)
+            if isinstance(approval_config, ApprovalStep):
+                if 'level' not in step_context or step_context.get('level') is None:
+                    step_context['level'] = approval_config.level if hasattr(approval_config, 'level') else (idx + 1)
+                if 'level_order' not in step_context or step_context.get('level_order') is None:
+                    step_context['level_order'] = approval_config.level_order if hasattr(approval_config, 'level_order') else 1
+
             # Add expansion metadata
             step_context.update({
                 'resolved_assignees': [],  # Will be resolved later by assignment resolver

@@ -1430,6 +1430,19 @@ class WorkflowSubmissionService(BaseService):
                 'resolved_assignees': resolved_assignees or []
             }
 
+            # CRITICAL: For approval steps, ensure 'level' and 'level_order' are set (optional fields but provide defaults for better UX)
+            if step_type == 'approval':
+                # Use existing values if present, otherwise derive from sequence or use defaults
+                if 'level' not in step_context or step_context.get('level') is None:
+                    step_context['level'] = step.get('level') or (idx + 1) if idx is not None else 1
+                if 'level_order' not in step_context or step_context.get('level_order') is None:
+                    step_context['level_order'] = step.get('level_order') or step.get('sequence', 0) + 1 or 1
+
+                logger.debug(
+                    f"  ✅ Ensured level/level_order for approval step '{step_name}': "
+                    f"level={step_context.get('level')}, level_order={step_context.get('level_order')}"
+                )
+
             step_run = StepRun(
                 id=step_run_id,
                 workflow_run_id=workflow_run.id,

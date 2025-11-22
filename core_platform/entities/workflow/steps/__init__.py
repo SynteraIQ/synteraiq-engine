@@ -168,6 +168,31 @@ def parse_step_config(config: dict) -> BaseStep:
 
     step_class = STEP_TYPE_REGISTRY[step_type]
 
+    # Normalize legacy assignment formats before parsing
+    # Fix: assignment.type='role' with business_role_code should be BusinessRoleAssignment
+    if step_type == 'approval' and 'assignment' in step_data:
+        assignment = step_data['assignment']
+        if isinstance(assignment, dict):
+            # Legacy fix: if assignment.type='role' but has business_role_code, convert to business_role
+            if assignment.get('type') == 'role' and ('business_role_code' in assignment or 'role_code' in assignment):
+                # Convert to BusinessRoleAssignment
+                role_code = assignment.get('business_role_code') or assignment.get('role_code')
+                business_role_assignment = {
+                    'type': 'business_role',
+                    'role_code': role_code
+                }
+                # Preserve other fields if present
+                if 'role_id' in assignment:
+                    business_role_assignment['role_id'] = assignment['role_id']
+                if 'role_name' in assignment:
+                    business_role_assignment['role_name'] = assignment['role_name']
+                if 'context' in assignment:
+                    business_role_assignment['context'] = assignment['context']
+                if 'resolver' in assignment:
+                    business_role_assignment['resolver'] = assignment['resolver']
+                # Update the assignment in step_data
+                step_data['assignment'] = business_role_assignment
+
     try:
         return step_class.parse_obj(step_data)
     except ValidationError as e:

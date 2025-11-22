@@ -84,6 +84,14 @@ class WorkflowPermissionResolver:
             f"  Assignment Type: {assignment_type}"
         )
 
+        # DEBUG: Log step context
+        logger.debug(
+            f"🔍 DEBUG - Step Context:\n"
+            f"  Context keys: {list(step_run.context.keys()) if step_run.context else 'None'}\n"
+            f"  Assignment in context: {'assignment' in (step_run.context or {})}\n"
+            f"  Resolved assignees: {step_run.context.get('resolved_assignees') if step_run.context else 'None'}"
+        )
+
         # Step 1: Check if step is in actionable state
         # Allow actions on: waiting (approve/reject/hold), on_hold (release), pending, running
         actionable_statuses = ['pending', 'running', 'waiting', 'on_hold']
@@ -94,8 +102,13 @@ class WorkflowPermissionResolver:
         # Step 2: Get step configuration
         try:
             config = step_run.get_config()
+            logger.debug(
+                f"🔍 DEBUG - Parsed Config:\n"
+                f"  Config type: {type(config).__name__}\n"
+                f"  Is ApprovalStep: {isinstance(config, ApprovalStep)}"
+            )
         except Exception as e:
-            logger.error(f"  ❌ Failed to get step config: {e}")
+            logger.error(f"  ❌ Failed to get step config: {e}", exc_info=True)
             return False, "Invalid step configuration"
 
         # Step 3: Check based on assignment type
@@ -105,6 +118,20 @@ class WorkflowPermissionResolver:
             return True, "Non-approval steps are always actionable"
 
         assignment = config.assignment
+
+        # DEBUG: Log assignment details
+        logger.debug(
+            f"🔍 DEBUG - Assignment Details:\n"
+            f"  Assignment type: {type(assignment).__name__}\n"
+            f"  Assignment object: {assignment}\n"
+            f"  Is BusinessRoleAssignment: {isinstance(assignment, BusinessRoleAssignment)}"
+        )
+        if isinstance(assignment, BusinessRoleAssignment):
+            logger.debug(
+                f"  Role Code: {assignment.role_code}\n"
+                f"  Role Name: {assignment.role_name}\n"
+                f"  Role ID: {assignment.role_id}"
+            )
 
         # Step 4: Resolve eligible users based on assignment type
         eligible_users, resolution_method = await self._resolve_eligible_users(
@@ -120,6 +147,14 @@ class WorkflowPermissionResolver:
         )
 
         # Step 5: Check if current user is eligible
+        logger.debug(
+            f"🔍 DEBUG - User Eligibility Check:\n"
+            f"  User ID (type): {user_id} ({type(user_id).__name__})\n"
+            f"  Eligible users count: {len(eligible_users)}\n"
+            f"  Eligible users (first 5): {[str(uid) for uid in eligible_users[:5]]}\n"
+            f"  Eligible user types: {[type(uid).__name__ for uid in eligible_users[:3]] if eligible_users else 'None'}\n"
+            f"  User in list: {user_id in eligible_users}"
+        )
         if user_id in eligible_users:
             logger.debug(f"  ✅ User {user_id} is eligible")
             return True, "User is authorized to act on this step"
@@ -150,7 +185,20 @@ class WorkflowPermissionResolver:
         resolved_users = step_run.get_resolved_users()
         if resolved_users:
             logger.debug(f"  ✓ Using pre-resolved users: {len(resolved_users)}")
-            return resolved_users, "pre_resolved"
+            logger.debug(
+                f"🔍 DEBUG - Pre-resolved users:\n"
+                f"  Count: {len(resolved_users)}\n"
+                f"  Users (first 5): {resolved_users[:5]}\n"
+                f"  Type of first user: {type(resolved_users[0]) if resolved_users else 'N/A'}"
+            )
+            # CRITICAL: Convert strings to UUIDs for comparison
+            try:
+                uuid_resolved_users = [UUID(uid) if isinstance(uid, str) else uid for uid in resolved_users]
+                return uuid_resolved_users, "pre_resolved"
+            except (ValueError, TypeError) as e:
+                logger.error(f"  ❌ Failed to convert resolved users to UUIDs: {e}")
+                logger.error(f"  Resolved users: {resolved_users}")
+                # Fall through to runtime resolution
 
         # Check 2: Business Role Assignment
         if isinstance(assignment, BusinessRoleAssignment):
@@ -207,9 +255,34 @@ class WorkflowPermissionResolver:
 
             logger.debug(f"  ✓ Found {len(user_ids)} users with business role '{role_code}'")
             if user_ids:
-                logger.debug(f"    User IDs: {[str(uid) for uid in user_ids[:5]]}")
+                logger.debug(f"    User IDs (first 10): {[str(uid) for uid in user_ids[:10]]}")
+                logger.debug(f"    User ID types: {[type(uid).__name__ for uid in user_ids[:3]]}")
             else:
                 logger.warning(f"  ⚠️ No users found with business role '{role_code}' in account {account_id}")
+                # DEBUG: Query RoleMap directly to verify
+                logger.debug(
+                    f"🔍 DEBUG - Verifying RoleMap data:\n"
+                    f"  Querying RoleMap for role_code='{role_code}', account_id={account_id}"
+                )
+                try:
+                    from core_platform.entities.playbook.role_map import RoleMap
+                    from core_platform.entities.core.business_role import BusinessRole
+                    from sqlalchemy import select
+                    stmt = (
+                        select(RoleMap.user_id, BusinessRole.code, RoleMap.account_id)
+                        .join(BusinessRole, BusinessRole.id == RoleMap.business_role_id)
+                        .where(
+                            BusinessRole.code == role_code,
+                            RoleMap.account_id == account_id
+                        )
+                    )
+                    result = await self.session.execute(stmt)
+                    rows = result.all()
+                    logger.debug(f"  Direct query found {len(rows)} RoleMap entries")
+                    if rows:
+                        logger.debug(f"  Sample entries: {[(str(r[0]), r[1], str(r[2])) for r in rows[:5]]}")
+                except Exception as debug_e:
+                    logger.error(f"  Debug query failed: {debug_e}")
 
             return user_ids
 

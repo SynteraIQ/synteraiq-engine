@@ -436,7 +436,20 @@ class WorkflowQueryService(BaseService):
                 try:
                     step_config = step_run.get_config()
                 except Exception as e:
-                    logger.debug(f"Could not parse config for step {step_run.id}: {e}")
+                    # Log validation errors at ERROR level (not DEBUG) to make them visible
+                    logger.error(
+                        f"CRITICAL: Could not parse config for step {step_run.id} ({step_run.step_name}): {e}",
+                        exc_info=True,
+                        extra={
+                            "step_id": str(step_run.id),
+                            "step_name": step_run.step_name,
+                            "step_type": step_run.step_type,
+                            "workflow_run_id": str(step_run.workflow_run_id),
+                            "error_type": type(e).__name__
+                        }
+                    )
+                    # Continue processing - skip invalid steps but log the error
+                    # This prevents breaking the entire API call while still surfacing the issue
                     continue
 
                 if not step_config:
@@ -473,15 +486,33 @@ class WorkflowQueryService(BaseService):
                         )
 
                 elif assignment.type == 'business_role':
-                    if assignment.role_name in user_business_role_names or assignment.role_code in user_business_role_names:
-                        is_assigned = True
+                    # Match by role_code (primary) or role_name (fallback)
+                    # role_code is more reliable as it's always set, role_name might be None
+                    role_code = assignment.role_code
+                    role_name = assignment.role_name
+
+                    # Debug: Log what we're comparing
+                    logger.debug(
+                        f"  Checking BUSINESS_ROLE match for step '{step_run.step_name}': "
+                        f"requires role_code='{role_code}', role_name='{role_name}'; "
+                        f"user has {user_business_role_names}"
+                    )
+
+                    # Check if role_code or role_name matches user's business roles
+                    is_assigned = (
+                        (role_code and role_code in user_business_role_names) or
+                        (role_name and role_name in user_business_role_names)
+                    )
+
+                    if is_assigned:
                         logger.debug(
                             f"✓ BUSINESS_ROLE match: step '{step_run.step_name}' "
-                            f"requires '{assignment.role_name}' (code: {assignment.role_code}), user has it"
+                            f"requires '{role_name or role_code}' (code: {role_code}), user has it"
                         )
                     else:
+                        required_role = role_name or role_code or 'Unknown'
                         logger.debug(
-                            f"✗ BUSINESS_ROLE no match: step requires '{assignment.role_name}' (code: {assignment.role_code}), "
+                            f"✗ BUSINESS_ROLE no match: step '{step_run.step_name}' requires '{required_role}' (code: {role_code}), "
                             f"user has {user_business_role_names}"
                         )
 
