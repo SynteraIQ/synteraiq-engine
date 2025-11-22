@@ -8,7 +8,7 @@ import logging
 from typing import Dict, Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
@@ -87,15 +87,21 @@ async def create_business_role(
 
 @router.get("", summary="List business roles")
 async def list_business_roles(
-    page: int = 1,
-    page_size: int = 100,
-    playbook_id: Optional[UUID] = None,
-    scope: Optional[str] = None,
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    playbook_id: Optional[UUID] = Query(None, description="Filter by playbook"),
+    scope: Optional[str] = Query(None, description="Filter by scope (account, workspace, department)"),
+    search: Optional[str] = Query(None, description="Search by name or code"),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     List all business roles for the account with pagination.
+
+    Supports:
+    - Database-level pagination for efficiency
+    - Filter by playbook, scope
+    - Text search by name or code
 
     Requires permission: core.business_role.read
     """
@@ -103,18 +109,15 @@ async def list_business_roles(
 
     repo = BusinessRoleRepository(session)
 
-    # Get all roles (apply filters)
-    all_roles = await repo.list_by_account(
+    # Get paginated roles with database-level pagination
+    roles, total, total_pages = await repo.list_by_account_with_pagination(
         account_id=current_user.account_id,
+        page=page,
+        page_size=page_size,
         playbook_id=playbook_id,
-        scope=scope
+        scope=scope,
+        search=search
     )
-
-    # Apply pagination
-    total = len(all_roles)
-    start_idx = (page - 1) * page_size
-    end_idx = start_idx + page_size
-    roles = all_roles[start_idx:end_idx]
 
     response_list = BusinessRoleMapper.to_list(roles)
     items = [r.model_dump(mode='json') for r in response_list]
@@ -128,7 +131,8 @@ async def list_business_roles(
         total=total,
         filters_applied={
             "playbook_id": str(playbook_id) if playbook_id else None,
-            "scope": scope
+            "scope": scope,
+            "search": search
         }
     )
 

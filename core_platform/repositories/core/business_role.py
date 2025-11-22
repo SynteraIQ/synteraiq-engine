@@ -170,6 +170,103 @@ class BusinessRoleRepository(BaseRepository[BusinessRole]):
 
         return roles
 
+    async def list_by_account_with_pagination(
+        self,
+        account_id: UUID,
+        page: int = 1,
+        page_size: int = 20,
+        playbook_id: Optional[UUID] = None,
+        scope: Optional[str] = None,
+        search: Optional[str] = None
+    ) -> tuple:
+        """
+        List business roles for an account with database-level pagination.
+
+        Args:
+            account_id: Account ID
+            page: Page number (1-based)
+            page_size: Items per page
+            playbook_id: Optional playbook filter
+            scope: Optional scope filter ("account", "workspace", "department")
+            search: Optional search term for name or code
+
+        Returns:
+            Tuple of (roles, total_count, total_pages)
+        """
+        conditions = [BusinessRole.account_id == account_id]
+
+        if playbook_id is not None:
+            # Include both playbook-specific AND global roles
+            conditions.append(
+                or_(
+                    BusinessRole.playbook_id == playbook_id,
+                    BusinessRole.playbook_id.is_(None)
+                )
+            )
+
+        if scope is not None:
+            conditions.append(BusinessRole.scope == scope)
+
+        if search:
+            search_term = f"%{search}%"
+            conditions.append(
+                or_(
+                    BusinessRole.name.ilike(search_term),
+                    BusinessRole.code.ilike(search_term),
+                    BusinessRole.description.ilike(search_term)
+                )
+            )
+
+        # Count query
+        count_stmt = select(func.count(BusinessRole.id)).where(and_(*conditions))
+        count_stmt = self._apply_soft_delete_filter(count_stmt)
+        count_result = await self.session.execute(count_stmt)
+        total_count = count_result.scalar() or 0
+
+        # Calculate pagination
+        total_pages = (total_count + page_size - 1) // page_size if page_size > 0 else 1
+        offset = (page - 1) * page_size
+
+        # Subquery to count users per role
+        user_count_subquery = (
+            select(
+                RoleMap.business_role_id,
+                func.count(RoleMap.id).label('user_count')
+            )
+            .where(RoleMap.deleted_at.is_(None))
+            .group_by(RoleMap.business_role_id)
+            .subquery()
+        )
+
+        # Main query with LEFT JOIN to include roles with 0 users
+        stmt = (
+            select(
+                BusinessRole,
+                func.coalesce(user_count_subquery.c.user_count, 0).label('user_count')
+            )
+            .outerjoin(
+                user_count_subquery,
+                BusinessRole.id == user_count_subquery.c.business_role_id
+            )
+            .where(and_(*conditions))
+        )
+        stmt = self._apply_soft_delete_filter(stmt)
+        stmt = stmt.order_by(BusinessRole.code)
+        stmt = stmt.offset(offset).limit(page_size)
+
+        result = await self.session.execute(stmt)
+
+        # Manually attach user_count to each role object
+        roles = []
+        for row in result:
+            role = row[0]  # BusinessRole object
+            user_count = row[1]  # user_count value
+            # Dynamically add user_count attribute
+            setattr(role, 'user_count', user_count)
+            roles.append(role)
+
+        return roles, total_count, total_pages
+
     async def list_by_playbook(
         self,
         playbook_id: UUID,

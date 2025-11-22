@@ -54,10 +54,16 @@ async def list_roles(
     include_system: bool = Query(True, description="Include system roles"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    search: Optional[str] = Query(None, description="Search by name or description"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """List all roles for the current account.
+    """List all roles for the current account with pagination.
+
+    Supports:
+    - Database-level pagination for efficiency
+    - Filter by system roles
+    - Text search by name or description
 
     All roles are account-level only (no workspace scoping).
 
@@ -65,23 +71,30 @@ async def list_roles(
     handler = ServiceHandler(session, current_user)
 
     try:
-        service = RoleService(session)
+        from core_platform.repositories.core.role import RoleRepository
+        role_repo = RoleRepository(session)
 
-        # Get all roles with user counts (account-level only)
-        roles = await service.list_roles(
+        # Get paginated roles with database-level pagination
+        roles, total, total_pages = await role_repo.find_by_account_with_pagination(
             account_id=current_user.account_id,
+            page=page,
+            page_size=page_size,
             include_system=include_system,
-            include_user_counts=True
+            search=search,
+            load_permissions=True
         )
 
-        # Paginate roles
-        total = len(roles)
-        start_idx = (page - 1) * page_size
-        end_idx = start_idx + page_size
-        paginated_roles = roles[start_idx:end_idx]
+        # Get user counts for the paginated roles
+        service = RoleService(session)
+        role_ids = [role.id for role in roles]
+        user_counts = await service.get_role_user_counts(role_ids, session) if role_ids else {}
+
+        # Attach user_count to each role
+        for role in roles:
+            role.user_count = user_counts.get(role.id, 0)
 
         # Transform to response format
-        items = [RoleMapper.to_response_dict(role) for role in paginated_roles]
+        items = [RoleMapper.to_response_dict(role) for role in roles]
 
         return build_paginated_response(
             handler=handler,
@@ -90,7 +103,10 @@ async def list_roles(
             page=page,
             page_size=page_size,
             total=total,
-            filters_applied={"include_system": include_system}
+            filters_applied={
+                "include_system": include_system,
+                "search": search
+            }
         )
 
     except Exception as e:

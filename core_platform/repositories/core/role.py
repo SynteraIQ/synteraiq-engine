@@ -121,6 +121,72 @@ class RoleRepository(BaseRepository[Role]):
         result = await self.session.execute(stmt)
         return list(result.scalars().unique().all() if load_permissions else result.scalars().all())
 
+    async def find_by_account_with_pagination(
+        self,
+        account_id: UUID,
+        page: int = 1,
+        page_size: int = 20,
+        include_system: bool = True,
+        search: Optional[str] = None,
+        load_permissions: bool = True
+    ) -> tuple:
+        """
+        Find roles for an account with database-level pagination.
+
+        Args:
+            account_id: Account ID
+            page: Page number (1-based)
+            page_size: Items per page
+            include_system: Include system roles
+            search: Optional search term for name or description
+            load_permissions: If True, eagerly load role permissions
+
+        Returns:
+            Tuple of (roles, total_count, total_pages)
+        """
+        conditions = [self.model.account_id == account_id]
+
+        if not include_system:
+            conditions.append(self.model.is_system == False)
+
+        if search:
+            search_term = f"%{search}%"
+            conditions.append(
+                or_(
+                    self.model.name.ilike(search_term),
+                    self.model.slug.ilike(search_term),
+                    self.model.description.ilike(search_term)
+                )
+            )
+
+        # Exclude soft-deleted roles
+        conditions.append(self.model.deleted_at.is_(None))
+
+        # Count query
+        count_stmt = select(func.count(self.model.id)).where(and_(*conditions))
+        count_result = await self.session.execute(count_stmt)
+        total_count = count_result.scalar() or 0
+
+        # Calculate pagination
+        total_pages = (total_count + page_size - 1) // page_size if page_size > 0 else 1
+        offset = (page - 1) * page_size
+
+        # Main query
+        stmt = select(self.model).where(and_(*conditions)).order_by(self.model.name)
+
+        # Optionally eager load permissions
+        if load_permissions:
+            stmt = stmt.options(
+                selectinload(self.model.role_permissions).selectinload(RolePermission.permission)
+            )
+
+        stmt = stmt.offset(offset).limit(page_size)
+
+        result = await self.session.execute(stmt)
+        roles = list(result.scalars().unique().all() if load_permissions else result.scalars().all())
+
+        return roles, total_count, total_pages
+
     async def create_with_permissions(
         self,
         name: str,

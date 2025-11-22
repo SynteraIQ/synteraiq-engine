@@ -78,6 +78,7 @@ async def search_budget_allocations(
     # Filters
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     budget_type: Optional[str] = Query("capex", description="Budget type: capex, opex"),
+    search: Optional[str] = Query(None, description="Search by project_no, project_name, or department_name"),
     # Pagination
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(100, ge=1, le=1000, description="Items per page"),
@@ -103,6 +104,7 @@ async def search_budget_allocations(
         fiscal_year=fiscal_year,
         department_id=department_id,
         budget_type=budget_type or "capex",
+        search=search,
         page=page,
         page_size=page_size,
         sort_by=sort_by,

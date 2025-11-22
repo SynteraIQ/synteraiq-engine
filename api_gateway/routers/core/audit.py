@@ -130,15 +130,23 @@ async def get_account_activity(
     end_time: Optional[datetime] = Query(default=None),
     event_types: Optional[List[str]] = Query(default=None),
     entity_types: Optional[List[str]] = Query(default=None),
-    limit: int = Query(default=100, le=1000),
-    offset: int = Query(default=0, ge=0),
+    actions: Optional[List[str]] = Query(default=None, description="Filter by action: created, updated, deleted, approved, rejected"),
+    actor_id: Optional[UUID] = Query(default=None, description="Filter by user who performed the action"),
+    system_only: bool = Query(default=False, description="Filter for system events (no actor)"),
+    # Pagination
+    page: int = Query(default=1, ge=1, description="Page number"),
+    page_size: int = Query(default=10, ge=1, le=100, description="Items per page"),
+    # Legacy params for backward compatibility
+    limit: Optional[int] = Query(default=None, le=1000),
+    offset: Optional[int] = Query(default=None, ge=0),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Get recent activity for the current account.
 
-    Supports filtering by time range, event types, and entity types.
+    Supports filtering by time range, event types, entity types, actions, and actor.
+    Supports pagination with page/page_size or legacy limit/offset.
     """
     try:
         account_id = current_user.account_id
@@ -148,32 +156,93 @@ async def get_account_activity(
         if not start_time:
             start_time = datetime.now(timezone.utc) - timedelta(days=30)
 
+        # Handle legacy limit/offset vs new page/page_size
+        if limit is not None:
+            actual_limit = limit
+            actual_offset = offset or 0
+        else:
+            actual_limit = page_size
+            actual_offset = (page - 1) * page_size
+
+        # Fetch more than needed for client-side filtering, then apply filters
+        # We need to fetch all matching events to get accurate total count
+        fetch_limit = 10000  # Max fetch for filtering
+
         events = await event_repo.get_events_by_account(
             account_id=account_id,
             start_time=start_time,
             end_time=end_time,
             event_types=event_types,
-            limit=limit,
-            offset=offset
+            limit=fetch_limit,
+            offset=0
         )
 
-        # Filter by entity_types if specified (repository doesn't support this directly)
+        # Apply additional filters
+        filtered_events = events
+
+        # Filter by entity_types if specified
         if entity_types:
-            events = [e for e in events if e.entity_type in entity_types]
+            filtered_events = [e for e in filtered_events if e.entity_type in entity_types]
+
+        # Filter by actions (maps to event_type patterns like 'created', 'updated', etc.)
+        if actions:
+            action_patterns = []
+            for action in actions:
+                action_lower = action.lower()
+                if action_lower == 'created':
+                    action_patterns.extend(['created', 'create', 'CREATE'])
+                elif action_lower == 'updated':
+                    action_patterns.extend(['updated', 'update', 'UPDATE', 'modified', 'MODIFIED'])
+                elif action_lower == 'deleted':
+                    action_patterns.extend(['deleted', 'delete', 'DELETE', 'removed', 'REMOVED'])
+                elif action_lower == 'approved':
+                    action_patterns.extend(['approved', 'approve', 'APPROVED', 'APPROVE'])
+                elif action_lower == 'rejected':
+                    action_patterns.extend(['rejected', 'reject', 'REJECTED', 'REJECT'])
+
+            if action_patterns:
+                filtered_events = [
+                    e for e in filtered_events
+                    if any(pattern in (e.event_type or '').lower() for pattern in [p.lower() for p in action_patterns])
+                ]
+
+        # Filter by actor_id if specified
+        if actor_id:
+            filtered_events = [e for e in filtered_events if e.actor_id == actor_id]
+
+        # Filter for system events (no actor)
+        if system_only:
+            filtered_events = [e for e in filtered_events if e.actor_id is None]
+
+        # Calculate total count after all filters
+        total_count = len(filtered_events)
+        total_pages = (total_count + actual_limit - 1) // actual_limit if actual_limit > 0 else 1
+
+        # Apply pagination
+        paginated_events = filtered_events[actual_offset:actual_offset + actual_limit]
 
         # Build user lookup for actor display names
-        user_lookup = await build_user_lookup(events, session)
+        user_lookup = await build_user_lookup(paginated_events, session)
 
         return {
-            "events": transform_audit_events_to_response(events, user_lookup),
-            "count": len(events),
-            "limit": limit,
-            "offset": offset,
+            "events": transform_audit_events_to_response(paginated_events, user_lookup),
+            "count": len(paginated_events),
+            "total_count": total_count,
+            "page": page,
+            "page_size": actual_limit,
+            "total_pages": total_pages,
+            "has_next": page < total_pages,
+            "has_prev": page > 1,
+            # Legacy fields for backward compatibility
+            "limit": actual_limit,
+            "offset": actual_offset,
             "filters": {
                 "start_time": start_time.isoformat() if start_time else None,
                 "end_time": end_time.isoformat() if end_time else None,
                 "event_types": event_types,
-                "entity_types": entity_types
+                "entity_types": entity_types,
+                "actions": actions,
+                "actor_id": str(actor_id) if actor_id else None
             }
         }
 
