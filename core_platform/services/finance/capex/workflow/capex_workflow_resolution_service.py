@@ -142,6 +142,16 @@ class CapExWorkflowResolutionService:
         needs_cross_util = proposal.category == 'budgeted' and proposal.is_cross_util
         budget_shortfall = Decimal('0')
 
+        # Debug logging for cross-util detection
+        logger.info(
+            f"🔍 Cross-util check | "
+            f"proposal_id={proposal.id} | "
+            f"category={proposal.category} | "
+            f"cross_util_type={proposal.cross_util_type} | "
+            f"is_cross_util={proposal.is_cross_util} | "
+            f"needs_cross_util={needs_cross_util}"
+        )
+
         if needs_cross_util:
             # Use proposal's stored budget_shortfall (calculated during proposal creation)
             # This ensures consistency - no recalculation
@@ -165,8 +175,10 @@ class CapExWorkflowResolutionService:
             )
 
         # Create CrossUtilizationRequest if needed and doesn't exist
+        # IMPORTANT: Create cross-util request whenever cross-util is enabled,
+        # even if budget_shortfall is 0 or None (the shortfall might be covered by initiator selections)
         cross_util_request_id = None
-        if needs_cross_util and budget_shortfall > 0:
+        if needs_cross_util:
             from ..budget import CrossUtilizationService
 
             cross_util_service = CrossUtilizationService(self.session)
@@ -182,7 +194,12 @@ class CapExWorkflowResolutionService:
                 logger.info(f"✅ Found existing CrossUtilizationRequest: {cross_util_request_id}")
             else:
                 # Create new CrossUtilizationRequest
-                logger.info(f"📝 Creating CrossUtilizationRequest for proposal {proposal.id}")
+                logger.info(
+                    f"📝 Creating CrossUtilizationRequest for proposal {proposal.id} | "
+                    f"needs_cross_util={needs_cross_util} | "
+                    f"budget_shortfall={budget_shortfall} | "
+                    f"cross_util_type={proposal.cross_util_type}"
+                )
 
                 # Validate required fields
                 if not proposal.department_id:
@@ -199,11 +216,28 @@ class CapExWorkflowResolutionService:
                         code="MISSING_SUBMITTER"
                     )
 
+                # IMPORTANT: Convert budget_shortfall from display units (Lacs) to absolute rupees
+                # budget_shortfall is stored in display units (same as proposal.amount)
+                # But CrossUtilizationRequest.requested_amount must be in absolute rupees
+                # (consistent with BudgetAllocation.allocated_amount and CrossUtilizationAllocation.allocated_amount)
+                # Use budget_shortfall if > 0, otherwise use proposal.amount (for cases where shortfall not calculated yet)
+                proposal_currency = proposal.currency or 'Lacs'
+                amount_to_use = budget_shortfall if budget_shortfall and budget_shortfall > 0 else proposal.amount
+                requested_amount_rupees = self._convert_to_absolute_rupees(amount_to_use, proposal_currency)
+
+                logger.info(
+                    f"💰 Cross-util amount conversion | "
+                    f"amount_display={amount_to_use} {proposal_currency} | "
+                    f"amount_rupees={requested_amount_rupees:,.2f} | "
+                    f"shortfall_used={budget_shortfall > 0 if budget_shortfall else False}"
+                )
+
                 logger.info(
                     f"🔄 Creating CrossUtilizationRequest | "
                     f"proposal={proposal.id} | "
                     f"type={proposal.cross_util_type} | "
-                    f"shortfall={budget_shortfall} {proposal.currency} | "
+                    f"budget_shortfall={budget_shortfall} {proposal_currency} | "
+                    f"requested_amount={amount_to_use} {proposal_currency} ({requested_amount_rupees:,.2f} rupees) | "
                     f"department={proposal.department_id} | "
                     f"fiscal_year={proposal.fiscal_year}"
                 )
@@ -218,7 +252,7 @@ class CapExWorkflowResolutionService:
                     requesting_entity_id=proposal.department_id,
                     fiscal_year=proposal.fiscal_year,
                     request_type=proposal.cross_util_type,  # 'internal' or 'external'
-                    requested_amount=budget_shortfall,
+                    requested_amount=requested_amount_rupees,  # ✅ Absolute rupees
                     justification=proposal.justification or f"Budget shortfall for proposal {proposal.proposal_no}",
                     initiated_by=proposal.submitted_by,
                     requesting_department_id=proposal.department_id  # Same as requesting_entity_id for department requests

@@ -49,6 +49,12 @@ def enrich_step_with_cross_util_metadata(
     # Add cross-util identifiers
     step['metadata']['is_cross_util_step'] = True
 
+    # Add proposal currency for amount conversion (display units → absolute rupees)
+    # Allocation amounts from UI are in display units (Lacs), but must be stored in absolute rupees
+    if proposal.currency:
+        step['metadata']['proposal_currency'] = proposal.currency
+        logger.debug(f"  ✓ Added proposal_currency={proposal.currency} to step metadata")
+
     if proposal.cross_util_request:
         step['metadata']['cross_util_request_id'] = str(proposal.cross_util_request.id)
         step['metadata']['cross_util_type'] = proposal.cross_util_type
@@ -59,15 +65,24 @@ def enrich_step_with_cross_util_metadata(
             step['metadata']['shortfall_amount'] = float(proposal.cross_util_request.shortfall_amount)
 
     # Add initiator selections (if this step can edit allocations)
+    # NOTE: cross_util_initiator_selections is stored as JSONB (list of dicts), not objects
     if can_edit_allocations and proposal.cross_util_initiator_selections:
-        initiator_selections = [
-            {
-                'project_id': str(selection.project_id),
-                'project_name': selection.project_name,
-                'amount': float(selection.amount)
-            }
-            for selection in proposal.cross_util_initiator_selections
-        ]
+        initiator_selections = []
+        for selection in proposal.cross_util_initiator_selections:
+            # Handle both dict (JSONB) and object formats
+            if isinstance(selection, dict):
+                initiator_selections.append({
+                    'project_id': str(selection.get('project_id', '')),
+                    'project_name': selection.get('project_name', ''),
+                    'amount': float(selection.get('amount', 0))
+                })
+            else:
+                # Handle object format (if it's ever used)
+                initiator_selections.append({
+                    'project_id': str(getattr(selection, 'project_id', '')),
+                    'project_name': getattr(selection, 'project_name', ''),
+                    'amount': float(getattr(selection, 'amount', 0))
+                })
         step['metadata']['initiator_selections'] = initiator_selections
         logger.info(f"  ✓ Added {len(initiator_selections)} initiator selections to step")
 
@@ -163,8 +178,13 @@ def get_cross_util_summary(proposal: Any) -> Dict[str, Any]:
 
     if proposal.cross_util_initiator_selections:
         summary["initiator_selections_count"] = len(proposal.cross_util_initiator_selections)
-        summary["total_selected_amount"] = sum(
-            float(s.amount) for s in proposal.cross_util_initiator_selections
-        )
+        # Handle both dict (JSONB) and object formats
+        total_amount = 0
+        for selection in proposal.cross_util_initiator_selections:
+            if isinstance(selection, dict):
+                total_amount += float(selection.get('amount', 0))
+            else:
+                total_amount += float(getattr(selection, 'amount', 0))
+        summary["total_selected_amount"] = total_amount
 
     return summary

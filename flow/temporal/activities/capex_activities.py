@@ -16,6 +16,39 @@ from core_platform.utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+def _convert_to_absolute_rupees(amount: Decimal, currency: str) -> Decimal:
+    """
+    Convert amount from display unit to absolute rupees.
+    
+    Proposal amounts are stored in display units (Lacs/Crores).
+    Allocations must be stored in absolute rupees (consistent with BudgetAllocation).
+    
+    Args:
+        amount: Amount in display unit (e.g., 5.0 for ₹5L)
+        currency: Unit (Lacs, L, Cr, Crores, INR, etc.) - case-insensitive
+        
+    Returns:
+        Amount in absolute rupees (e.g., 500000 for ₹5L)
+    """
+    if not currency:
+        logger.warning("Currency not provided, assuming amount is already in absolute rupees")
+        return amount
+        
+    # Normalize currency (case-insensitive, strip whitespace)
+    normalized = currency.strip().upper() if currency else 'INR'
+    
+    # Check for Lacs/Lakhs variants
+    if normalized in ['LACS', 'L', 'LAC', 'LAKHS', 'LAKH']:
+        return amount * Decimal('100000')  # 1 Lakh = 1,00,000
+    # Check for Crores variants
+    elif normalized in ['CR', 'CRORES', 'CRORE']:
+        return amount * Decimal('10000000')  # 1 Crore = 1,00,00,000
+    else:
+        # Default: assume already in rupees (INR, Rupees, etc.)
+        logger.debug(f"Currency '{currency}' (normalized: '{normalized}') not recognized as display unit. Assuming amount is already in absolute rupees.")
+        return amount
+
+
 @activity.defn(name="save_hod_cross_util_allocations")
 async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
     """
@@ -51,8 +84,10 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
 
     cross_util_request_id = UUID(cross_util_request_id) if isinstance(cross_util_request_id, str) else cross_util_request_id
 
-    # Calculate total allocated
-    total_allocated = sum(Decimal(str(sel.get("amount", 0))) for sel in project_selections)
+    # Get proposal currency from context (for converting display units to absolute rupees)
+    # Amounts from UI are in display units (Lacs), but allocations must be in absolute rupees
+    proposal_currency = context.get("proposal_currency", "Lacs")
+    logger.info(f"💰 Proposal currency: {proposal_currency} | Will convert allocation amounts to absolute rupees")
 
     logger.info(
         f"💰 Saving HOD allocations | "
@@ -91,10 +126,21 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
 
             # Save allocations and reserve budget
             allocations_created = []
+            total_allocated_rupees = Decimal("0")
+            
             for selection in project_selections:
                 project_id = UUID(selection["project_id"])
                 project_name = selection.get("project_name", "")
-                amount = Decimal(str(selection["amount"]))
+                
+                # IMPORTANT: Amount from UI is in display units (e.g., 5.0 for ₹5L)
+                # Convert to absolute rupees before storing (consistent with BudgetAllocation)
+                amount_display = Decimal(str(selection.get("amount", 0)))
+                amount_rupees = _convert_to_absolute_rupees(amount_display, proposal_currency)
+                
+                logger.debug(
+                    f"  💰 Converting allocation amount: {amount_display} {proposal_currency} → {amount_rupees:,.2f} rupees "
+                    f"(project: {project_name})"
+                )
 
                 # Get department from project
                 from core_platform.repositories.finance.capex import AOPProjectRepository
@@ -107,49 +153,50 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
 
                 department_id = project.department_id
 
-                # Create allocation
+                # Create allocation with absolute rupees
                 allocation = CrossUtilizationAllocation(
                     cross_utilization_request_id=cross_util_request_id,
                     aop_project_id=project_id,
                     donor_department_id=department_id,
-                    allocated_amount=amount,
+                    allocated_amount=amount_rupees,  # ✅ Absolute rupees
                     status="pending",
                     allocated_by=allocated_by
                 )
 
                 created = await allocation_repo.create(allocation)
                 allocations_created.append(created)
+                total_allocated_rupees += amount_rupees
 
-                # Reserve budget for this allocation
+                # Reserve budget for this allocation (expects absolute rupees)
                 try:
                     await budget_mutation_service.reserve_budget(
                         project_id=project_id,
-                        amount=amount,
+                        amount=amount_rupees,  # ✅ Absolute rupees
                         fiscal_year=fiscal_year,
                         reference_type="cross_utilization",
                         reference_id=cross_util_request_id,
                         department_id=department_id
                     )
-                    logger.info(f"  ✅ Reserved {amount} from project {project_name}")
+                    logger.info(f"  ✅ Reserved {amount_rupees:,.2f} rupees ({amount_display} {proposal_currency}) from project {project_name}")
                 except Exception as e:
                     logger.error(f"  ❌ Failed to reserve budget for project {project_name}: {e}")
                     # Continue with other allocations even if one fails
                     continue
 
-            # Calculate remaining shortfall
-            remaining_shortfall = requested_amount - total_allocated
+            # Calculate remaining shortfall (both in absolute rupees)
+            remaining_shortfall = requested_amount - total_allocated_rupees
 
             logger.info(
                 f"✅ Saved {len(allocations_created)} allocations | "
-                f"total_allocated={total_allocated} | "
-                f"remaining_shortfall={remaining_shortfall}"
+                f"total_allocated={total_allocated_rupees:,.2f} rupees | "
+                f"remaining_shortfall={remaining_shortfall:,.2f} rupees"
             )
 
             await session.commit()
 
             return {
-                "total_allocated": float(total_allocated),
-                "remaining_shortfall": float(remaining_shortfall),
+                "total_allocated": float(total_allocated_rupees),  # ✅ Absolute rupees
+                "remaining_shortfall": float(remaining_shortfall),  # ✅ Absolute rupees
                 "allocations_saved": len(allocations_created)
             }
 

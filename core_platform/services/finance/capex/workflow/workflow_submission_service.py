@@ -687,14 +687,33 @@ class WorkflowSubmissionService(BaseService):
         logger.info(f"🔧 Expanding approval_chain: {approval_chain_item.get('name')}")
 
         # Load approval matrix from metadata
-        matrix_id = approval_chain_item.get('metadata', {}).get('matrix_id')
-        if not matrix_id:
-            logger.warning(f"⚠️ No matrix_id in approval_chain metadata - creating placeholder")
-            return [self._create_placeholder_step(approval_chain_item, "No matrix configured")]
+        metadata = approval_chain_item.get('metadata', {})
+        matrix_id = metadata.get('matrix_id')
+        deferred_resolution = metadata.get('deferred_resolution', False)
+
+        # Handle deferred resolution (for cross-util proposals where regular matrix is resolved at runtime)
+        if deferred_resolution or not matrix_id or matrix_id == 'None' or matrix_id is None:
+            logger.info(
+                f"⏸️  Matrix resolution deferred to runtime | "
+                f"deferred_resolution={deferred_resolution} | "
+                f"matrix_id={matrix_id} | "
+                f"creating placeholder"
+            )
+            return [self._create_placeholder_step(approval_chain_item, "Matrix resolution deferred to runtime")]
+
+        # Validate matrix_id is a valid UUID string
+        try:
+            matrix_uuid = UUID(str(matrix_id))
+        except (ValueError, TypeError) as e:
+            logger.warning(
+                f"⚠️ Invalid matrix_id format: {matrix_id} | "
+                f"error={e} | creating placeholder"
+            )
+            return [self._create_placeholder_step(approval_chain_item, f"Invalid matrix_id: {matrix_id}")]
 
         # Fetch approval matrix
         matrix_repo = ApprovalMatrixRepository(self.session)
-        approval_matrix = await matrix_repo.get_by_id(UUID(matrix_id))
+        approval_matrix = await matrix_repo.get_by_id(matrix_uuid)
         if not approval_matrix:
             logger.warning(f"⚠️ Approval matrix {matrix_id} not found - creating placeholder")
             return [self._create_placeholder_step(approval_chain_item, f"Matrix {matrix_id} not found")]
@@ -751,13 +770,27 @@ class WorkflowSubmissionService(BaseService):
             if resolver_code == "requesting_department":
                 level_context["department_id"] = str(proposal.department_id) if proposal.department_id else None
             elif resolver_code == "donor_departments":
-                # Get donor department IDs from allocations
-                donor_dept_ids = await self._get_donor_department_ids(proposal)
-                # Convert UUIDs to strings for JSON serialization
-                level_context["department_ids"] = [str(dept_id) for dept_id in donor_dept_ids]
+                # IMPORTANT: donor_departments should ALWAYS be resolved at runtime, not at submission time
+                # Reason: Source HOD can change allocations during approval, so donor departments
+                # should be determined based on final allocations (after source HOD approval),
+                # not initial selections. Creating concrete steps at submission would be incorrect
+                # if source HOD modifies allocations.
+                logger.info(
+                    f"    ⏸️  donor_departments resolver - ALWAYS deferred to runtime | "
+                    f"reason: Source HOD can change allocations, so donor departments must be "
+                    f"determined at runtime based on final allocations"
+                )
+                # Don't set department_ids - this ensures can_resolve() returns False
+                # and we always create a placeholder for runtime expansion
+                level_context["department_ids"] = []
+            else:
+                # For other resolvers, build context normally
+                pass
 
             # Check if resolver can resolve now
-            if resolver.can_resolve(level_context):
+            # For donor_departments, this will ALWAYS be False (empty department_ids)
+            # because we always want runtime expansion to get final allocations
+            if resolver.can_resolve(level_context) and resolver_code != "donor_departments":
                 logger.info(f"    ✅ Can resolve now - creating concrete step(s)")
                 concrete_steps = await self._create_concrete_steps_from_level(
                     level_config,
@@ -769,14 +802,37 @@ class WorkflowSubmissionService(BaseService):
                 expanded_steps.extend(concrete_steps)
             else:
                 logger.info(f"    ⏸️  Cannot resolve now - creating placeholder")
-                expanded_steps.append(
-                    self._create_placeholder_step(
-                        approval_chain_item,
-                        f"Awaiting {resolver_code} resolution",
-                        level_idx,
-                        level_config
-                    )
+                placeholder = self._create_placeholder_step(
+                    approval_chain_item,
+                    f"Awaiting {resolver_code} resolution",
+                    level_idx,
+                    level_config
                 )
+
+                # For donor_departments resolver, ensure placeholder is configured for parallel expansion
+                if resolver_code == "donor_departments":
+                    # NOTE: execution_type must be 'sequential' (ApprovalChainStep requirement)
+                    # Parallel execution is handled by the expanded approval steps themselves
+                    # (multiple steps at same level with different level_order = parallel execution)
+
+                    # Store resolver info in metadata for runtime expansion
+                    placeholder['metadata']['resolver'] = resolver_code
+                    placeholder['metadata']['business_role_code'] = business_role_code
+                    placeholder['metadata']['runtime_expansion'] = True
+                    placeholder['metadata']['expansion_type'] = 'donor_departments'
+                    # Indicate that expanded steps should execute in parallel
+                    placeholder['metadata']['expanded_steps_execution'] = 'parallel'
+                    # Store reason: source HOD can change allocations, so we need runtime expansion
+                    placeholder['metadata']['deferred_reason'] = 'Source HOD can modify allocations during approval'
+                    logger.info(
+                        f"    ⏸️  Created donor_departments placeholder | "
+                        f"expanded_steps_execution=parallel | "
+                        f"reason: Source HOD can change allocations | "
+                        f"will expand at runtime into multiple parallel steps (one per donor department) "
+                        f"based on final allocations after source HOD approval"
+                    )
+
+                expanded_steps.append(placeholder)
 
         logger.info(f"✅ Expanded into {len(expanded_steps)} step(s)")
 
@@ -1096,6 +1152,13 @@ class WorkflowSubmissionService(BaseService):
             step_name = level_label
         else:
             step_name = chain_name
+
+        # Final fallback to ensure step_name is never None or empty
+        if not step_name or not isinstance(step_name, str) or not step_name.strip():
+            if level_idx is not None:
+                step_name = f"Approval Step {level_idx + 1} (Placeholder)"
+            else:
+                step_name = "Approval Step (Placeholder)"
 
         # Extract required fields for ApprovalChainStep Pydantic model
         # Extract level: from level_idx, level_config, or approval_chain_item
