@@ -231,7 +231,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         await self._create_budget_allocation_for_project_year(
                             project=project,
                             year_entity=year_entity,
-                            user_id=user_id
+                            user_id=user_id,
+                            selected_fiscal_year=project_data.get('fiscal_year')
                         )
 
             logger.info(
@@ -715,6 +716,21 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     )
                     result = updated_project
 
+                    # 🆕 SYNC BUDGET ALLOCATIONS for updated years
+                    # This ensures budget_allocations table stays in sync with year allocations
+                    selected_fiscal_year = update_data.get('fiscal_year')
+                    for year_entity in updated_project.years:
+                        if year_entity.planned and year_entity.planned > 0:
+                            await self._create_budget_allocation_for_project_year(
+                                project=updated_project,
+                                year_entity=year_entity,
+                                user_id=user_id,
+                                selected_fiscal_year=selected_fiscal_year
+                            )
+                    logger.info(
+                        f"Budget allocations synced for project {project_id}"
+                    )
+
             # Log successful update with audit trail
             log_audit_trail(
                 action="UPDATE",
@@ -1049,7 +1065,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         self,
         project: AOPProject,
         year_entity: AOPProjectYear,
-        user_id: UUID
+        user_id: UUID,
+        selected_fiscal_year: Optional[int] = None
     ) -> None:
         """
         Create budget allocation for an AOP project year.
@@ -1061,6 +1078,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             project: The AOP project
             year_entity: The project year data with planned budget
             user_id: User uploading the AOP
+            selected_fiscal_year: User-selected fiscal year during upload (e.g., 2026 for FY2026)
+                                  This determines which years are "historical" vs "current/future"
         """
         from core_platform.entities.finance.budget_allocation import BudgetAllocation
 
@@ -1072,14 +1091,19 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             f"    Approved: ₹{year_entity.approved:,.2f}"
         )
 
-        # Determine current fiscal year (simple calendar-based for now)
-        # TODO: Make this configurable based on organization's fiscal year definition
+        # Use user-selected fiscal year to determine historical vs current/future
+        # If not provided, fall back to current calendar year
         from datetime import datetime
-        current_calendar_year = datetime.now().year
-        current_fiscal_year = current_calendar_year + 1  # FY26 for 2025
+        if selected_fiscal_year:
+            current_fiscal_year = selected_fiscal_year
+            logger.info(f"    Using user-selected fiscal year: FY{current_fiscal_year}")
+        else:
+            # Fallback: use current calendar year (not +1) to be safer
+            current_fiscal_year = datetime.now().year
+            logger.info(f"    No fiscal year selected, using current year: FY{current_fiscal_year}")
 
-        # For historical years (FY ≤ 2025): use approved as total budget (already allocated in the past)
-        # For current/future years (FY >= 2026): use planned as total budget (new allocations)
+        # For historical years (FY < selected): use approved as total budget (already allocated in the past)
+        # For current/future years (FY >= selected): use planned as total budget (new allocations)
         is_historical_year = year_entity.fiscal_year < current_fiscal_year
 
         if is_historical_year:
