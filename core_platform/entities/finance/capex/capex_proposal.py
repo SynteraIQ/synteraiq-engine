@@ -479,8 +479,8 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         return bool(self.status == PROPOSAL_STATUS_DRAFT and self.is_locked is False)
 
     @property
-    def needs_cross_util(self) -> bool:
-        """Check if this proposal needs cross-utilization"""
+    def is_cross_util(self) -> bool:
+        """Check if this proposal requires cross-utilization workflow"""
         return bool(self.cross_util_type in ['internal', 'external'])
 
 

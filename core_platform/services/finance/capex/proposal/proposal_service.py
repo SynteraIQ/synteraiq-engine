@@ -322,7 +322,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             proposal_amount = proposal.amount  # Already in account currency unit
 
             # Check if this is a cross-util proposal
-            is_cross_util = proposal.cross_util_type and proposal.cross_util_type != 'none'
+            is_cross_util = proposal.is_cross_util
 
             # Use BudgetService to get budget allocation (clean architecture)
             allocation_result = await self.budget_service.find_budget_allocation_by_filters(
@@ -1142,6 +1142,26 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 }
             )
 
+        # Extract playbook_id from filtered_additional if present (should be there from router)
+        playbook_id = filtered_additional.pop('playbook_id', None)
+        if not playbook_id:
+            self.logger.warning(
+                "playbook_id not provided in proposal data - this should come from router context",
+                extra={
+                    'account_id': str(account_id),
+                    'workspace_id': str(workspace_id),
+                    'proposal_name': name
+                }
+            )
+            # For backward compatibility, try to get from additional_data
+            playbook_id = additional_data.get('playbook_id')
+
+        if not playbook_id:
+            return ServiceResult.error_result(
+                message="playbook_id is required for proposal creation",
+                errors=["MISSING_PLAYBOOK_ID"]
+            )
+
         proposal = CapExProposal(
             name=name,  # Correct field name
             description=description,
@@ -1158,6 +1178,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             proposal_no=proposal_no,
             fiscal_year=datetime.now().year,  # Current year for MVP
             created_by=created_by,
+            playbook_id=playbook_id,  # Explicitly set playbook_id
             **filtered_additional
         )
 

@@ -138,34 +138,31 @@ class CapExWorkflowResolutionService:
 
         # Step 1: Use proposal's stored cross-util settings
         # The shortfall and initiator selections were already calculated and saved during proposal creation
-        needs_cross_util = False
+        # Only budgeted proposals can use cross-utilization
+        needs_cross_util = proposal.category == 'budgeted' and proposal.is_cross_util
         budget_shortfall = Decimal('0')
 
-        if proposal.category == 'budgeted':
-            # Check if cross-utilization is explicitly set
-            if proposal.cross_util_type and proposal.cross_util_type != 'none':
-                needs_cross_util = True
+        if needs_cross_util:
+            # Use proposal's stored budget_shortfall (calculated during proposal creation)
+            # This ensures consistency - no recalculation
+            budget_shortfall = proposal.budget_shortfall or Decimal('0')
 
-                # Use proposal's stored budget_shortfall (calculated during proposal creation)
-                # This ensures consistency - no recalculation
-                budget_shortfall = proposal.budget_shortfall or Decimal('0')
+            logger.info(
+                f"🔄 Cross-utilization detected (using stored values) | "
+                f"type={proposal.cross_util_type} | "
+                f"shortfall={budget_shortfall} {proposal.currency} | "
+                f"aop_project={proposal.aop_project_id} | "
+                f"initiator_selections={'present' if proposal.cross_util_initiator_selections else 'none'}"
+            )
 
-                logger.info(
-                    f"🔄 Cross-utilization detected (using stored values) | "
-                    f"type={proposal.cross_util_type} | "
-                    f"shortfall={budget_shortfall} {proposal.currency} | "
-                    f"aop_project={proposal.aop_project_id} | "
-                    f"initiator_selections={'present' if proposal.cross_util_initiator_selections else 'none'}"
-                )
-
-                logger.info(
-                    f"💰 Using Stored Budget Values | "
-                    f"proposal={proposal.id} | "
-                    f"required={proposal.amount} {proposal.currency} | "
-                    f"shortfall={budget_shortfall} {proposal.currency} | "
-                    f"needs_cross_util={needs_cross_util} | "
-                    f"cross_util_type={proposal.cross_util_type}"
-                )
+            logger.info(
+                f"💰 Using Stored Budget Values | "
+                f"proposal={proposal.id} | "
+                f"required={proposal.amount} {proposal.currency} | "
+                f"shortfall={budget_shortfall} {proposal.currency} | "
+                f"is_cross_util={needs_cross_util} | "
+                f"cross_util_type={proposal.cross_util_type}"
+            )
 
         # Create CrossUtilizationRequest if needed and doesn't exist
         cross_util_request_id = None
@@ -296,7 +293,7 @@ class CapExWorkflowResolutionService:
             )
             raise BusinessException(
                 message=(
-                    f"No approval matrix configured for proposals with amount {formatted_amount} "
+                    f"No approval matrix configured for proposals with amount {formatted_amount} {proposal.currency} "
                     f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
                 ),
                 code="NO_APPROVAL_MATRIX"
@@ -331,7 +328,7 @@ class CapExWorkflowResolutionService:
             proposal=proposal,
             matrix=matrix,
             approval_steps=approval_steps,
-            needs_cross_util=needs_cross_util,
+            is_cross_util=needs_cross_util,
             budget_shortfall=budget_shortfall,
             cross_util_request_id=cross_util_request_id,
             cross_util_matrix=cross_util_matrix,
@@ -615,7 +612,7 @@ class CapExWorkflowResolutionService:
         proposal: CapExProposal,
         matrix: ApprovalMatrix,
         approval_steps: List[Dict[str, Any]],
-        needs_cross_util: bool = False,
+        is_cross_util: bool = False,
         budget_shortfall: Decimal = Decimal('0'),
         cross_util_request_id: Optional[UUID] = None,
         cross_util_matrix: Optional[ApprovalMatrix] = None,
@@ -708,11 +705,11 @@ class CapExWorkflowResolutionService:
 
         # Create approval chain steps based on proposal type
         logger.info(f"🏗️ BUILDING APPROVAL CHAINS...")
-        logger.info(f"   needs_cross_util={needs_cross_util}")
+        logger.info(f"   is_cross_util={is_cross_util}")
         logger.info(f"   cross_util_matrix={'✅ ' + cross_util_matrix.name if cross_util_matrix else '❌ None'}")
         logger.info(f"   regular_matrix={'✅ ' + regular_matrix.name if regular_matrix else '❌ None'}")
 
-        if needs_cross_util and cross_util_matrix:
+        if is_cross_util and cross_util_matrix:
             # For cross-util proposals: Create cross-util approval chain (HOD/SPG/Donor HOD)
             logger.info(f"🔧 Creating Cross-Util Approval Chain...")
             logger.info(f"   Matrix: {cross_util_matrix.name} (id={cross_util_matrix.id})")
@@ -753,14 +750,14 @@ class CapExWorkflowResolutionService:
             logger.info(f"✅ Step 2 added: Cross-Util ApprovalChainStep")
             logger.info(f"   - ID: cross_util_approval_chain")
             logger.info(f"   - Matrix ID in metadata: {cross_util_matrix.id}")
-        elif needs_cross_util and not cross_util_matrix:
-            logger.error(f"❌ PROBLEM: needs_cross_util=True but cross_util_matrix is None!")
+        elif is_cross_util and not cross_util_matrix:
+            logger.error(f"❌ PROBLEM: is_cross_util=True but cross_util_matrix is None!")
             logger.error(f"   This means cross-util matrix matching failed earlier.")
 
         # Add regular proposal approval chain (for both cross-util and regular proposals)
         # IMPORTANT: For cross-util proposals, we ALWAYS add this step even if regular_matrix is None
         # because we don't know the final amount until after budget assembly completes
-        if regular_matrix or needs_cross_util:
+        if regular_matrix or is_cross_util:
             if regular_matrix:
                 logger.info(f"🔧 Creating Regular Approval Chain with pre-selected matrix...")
                 logger.info(f"   Matrix: {regular_matrix.name} (id={regular_matrix.id})")
@@ -777,11 +774,11 @@ class CapExWorkflowResolutionService:
                 steps=[],  # Will be populated at runtime
                 strategy="approval_matrix",
                 expansion_config={
-                    "needs_cross_util": needs_cross_util,
+                    "is_cross_util": is_cross_util,
                     "deferred_resolution": not bool(regular_matrix)  # Flag to resolve matrix at runtime
                 },
-                level=3 if needs_cross_util else 2,  # Level 3 if after cross-util, Level 2 if standalone
-                sequence=3 if needs_cross_util else 2,
+                level=3 if is_cross_util else 2,  # Level 3 if after cross-util, Level 2 if standalone
+                sequence=3 if is_cross_util else 2,
                 metadata={
                     "matrix_id": str(regular_matrix.id) if regular_matrix else None,
                     "matrix_name": regular_matrix.name if regular_matrix else "To Be Determined",
@@ -795,12 +792,12 @@ class CapExWorkflowResolutionService:
             regular_chain_dict = regular_chain_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action', 'is_dynamic'})
             regular_chain_dict = _ensure_json_serializable(regular_chain_dict)
             steps.append(regular_chain_dict)
-            step_num = 3 if needs_cross_util else 2
+            step_num = 3 if is_cross_util else 2
             logger.info(f"✅ Step {step_num} added: Regular ApprovalChainStep")
             logger.info(f"   - ID: regular_approval_chain")
             logger.info(f"   - Matrix ID in metadata: {regular_matrix.id if regular_matrix else 'None (deferred)'}")
             logger.info(f"   - Deferred resolution: {not bool(regular_matrix)}")
-        elif not regular_matrix and not needs_cross_util:
+        elif not regular_matrix and not is_cross_util:
             # Only fail if this is a regular proposal and no matrix matched
             logger.error(f"❌ CRITICAL: Regular proposal has no matching approval matrix!")
 
@@ -810,7 +807,7 @@ class CapExWorkflowResolutionService:
         logger.info(f"📋 WORKFLOW DEFINITION SUMMARY")
         logger.info(f"{'='*80}")
         logger.info(f"Total workflow items: {len(steps)}")
-        logger.info(f"Needs cross-util: {needs_cross_util}")
+        logger.info(f"Needs cross-util: {is_cross_util}")
         logger.info(f"")
         for idx, step in enumerate(steps, 1):
             step_type = step.get('type', 'unknown')
@@ -852,7 +849,7 @@ class CapExWorkflowResolutionService:
             "items": steps,
 
             # Matrix information
-            "needs_cross_util": needs_cross_util,
+            "is_cross_util": is_cross_util,
             "cross_util_matrix_id": str(cross_util_matrix.id) if cross_util_matrix else None,
             "cross_util_matrix_name": cross_util_matrix.name if cross_util_matrix else None,
             "regular_matrix_id": str(regular_matrix.id) if regular_matrix else None,
@@ -928,7 +925,7 @@ class CapExWorkflowResolutionService:
             f"workflow_type={workflow_dict.get('workflow_type')} | "
             f"matrix={workflow_dict.get('matched_matrix_name')} | "
             f"total_steps={total_steps} | "
-            f"needs_cross_util={workflow_dict.get('needs_cross_util', False)} | "
+            f"is_cross_util={workflow_dict.get('is_cross_util', False)} | "
             f"approval_levels={workflow_dict.get('total_approval_levels', 0)}"
         )
 
