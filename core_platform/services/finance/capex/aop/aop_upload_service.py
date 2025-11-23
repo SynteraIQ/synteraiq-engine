@@ -576,14 +576,34 @@ class AOPUploadService(BaseService):
 
                 project_data = validation_result['data']
 
-                # Generate project_no (always auto-generated, format: {DEPT_CODE}-{YEAR}-{SEQ})
-                project_no = await self._generate_project_no(
-                    department_name=project_data.get('department', 'General'),
-                    account_id=account_id,
-                    fiscal_year=fiscal_year,
-                    workspace_id=upload_session.workspace_id
-                )
-                project_data['project_no'] = project_no
+                # Check if project already exists by name + department (for re-upload matching)
+                project_name = project_data.get('name', '')
+                dept_name = project_data.get('department', 'General')
+                name_dept_key = f"{project_name}_{dept_name}".lower().strip()
+
+                existing_project = self._existing_projects_by_name_dept.get(name_dept_key)
+                if existing_project:
+                    # Project exists - reuse existing project_no for UPDATE
+                    project_no = existing_project['project_no']
+                    project_data['project_no'] = project_no
+                    project_data['_update_existing'] = True
+                    project_data['_existing_id'] = existing_project['project_id']
+                    logger.info(
+                        f"Row {row_num}: Found existing project by name+dept match: "
+                        f"'{project_name}' + '{dept_name}' → {project_no}"
+                    )
+                else:
+                    # New project - generate new project_no
+                    project_no = await self._generate_project_no(
+                        department_name=dept_name,
+                        account_id=account_id,
+                        fiscal_year=fiscal_year,
+                        workspace_id=upload_session.workspace_id
+                    )
+                    project_data['project_no'] = project_no
+                    logger.info(
+                        f"Row {row_num}: New project, generated project_no: {project_no}"
+                    )
 
                 # Check for duplicates within file
                 if project_no and project_no in duplicate_check:
@@ -592,11 +612,6 @@ class AOPUploadService(BaseService):
 
                 if project_no:
                     duplicate_check.add(project_no)
-
-                # Check if project exists for update
-                if project_no and project_no in self._existing_project_numbers:
-                    project_data['_update_existing'] = True
-                    project_data['_existing_id'] = self._existing_project_numbers[project_no]
 
                 # Set default department if missing
                 if 'department' not in project_data or not project_data.get('department'):
@@ -840,20 +855,30 @@ class AOPUploadService(BaseService):
         self.YEAR_PATTERNS = column_config.get('year_patterns', {}).get('field_types', {})
 
     async def _load_existing_projects(self, account_id: UUID) -> None:
-        """Load existing projects for duplicate checking"""
+        """Load existing projects for duplicate checking and re-upload matching"""
         # Use repository to get all projects for the account
         projects = await self._project_repo.list_by_account(account_id=account_id)
 
         self._existing_projects = set()
         self._existing_project_numbers = {}
+        # NEW: Map name+dept key to project_no for re-upload matching
+        self._existing_projects_by_name_dept = {}
 
         for project in projects:
             if project.project_no:
                 self._existing_project_numbers[project.project_no] = project.id
 
             dept_name = project.department_entity.name if project.department_entity else 'Unknown'
-            key = f"{project.name}_{dept_name}"
+            key = f"{project.name}_{dept_name}".lower().strip()
             self._existing_projects.add(key)
+
+            # Store mapping: name+dept → (project_no, project_id)
+            # This allows re-upload to find and update existing projects
+            if project.project_no:
+                self._existing_projects_by_name_dept[key] = {
+                    'project_no': project.project_no,
+                    'project_id': project.id
+                }
 
     def _get_status_message(self, status: str, successful: int, failed: int) -> str:
         """Generate user-friendly status message"""
