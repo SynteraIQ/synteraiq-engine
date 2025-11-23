@@ -837,8 +837,36 @@ class WorkflowSubmissionService(BaseService):
         logger.info(f"✅ Expanded into {len(expanded_steps)} step(s)")
 
         # Enrich steps with cross-util metadata (if applicable)
+        # Get cross_util_request_id from proposal relationship or query it directly
+        cross_util_request_id = None
+        if proposal.is_cross_util:
+            # Try to get from proposal relationship (if loaded)
+            if proposal.cross_util_request:
+                cross_util_request_id = str(proposal.cross_util_request.id)
+                logger.info(f"  ✓ Found cross_util_request_id from proposal relationship: {cross_util_request_id}")
+            else:
+                # Query directly if relationship not loaded
+                from ..budget import CrossUtilizationService
+                cross_util_service = CrossUtilizationService(self.session)
+                try:
+                    existing_request_id = await cross_util_service.get_request_id_by_triggering_entity(
+                        triggering_entity_type='CapExProposal',
+                        triggering_entity_id=proposal.id
+                    )
+                    if existing_request_id:
+                        cross_util_request_id = str(existing_request_id)
+                        logger.info(f"  ✓ Found cross_util_request_id by query: {cross_util_request_id}")
+                    else:
+                        logger.warning(
+                            f"  ⚠️ cross_util_request not found for proposal {proposal.id} | "
+                            f"is_cross_util={proposal.is_cross_util} | "
+                            f"cross_util_type={proposal.cross_util_type}"
+                        )
+                except Exception as e:
+                    logger.warning(f"  ⚠️ Error querying cross_util_request: {e}")
+
         from .cross_util_metadata_enricher import enrich_steps_with_cross_util_metadata
-        enrich_steps_with_cross_util_metadata(expanded_steps, proposal, approval_matrix.approval_levels or [])
+        enrich_steps_with_cross_util_metadata(expanded_steps, proposal, approval_matrix.approval_levels or [], cross_util_request_id)
 
         return expanded_steps
 

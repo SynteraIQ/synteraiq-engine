@@ -4,6 +4,18 @@ Cross-Utilization Metadata Enricher
 Helper functions to enrich workflow steps with cross-util allocation metadata.
 Used by workflow_submission_service to add allocation-specific fields to steps
 after the resolver-based step creation.
+
+IMPORTANT: Every amount injected into step metadata is stored in the proposal's
+display unit (typically Lacs/Crores). This keeps the frontend simple and aligns
+with the user's view of the numbers. Actual persistence to budget tables still
+happens in absolute rupees while saving allocations.
+
+Key rules for this module:
+- `proposal_currency` (aka display unit) is copied into every cross-util step.
+- `initiator_selections[].amount`, `shortfall_amount`, and any other numeric field
+  MUST remain in display units.
+- Conversions to absolute rupees take place only inside budget-saving activities
+  (see `flow.temporal.activities.capex_activities._convert_to_absolute_rupees`).
 """
 
 from typing import Dict, Any, List, Optional
@@ -17,7 +29,8 @@ def enrich_step_with_cross_util_metadata(
     step: Dict[str, Any],
     proposal: Any,
     level_config: Dict[str, Any],
-    level_idx: int
+    level_idx: int,
+    cross_util_request_id: Optional[str] = None
 ) -> None:
     """
     Enrich a step with cross-utilization allocation metadata.
@@ -32,6 +45,7 @@ def enrich_step_with_cross_util_metadata(
         proposal: Proposal entity with cross-util data
         level_config: Approval level configuration from matrix
         level_idx: Level index (0-based)
+        cross_util_request_id: Optional cross-util request ID (if relationship not loaded)
     """
     if not proposal.is_cross_util:
         return  # Not a cross-util proposal, nothing to enrich
@@ -49,42 +63,105 @@ def enrich_step_with_cross_util_metadata(
     # Add cross-util identifiers
     step['metadata']['is_cross_util_step'] = True
 
-    # Add proposal currency for amount conversion (display units → absolute rupees)
-    # Allocation amounts from UI are in display units (Lacs), but must be stored in absolute rupees
-    if proposal.currency:
-        step['metadata']['proposal_currency'] = proposal.currency
-        logger.debug(f"  ✓ Added proposal_currency={proposal.currency} to step metadata")
+    # Add proposal currency (display unit used everywhere in metadata)
+    amount_unit = (proposal.currency or "Lacs").strip()
+    step['metadata']['proposal_currency'] = amount_unit
+    step['metadata']['amount_display_unit'] = amount_unit  # Alias for clarity in UI
+    logger.debug(
+        "  ✓ Using proposal currency unit '%s' for cross-util metadata on step '%s'",
+        amount_unit,
+        step.get('name'),
+    )
 
-    if proposal.cross_util_request:
-        step['metadata']['cross_util_request_id'] = str(proposal.cross_util_request.id)
+    # Add cross_util_request_id - ALWAYS add for cross-util steps
+    # Try multiple sources: parameter, relationship, or query directly
+    request_id = None
+    if cross_util_request_id:
+        request_id = cross_util_request_id
+        logger.debug(f"  ✓ Using cross_util_request_id from parameter: {request_id}")
+    elif proposal.cross_util_request:
+        request_id = str(proposal.cross_util_request.id)
+        logger.debug(f"  ✓ Using cross_util_request_id from relationship: {request_id}")
+
+    # Always add cross_util_type even if request_id not found yet
+    if proposal.cross_util_type:
         step['metadata']['cross_util_type'] = proposal.cross_util_type
-        step['metadata']['fiscal_year'] = proposal.cross_util_request.fiscal_year
 
-        # Add shortfall amount (total needed - proposal amount)
-        if proposal.cross_util_request.shortfall_amount:
-            step['metadata']['shortfall_amount'] = float(proposal.cross_util_request.shortfall_amount)
+    if request_id:
+        step['metadata']['cross_util_request_id'] = request_id
+        logger.info(f"  ✓ Added cross_util_request_id={request_id} to step '{step.get('name')}'")
+
+        # Add fiscal_year and shortfall if relationship is loaded
+        if proposal.cross_util_request:
+            step['metadata']['fiscal_year'] = proposal.cross_util_request.fiscal_year
+            # Add shortfall amount (total needed - proposal amount) in display units
+            if proposal.cross_util_request.shortfall_amount:
+                shortfall_display = float(proposal.cross_util_request.shortfall_amount)
+                step['metadata']['shortfall_amount'] = shortfall_display
+                logger.debug(
+                    "  ✓ Stored shortfall_amount=%s (%s) in step metadata",
+                    shortfall_display,
+                    amount_unit,
+                )
+    else:
+        # IMPORTANT: cross_util_request_id is required for cross-util steps
+        # Log warning but don't fail - it might be created later or missing temporarily
+        logger.warning(
+            f"⚠️ cross_util_request_id not found for cross-util step '{step.get('name')}' | "
+            f"proposal.is_cross_util={proposal.is_cross_util} | "
+            f"cross_util_type={proposal.cross_util_type} | "
+            f"This step will not be able to save allocations without request_id"
+        )
 
     # Add initiator selections (if this step can edit allocations)
-    # NOTE: cross_util_initiator_selections is stored as JSONB (list of dicts), not objects
+    # NOTE: Values are already in display units at proposal creation time, so keep as-is.
     if can_edit_allocations and proposal.cross_util_initiator_selections:
         initiator_selections = []
         for selection in proposal.cross_util_initiator_selections:
+            amount_value: float
             # Handle both dict (JSONB) and object formats
             if isinstance(selection, dict):
+                raw_amount = selection.get('amount')
+                if raw_amount is None:
+                    logger.warning(
+                        "  ⚠️ Initiator selection missing amount (project_id=%s). "
+                        "Defaulting to 0 %s.",
+                        selection.get('project_id'),
+                        amount_unit,
+                    )
+                amount_value = float(raw_amount or 0)
                 initiator_selections.append({
                     'project_id': str(selection.get('project_id', '')),
                     'project_name': selection.get('project_name', ''),
-                    'amount': float(selection.get('amount', 0))
+                    'amount': amount_value
                 })
             else:
                 # Handle object format (if it's ever used)
+                raw_amount = getattr(selection, 'amount', 0)
+                if raw_amount is None:
+                    logger.warning(
+                        "  ⚠️ Initiator selection object missing amount (project_id=%s). "
+                        "Defaulting to 0 %s.",
+                        getattr(selection, 'project_id', None),
+                        amount_unit,
+                    )
+                amount_value = float(raw_amount or 0)
                 initiator_selections.append({
                     'project_id': str(getattr(selection, 'project_id', '')),
                     'project_name': getattr(selection, 'project_name', ''),
-                    'amount': float(getattr(selection, 'amount', 0))
+                    'amount': amount_value
                 })
         step['metadata']['initiator_selections'] = initiator_selections
-        logger.info(f"  ✓ Added {len(initiator_selections)} initiator selections to step")
+        logger.info(
+            "  ✓ Added %s initiator selections to step '%s' (unit: %s)",
+            len(initiator_selections),
+            step.get('name'),
+            amount_unit,
+        )
+        logger.debug(
+            "    ↳ First selection preview: %s",
+            initiator_selections[0] if initiator_selections else None,
+        )
 
     # Add department context for allocation
     if proposal.department_id:
@@ -110,7 +187,8 @@ def enrich_step_with_cross_util_metadata(
 def enrich_steps_with_cross_util_metadata(
     steps: List[Dict[str, Any]],
     proposal: Any,
-    approval_levels: List[Dict[str, Any]]
+    approval_levels: List[Dict[str, Any]],
+    cross_util_request_id: Optional[str] = None
 ) -> None:
     """
     Enrich multiple steps with cross-util metadata.
@@ -122,12 +200,18 @@ def enrich_steps_with_cross_util_metadata(
         steps: List of step dictionaries to enrich (modified in-place)
         proposal: Proposal entity with cross-util data
         approval_levels: List of approval level configurations from matrix
+        cross_util_request_id: Optional cross-util request ID (if relationship not loaded)
     """
     if not proposal.is_cross_util:
         logger.info("  ℹ️ Not a cross-util proposal, skipping metadata enrichment")
         return
 
     logger.info("🎨 Enriching steps with cross-util allocation metadata...")
+
+    # Try to get cross_util_request_id if not provided
+    if not cross_util_request_id and proposal.cross_util_request:
+        cross_util_request_id = str(proposal.cross_util_request.id)
+        logger.info(f"  ✓ Found cross_util_request_id from proposal relationship: {cross_util_request_id}")
 
     # Create mapping of level number to level config
     level_configs = {level['level']: level for level in approval_levels}
@@ -144,7 +228,7 @@ def enrich_steps_with_cross_util_metadata(
             level_config = level_configs[step_level]
             level_idx = step_level - 1  # Convert to 0-based index
 
-            enrich_step_with_cross_util_metadata(step, proposal, level_config, level_idx)
+            enrich_step_with_cross_util_metadata(step, proposal, level_config, level_idx, cross_util_request_id)
             enriched_count += 1
 
     logger.info(f"✅ Enriched {enriched_count} steps with cross-util metadata")

@@ -19,24 +19,24 @@ logger = get_logger(__name__)
 def _convert_to_absolute_rupees(amount: Decimal, currency: str) -> Decimal:
     """
     Convert amount from display unit to absolute rupees.
-    
+
     Proposal amounts are stored in display units (Lacs/Crores).
     Allocations must be stored in absolute rupees (consistent with BudgetAllocation).
-    
+
     Args:
         amount: Amount in display unit (e.g., 5.0 for ₹5L)
         currency: Unit (Lacs, L, Cr, Crores, INR, etc.) - case-insensitive
-        
+
     Returns:
         Amount in absolute rupees (e.g., 500000 for ₹5L)
     """
     if not currency:
         logger.warning("Currency not provided, assuming amount is already in absolute rupees")
         return amount
-        
+
     # Normalize currency (case-insensitive, strip whitespace)
     normalized = currency.strip().upper() if currency else 'INR'
-    
+
     # Check for Lacs/Lakhs variants
     if normalized in ['LACS', 'L', 'LAC', 'LAKHS', 'LAKH']:
         return amount * Decimal('100000')  # 1 Lakh = 1,00,000
@@ -56,11 +56,15 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
 
     CapEx-specific activity for handling cross-utilization budget allocations.
 
+    NOTE: The workflow + UI operate entirely in the proposal's display unit
+    (e.g., Lacs). Every amount received in `project_selections` is therefore a
+    display value and must be converted to absolute rupees before persistence.
+
     Args:
         params: {
             "step_id": str,
             "workflow_run_id": str,
-            "project_selections": [{"project_id": str, "project_name": str, "amount": float}, ...],
+            "project_selections": [{"project_id": str, "project_name": str, "amount": float}, ...],  # display units
             "allocated_by": str (UUID),
             "context": dict (workflow context with cross_util_request_id, etc.)
         }
@@ -84,8 +88,8 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
 
     cross_util_request_id = UUID(cross_util_request_id) if isinstance(cross_util_request_id, str) else cross_util_request_id
 
-    # Get proposal currency from context (for converting display units to absolute rupees)
-    # Amounts from UI are in display units (Lacs), but allocations must be in absolute rupees
+    # Get proposal currency from context (display unit → absolute rupees conversion)
+    # Amounts from UI / metadata are in display units (Lacs/Crores) and converted exactly once here.
     proposal_currency = context.get("proposal_currency", "Lacs")
     logger.info(f"💰 Proposal currency: {proposal_currency} | Will convert allocation amounts to absolute rupees")
 
@@ -127,16 +131,16 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
             # Save allocations and reserve budget
             allocations_created = []
             total_allocated_rupees = Decimal("0")
-            
+
             for selection in project_selections:
                 project_id = UUID(selection["project_id"])
                 project_name = selection.get("project_name", "")
-                
+
                 # IMPORTANT: Amount from UI is in display units (e.g., 5.0 for ₹5L)
                 # Convert to absolute rupees before storing (consistent with BudgetAllocation)
                 amount_display = Decimal(str(selection.get("amount", 0)))
                 amount_rupees = _convert_to_absolute_rupees(amount_display, proposal_currency)
-                
+
                 logger.debug(
                     f"  💰 Converting allocation amount: {amount_display} {proposal_currency} → {amount_rupees:,.2f} rupees "
                     f"(project: {project_name})"
