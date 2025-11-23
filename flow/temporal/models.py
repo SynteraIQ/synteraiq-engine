@@ -11,28 +11,30 @@ from uuid import UUID
 from pydantic import BaseModel, Field, ConfigDict
 from enum import Enum
 
-from flow.core.models import WorkflowDefinition, Step, WorkflowStatus
+from flow.core.models import Step, WorkflowStatus
 
 
 class WorkflowInput(BaseModel):
     """
     Type-safe input for workflow execution.
-    
+
     This is the contract for starting a workflow.
+
+    NOTE: Execution uses step_runs from database (already created at submission time).
+    No workflow definition needed - step_runs are the source of truth.
     """
     workflow_run_id: UUID = Field(..., description="Unique workflow run identifier")
-    workflow_definition: WorkflowDefinition = Field(..., description="Workflow definition to execute")
-    
+
     # Entity context (domain-agnostic)
     entity_type: str = Field(..., description="Type of entity (e.g., 'capex_proposal', 'job_application')")
     entity_id: UUID = Field(..., description="Entity identifier")
     entity_data: Dict[str, Any] = Field(..., description="Entity data snapshot")
-    
+
     # Execution context
     workspace_id: Optional[UUID] = Field(None, description="Workspace identifier (optional - can be None for account-level workflows)")
     account_id: UUID = Field(..., description="Account identifier")
     started_by: UUID = Field(..., description="User who started the workflow")
-    
+
     # Optional overrides
     sla_deadline: Optional[datetime] = Field(None, description="SLA deadline override")
     context: Dict[str, Any] = Field(default_factory=dict, description="Additional context")
@@ -42,7 +44,6 @@ class WorkflowInput(BaseModel):
         json_schema_extra={
             "example": {
                 "workflow_run_id": "550e8400-e29b-41d4-a716-446655440000",
-                "workflow_definition": {"name": "CapEx Approval", "items": []},
                 "entity_type": "capex_proposal",
                 "entity_id": "650e8400-e29b-41d4-a716-446655440000",
                 "entity_data": {"amount": 50000, "category": "equipment"},
@@ -73,7 +74,7 @@ class WorkflowOutput(BaseModel):
 class WorkflowState(BaseModel):
     """
     Complete workflow state - stored in workflow instance.
-    
+
     This state survives workflow restarts and can be queried.
     """
     status: WorkflowStatus
@@ -86,7 +87,7 @@ class WorkflowState(BaseModel):
     outputs: Dict[str, Any] = Field(default_factory=dict)
     error: Optional[str] = None
     start_time: Optional[Any] = None  # Workflow start time for duration calculation
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization"""
         return {

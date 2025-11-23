@@ -27,6 +27,36 @@ from core_platform.entities.finance.capex import CapExProposal
 from core_platform.repositories.core.user import UserRepository
 from core_platform.repositories.finance.capex.approval.approval_matrix_repository import ApprovalMatrixRepository
 from core_platform.services.finance.capex.workflow.resolver_registry import ResolverRegistry
+from core_platform.entities.workflow.steps import ApprovalStep
+from core_platform.entities.workflow.steps.assignment_types import BusinessRoleAssignment
+
+
+def _ensure_json_serializable(obj: Any) -> Any:
+    """
+    Recursively convert UUID and other non-JSON-serializable objects to strings.
+
+    Args:
+        obj: Object to serialize (dict, list, UUID, datetime, etc.)
+
+    Returns:
+        JSON-serializable version of obj
+    """
+    if isinstance(obj, UUID):
+        return str(obj)
+    elif isinstance(obj, datetime):
+        return obj.isoformat()
+    elif isinstance(obj, Decimal):
+        return float(obj)
+    elif isinstance(obj, dict):
+        return {k: _ensure_json_serializable(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [_ensure_json_serializable(item) for item in obj]
+    elif isinstance(obj, (str, int, float, bool, type(None))):
+        return obj
+    else:
+        # For other types, try to convert to string
+        return str(obj)
+
 
 logger = logging.getLogger(__name__)
 
@@ -834,84 +864,150 @@ class WorkflowSubmissionService(BaseService):
         steps = []
         chain_id = approval_chain_item.get('id', 'approval_chain')
         business_role_code = context.get('business_role_code')
+        account_id = context.get('account_id')
 
-        if not users:
-            # No users found - create step with business role requirement but no assignment
-            logger.info(f"    ℹ️ No users found for {resolver_code} - creating approval step with business role requirement")
-            step_id = f"{chain_id}_level_{level_idx + 1}"
-            steps.append({
-                'id': step_id,
-                'name': level_config.get('name', f'Level {level_idx + 1}'),
-                'type': 'approval',
-                'level': level_idx + 1,
-                'level_order': 1,
-                'sequence': level_idx,
-                'parent_group_id': chain_id,
-                'assignment': {
-                    'type': 'business_role',
-                    'role_code': business_role_code,
-                    'resolver': resolver_code,
-                    'context': context  # Store context for runtime resolution
-                },
-                'status': 'pending',
-                'metadata': {
-                    'resolver': resolver_code,
-                    'business_role_code': business_role_code,
-                    'resolved_at_submission': False,
-                    'requires_runtime_assignment': True
-                }
-            })
-            logger.info(f"    Created 1 approval step with business role requirement: {business_role_code}")
-            return steps
+        # CRITICAL: Look up business role entity to get role_id and role_name
+        # This ensures we store the UUID for proper matching, not just the code
+        business_role = None
+        if business_role_code and account_id:
+            from core_platform.repositories.core.business_role import BusinessRoleRepository
+            business_role_repo = BusinessRoleRepository(self.session)
+            try:
+                business_role = await business_role_repo.find_by_code(
+                    account_id=UUID(account_id) if isinstance(account_id, str) else account_id,
+                    code=business_role_code
+                )
+                if business_role:
+                    logger.debug(
+                        f"    ✅ Looked up business role: {business_role.name} (id={business_role.id}, code={business_role.code})"
+                    )
+                else:
+                    logger.warning(
+                        f"    ⚠️ Business role '{business_role_code}' not found in account {account_id} - will use code only"
+                    )
+            except Exception as e:
+                logger.warning(
+                    f"    ⚠️ Failed to lookup business role '{business_role_code}': {e} - will use code only"
+                )
+
+        # CRITICAL: Always create BusinessRoleAssignment based on approval matrix requirement
+        # Store resolved users in metadata only (for tracking/debugging)
+        # Permission checks happen at runtime based on assignment type
+        step_id = f"{chain_id}_level_{level_idx + 1}"
+        # Ensure step_name is always a valid string (required by ApprovalStep Pydantic model)
+        # Use business role name if available, otherwise use level config name, otherwise fallback
+        raw_step_name = None
+        if business_role and business_role.name:
+            # Prefer business role name for better UX
+            raw_step_name = business_role.name
+        elif level_config.get('name'):
+            raw_step_name = level_config.get('name')
+
+        # Validate and set default if needed
+        if not raw_step_name or not isinstance(raw_step_name, str) or not raw_step_name.strip():
+            step_name = f'Level {level_idx + 1}: {business_role_code}' if business_role_code else f'Level {level_idx + 1}'
+        else:
+            step_name = raw_step_name.strip()
+
+        # Build BusinessRoleAssignment (always, regardless of whether users were resolved)
+        business_role_assignment = BusinessRoleAssignment(
+            role_code=business_role_code,
+            role_id=business_role.id if business_role else None,
+            role_name=business_role.name if business_role else None
+        )
+
+        # Store resolved user IDs in metadata for tracking/debugging
+        resolved_user_ids = [str(user.id) for user in users] if users else []
+
+        # Get ApprovalStep fields from level_config
+        decision_type = level_config.get('decision_type', 'any')
+        sla_hours = level_config.get('sla_hours', 72)
+        allows_delegation = level_config.get('can_delegate', level_config.get('allows_delegation', True))
 
         # For donor_departments resolver, create one step per user (parallel)
-        if resolver_code == "donor_departments":
+        if resolver_code == "donor_departments" and users:
             for user_idx, user in enumerate(users):
                 step_id = f"{chain_id}_level_{level_idx + 1}_user_{user_idx + 1}"
-                steps.append({
-                    'id': step_id,
-                    'name': f"{level_config.get('name', f'Level {level_idx + 1}')} - {user.full_name or user.email}",
-                    'type': 'approval',
-                    'level': level_idx + 1,
-                    'level_order': user_idx + 1,
-                    'sequence': level_idx,
-                    'parent_group_id': chain_id,
-                    'assignment': {
-                        'type': 'user',
-                        'users': [str(user.id)]
-                    },
-                    'status': 'pending',
-                    'metadata': {
+                # Ensure step_name_with_user is always valid
+                user_display = user.full_name or user.email or "User"
+                step_name_with_user = f"{step_name} - {user_display}" if step_name else f"Level {level_idx + 1} - {user_display}"
+
+                # Create ApprovalStep Pydantic instance
+                approval_step = ApprovalStep(
+                    id=step_id,
+                    name=step_name_with_user,
+                    level=level_idx + 1,
+                    level_order=user_idx + 1,
+                    assignment=business_role_assignment,
+                    decision_type=decision_type,
+                    sla_hours=sla_hours,
+                    allows_delegation=allows_delegation,
+                    status='pending',
+                    metadata={
+                        'resolved_user_ids': resolved_user_ids,
                         'resolver': resolver_code,
                         'business_role_code': business_role_code,
-                        'resolved_at_submission': True
+                        'business_role_id': str(business_role.id) if business_role else None,
+                        'resolved_at_submission': bool(users),
+                        'parent_group_id': chain_id,
+                        'sequence': level_idx
                     }
-                })
+                )
+
+                # Convert to dict for StepRun.context (exclude computed properties)
+                step_dict = approval_step.model_dump(
+                    mode='json',
+                    exclude_none=True,
+                    exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action'}
+                )
+                # Add sequence and parent_group_id at root level (for StepRun entity)
+                step_dict['sequence'] = level_idx
+                step_dict['parent_group_id'] = chain_id
+                # Ensure JSON serializable (UUIDs → strings, etc.)
+                step_dict = _ensure_json_serializable(step_dict)
+                steps.append(step_dict)
         else:
-            # Single step for single user (requesting_department, account)
-            user = users[0]
-            step_id = f"{chain_id}_level_{level_idx + 1}"
-            steps.append({
-                'id': step_id,
-                'name': level_config.get('name', f'Level {level_idx + 1}'),
-                'type': 'approval',
-                'level': level_idx + 1,
-                'level_order': 1,
-                'sequence': level_idx,
-                'parent_group_id': chain_id,
-                'assignment': {
-                    'type': 'user',
-                    'users': [str(user.id)]
-                },
-                'status': 'pending',
-                'metadata': {
+            # Single step (requesting_department, account, or no users found)
+            # Create ApprovalStep Pydantic instance
+            approval_step = ApprovalStep(
+                id=step_id,
+                name=step_name,
+                level=level_idx + 1,
+                level_order=1,
+                assignment=business_role_assignment,
+                decision_type=decision_type,
+                sla_hours=sla_hours,
+                allows_delegation=allows_delegation,
+                status='pending',
+                metadata={
+                    'resolved_user_ids': resolved_user_ids,
                     'resolver': resolver_code,
                     'business_role_code': business_role_code,
-                    'resolved_at_submission': True
+                    'business_role_id': str(business_role.id) if business_role else None,
+                    'resolved_at_submission': bool(users),
+                    'requires_runtime_assignment': not bool(users),
+                    'parent_group_id': chain_id,
+                    'sequence': level_idx
                 }
-            })
+            )
 
-        logger.info(f"    Created {len(steps)} approval step(s) assigned to {len(users)} user(s)")
+            # Convert to dict for StepRun.context (exclude computed properties)
+            step_dict = approval_step.model_dump(
+                mode='json',
+                exclude_none=True,
+                exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action'}
+            )
+            # Add sequence and parent_group_id at root level (for StepRun entity)
+            step_dict['sequence'] = level_idx
+            step_dict['parent_group_id'] = chain_id
+            # Ensure JSON serializable (UUIDs → strings, etc.)
+            step_dict = _ensure_json_serializable(step_dict)
+            steps.append(step_dict)
+
+        logger.info(
+            f"    Created {len(steps)} approval step(s) with business role requirement: {business_role_code} "
+            f"(resolved {len(resolved_user_ids)} user(s) at submission)"
+        )
         return steps
 
     def _format_business_role_label(self, role_code: Optional[str]) -> Optional[str]:
@@ -1729,9 +1825,10 @@ class WorkflowSubmissionService(BaseService):
                 )
 
             # Create WorkflowInput object
+            # NOTE: Execution uses step_runs from database (already created at submission time)
+            # No workflow definition needed - step_runs are the source of truth
             workflow_input = WorkflowInput(
                 workflow_run_id=workflow_run.id,
-                workflow_definition=flow_workflow_def,
                 entity_type=ENTITY_TYPE,
                 entity_id=proposal.id,
                 entity_data=entity_data,

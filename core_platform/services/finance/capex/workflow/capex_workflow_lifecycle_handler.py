@@ -311,14 +311,33 @@ class CapExProposalWorkflowLifecycleHandler:
             step_id: ID of the step being held
             reason: Optional reason for hold
         """
+        logger.info(
+            f"🔍 [ON_WORKFLOW_HELD] Begin processing | "
+            f"proposal_id={proposal_id} | workflow_run_id={workflow_run_id} | step_id={step_id}"
+        )
+
         proposal = await self.proposal_repo.get_by_id(proposal_id)
 
         if not proposal:
-            logger.error(f"Proposal {proposal_id} not found on workflow hold")
+            logger.error(
+                f"❌ [ON_WORKFLOW_HELD] Proposal not found | proposal_id={proposal_id}"
+            )
             return
+
+        logger.info(
+            f"🔍 [ON_WORKFLOW_HELD] Proposal loaded | "
+            f"proposal_id={proposal_id} | current_status='{proposal.status}' | "
+            f"is_locked={proposal.is_locked}"
+        )
 
         # Only update if currently in pending_approval state (idempotency)
         if proposal.status != 'pending_approval':
+            if proposal.status == 'on_hold':
+                logger.info(
+                    f"ℹ️ [ON_WORKFLOW_HELD] Proposal already on hold | proposal_id={proposal_id} | step_id={step_id}"
+                )
+                return
+
             logger.warning(
                 f"Proposal {proposal_id} status is '{proposal.status}', expected 'pending_approval'. "
                 f"Skipping hold update (already processed or in wrong state)."
@@ -345,6 +364,11 @@ class CapExProposalWorkflowLifecycleHandler:
         })
 
         self.session.add(proposal)
+        logger.info(
+            f"✅ [ON_WORKFLOW_HELD] Proposal updated (pending commit) | "
+            f"proposal_id={proposal_id} | new_status='{proposal.status}' | "
+            f"hold_step_id={step_id}"
+        )
         # Note: Commit is handled by calling activity
 
     async def on_workflow_released(
@@ -365,24 +389,39 @@ class CapExProposalWorkflowLifecycleHandler:
             workflow_run_id: ID of the workflow run
             step_id: ID of the step being released
         """
+        logger.info(
+            f"🔍 [ON_WORKFLOW_RELEASED] Starting release handler | "
+            f"proposal_id={proposal_id} | workflow_run_id={workflow_run_id} | step_id={step_id}"
+        )
+
         proposal = await self.proposal_repo.get_by_id(proposal_id)
 
         if not proposal:
-            logger.error(f"Proposal {proposal_id} not found on workflow release")
-            return
-
-        # Only update if currently on_hold (idempotency)
-        if proposal.status != 'on_hold':
-            logger.warning(
-                f"Proposal {proposal_id} status is '{proposal.status}', expected 'on_hold'. "
-                f"Skipping release update (already processed or in wrong state)."
+            logger.error(
+                f"❌ [ON_WORKFLOW_RELEASED] Proposal not found | "
+                f"proposal_id={proposal_id}"
             )
             return
 
         logger.info(
-            f"Updating proposal {proposal_id} on workflow release | "
-            f"status: {proposal.status} → pending_approval | "
-            f"step_id: {step_id}"
+            f"📋 [ON_WORKFLOW_RELEASED] Proposal found | "
+            f"proposal_id={proposal_id} | current_status='{proposal.status}'"
+        )
+
+        # Only update if currently on_hold (idempotency)
+        if proposal.status != 'on_hold':
+            logger.warning(
+                f"⚠️ [ON_WORKFLOW_RELEASED] Proposal status check failed | "
+                f"proposal_id={proposal_id} | current_status='{proposal.status}' | "
+                f"expected='on_hold' | skipping release update (already processed or in wrong state)"
+            )
+            return
+
+        logger.info(
+            f"🔄 [ON_WORKFLOW_RELEASED] Updating proposal status | "
+            f"proposal_id={proposal_id} | "
+            f"status: '{proposal.status}' → 'pending_approval' | "
+            f"step_id={step_id}"
         )
 
         # Update proposal state
@@ -398,6 +437,11 @@ class CapExProposalWorkflowLifecycleHandler:
         })
 
         self.session.add(proposal)
+        logger.info(
+            f"✅ [ON_WORKFLOW_RELEASED] Proposal updated (pending commit) | "
+            f"proposal_id={proposal_id} | new_status='{proposal.status}' | "
+            f"step_id={step_id}"
+        )
         # Note: Commit is handled by calling activity
 
     # ========================================

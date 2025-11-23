@@ -129,7 +129,10 @@ async def wait_for_approval_decision(
                 workflow.logger.info(f"Received decision after hold: {new_decision.decision}")
 
                 if new_decision.decision == "release":
-                    workflow.logger.info(f"▶️  Step released from hold")
+                    workflow.logger.info(
+                        f"▶️ [RELEASE] Step released from hold | "
+                        f"step_id={step.id} | step_name={step.name}"
+                    )
                     # Update outputs with release info
                     workflow_state.outputs[step.id].update({
                         "released_by": str(new_decision.actor_id),
@@ -138,13 +141,25 @@ async def wait_for_approval_decision(
                     })
 
                     # Update step status back to "waiting" so UI reflects resume state
+                    workflow.logger.info(
+                        f"📝 [RELEASE] Updating step status to 'waiting' | "
+                        f"step_id={step.id}"
+                    )
                     await update_step_status_func(
                         step_id=step.id,
                         status="waiting"
                     )
+                    workflow.logger.info(
+                        f"✅ [RELEASE] Step status updated to 'waiting' | "
+                        f"step_id={step.id}"
+                    )
 
                     # Update entity status (proposal) back to pending_approval via lifecycle handler
-                    await workflow.execute_activity(
+                    workflow.logger.info(
+                        f"🔄 [RELEASE] Calling record_workflow_released activity | "
+                        f"workflow_run_id={workflow_run_id} | step_id={step.id}"
+                    )
+                    result = await workflow.execute_activity(
                         "record_workflow_released",
                         args=[{
                             "workflow_run_id": str(workflow_run_id),
@@ -153,12 +168,16 @@ async def wait_for_approval_decision(
                         task_queue=ACTIVITY_TASK_QUEUE,
                         start_to_close_timeout=timedelta(seconds=30)
                     )
+                    workflow.logger.info(
+                        f"✅ [RELEASE] record_workflow_released completed | "
+                        f"result={result}"
+                    )
 
                     # Clear the release decision so wait_condition doesn't retrigger
                     del approval_decisions[step.id]
 
                     # After release, continue loop to wait for final approval/rejection
-                    workflow.logger.info(f"▶️  Step released - continuing to wait for final decision")
+                    workflow.logger.info(f"▶️ [RELEASE] Step released - continuing to wait for final decision")
                     continue  # Loop back to wait for approval/rejection
 
                 # If approved/rejected directly (without release), use that decision

@@ -1053,11 +1053,23 @@ async def record_workflow_held(params: Dict[str, Any]) -> Dict[str, Any]:
 
             handler = get_lifecycle_handler(workflow_run.entity_type, session)
             if handler:
+                logger.info(
+                    f"✅ [RECORD-HOLD] Lifecycle handler resolved | "
+                    f"entity_type={workflow_run.entity_type} | "
+                    f"handler={handler.__class__.__name__}"
+                )
                 await handler.on_workflow_held(
                     entity_id=workflow_run.entity_id,
                     workflow_run_id=workflow_run_id,
                     step_id=step_id,
                     reason=reason
+                )
+            else:
+                logger.error(
+                    f"❌ [RECORD-HOLD] No lifecycle handler registered | "
+                    f"entity_type={workflow_run.entity_type} | "
+                    f"workflow_run_id={workflow_run_id} | "
+                    f"entity_id={workflow_run.entity_id}"
                 )
 
             await session.commit()
@@ -1123,10 +1135,22 @@ async def record_workflow_released(params: Dict[str, Any]) -> Dict[str, Any]:
 
             handler = get_lifecycle_handler(workflow_run.entity_type, session)
             if handler:
+                logger.info(
+                    f"✅ [RECORD-RELEASE] Lifecycle handler resolved | "
+                    f"entity_type={workflow_run.entity_type} | "
+                    f"handler={handler.__class__.__name__}"
+                )
                 await handler.on_workflow_released(
                     entity_id=workflow_run.entity_id,
                     workflow_run_id=workflow_run_id,
                     step_id=step_id
+                )
+            else:
+                logger.error(
+                    f"❌ [RECORD-RELEASE] No lifecycle handler registered | "
+                    f"entity_type={workflow_run.entity_type} | "
+                    f"workflow_run_id={workflow_run_id} | "
+                    f"entity_id={workflow_run.entity_id}"
                 )
 
             await session.commit()
@@ -1508,6 +1532,81 @@ async def get_workflow_step_statuses(params: Dict[str, Any]) -> Dict[str, Any]:
 
     raise Exception("Unexpected code path in get_workflow_step_statuses")
 
+
+
+@activity.defn(name="get_step_runs_for_workflow_run")
+async def get_step_runs_for_workflow_run(params: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Load all step_runs for a workflow_run_id, ordered by sequence.
+
+    This is the source of truth for execution - step_runs are already created
+    at submission time with approval chains expanded.
+
+    Args:
+        params: Dictionary containing:
+            - workflow_run_id: UUID string of the workflow run
+
+    Returns:
+        Dictionary containing:
+            - step_runs: List of step_run dictionaries (already ordered by sequence)
+            - count: Number of step_runs
+    """
+    from core_platform.repositories.workflow.step_run import StepRunRepository
+
+    logger.info(
+        f"get_step_runs_for_workflow_run - Loading step_runs",
+        extra={
+            "workflow_run_id": params.get("workflow_run_id")
+        }
+    )
+
+    async for session in get_async_session():
+        try:
+            workflow_run_id = UUID(params["workflow_run_id"])
+
+            # Query step_runs from database (already ordered by sequence)
+            step_run_repo = StepRunRepository(session)
+            step_runs = await step_run_repo.find_by_workflow_run(workflow_run_id)
+
+            logger.info(
+                f"get_step_runs_for_workflow_run - Found {len(step_runs)} step_runs",
+                extra={
+                    "workflow_run_id": str(workflow_run_id),
+                    "step_count": len(step_runs)
+                }
+            )
+
+            # Convert step_runs to dictionaries for serialization
+            step_run_dicts = []
+            for step_run in step_runs:
+                step_run_dict = {
+                    "id": str(step_run.id),
+                    "step_definition_id": step_run.step_definition_id,
+                    "step_name": step_run.step_name,
+                    "step_type": step_run.step_type,
+                    "sequence": step_run.sequence,
+                    "status": step_run.status,
+                    "context": step_run.context or {},
+                    "parent_group_id": step_run.parent_group_id,
+                    "account_id": str(step_run.account_id) if step_run.account_id else None,
+                    "workspace_id": str(step_run.workspace_id) if step_run.workspace_id else None
+                }
+                step_run_dicts.append(step_run_dict)
+
+            return {
+                "step_runs": step_run_dicts,
+                "count": len(step_run_dicts)
+            }
+
+        except Exception as e:
+            logger.error(
+                f"get_step_runs_for_workflow_run - Failed: {e}",
+                exc_info=True,
+                extra={
+                    "workflow_run_id": params.get("workflow_run_id")
+                }
+            )
+            raise
 
 
 @activity.defn(name="expand_approval_chain")

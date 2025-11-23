@@ -455,18 +455,14 @@ class WorkflowOrchestrationService:
             Temporal workflow ID
         """
         from flow.temporal.models import WorkflowInput
-        from flow.core.models import WorkflowDefinition as FlowWorkflowDefinition
 
         temporal_workflow_id = f"workflow-run-{workflow_run_id}"
 
         if self.temporal_client:
-            # Convert workflow_definition dict to FlowWorkflowDefinition object
-            flow_workflow_def = FlowWorkflowDefinition.from_dict(workflow_definition)
-
             # Create proper WorkflowInput Pydantic object
+            # NOTE: No workflow_definition needed - execution uses step_runs from database
             workflow_input = WorkflowInput(
                 workflow_run_id=workflow_run_id,
-                workflow_definition=flow_workflow_def,
                 entity_type=entity_type,
                 entity_id=entity_id,
                 entity_data=context,  # The context contains the entity data

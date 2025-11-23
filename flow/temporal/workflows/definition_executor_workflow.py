@@ -6,7 +6,7 @@ Supports multi-domain workflows (Finance, HR, Procurement, etc.) with conditiona
 parallel/sequential execution, and comprehensive state management.
 
 Features:
-- Database-driven execution (reads WorkflowDefinition from DB)
+- Database-driven execution (executes persisted step runs)
 - Dynamic agent resolution (core, domain, custom agents)
 - Type-safe execution with full observability
 - Signal-based approvals and workflow control
@@ -17,7 +17,6 @@ Features:
 from typing import Dict, Any, List, Optional
 from datetime import timedelta, datetime
 from uuid import UUID
-import asyncio
 import logging
 
 from temporalio import workflow
@@ -32,23 +31,12 @@ from flow.temporal.models import (
     ApprovalDecision,
     WorkflowState
 )
-from flow.core.models import (
-    WorkflowDefinition,
-    StepGroup,
-    Step,
-    ExecutionType,
-    StepType,
-    WorkflowStatus
-)
+from flow.core.models import Step, WorkflowStatus
 # Import workflow helpers (extracted logic modules)
 from flow.temporal.workflows.helpers import (
-    evaluate_step_conditions,
-    evaluate_condition,
-    get_context_value,
     track_workflow_event,
     update_step_status,
     wait_for_approval_decision,
-    execute_step_with_agent,
     execute_regular_step
 )
 from flow.temporal.config import ACTIVITY_TASK_QUEUE
@@ -71,7 +59,7 @@ class DefinitionExecutorWorkflow:
     Architecture:
     - Reads WorkflowDefinition from database (created via React Flow UI)
     - Dynamically resolves agents (core, domain, custom) per step
-    - Executes step groups sequentially or in parallel
+    - Executes pre-expanded step runs stored in the database
     - Tracks state, events, and outputs throughout execution
 
     State Management:
@@ -125,7 +113,7 @@ class DefinitionExecutorWorkflow:
         logger.info("DefinitionExecutorWorkflow initialized")
 
     # ═══════════════════════════════════════════════════════════════════════════
-    # MAIN ORCHESTRATION: Workflow Entry Point & Step Group Execution
+    # MAIN ORCHESTRATION: Workflow Entry Point & Step Run Execution
     # ═══════════════════════════════════════════════════════════════════════════
 
     @workflow.run
@@ -141,7 +129,8 @@ class DefinitionExecutorWorkflow:
         """
         # Initialize
         self.workflow_run_id = input.workflow_run_id
-        self.workflow_name = input.workflow_definition.name
+        # Workflow name for logging - use entity type and run ID
+        self.workflow_name = f"{input.entity_type} Workflow Run {self.workflow_run_id}"
         self.state.status = WorkflowStatus.RUNNING
         self.state.context = {
             "entity": input.entity_data,
@@ -165,25 +154,12 @@ class DefinitionExecutorWorkflow:
             f"📊 Workflow Name: {self.workflow_name}\n"
             f"🎯 Entity Type: {input.entity_type}\n"
             f"🆔 Entity ID: {input.entity_id}\n"
-            f"📋 Workflow Items: {len(input.workflow_definition.items)}\n"
             f"🏢 Account: {input.account_id}\n"
             f"🏢 Workspace: {input.workspace_id}\n"
             f"👤 Started By: {input.started_by}\n"
             f"⏰ Start Time: {start_time.isoformat() if start_time else 'N/A'}\n"
             f"{'='*80}"
         )
-
-        # Log workflow items detail
-        for i, item in enumerate(input.workflow_definition.items, 1):
-            if isinstance(item, Step):
-                workflow.logger.info(f"📝 Item {i}: Step '{item.name}' (type={item.type.value})")
-            elif isinstance(item, StepGroup):
-                steps_count = len(item.steps) if item.steps else 0
-                workflow.logger.info(
-                    f"📦 Item {i}: StepGroup "
-                    f"(type={item.execution_type if hasattr(item, 'execution_type') else 'sequential'}, "
-                    f"steps={steps_count})"
-                )
 
         try:
             # Record workflow start in database
@@ -209,43 +185,13 @@ class DefinitionExecutorWorkflow:
                 }
             )
 
-            # Initialize step runs in database
-            # Use retry policy with backoff to handle transaction isolation issues
-            # Get flat list of all steps (from items: Steps or StepGroups)
-            workflow.logger.info(
-                f"📋 Workflow definition has {len(input.workflow_definition.items)} items",
-                extra={
-                    "items": [
-                        {
-                            "type": "Step" if isinstance(item, Step) else "StepGroup",
-                            "id": item.id,
-                            "name": item.name,
-                            "group_type": getattr(item, 'type', None) if isinstance(item, StepGroup) else None,
-                            "strategy": getattr(item, 'strategy', None) if isinstance(item, StepGroup) else None,
-                            "has_expansion_config": hasattr(item, 'expansion_config') if isinstance(item, StepGroup) else None
-                        }
-                        for item in input.workflow_definition.items
-                    ]
-                }
-            )
-            all_steps = input.workflow_definition.get_all_steps()
-
-            await workflow.execute_activity(
-                "initialize_step_runs_activity",
+            # Query step_runs from database (already created at submission time, ordered by sequence)
+            # This is the source of truth for execution - approval chains are already expanded
+            workflow.logger.info("📋 Loading step_runs from database...")
+            step_runs_result = await workflow.execute_activity(
+                "get_step_runs_for_workflow_run",
                 args=[{
-                    "workflow_run_id": str(self.workflow_run_id),
-                    "steps": [
-                        {
-                            "id": step.id,
-                            "name": step.name,
-                            "type": step.type.value,
-                            "sequence": idx,
-                            "inputs": step.inputs
-                        }
-                        for idx, step in enumerate(all_steps)
-                    ],
-                    "account_id": str(input.account_id) if input.account_id else None,
-                    "workspace_id": str(input.workspace_id) if input.workspace_id else None
+                    "workflow_run_id": str(self.workflow_run_id)
                 }],
                 task_queue=ACTIVITY_TASK_QUEUE,
                 start_to_close_timeout=timedelta(seconds=30),
@@ -257,15 +203,37 @@ class DefinitionExecutorWorkflow:
                 )
             )
 
-            # Execute workflow items in order (each item can be a Step or StepGroup)
-            for index, item in enumerate(input.workflow_definition.items):
+            step_runs = step_runs_result.get("step_runs", [])
+            workflow.logger.info(
+                f"✅ Loaded {len(step_runs)} step_runs from database",
+                extra={
+                    "workflow_run_id": str(self.workflow_run_id),
+                    "step_count": len(step_runs)
+                }
+            )
+
+            if not step_runs:
+                raise ValueError(
+                    f"No step_runs found for workflow_run_id {self.workflow_run_id}. "
+                    f"Step_runs should have been created at submission time."
+                )
+
+            # Execute step_runs in sequence (already ordered by sequence from database)
+            for index, step_run_data in enumerate(step_runs):
+                step_definition_id = step_run_data.get("step_definition_id")
+                step_name = step_run_data.get("step_name")
+                step_type = step_run_data.get("step_type")
+                step_status = step_run_data.get("status")
+                self.state.current_step_group_index = index
+
                 workflow.logger.info(
-                    f"🔍 Processing item {index + 1}/{len(input.workflow_definition.items)}",
+                    f"🔍 Processing step_run {index + 1}/{len(step_runs)}: {step_name}",
                     extra={
-                        "item_type": "Step" if isinstance(item, Step) else "StepGroup",
-                        "item_id": item.id,
-                        "item_name": item.name,
-                        "is_step_group": isinstance(item, StepGroup)
+                        "step_definition_id": step_definition_id,
+                        "step_name": step_name,
+                        "step_type": step_type,
+                        "step_status": step_status,
+                        "sequence": step_run_data.get("sequence")
                     }
                 )
 
@@ -281,21 +249,21 @@ class DefinitionExecutorWorkflow:
                     await workflow.wait_condition(lambda: not self._is_paused)
                     workflow.logger.info("Workflow resumed")
 
-                # Execute based on item type
-                if isinstance(item, Step):
-                    workflow.logger.info(f"  ➡️  Executing as Step: {item.name}")
-                    await self._execute_step(item, input, step_group=None)
-                elif isinstance(item, StepGroup):
+                # Skip if already completed or failed
+                if step_status in ["completed", "failed", "skipped"]:
                     workflow.logger.info(
-                        f"  ➡️  Executing as StepGroup: {item.name}",
-                        extra={
-                            "group_type": getattr(item, 'type', None),
-                            "strategy": getattr(item, 'strategy', None),
-                            "step_count": len(item.steps) if hasattr(item, 'steps') else 0
-                        }
+                        f"  ⏭️  Skipping step (status: {step_status}): {step_name}",
+                        extra={"step_definition_id": step_definition_id}
                     )
-                    self.state.current_step_group_index = index
-                    await self._execute_step_group(item, input)
+                    if step_status == "completed":
+                        self.state.completed_steps.append(step_definition_id)
+                    elif step_status == "failed":
+                        self.state.failed_steps.append(step_definition_id)
+                    continue
+
+                # Execute step_run - load full step_run from database and convert to Step object
+                workflow.logger.info(f"  ➡️  Executing step: {step_name}")
+                await self._execute_step_run(step_run_data, input)
 
             # Mark as completed (if not cancelled)
             if not self._is_cancelled:
@@ -356,7 +324,7 @@ class DefinitionExecutorWorkflow:
                     event_type="workflow_cancelled",
                     metadata={
                         "completed_steps": len(self.state.completed_steps),
-                        "cancelled_at_group": self.state.current_step_group_index
+                        "cancelled_at_step_index": self.state.current_step_group_index
                     }
                 )
 
@@ -367,7 +335,7 @@ class DefinitionExecutorWorkflow:
                         "workflow_run_id": str(self.workflow_run_id),
                         "status": "cancelled",
                         "outputs": self.state.outputs,
-                        "final_comments": f"Workflow cancelled at step group {self.state.current_step_group_index}"
+                        "final_comments": f"Workflow cancelled at step index {self.state.current_step_group_index}"
                     }],
                     task_queue=ACTIVITY_TASK_QUEUE,
                     start_to_close_timeout=timedelta(seconds=30),
@@ -422,7 +390,7 @@ class DefinitionExecutorWorkflow:
                     "error": str(e),
                     "error_type": type(e).__name__,
                     "completed_steps": len(self.state.completed_steps),
-                    "failed_at_group": self.state.current_step_group_index
+                    "failed_at_step_index": self.state.current_step_group_index
                 }
             )
 
@@ -455,165 +423,52 @@ class DefinitionExecutorWorkflow:
                 duration_seconds=(workflow.now() - start_time).total_seconds()
             )
 
-    async def _execute_step_group(
+    async def _execute_step_run(
         self,
-        step_group: StepGroup,
+        step_run_data: Dict[str, Any],
         workflow_input: WorkflowInput
     ) -> None:
         """
-        Execute a step group based on its execution type.
-
-        Args:
-            step_group: Step group to execute
-            workflow_input: Original workflow input for context
+        Execute a persisted step_run by loading its latest context from the database
+        and delegating to the standard step executor.
         """
+        step_run_id = step_run_data.get("id")
+        step_definition_id = step_run_data.get("step_definition_id")
+
+        if not step_run_id or not step_definition_id:
+            raise ValueError(
+                f"Invalid step_run payload: id={step_run_id}, step_definition_id={step_definition_id}"
+            )
+
         workflow.logger.info(
-            f"🔧 Executing step group: {step_group.name}",
+            "Loading step_run for execution",
             extra={
-                "group_name": step_group.name,
-                "execution_type": step_group.execution_type.value,
-                "step_count": len(step_group.steps),
-                "has_type_attr": hasattr(step_group, 'type'),
-                "group_type": getattr(step_group, 'type', None),
-                "has_strategy": hasattr(step_group, 'strategy'),
-                "strategy": getattr(step_group, 'strategy', None),
-                "has_expansion_config": hasattr(step_group, 'expansion_config')
+                "step_run_id": step_run_id,
+                "step_definition_id": step_definition_id
             }
         )
 
-        # Check if this is an approval_chain (dynamic step group)
-        workflow.logger.info(
-            f"🔍 Checking if approval_chain: hasattr(type)={hasattr(step_group, 'type')}, "
-            f"type={getattr(step_group, 'type', 'NO_TYPE')}"
+        step_run_payload = await workflow.execute_activity(
+            "load_step_for_execution",
+            args=[{
+                "workflow_run_id": str(self.workflow_run_id),
+                "step_id": step_run_id
+            }],
+            task_queue=ACTIVITY_TASK_QUEUE,
+            start_to_close_timeout=timedelta(seconds=10)
         )
 
-        if hasattr(step_group, 'type') and step_group.type == "approval_chain":
-            workflow.logger.info(
-                f"🔗 Detected approval_chain group: {step_group.name}",
-                extra={
-                    "strategy": step_group.strategy if hasattr(step_group, 'strategy') else None,
-                    "group_id": step_group.id
-                }
-            )
+        step_config = {
+            "id": step_run_payload["step_id"],
+            "name": step_run_payload["step_name"],
+            "type": step_run_payload["step_type"],
+            "agent_type": step_run_payload.get("agent_type", "entity_agent"),
+            "inputs": step_run_payload.get("inputs", {}),
+            "metadata": step_run_payload.get("metadata", {})
+        }
 
-            # Create a temporary Step object for approval_chain expansion
-            from flow.core.models import Step as FlowStep, StepType
-            approval_chain_step = FlowStep(
-                id=step_group.id,
-                name=step_group.name,
-                type=StepType.APPROVAL_CHAIN,
-                agent_type="approval_chain_executor",
-                inputs={},
-                metadata={
-                    "strategy": step_group.strategy if hasattr(step_group, 'strategy') else None,
-                    "expansion_config": step_group.expansion_config if hasattr(step_group, 'expansion_config') else {}
-                }
-            )
-
-            # Execute approval chain expansion (creates step_runs in DB)
-            expansion_result = await execute_step_with_agent(
-                step=approval_chain_step,
-                workflow_run_id=self.workflow_run_id,
-                workflow_input=workflow_input,
-                workflow_state=self.state,
-                approval_decisions=self._approval_decisions,
-                wait_for_approval_func=self._wait_for_approval
-            )
-
-            # Get expanded step IDs from result
-            expanded_step_ids = expansion_result.outputs.get("expanded_step_ids", [])
-
-            workflow.logger.info(
-                f"Approval chain expanded - executing {len(expanded_step_ids)} step_runs sequentially",
-                extra={
-                    "approval_chain_id": step_group.id,
-                    "expanded_step_ids": expanded_step_ids
-                }
-            )
-
-            # Execute each expanded step_run sequentially
-            for step_id in expanded_step_ids:
-                # Load step_run from database
-                from flow.core.models import Step as FlowStep, StepType
-
-                step_run_data = await workflow.execute_activity(
-                    "load_step_for_execution",
-                    args=[{
-                        "workflow_run_id": str(self.workflow_run_id),
-                        "step_id": step_id
-                    }],
-                    task_queue=ACTIVITY_TASK_QUEUE,
-                    start_to_close_timeout=timedelta(seconds=10)
-                )
-
-                # Convert to Step object
-                expanded_step = FlowStep(
-                    id=step_run_data["step_id"],
-                    name=step_run_data["step_name"],
-                    type=StepType.APPROVAL,
-                    agent_type=step_run_data.get("agent_type", "approval_agent"),
-                    inputs=step_run_data.get("inputs", {}),
-                    metadata=step_run_data.get("metadata", {})
-                )
-
-                # Execute expanded step (will wait for approval)
-                workflow.logger.info(
-                    f"Executing expanded approval step: {expanded_step.name}",
-                    extra={"step_id": step_id}
-                )
-
-                await self._execute_step(expanded_step, workflow_input, step_group=None)
-
-                # Check if rejected - stop chain
-                if step_id in self.state.failed_steps:
-                    workflow.logger.warning(
-                        f"Approval chain stopped - step rejected",
-                        extra={"rejected_step_id": step_id}
-                    )
-                    break
-
-            return  # Done with approval_chain - exit early
-
-        if step_group.execution_type == ExecutionType.SEQUENTIAL:
-            # Execute steps one by one
-            for step in step_group.steps:
-                await self._execute_step(step, workflow_input, step_group)
-
-                # Stop on failure if configured
-                if (step_group.stop_on_failure and
-                    step.id in self.state.failed_steps):
-                    workflow.logger.warning(
-                        f"Stopping group execution due to step failure",
-                        extra={"failed_step": step.id}
-                    )
-                    break
-
-        elif step_group.execution_type == ExecutionType.PARALLEL:
-            # Execute steps concurrently
-            max_parallel = step_group.max_parallel or len(step_group.steps)
-
-            # Create tasks for all steps
-            tasks = []
-            for step in step_group.steps:
-                task = self._execute_step(step, workflow_input, step_group)
-                tasks.append(task)
-
-            # Execute in batches if max_parallel is set
-            if max_parallel < len(tasks):
-                for i in range(0, len(tasks), max_parallel):
-                    batch = tasks[i:i + max_parallel]
-                    await asyncio.gather(*batch, return_exceptions=True)
-            else:
-                await asyncio.gather(*tasks, return_exceptions=True)
-
-        elif step_group.execution_type == ExecutionType.DYNAMIC:
-            # Execute steps based on runtime conditions
-            for step in step_group.steps:
-                # Evaluate step conditions
-                should_execute = await self._evaluate_step_conditions(step)
-
-                if should_execute:
-                    await self._execute_step(step, workflow_input, step_group)
+        step = Step.from_dict(step_config)
+        await self._execute_step(step, workflow_input)
 
     # ═══════════════════════════════════════════════════════════════════════════
     # STEP EXECUTION: Individual Step Processing (Regular, Approval, Conditional)
@@ -622,8 +477,7 @@ class DefinitionExecutorWorkflow:
     async def _execute_step(
         self,
         step: Step,
-        workflow_input: WorkflowInput,
-        step_group: StepGroup
+        workflow_input: WorkflowInput
     ) -> None:
         """
         Execute a single step using the appropriate agent.
@@ -638,7 +492,6 @@ class DefinitionExecutorWorkflow:
         Args:
             step: Step to execute
             workflow_input: Original workflow input
-            step_group: Parent step group
         """
         self.state.current_step_id = step.id
 
@@ -709,6 +562,28 @@ class DefinitionExecutorWorkflow:
                     # Calculate rejection time and duration
                     step_end_time = workflow.now()
                     duration_seconds = (step_end_time - self.state.start_time).total_seconds()
+
+                    # Track rejection event and persist step status
+                    decision_obj = self._approval_decisions.get(step.id)
+                    actor_id = (
+                        str(decision_obj.actor_id) if decision_obj and decision_obj.actor_id else None
+                    )
+                    await self._track_event(
+                        event_type="step_rejected",
+                        step_id=step.id,
+                        step_name=step.name,
+                        metadata={
+                            "decision": "rejected",
+                            "actor_id": actor_id
+                        }
+                    )
+                    await self._update_step_status(
+                        step_id=step.id,
+                        status="rejected",
+                        completed_at=step_end_time.replace(tzinfo=None),
+                        result={"decision": "rejected", "actor_id": actor_id}
+                    )
+                    await self._update_state()
 
                     workflow.logger.info(f"❌ [REJECTION-FLOW] Calling record_workflow_completed with status='rejected'")
 
@@ -827,9 +702,8 @@ class DefinitionExecutorWorkflow:
             # Update state
             await self._update_state()
 
-            # Re-raise if stop_on_failure
-            if step_group.stop_on_failure:
-                raise
+            # Propagate failure to halt workflow execution
+            raise
 
     async def _execute_regular_step(
         self,
