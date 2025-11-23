@@ -9,6 +9,10 @@ from typing import Dict, Optional, Any
 from abc import ABC, abstractmethod
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
+from core_platform.utils.logging import get_logger
+
+
+logger = get_logger(__name__)
 
 
 class EntityLifecycleHandler(ABC):
@@ -212,8 +216,17 @@ def get_lifecycle_handler(
     handler_template = registry.get_handler(entity_type)
 
     if not handler_template:
+        logger.warning(
+            f"⚠️ [LIFECYCLE-REGISTRY] No handler registered | entity_type={entity_type} | "
+            f"available={list(registry._handlers.keys())}"
+        )
         return None
 
     # Create new instance with session
     handler_class = handler_template.__class__
-    return handler_class(session=session)
+    handler = handler_class(session=session)
+    logger.debug(
+        f"✅ [LIFECYCLE-REGISTRY] Handler instantiated | entity_type={entity_type} | "
+        f"handler={handler_class.__name__}"
+    )
+    return handler

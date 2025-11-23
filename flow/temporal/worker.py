@@ -5,7 +5,7 @@ Configures and runs Temporal workers for workflow execution.
 
 Worker Types:
 - Fast worker: < 5s tasks (approvals, notifications)
-- Standard worker: 5-60s tasks (validations, computations)  
+- Standard worker: 5-60s tasks (validations, computations)
 - Slow worker: 1-10min tasks (integrations, external APIs)
 """
 
@@ -14,6 +14,8 @@ import logging
 import signal
 from typing import Optional
 from datetime import timedelta
+from pathlib import Path
+import sys
 
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -31,9 +33,11 @@ from flow.temporal.activities.workflow_persistence import (
     record_step_completed,
     record_workflow_completed,
     record_workflow_held,
+    record_workflow_released,
     update_workflow_current_step_activity,
     get_workflow_step_statuses,
-    expand_approval_chain,
+    get_step_runs_for_workflow_run,
+    expand_approval_chain,  # Kept for backward compatibility (should not be called for new workflows)
     load_step_for_execution,
 )
 from flow.temporal.activities.notifications import (
@@ -57,14 +61,14 @@ logger = logging.getLogger(__name__)
 class WorkflowWorker:
     """
     Temporal worker wrapper with graceful shutdown.
-    
+
     Features:
     - Configurable concurrency
     - Graceful shutdown on SIGTERM/SIGINT
     - Auto-reconnection
     - Health checks
     """
-    
+
     def __init__(
         self,
         temporal_host: str,
@@ -76,7 +80,7 @@ class WorkflowWorker:
     ):
         """
         Initialize worker.
-        
+
         Args:
             temporal_host: Temporal server host:port
             namespace: Temporal namespace
@@ -91,11 +95,11 @@ class WorkflowWorker:
         self.max_concurrent_activities = max_concurrent_activities
         self.max_concurrent_workflows = max_concurrent_workflows
         self.worker_identity = worker_identity or f"worker-{task_queue}"
-        
+
         self.client: Optional[Client] = None
         self.worker: Optional[Worker] = None
         self._shutdown_event = asyncio.Event()
-        
+
         logger.info(
             f"Worker initialized",
             extra={
@@ -105,21 +109,21 @@ class WorkflowWorker:
                 "worker_identity": self.worker_identity
             }
         )
-    
+
     async def start(self) -> None:
         """
         Start the worker.
-        
+
         Connects to Temporal and starts polling for work.
         """
         logger.info("Starting Temporal worker")
-        
+
         # Connect to Temporal
         self.client = await Client.connect(
             self.temporal_host,
             namespace=self.namespace
         )
-        
+
         logger.info(
             f"Connected to Temporal",
             extra={
@@ -127,7 +131,7 @@ class WorkflowWorker:
                 "namespace": self.namespace
             }
         )
-        
+
         # Create worker
         self.worker = Worker(
             self.client,
@@ -143,9 +147,11 @@ class WorkflowWorker:
                 record_step_completed,
                 record_workflow_completed,
                 record_workflow_held,
+                record_workflow_released,
                 update_workflow_current_step_activity,
                 get_workflow_step_statuses,
-                expand_approval_chain,
+                get_step_runs_for_workflow_run,
+                expand_approval_chain,  # Kept for backward compatibility
                 load_step_for_execution,
                 # Workflow tracking
                 track_workflow_event_activity,
@@ -167,7 +173,7 @@ class WorkflowWorker:
             # Graceful shutdown timeout
             graceful_shutdown_timeout=timedelta(seconds=30)
         )
-        
+
         logger.info(
             f"Worker created",
             extra={
@@ -176,7 +182,7 @@ class WorkflowWorker:
                 "max_concurrent_workflows": self.max_concurrent_workflows
             }
         )
-        
+
         # Set up signal handlers for graceful shutdown
         loop = asyncio.get_event_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -184,9 +190,9 @@ class WorkflowWorker:
                 sig,
                 lambda: asyncio.create_task(self.shutdown())
             )
-        
+
         logger.info(f"Worker started - polling for work")
-        
+
         # Run worker (blocks until shutdown)
         try:
             await self.worker.run()
@@ -197,27 +203,27 @@ class WorkflowWorker:
                 exc_info=True
             )
             raise
-    
+
     async def shutdown(self) -> None:
         """
         Gracefully shutdown the worker.
-        
+
         Waits for running activities to complete before shutting down.
         """
         logger.info("Shutting down worker gracefully")
-        
+
         if self.worker:
             await self.worker.shutdown()
             logger.info("Worker shutdown complete")
-        
+
         logger.info("Temporal client cleanup complete")
-        
+
         self._shutdown_event.set()
-    
+
     async def health_check(self) -> bool:
         """
         Check worker health.
-        
+
         Returns:
             True if healthy, False otherwise
         """
@@ -225,9 +231,9 @@ class WorkflowWorker:
             # Check if client and worker are initialized
             if not self.client or not self.worker:
                 return False
-            
+
             return True
-            
+
         except Exception as e:
             logger.error(
                 f"Health check failed",
@@ -239,14 +245,14 @@ class WorkflowWorker:
 async def run_worker(config: WorkerConfig) -> None:
     """
     Run a single worker with the given configuration.
-    
+
     Args:
         config: Worker configuration
     """
     import os
-    
+
     temporal_host = os.getenv("TEMPORAL_HOST", "localhost:7233")
-    
+
     worker = WorkflowWorker(
         temporal_host=temporal_host,
         namespace=config.namespace,
@@ -255,7 +261,7 @@ async def run_worker(config: WorkerConfig) -> None:
         max_concurrent_workflows=config.max_concurrent_workflows,
         worker_identity=config.worker_identity
     )
-    
+
     await worker.start()
 
 
@@ -267,7 +273,7 @@ async def run_fast_worker() -> None:
         max_concurrent_workflows=100,
         worker_identity="fast-worker"
     )
-    
+
     logger.info("Starting FAST worker (< 5s tasks)")
     logger.info("Task Queue: workflow-execution-queue")
     await run_worker(config)
@@ -281,7 +287,7 @@ async def run_standard_worker() -> None:
         max_concurrent_workflows=50,
         worker_identity="standard-worker"
     )
-    
+
     logger.info("Starting STANDARD worker (5-60s tasks)")
     await run_worker(config)
 
@@ -294,40 +300,55 @@ async def run_slow_worker() -> None:
         max_concurrent_workflows=20,
         worker_identity="slow-worker"
     )
-    
+
     logger.info("Starting SLOW worker (1-10min tasks)")
     await run_worker(config)
 
 
 if __name__ == "__main__":
     # Configure logging with DEBUG level for temporal workflow debugging
+    root_dir = Path(__file__).resolve().parent.parent.parent
+    log_dir = root_dir / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file_path = log_dir / "synteraiq-engine.log"
+
+    handlers = [logging.StreamHandler(sys.stdout)]
+    try:
+        handlers.append(logging.FileHandler(log_file_path, encoding="utf-8"))
+    except OSError as file_error:
+        sys.stderr.write(
+            f"⚠️  Failed to create log file handler at {log_file_path}: {file_error}\n"
+        )
+
     logging.basicConfig(
         level=logging.DEBUG,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+        handlers=handlers,
+        force=True
     )
-    
+
     # Enable Temporal SDK debug logging
     logging.getLogger("temporalio").setLevel(logging.DEBUG)
-    
+
     # Enable workflow debug logging
     logging.getLogger("flow.temporal.workflows").setLevel(logging.DEBUG)
     logging.getLogger("flow.temporal.activities").setLevel(logging.DEBUG)
-    
+
     # Enable agent debug logging
     logging.getLogger("flow.agents").setLevel(logging.DEBUG)
     logging.getLogger("flow.agents.core.approval_agent").setLevel(logging.DEBUG)
-    
+
     # Enable tools debug logging
     logging.getLogger("flow.tools").setLevel(logging.DEBUG)
     logging.getLogger("flow.tools.builtin").setLevel(logging.DEBUG)
-    
+
     # Enable core platform service logging
     logging.getLogger("core_platform.services").setLevel(logging.INFO)
-    
+
     logger.info("=" * 80)
     logger.info("TEMPORAL WORKER STARTING WITH DEBUG LOGGING ENABLED")
     logger.info("=" * 80)
-    
+
     # Run fast worker by default
     # Use run_standard_worker() or run_slow_worker() for other types
     asyncio.run(run_fast_worker())

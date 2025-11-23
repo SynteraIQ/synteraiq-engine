@@ -33,9 +33,23 @@ log_level_map = {
 }
 log_level = log_level_map.get(log_level_str, logging.INFO)
 
+LOG_DIR = Path(__file__).resolve().parent.parent / "logs"
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+log_file_path = LOG_DIR / "synteraiq-engine.log"
+
+handlers = [logging.StreamHandler(sys.stdout)]
+try:
+    handlers.append(logging.FileHandler(log_file_path, encoding="utf-8"))
+except OSError as file_error:
+    # Fallback to console only if file handler cannot be created
+    sys.stderr.write(
+        f"⚠️  Failed to create log file handler at {log_file_path}: {file_error}\n"
+    )
+
 logging.basicConfig(
     level=log_level,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=handlers,
 )
 logger = logging.getLogger(__name__)
 logger.info(f"Logging level set to: {log_level_str} ({log_level})")

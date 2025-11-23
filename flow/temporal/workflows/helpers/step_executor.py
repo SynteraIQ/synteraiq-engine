@@ -241,19 +241,25 @@ async def execute_step_with_agent(
         Step execution result
     """
     # Check if this is an approval_chain step (composite step that expands at runtime)
+    # NOTE: approval_chain steps should NOT exist as step_runs - they should be expanded at submission time.
+    # This code path is kept for backward compatibility but should not be hit for new workflows.
     is_approval_chain = step.type.value == "approval_chain"
 
     if is_approval_chain:
-        workflow.logger.info(
-            f"Expanding approval_chain step: {step.name}",
+        workflow.logger.warning(
+            f"⚠️ APPROVAL_CHAIN step encountered in step_run - this should have been expanded at submission time. "
+            f"Expanding now for backward compatibility: {step.name}",
             extra={
                 "step_id": step.id,
                 "step_type": step.type.value,
-                "agent_type": step.agent_type
+                "agent_type": step.agent_type,
+                "workflow_run_id": str(workflow_run_id),
+                "note": "This indicates a legacy workflow or expansion was missed at submission"
             }
         )
 
         # Expand approval_chain into concrete approval steps via activity
+        # NOTE: This should not happen for new workflows where step_runs are pre-expanded
         result = await execute_approval_chain_expansion(
             step=step,
             workflow_run_id=workflow_run_id,

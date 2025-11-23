@@ -359,3 +359,59 @@ class RoleMapRepository(BaseRepository[RoleMap]):
         result = await self.session.execute(stmt)
         return [row[0] for row in result.all()]
 
+    async def get_user_ids_by_business_role_id(
+        self,
+        business_role_id: UUID,
+        account_id: UUID,
+        department_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None
+    ) -> List[UUID]:
+        """
+        Get user IDs assigned to a business role by role ID (UUID).
+
+        More accurate than role_code matching since UUID is unique.
+        Supports context filtering (department, workspace) for scoped roles.
+
+        Args:
+            business_role_id: BusinessRole UUID
+            account_id: Account ID (required)
+            department_id: Optional department filter (for department-scoped roles)
+            workspace_id: Optional workspace filter (for workspace-scoped roles)
+
+        Returns:
+            List of user IDs
+        """
+        conditions = [
+            RoleMap.business_role_id == business_role_id,
+            RoleMap.account_id == account_id
+        ]
+
+        # Optional context filtering
+        if department_id is not None:
+            # Match department-specific OR global (department_id IS NULL)
+            conditions.append(
+                or_(
+                    RoleMap.department_id == department_id,
+                    RoleMap.department_id.is_(None)
+                )
+            )
+
+        if workspace_id is not None:
+            # Match workspace-specific OR global (workspace_id IS NULL)
+            conditions.append(
+                or_(
+                    RoleMap.workspace_id == workspace_id,
+                    RoleMap.workspace_id.is_(None)
+                )
+            )
+
+        # For DISTINCT with ORDER BY, we need to include the ORDER BY column in SELECT
+        stmt = select(RoleMap.user_id, RoleMap.is_primary).where(and_(*conditions))
+        stmt = self._apply_soft_delete_filter(stmt)
+        # Order by primary mapping first for consistent results
+        stmt = stmt.order_by(RoleMap.is_primary.desc()).distinct()
+
+        result = await self.session.execute(stmt)
+        # Extract user_id from tuples (user_id, is_primary)
+        return [row[0] for row in result.all()]
+

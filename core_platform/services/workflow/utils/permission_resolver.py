@@ -202,11 +202,27 @@ class WorkflowPermissionResolver:
 
         # Check 2: Business Role Assignment
         if isinstance(assignment, BusinessRoleAssignment):
-            logger.debug(f"  → Resolving business role: {assignment.role_code}")
-            user_ids = await self._resolve_business_role_members(
-                assignment.role_code,
-                step_run.account_id  # Use direct account_id from TenantScopedMixin
-            )
+            # CRITICAL: Use role_id (UUID) if available for accurate matching, otherwise fallback to role_code
+            if assignment.role_id:
+                logger.debug(
+                    f"  → Resolving business role by ID: {assignment.role_id} "
+                    f"(code: {assignment.role_code})"
+                )
+                user_ids = await self._resolve_business_role_members_by_id(
+                    assignment.role_id,
+                    step_run.account_id,
+                    getattr(step_run, 'department_id', None),  # For department-scoped roles
+                    getattr(step_run, 'workspace_id', None)    # For workspace-scoped roles
+                )
+            else:
+                logger.debug(
+                    f"  → Resolving business role by code: {assignment.role_code} "
+                    f"(role_id not available, using code fallback)"
+                )
+                user_ids = await self._resolve_business_role_members(
+                    assignment.role_code,
+                    step_run.account_id
+                )
             return user_ids, "business_role"
 
         # Check 3: Role Assignment
@@ -288,6 +304,62 @@ class WorkflowPermissionResolver:
 
         except Exception as e:
             logger.error(f"  ✗ Failed to resolve business role '{role_code}': {e}", exc_debug=True)
+            return []
+
+    async def _resolve_business_role_members_by_id(
+        self,
+        role_id: UUID,
+        account_id: UUID,
+        department_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None
+    ) -> List[UUID]:
+        """
+        Get all users with a specific business role by role ID (UUID).
+        
+        More accurate than role_code matching since UUID is unique and faster.
+
+        Args:
+            role_id: Business role UUID
+            account_id: Account context (required)
+            department_id: Optional department filter (for department-scoped roles)
+            workspace_id: Optional workspace filter (for workspace-scoped roles)
+
+        Returns:
+            List of user UUIDs with this business role
+        """
+        try:
+            logger.debug(
+                f"  🔍 Querying business role members by ID:\n"
+                f"    Role ID: {role_id}\n"
+                f"    Account ID: {account_id}\n"
+                f"    Department ID: {department_id}\n"
+                f"    Workspace ID: {workspace_id}"
+            )
+
+            # ✅ Use repository for clean architecture - UUID matching is more accurate
+            user_ids = await self.role_map_repo.get_user_ids_by_business_role_id(
+                business_role_id=role_id,
+                account_id=account_id,
+                department_id=department_id,
+                workspace_id=workspace_id
+            )
+
+            logger.debug(f"  ✓ Found {len(user_ids)} users with business role ID '{role_id}'")
+            if user_ids:
+                logger.debug(f"    User IDs (first 10): {[str(uid) for uid in user_ids[:10]]}")
+            else:
+                logger.warning(
+                    f"  ⚠️ No users found with business role ID '{role_id}' "
+                    f"in account {account_id}"
+                )
+
+            return user_ids
+
+        except Exception as e:
+            logger.error(
+                f"  ✗ Failed to resolve business role by ID '{role_id}': {e}",
+                exc_debug=True
+            )
             return []
 
     async def _resolve_role_members(

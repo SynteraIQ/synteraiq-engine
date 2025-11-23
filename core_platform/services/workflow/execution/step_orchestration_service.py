@@ -407,7 +407,8 @@ class WorkflowStepOrchestrationService:
             logger.info(f"✅ RBAC passed")
 
             # 5. State validation
-            if target_step.status not in ["pending", "running", "waiting"]:
+            allowed_statuses = ["pending", "running", "waiting", "on_hold"]
+            if target_step.status not in allowed_statuses:
                 return ServiceResult.error_result(
                     message=f"Step is not rejectable (status: {target_step.status})",
                     errors=["STEP_NOT_REJECTABLE"],

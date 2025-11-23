@@ -416,15 +416,16 @@ class WorkflowQueryService(BaseService):
             user_roles = await user_role_repo.get_user_roles(user_id, account_id)
             user_role_names = {ur.name for ur in user_roles}
 
-            # Get business roles (both name and code for matching)
+            # Get business roles (UUIDs only - clean matching by ID)
             role_maps = await role_map_repo.find_by_user(user_id, account_id)
-            user_business_role_names = set()
+            user_business_role_ids = set()
             for rm in role_maps:
                 if rm.business_role:
-                    user_business_role_names.add(rm.business_role.name)
-                    user_business_role_names.add(rm.business_role.code)
+                    user_business_role_ids.add(rm.business_role.id)
 
-            logger.info(f"User has roles: {user_role_names}, business_roles: {user_business_role_names}")
+            logger.info(
+                f"User has roles: {user_role_names}, business_role_ids: {len(user_business_role_ids)}"
+            )
 
             # 3. Check each step's assignment
             matching_workflow_ids = set()
@@ -486,35 +487,38 @@ class WorkflowQueryService(BaseService):
                         )
 
                 elif assignment.type == 'business_role':
-                    # Match by role_code (primary) or role_name (fallback)
-                    # role_code is more reliable as it's always set, role_name might be None
+                    # Match by role_id (UUID) only - clean matching
+                    role_id = assignment.role_id
                     role_code = assignment.role_code
-                    role_name = assignment.role_name
 
-                    # Debug: Log what we're comparing
-                    logger.debug(
-                        f"  Checking BUSINESS_ROLE match for step '{step_run.step_name}': "
-                        f"requires role_code='{role_code}', role_name='{role_name}'; "
-                        f"user has {user_business_role_names}"
-                    )
-
-                    # Check if role_code or role_name matches user's business roles
-                    is_assigned = (
-                        (role_code and role_code in user_business_role_names) or
-                        (role_name and role_name in user_business_role_names)
-                    )
-
-                    if is_assigned:
-                        logger.debug(
-                            f"✓ BUSINESS_ROLE match: step '{step_run.step_name}' "
-                            f"requires '{role_name or role_code}' (code: {role_code}), user has it"
+                    if not role_id:
+                        logger.warning(
+                            f"Step '{step_run.step_name}' has business_role assignment without role_id. "
+                            f"role_code='{role_code}'. Step cannot be matched - skipping."
                         )
-                    else:
-                        required_role = role_name or role_code or 'Unknown'
-                        logger.debug(
-                            f"✗ BUSINESS_ROLE no match: step '{step_run.step_name}' requires '{required_role}' (code: {role_code}), "
-                            f"user has {user_business_role_names}"
+                        continue
+
+                    try:
+                        from uuid import UUID
+                        role_uuid = UUID(role_id) if isinstance(role_id, str) else role_id
+                        is_assigned = role_uuid in user_business_role_ids
+
+                        if is_assigned:
+                            logger.debug(
+                                f"✓ BUSINESS_ROLE match: step '{step_run.step_name}' "
+                                f"requires role_id={role_uuid} (code: {role_code}), user has it"
+                            )
+                        else:
+                            logger.debug(
+                                f"✗ BUSINESS_ROLE no match: step '{step_run.step_name}' requires role_id={role_uuid} "
+                                f"(code: {role_code}), user has {len(user_business_role_ids)} business role(s)"
+                            )
+                    except (ValueError, TypeError) as e:
+                        logger.warning(
+                            f"Step '{step_run.step_name}' has invalid role_id format: {role_id}. "
+                            f"Error: {e}. Step cannot be matched - skipping."
                         )
+                        continue
 
                 if is_assigned:
                     matching_workflow_ids.add(step_run.workflow_run_id)
