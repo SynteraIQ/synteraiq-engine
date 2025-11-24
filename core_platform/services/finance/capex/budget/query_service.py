@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
-from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
+from core_platform.utils.number_formatting import format_number
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.repositories.finance.capex import (
     CapExProposalRepository,
@@ -115,10 +115,10 @@ class BudgetQueryService(BaseService):
                         "reserved": float(allocation.reserved),
                         "available_budget": float(allocation.available_budget),
                         "currency": allocation.currency or "INR",
-                        "total_display": BaseDisplayMapper.format_number(allocation.total_budget, "indian"),
-                        "allocated_display": BaseDisplayMapper.format_number(allocation.allocated_amount, "indian"),
-                        "reserved_display": BaseDisplayMapper.format_number(allocation.reserved, "indian"),
-                        "available_display": BaseDisplayMapper.format_number(allocation.available_budget, "indian"),
+                        "total_display": format_number(allocation.total_budget, "indian"),
+                        "allocated_display": format_number(allocation.allocated_amount, "indian"),
+                        "reserved_display": format_number(allocation.reserved, "indian"),
+                        "available_display": format_number(allocation.available_budget, "indian"),
                         "allocated_percent": (
                             float(allocation.allocated_amount) / float(allocation.total_budget) * 100
                             if allocation.total_budget > 0
@@ -152,10 +152,10 @@ class BudgetQueryService(BaseService):
                         "total_allocated": float(total_allocated),
                         "total_reserved": float(total_reserved),
                         "total_available": float(total_available),
-                        "total_budget_display": BaseDisplayMapper.format_number(total_budget, "indian"),
-                        "total_allocated_display": BaseDisplayMapper.format_number(total_allocated, "indian"),
-                        "total_reserved_display": BaseDisplayMapper.format_number(total_reserved, "indian"),
-                        "total_available_display": BaseDisplayMapper.format_number(total_available, "indian"),
+                        "total_budget_display": format_number(total_budget, "indian"),
+                        "total_allocated_display": format_number(total_allocated, "indian"),
+                        "total_reserved_display": format_number(total_reserved, "indian"),
+                        "total_available_display": format_number(total_available, "indian"),
                     },
                 },
             )

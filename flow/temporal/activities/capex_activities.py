@@ -11,42 +11,10 @@ from decimal import Decimal
 from temporalio import activity
 
 from core_platform.db import get_async_session
+from core_platform.utils.currency_utils import normalize_unit, to_absolute, to_display
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
-
-
-def _convert_to_absolute_rupees(amount: Decimal, currency: str) -> Decimal:
-    """
-    Convert amount from display unit to absolute rupees.
-
-    Proposal amounts are stored in display units (Lacs/Crores).
-    Allocations must be stored in absolute rupees (consistent with BudgetAllocation).
-
-    Args:
-        amount: Amount in display unit (e.g., 5.0 for ₹5L)
-        currency: Unit (Lacs, L, Cr, Crores, INR, etc.) - case-insensitive
-
-    Returns:
-        Amount in absolute rupees (e.g., 500000 for ₹5L)
-    """
-    if not currency:
-        logger.warning("Currency not provided, assuming amount is already in absolute rupees")
-        return amount
-
-    # Normalize currency (case-insensitive, strip whitespace)
-    normalized = currency.strip().upper() if currency else 'INR'
-
-    # Check for Lacs/Lakhs variants
-    if normalized in ['LACS', 'L', 'LAC', 'LAKHS', 'LAKH']:
-        return amount * Decimal('100000')  # 1 Lakh = 1,00,000
-    # Check for Crores variants
-    elif normalized in ['CR', 'CRORES', 'CRORE']:
-        return amount * Decimal('10000000')  # 1 Crore = 1,00,00,000
-    else:
-        # Default: assume already in rupees (INR, Rupees, etc.)
-        logger.debug(f"Currency '{currency}' (normalized: '{normalized}') not recognized as display unit. Assuming amount is already in absolute rupees.")
-        return amount
 
 
 @activity.defn(name="save_hod_cross_util_allocations")
@@ -90,14 +58,13 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
 
     # Get proposal currency from context (display unit → absolute rupees conversion)
     # Amounts from UI / metadata are in display units (Lacs/Crores) and converted exactly once here.
-    proposal_currency = context.get("proposal_currency", "Lacs")
+    proposal_currency = normalize_unit(context.get("proposal_currency", "Lacs"))
     logger.info(f"💰 Proposal currency: {proposal_currency} | Will convert allocation amounts to absolute rupees")
 
     logger.info(
         f"💰 Saving HOD allocations | "
         f"request={cross_util_request_id} | "
-        f"projects={len(project_selections)} | "
-        f"total_allocated={total_allocated}"
+        f"projects={len(project_selections)}"
     )
 
     async for session in get_async_session():
@@ -139,7 +106,7 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
                 # IMPORTANT: Amount from UI is in display units (e.g., 5.0 for ₹5L)
                 # Convert to absolute rupees before storing (consistent with BudgetAllocation)
                 amount_display = Decimal(str(selection.get("amount", 0)))
-                amount_rupees = _convert_to_absolute_rupees(amount_display, proposal_currency)
+                amount_rupees = to_absolute(amount_display, proposal_currency)
 
                 logger.debug(
                     f"  💰 Converting allocation amount: {amount_display} {proposal_currency} → {amount_rupees:,.2f} rupees "
@@ -189,6 +156,8 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
 
             # Calculate remaining shortfall (both in absolute rupees)
             remaining_shortfall = requested_amount - total_allocated_rupees
+            total_allocated_display = to_display(total_allocated_rupees, proposal_currency)
+            remaining_shortfall_display = to_display(remaining_shortfall, proposal_currency)
 
             logger.info(
                 f"✅ Saved {len(allocations_created)} allocations | "
@@ -199,8 +168,11 @@ async def save_hod_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, A
             await session.commit()
 
             return {
-                "total_allocated": float(total_allocated_rupees),  # ✅ Absolute rupees
-                "remaining_shortfall": float(remaining_shortfall),  # ✅ Absolute rupees
+                "total_allocated": float(total_allocated_rupees),
+                "total_allocated_display": float(total_allocated_display),
+                "remaining_shortfall": float(remaining_shortfall),
+                "remaining_shortfall_display": float(remaining_shortfall_display),
+                "currency_unit": proposal_currency,
                 "allocations_saved": len(allocations_created)
             }
 

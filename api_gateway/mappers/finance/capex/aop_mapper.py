@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 from core_platform.entities.finance import AOPProject, AOPProjectYear, AOPUploadHistory
 from api_gateway.contracts.v1.finance.capex.aop import AOPProjectResponse, AOPUploadHistoryResponse
 from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
+from core_platform.utils.currency_utils import normalize_unit
 
 
 class AOPMapper(BaseDisplayMapper):
@@ -89,7 +90,7 @@ class AOPMapper(BaseDisplayMapper):
         reserved = float(year.reserved_amount or 0)
         allocated = float(year.allocated_amount or 0)
 
-        return {
+        response = {
             'id': year.id,
             'project_id': year.project_id,
             'fiscal_year': year.fiscal_year,
@@ -106,18 +107,34 @@ class AOPMapper(BaseDisplayMapper):
             'reserved': reserved,  # Draft proposals
             'allocated': allocated,  # Approved proposals
             'available_budget': available,  # Correct: planned - allocated - reserved - actuals
-            # Display fields (backend formatted)
-            'planned_display': cls.format_currency(planned, currency),
-            'actuals_till_date_display': cls.format_currency(actuals, currency),
-            'estimate_display': cls.format_currency(estimate, currency),
-            'likely_display': cls.format_currency(likely, currency),
-            'approved_display': cls.format_currency(approved, currency),
-            'reserved_display': cls.format_currency(reserved, currency),
-            'allocated_display': cls.format_currency(allocated, currency),
-            'available_budget_display': cls.format_currency(available, currency),
             'created_at': year.created_at,
             'updated_at': year.updated_at
         }
+        display_unit = normalize_unit('Lacs')
+
+        for field_name, value in [
+            ('planned', planned),
+            ('actuals_till_date', actuals),
+            ('estimate', estimate),
+            ('likely', likely),
+            ('approved', approved),
+            ('reserved', reserved),
+            ('allocated', allocated),
+            ('available_budget', available),
+        ]:
+            amount_fields = cls.build_amount_fields(
+                field_name,
+                amount_abs=Decimal(str(value)),
+                currency_unit=display_unit,
+            )
+            response.update(amount_fields)
+            display_value = amount_fields.get(f"{field_name}_display_value")
+            response[f"{field_name}_display"] = (
+                cls.format_currency(float(display_value), currency=currency, value_is_display_unit=True)
+                if display_value is not None else cls.format_currency(0.0, currency=currency, value_is_display_unit=True)
+            )
+
+        return response
 
     @classmethod
     def get_status_semantic_for_project(cls, status: str) -> tuple:
@@ -307,20 +324,42 @@ class AOPMapper(BaseDisplayMapper):
         project_dict['total_available'] = raw_total_available
         project_dict['total_likely'] = raw_total_likely
 
-        # Create display strings with automatic L/Cr formatting for ALL amount fields
-        project_dict['total_budget_display'] = cls.format_currency(raw_total_budget, currency)
-        project_dict['total_planned_display'] = cls.format_currency(raw_total_planned, currency)
-        project_dict['total_approved_display'] = cls.format_currency(raw_total_approved, currency)
-        project_dict['total_likely_display'] = cls.format_currency(raw_total_likely, currency)
-        project_dict['total_actuals_display'] = cls.format_currency(raw_total_actuals, currency)
-        project_dict['balance_display'] = cls.format_currency(raw_balance, currency)
-        project_dict['total_allocated_display'] = cls.format_currency(raw_total_allocated, currency)
-        project_dict['total_reserved_display'] = cls.format_currency(raw_total_reserved, currency)
-        project_dict['total_available_display'] = cls.format_currency(raw_total_available, currency)
+        display_unit = normalize_unit('Lacs')
+        for field_name, value in [
+            ('total_budget', raw_total_budget),
+            ('total_planned', raw_total_planned),
+            ('total_approved', raw_total_approved),
+            ('total_likely', raw_total_likely),
+            ('total_actuals', raw_total_actuals),
+            ('balance', raw_balance),
+            ('total_allocated', raw_total_allocated),
+            ('total_reserved', raw_total_reserved),
+            ('total_available', raw_total_available),
+        ]:
+            amount_fields = cls.build_amount_fields(
+                field_name,
+                amount_abs=Decimal(str(value)),
+                currency_unit=display_unit,
+            )
+            project_dict.update(amount_fields)
+            display_value = amount_fields.get(f"{field_name}_display_value")
+            project_dict[f"{field_name}_display"] = (
+                cls.format_currency(float(display_value), currency=currency, value_is_display_unit=True)
+                if display_value is not None else cls.format_currency(0.0, currency=currency, value_is_display_unit=True)
+            )
 
-        # Format project_cost in Lakhs/Crores if available
-        if project_dict.get('project_cost'):
-            project_dict['project_cost_display'] = cls.format_currency(float(project_dict['project_cost']), currency)
+        if project_dict.get('project_cost') is not None:
+            cost_fields = cls.build_amount_fields(
+                'project_cost',
+                amount_abs=Decimal(str(project_dict['project_cost'])),
+                currency_unit=display_unit,
+            )
+            project_dict.update(cost_fields)
+            display_value = cost_fields.get('project_cost_display_value')
+            project_dict['project_cost_display'] = (
+                cls.format_currency(float(display_value), currency=currency, value_is_display_unit=True)
+                if display_value is not None else cls.format_currency(0.0, currency=currency, value_is_display_unit=True)
+            )
         else:
             project_dict['project_cost_display'] = None
 
@@ -416,30 +455,21 @@ class AOPMapper(BaseDisplayMapper):
             return f"FY {fiscal_year}"
 
     @staticmethod
-    def format_currency(amount: float, currency: str = "INR") -> str:
-        """Format currency amount with appropriate Indian units."""
-        if amount == 0:
-            return "₹0" if currency == "INR" else f"{currency} 0"
-
-        abs_amount = abs(amount)
-        sign = "-" if amount < 0 else ""
-
-        if abs_amount >= 10000000:  # 1 Crore or more
-            # No rounding - show exact value with up to 4 decimals, strip trailing zeros BEFORE adding unit
-            value = f"{abs_amount / 10000000:.4f}".rstrip('0').rstrip('.')
-            formatted = f"{value} Cr"
-        elif abs_amount >= 100000:  # 1 Lac or more
-            # No rounding - show exact value with up to 4 decimals, strip trailing zeros BEFORE adding unit
-            value = f"{abs_amount / 100000:.4f}".rstrip('0').rstrip('.')
-            formatted = f"{value} L"
-        elif abs_amount >= 1000:  # 1 Thousand or more
-            value = f"{abs_amount / 1000:.2f}".rstrip('0').rstrip('.')
-            formatted = f"{value}K"
-        else:
-            formatted = f"{abs_amount:,.0f}"
-
-        currency_symbol = "₹" if currency == "INR" else f"{currency} "
-        return f"{sign}{currency_symbol}{formatted}"
+    def format_currency(
+        amount: float,
+        currency: str = "INR",
+        *,
+        value_is_display_unit: bool = True,
+    ) -> str:
+        """
+        Delegate to BaseDisplayMapper.format_currency so callers can pass
+        display-unit flags without breaking this subclass.
+        """
+        return BaseDisplayMapper.format_currency(
+            amount,
+            currency,
+            value_is_display_unit=value_is_display_unit,
+        )
 
     @staticmethod
     def format_processing_time(milliseconds: int) -> str:

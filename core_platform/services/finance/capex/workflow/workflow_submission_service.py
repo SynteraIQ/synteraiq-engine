@@ -30,6 +30,9 @@ from core_platform.services.finance.capex.workflow.resolver_registry import Reso
 from core_platform.entities.workflow.steps import ApprovalStep
 from core_platform.entities.workflow.steps.assignment_types import BusinessRoleAssignment
 
+from .cross_util_metadata_enricher import enrich_steps_with_cross_util_metadata
+from core_platform.utils.currency_utils import normalize_unit, to_display
+
 
 def _ensure_json_serializable(obj: Any) -> Any:
     """
@@ -865,8 +868,12 @@ class WorkflowSubmissionService(BaseService):
                 except Exception as e:
                     logger.warning(f"  ⚠️ Error querying cross_util_request: {e}")
 
-        from .cross_util_metadata_enricher import enrich_steps_with_cross_util_metadata
-        enrich_steps_with_cross_util_metadata(expanded_steps, proposal, approval_matrix.approval_levels or [], cross_util_request_id)
+        enrich_steps_with_cross_util_metadata(
+            expanded_steps,
+            proposal,
+            approval_matrix.approval_levels or [],
+            cross_util_request_id,
+        )
 
         return expanded_steps
 
@@ -1905,14 +1912,21 @@ class WorkflowSubmissionService(BaseService):
 
             # Add cross-util data if present (needed for HOD allocation activity)
             if proposal.cross_util_request:
+                currency_unit = normalize_unit(proposal.currency or "Lacs")
+                requested_amount_abs = Decimal(str(proposal.cross_util_request.requested_amount or 0))
+                requested_amount_display = to_display(requested_amount_abs, currency_unit)
+
                 workflow_context["cross_util_request_id"] = str(proposal.cross_util_request.id)
                 workflow_context["cross_util_type"] = proposal.cross_util_type
                 workflow_context["cross_util_department_id"] = str(proposal.cross_util_request.requesting_department_id) if proposal.cross_util_request.requesting_department_id else None
                 workflow_context["cross_util_fiscal_year"] = proposal.cross_util_request.fiscal_year
-                workflow_context["cross_util_requested_amount"] = float(proposal.cross_util_request.requested_amount)
+                workflow_context["cross_util_requested_amount"] = float(requested_amount_abs)
+                workflow_context["cross_util_requested_amount_abs"] = float(requested_amount_abs)
+                workflow_context["cross_util_requested_amount_display"] = float(requested_amount_display)
+                workflow_context["cross_util_currency_unit"] = currency_unit
                 logger.info(
                     f"📊 Cross-util context added: request_id={proposal.cross_util_request.id}, "
-                    f"type={proposal.cross_util_type}, amount={proposal.cross_util_request.requested_amount}"
+                    f"type={proposal.cross_util_type}, amount={requested_amount_abs}"
                 )
 
             # Create WorkflowInput object

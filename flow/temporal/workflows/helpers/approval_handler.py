@@ -229,6 +229,12 @@ async def wait_for_approval_decision(
                     if allocation_result:
                         workflow_state.context["shortfall_after_hod"] = allocation_result.get("remaining_shortfall", 0)
                         workflow_state.context["hod_allocated_amount"] = allocation_result.get("total_allocated", 0)
+                        if allocation_result.get("remaining_shortfall_display") is not None:
+                            workflow_state.context["shortfall_after_hod_display"] = allocation_result["remaining_shortfall_display"]
+                        if allocation_result.get("total_allocated_display") is not None:
+                            workflow_state.context["hod_allocated_amount_display"] = allocation_result["total_allocated_display"]
+                        if allocation_result.get("currency_unit"):
+                            workflow_state.context["cross_util_currency_unit"] = allocation_result["currency_unit"]
 
                         workflow.logger.info(
                             f"📊 HOD Allocation Summary | "

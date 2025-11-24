@@ -162,6 +162,7 @@ class ApprovalMapper(BaseDisplayMapper):
         if proposal_entity:
             # If we have the actual proposal entity, use ProposalMapper to format it
             proposal_dict = CapExProposalMapper.to_response_dict(proposal_entity)
+            currency_unit = proposal_dict.get("amount_currency_unit") or proposal_dict.get("currency") or "Lacs"
 
             # Extract the fields we need for proposal_details
             proposal_details = {
@@ -173,6 +174,9 @@ class ApprovalMapper(BaseDisplayMapper):
                 "budget_available_display": "₹0.0L",
                 "budget_requested": proposal_dict.get("amount", 0.0),
                 "budget_requested_display": f"₹{proposal_dict.get('amount', 0.0)}L",
+                "budget_requested_abs": proposal_dict.get("amount_abs"),
+                "budget_requested_display_value": proposal_dict.get("amount_display_value"),
+                "budget_requested_currency_unit": proposal_dict.get("amount_currency_unit"),
                 "aop_project_id": proposal_dict.get("aop_project_id"),
                 "aop_project_name": None,  # TODO: Fetch from AOP service
                 "aop_project_no": proposal_dict.get("aop_project_no"),
@@ -190,6 +194,41 @@ class ApprovalMapper(BaseDisplayMapper):
                 "attachment_count": request_data.get("attachment_count", 0),
                 "has_attachments": request_data.get("attachment_count", 0) > 0
             }
+            # Enrich with standardized monetary metadata
+            proposal_details.update(
+                ApprovalMapper.build_amount_fields(
+                    "budget_requested",
+                    amount_abs=Decimal(str(proposal_dict.get("amount_abs") or 0)),
+                    currency_unit=currency_unit,
+                )
+            )
+            display_val = proposal_details.get("budget_requested_display_value")
+            if display_val is not None:
+                proposal_details["budget_requested_display"] = ApprovalMapper.format_currency(
+                    float(display_val),
+                    currency=currency_unit,
+                )
+            proposal_details.update(
+                ApprovalMapper.build_amount_fields(
+                    "budget_available",
+                    amount_abs=Decimal(str(proposal_details.get("budget_available") or 0)),
+                    currency_unit=currency_unit,
+                )
+            )
+            display_val = proposal_details.get("budget_available_display_value")
+            if display_val is not None:
+                proposal_details["budget_available_display"] = ApprovalMapper.format_currency(
+                    float(display_val),
+                    currency=currency_unit,
+                )
+            for total_field in ("total_capex", "total_opex", "total_cost"):
+                proposal_details.update(
+                    ApprovalMapper.build_amount_fields(
+                        total_field,
+                        amount_display=Decimal(str(proposal_details.get(total_field, 0.0))),
+                        currency_unit=currency_unit,
+                    )
+                )
         elif request_data.get("proposal_details"):
             # If proposal_details already provided (backward compatibility)
             pd = request_data.get("proposal_details")
@@ -203,6 +242,9 @@ class ApprovalMapper(BaseDisplayMapper):
                     "budget_available_display": pd.get("budget_available_display", "₹0.0L"),
                     "budget_requested": ApprovalMapper._format_decimal(pd.get("budget_requested", 0.0)),
                     "budget_requested_display": pd.get("budget_requested_display", "₹0.0L"),
+                    "budget_requested_abs": pd.get("budget_requested_abs"),
+                    "budget_requested_display_value": pd.get("budget_requested_display_value"),
+                    "budget_requested_currency_unit": pd.get("budget_requested_currency_unit"),
                     "aop_project_id": str(pd.get("aop_project_id")) if pd.get("aop_project_id") else None,
                     "aop_project_name": pd.get("aop_project_name"),
                     "aop_project_no": pd.get("aop_project_no"),
@@ -220,6 +262,50 @@ class ApprovalMapper(BaseDisplayMapper):
                     "attachment_count": pd.get("attachment_count", request_data.get("attachment_count", 0)),
                     "has_attachments": pd.get("attachment_count", request_data.get("attachment_count", 0)) > 0
                 }
+                currency_unit = pd.get("budget_requested_currency_unit") or pd.get("currency") or "Lacs"
+                if pd.get("budget_requested_abs") is not None:
+                    proposal_details.update(
+                        ApprovalMapper.build_amount_fields(
+                            "budget_requested",
+                            amount_abs=Decimal(str(pd.get("budget_requested_abs") or 0)),
+                            currency_unit=currency_unit,
+                        )
+                    )
+                else:
+                    proposal_details.update(
+                        ApprovalMapper.build_amount_fields(
+                            "budget_requested",
+                            amount_display=Decimal(str(pd.get("budget_requested", 0.0))),
+                            currency_unit=currency_unit,
+                        )
+                    )
+                display_val = proposal_details.get("budget_requested_display_value")
+                if display_val is not None:
+                    proposal_details["budget_requested_display"] = ApprovalMapper.format_currency(
+                        float(display_val),
+                        currency=currency_unit,
+                    )
+                proposal_details.update(
+                    ApprovalMapper.build_amount_fields(
+                        "budget_available",
+                        amount_abs=Decimal(str(pd.get("budget_available", 0.0))),
+                        currency_unit=currency_unit,
+                    )
+                )
+                display_val = proposal_details.get("budget_available_display_value")
+                if display_val is not None:
+                    proposal_details["budget_available_display"] = ApprovalMapper.format_currency(
+                        float(display_val),
+                        currency=currency_unit,
+                    )
+                for total_field in ("total_capex", "total_opex", "total_cost"):
+                    proposal_details.update(
+                        ApprovalMapper.build_amount_fields(
+                            total_field,
+                            amount_display=Decimal(str(pd.get(total_field, 0.0))),
+                            currency_unit=currency_unit,
+                        )
+                    )
             else:
                 # Default empty proposal details when none provided
                 proposal_details = {
@@ -231,6 +317,9 @@ class ApprovalMapper(BaseDisplayMapper):
                     "budget_available_display": "₹0.0L",
                     "budget_requested": "0.0",
                     "budget_requested_display": "₹0.0L",
+                    "budget_requested_abs": None,
+                    "budget_requested_display_value": None,
+                    "budget_requested_currency_unit": None,
                     "aop_project_id": None,
                     "aop_project_name": None,
                     "aop_project_no": None,
@@ -248,6 +337,20 @@ class ApprovalMapper(BaseDisplayMapper):
                     "attachment_count": 0,
                     "has_attachments": False
                 }
+                proposal_details.update(
+                    ApprovalMapper.build_amount_fields(
+                        "budget_requested",
+                        amount_abs=Decimal("0"),
+                        currency_unit="Lacs",
+                    )
+                )
+                proposal_details.update(
+                    ApprovalMapper.build_amount_fields(
+                        "budget_available",
+                        amount_abs=Decimal("0"),
+                        currency_unit="Lacs",
+                    )
+                )
 
         # Return full structure for backward compatibility
         return {

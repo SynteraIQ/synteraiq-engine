@@ -5,11 +5,12 @@ Handles conversion between CapExProposal entity and response models.
 Ensures ALL computed properties are included with dual value pattern.
 """
 
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from decimal import Decimal
 from datetime import datetime
 
 from core_platform.entities.finance.capex import CapExProposal
+from core_platform.utils.currency_utils import normalize_unit
 from api_gateway.contracts.v1.finance.capex.proposal import ProposalResponse, ProposalListItemResponse
 from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
 
@@ -40,6 +41,43 @@ class CapExProposalMapper(BaseDisplayMapper):
         return None
 
     @staticmethod
+    def _build_display_amount_fields(field: str, value: Optional[float], currency_unit: str) -> Dict[str, Any]:
+        """
+        Helper to build amount fields when the stored value is already in display units (e.g., Lacs).
+        """
+        if value is None:
+            return {}
+        return CapExProposalMapper.build_amount_fields(
+            field,
+            amount_display=Decimal(str(value)),
+            currency_unit=currency_unit,
+        )
+
+    @staticmethod
+    def _build_absolute_amount_fields(field: str, value: Optional[float], currency_unit: str) -> Tuple[Dict[str, Any], Optional[str]]:
+        """
+        Helper to build amount fields when the stored value is in absolute rupees.
+
+        Returns:
+            Tuple of (field_dict, display_string) where display_string is formatted for legacy UI use.
+        """
+        if value is None:
+            return {}, None
+
+        amount_dict = CapExProposalMapper.build_amount_fields(
+            field,
+            amount_abs=Decimal(str(value)),
+            currency_unit=currency_unit,
+        )
+        display_value = amount_dict.get(f"{field}_display_value")
+        display_text = (
+            CapExProposalMapper.format_currency(float(display_value), currency=currency_unit)
+            if display_value is not None
+            else None
+        )
+        return amount_dict, display_text
+
+    @staticmethod
     def to_response(proposal: CapExProposal) -> ProposalResponse:
         """
         Convert CapExProposal entity to ProposalResponse.
@@ -50,6 +88,7 @@ class CapExProposalMapper(BaseDisplayMapper):
         Returns:
             ProposalResponse instance with all fields and computed properties
         """
+        currency_unit = normalize_unit(proposal.currency or 'Lacs')
         # Extract base fields
         proposal_dict = {
             'id': proposal.id,
@@ -72,7 +111,7 @@ class CapExProposalMapper(BaseDisplayMapper):
 
             # Financial details
             'amount': float(proposal.amount) if proposal.amount else 0.0,
-            'currency': proposal.currency or 'INR',
+            'currency': currency_unit,
 
             # ROI and payback (if exists)
             'payback_roi': proposal.payback_roi,
@@ -132,6 +171,21 @@ class CapExProposalMapper(BaseDisplayMapper):
             'is_editable': proposal.status in ['draft', 'pending'] if hasattr(proposal, 'status') else True
         }
 
+        proposal_dict.update(
+            CapExProposalMapper.build_amount_fields(
+                "amount",
+                amount_display=Decimal(str(proposal.amount or 0)),
+                currency_unit=currency_unit,
+            )
+        )
+        proposal_dict.update(
+            CapExProposalMapper._build_display_amount_fields(
+                "total_budget",
+                float(proposal.total_budget) if getattr(proposal, "total_budget", None) else None,
+                currency_unit,
+            )
+        )
+
         # Note: Computed financial properties removed as they're not in the ProposalResponse contract
         # If these fields are needed, they should be added to the contract first
 
@@ -168,10 +222,35 @@ class CapExProposalMapper(BaseDisplayMapper):
         proposal = enriched_data['proposal']
         workflow_progress = enriched_data.get('workflow_progress') or {}
 
+        currency_unit = normalize_unit(proposal.currency or 'Lacs')
+
         # Extract amounts for formatting
         amount = float(proposal.amount) if proposal.amount else 0.0
         capex_amount = float(enriched_data.get('capex_amount', amount))
         opex_amount = float(enriched_data.get('opex_amount', 0))
+        amount_field_overrides = CapExProposalMapper.build_amount_fields(
+            "amount",
+            amount_display=Decimal(str(amount)),
+            currency_unit=currency_unit,
+        )
+        capex_fields = CapExProposalMapper._build_display_amount_fields("total_capex", capex_amount, currency_unit)
+        opex_fields = CapExProposalMapper._build_display_amount_fields("total_opex", opex_amount, currency_unit)
+        total_cost_fields = CapExProposalMapper._build_display_amount_fields("total_cost", amount, currency_unit)
+        budget_available_fields, budget_available_display = CapExProposalMapper._build_absolute_amount_fields(
+            "budget_available",
+            enriched_data.get('budget_available'),
+            currency_unit,
+        )
+        budget_allocated_fields, budget_allocated_display = CapExProposalMapper._build_absolute_amount_fields(
+            "budget_allocated",
+            enriched_data.get('budget_allocated'),
+            currency_unit,
+        )
+        budget_reserved_fields, budget_reserved_display = CapExProposalMapper._build_absolute_amount_fields(
+            "budget_reserved",
+            enriched_data.get('budget_reserved'),
+            currency_unit,
+        )
 
         # Determine status semantics
         status_semantic = CapExProposalMapper.get_status_semantic(proposal.status)
@@ -214,7 +293,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             amount=amount,
             total_capex=capex_amount,
             total_opex=opex_amount,
-            currency=proposal.currency if hasattr(proposal, 'currency') and proposal.currency else 'Lacs',
+            currency=currency_unit,
             cost_breakdown=CapExProposalMapper._safe_cost_breakdown(proposal.cost_breakdown if hasattr(proposal, 'cost_breakdown') else None),
 
             # Financial Display - Formatted values
@@ -229,9 +308,9 @@ class CapExProposalMapper(BaseDisplayMapper):
             budget_available=enriched_data.get('budget_available'),
             budget_allocated=enriched_data.get('budget_allocated'),
             budget_reserved=enriched_data.get('budget_reserved'),
-            budget_available_display=CapExProposalMapper.format_currency(enriched_data.get('budget_available', 0) / 100000) if enriched_data.get('budget_available') is not None else None,
-            budget_allocated_display=CapExProposalMapper.format_currency(enriched_data.get('budget_allocated', 0) / 100000) if enriched_data.get('budget_allocated') is not None else None,
-            budget_reserved_display=CapExProposalMapper.format_currency(enriched_data.get('budget_reserved', 0) / 100000) if enriched_data.get('budget_reserved') is not None else None,
+            budget_available_display=budget_available_display,
+            budget_allocated_display=budget_allocated_display,
+            budget_reserved_display=budget_reserved_display,
 
             # Workflow Progress
             workflow_run_id=enriched_data.get('workflow_run_id') or (str(proposal.workflow_run_id) if hasattr(proposal, 'workflow_run_id') and proposal.workflow_run_id else None),
@@ -275,7 +354,14 @@ class CapExProposalMapper(BaseDisplayMapper):
             submission_count=getattr(proposal, 'submission_count', 0),
             can_edit=proposal.status in ['draft', 'rejected'] if hasattr(proposal, 'status') else False,
             can_submit=proposal.status == 'draft' if hasattr(proposal, 'status') else False,
-            can_approve=False  # Will be determined by user permissions
+            can_approve=False,  # Will be determined by user permissions
+            **amount_field_overrides,
+            **capex_fields,
+            **opex_fields,
+            **total_cost_fields,
+            **budget_available_fields,
+            **budget_allocated_fields,
+            **budget_reserved_fields,
         )
 
     @staticmethod
@@ -289,7 +375,8 @@ class CapExProposalMapper(BaseDisplayMapper):
         Returns:
             Dictionary with all proposal fields
         """
-        return {
+        currency_unit = normalize_unit(proposal.currency or 'Lacs')
+        base = {
             # Core fields
             'id': str(proposal.id),
             'account_id': str(proposal.account_id) if proposal.account_id else None,
@@ -340,6 +427,22 @@ class CapExProposalMapper(BaseDisplayMapper):
             'created_by': str(proposal.created_by) if proposal.created_by else None,
             'updated_by': str(proposal.updated_by) if proposal.updated_by else None,
         }
+        base.update(
+            CapExProposalMapper.build_amount_fields(
+                "amount",
+                amount_display=Decimal(str(proposal.amount or 0)),
+                currency_unit=currency_unit,
+            )
+        )
+        base.update(
+            CapExProposalMapper._build_display_amount_fields(
+                "total_budget",
+                float(proposal.total_budget) if getattr(proposal, "total_budget", None) else None,
+                currency_unit,
+            )
+        )
+        base['currency'] = currency_unit
+        return base
 
     @staticmethod
     def to_list_item_dict(enriched_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -355,7 +458,8 @@ class CapExProposalMapper(BaseDisplayMapper):
         proposal = enriched_data['proposal']
         workflow_progress = enriched_data.get('workflow_progress') or {}
 
-        return {
+        currency_unit = normalize_unit(proposal.currency or 'Lacs')
+        base = {
             # Core Identification
             'id': str(proposal.id),
             'proposal_no': proposal.proposal_no,
@@ -398,6 +502,56 @@ class CapExProposalMapper(BaseDisplayMapper):
             'created_at': proposal.created_at.isoformat() if proposal.created_at else None,
             'updated_at': proposal.updated_at.isoformat() if proposal.updated_at else None,
         }
+        amount_fields = CapExProposalMapper.build_amount_fields(
+            "amount",
+            amount_display=Decimal(str(proposal.amount or 0)),
+            currency_unit=currency_unit,
+        )
+        base.update(amount_fields)
+        base.update(
+            CapExProposalMapper._build_display_amount_fields(
+                "total_capex",
+                float(enriched_data.get('capex_amount', base['amount'])),
+                currency_unit,
+            )
+        )
+        base.update(
+            CapExProposalMapper._build_display_amount_fields(
+                "total_opex",
+                float(enriched_data.get('opex_amount', 0)),
+                currency_unit,
+            )
+        )
+        base.update(
+            CapExProposalMapper._build_display_amount_fields(
+                "total_cost",
+                base['amount'],
+                currency_unit,
+            )
+        )
+        base['budget_available'] = enriched_data.get('budget_available')
+        base['budget_allocated'] = enriched_data.get('budget_allocated')
+        base['budget_reserved'] = enriched_data.get('budget_reserved')
+        budget_available_fields, base['budget_available_display'] = CapExProposalMapper._build_absolute_amount_fields(
+            "budget_available",
+            enriched_data.get('budget_available'),
+            currency_unit,
+        )
+        budget_allocated_fields, base['budget_allocated_display'] = CapExProposalMapper._build_absolute_amount_fields(
+            "budget_allocated",
+            enriched_data.get('budget_allocated'),
+            currency_unit,
+        )
+        budget_reserved_fields, base['budget_reserved_display'] = CapExProposalMapper._build_absolute_amount_fields(
+            "budget_reserved",
+            enriched_data.get('budget_reserved'),
+            currency_unit,
+        )
+        base.update(budget_available_fields)
+        base.update(budget_allocated_fields)
+        base.update(budget_reserved_fields)
+        base['currency'] = currency_unit
+        return base
 
     @staticmethod
     def to_dashboard_metrics_dict(metrics: Dict[str, Any]) -> Dict[str, Any]:

@@ -22,6 +22,12 @@ from typing import Dict, Any, List, Optional
 from decimal import Decimal
 import logging
 
+from core_platform.utils.currency_utils import (
+    normalize_unit,
+    to_absolute,
+    to_display,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -64,7 +70,7 @@ def enrich_step_with_cross_util_metadata(
     step['metadata']['is_cross_util_step'] = True
 
     # Add proposal currency (display unit used everywhere in metadata)
-    amount_unit = (proposal.currency or "Lacs").strip()
+    amount_unit = normalize_unit(proposal.currency or "Lacs")
     step['metadata']['proposal_currency'] = amount_unit
     step['metadata']['amount_display_unit'] = amount_unit  # Alias for clarity in UI
     logger.debug(
@@ -96,12 +102,16 @@ def enrich_step_with_cross_util_metadata(
             step['metadata']['fiscal_year'] = proposal.cross_util_request.fiscal_year
             # Add shortfall amount (total needed - proposal amount) in display units
             if proposal.cross_util_request.shortfall_amount:
-                shortfall_display = float(proposal.cross_util_request.shortfall_amount)
-                step['metadata']['shortfall_amount'] = shortfall_display
+                shortfall_display = Decimal(str(proposal.cross_util_request.shortfall_amount))
+                shortfall_abs = to_absolute(shortfall_display, amount_unit)
+                step['metadata']['shortfall_amount'] = float(shortfall_display)
+                step['metadata']['shortfall_amount_display'] = float(shortfall_display)
+                step['metadata']['shortfall_amount_abs'] = float(shortfall_abs)
                 logger.debug(
-                    "  ✓ Stored shortfall_amount=%s (%s) in step metadata",
+                    "  ✓ Stored shortfall_amount=%s (%s) | abs=%s rupees",
                     shortfall_display,
                     amount_unit,
+                    shortfall_abs,
                 )
     else:
         # IMPORTANT: cross_util_request_id is required for cross-util steps
@@ -118,39 +128,34 @@ def enrich_step_with_cross_util_metadata(
     if can_edit_allocations and proposal.cross_util_initiator_selections:
         initiator_selections = []
         for selection in proposal.cross_util_initiator_selections:
-            amount_value: float
             # Handle both dict (JSONB) and object formats
             if isinstance(selection, dict):
+                project_id = selection.get('project_id')
+                project_name = selection.get('project_name', '')
                 raw_amount = selection.get('amount')
-                if raw_amount is None:
-                    logger.warning(
-                        "  ⚠️ Initiator selection missing amount (project_id=%s). "
-                        "Defaulting to 0 %s.",
-                        selection.get('project_id'),
-                        amount_unit,
-                    )
-                amount_value = float(raw_amount or 0)
-                initiator_selections.append({
-                    'project_id': str(selection.get('project_id', '')),
-                    'project_name': selection.get('project_name', ''),
-                    'amount': amount_value
-                })
             else:
-                # Handle object format (if it's ever used)
-                raw_amount = getattr(selection, 'amount', 0)
-                if raw_amount is None:
-                    logger.warning(
-                        "  ⚠️ Initiator selection object missing amount (project_id=%s). "
-                        "Defaulting to 0 %s.",
-                        getattr(selection, 'project_id', None),
-                        amount_unit,
-                    )
-                amount_value = float(raw_amount or 0)
-                initiator_selections.append({
-                    'project_id': str(getattr(selection, 'project_id', '')),
-                    'project_name': getattr(selection, 'project_name', ''),
-                    'amount': amount_value
-                })
+                project_id = getattr(selection, 'project_id', None)
+                project_name = getattr(selection, 'project_name', '')
+                raw_amount = getattr(selection, 'amount', None)
+
+            if raw_amount is None:
+                logger.warning(
+                    "  ⚠️ Initiator selection missing amount (project_id=%s). Defaulting to 0 %s.",
+                    project_id,
+                    amount_unit,
+                )
+            amount_display = Decimal(str(raw_amount or 0))
+            amount_abs = to_absolute(amount_display, amount_unit)
+            entry = {
+                'project_id': str(project_id or ''),
+                'project_name': project_name,
+                'amount': float(amount_display),  # legacy key
+                'amount_display': float(amount_display),
+                'amount_abs': float(amount_abs),
+                'currency_unit': amount_unit,
+            }
+            initiator_selections.append(entry)
+
         step['metadata']['initiator_selections'] = initiator_selections
         logger.info(
             "  ✓ Added %s initiator selections to step '%s' (unit: %s)",

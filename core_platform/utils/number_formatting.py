@@ -1,0 +1,46 @@
+"""
+Number formatting utilities shared across API and core services.
+
+Used to format numeric values using the configured number-format metadata
+without creating circular imports between core services and API mappers.
+"""
+
+from typing import Optional
+
+from core_platform.constants.currency import get_number_format_config
+
+
+def format_number(value: Optional[float], notation: str = "indian") -> str:
+    """
+    Format number with proper comma notation and units.
+
+    Args:
+        value: Number to format
+        notation: "indian", "international", or "absolute"
+
+    Returns:
+        Formatted number with appropriate units (e.g., "50 L", "5 Cr", "50,000")
+    """
+    if value is None:
+        return "0"
+
+    try:
+        num = float(value)
+
+        format_config = get_number_format_config(notation)
+        units = format_config["units"]
+
+        for unit in units:
+            if abs(num) >= unit["threshold"]:
+                value_in_unit = num / unit["divisor"]
+                suffix = unit["suffix"]
+
+                if suffix:
+                    formatted = f"{value_in_unit:.4f}".rstrip("0").rstrip(".")
+                    return f"{formatted} {suffix}"
+                return f"{int(num):,}"
+
+        return f"{int(num):,}"
+    except (ValueError, TypeError):
+        return str(value)
+

@@ -1,106 +1,100 @@
-"""
-Currency Utilities
-
-Pure functions for currency formatting.
-Used across all services for consistent money display.
-"""
-
-from typing import Optional
 from decimal import Decimal
-from core_platform.utils.logging import get_logger
-from core_platform.constants.currency import format_amount_with_unit, get_currency_symbol
+from typing import Optional, Union
 
-logger = get_logger(__name__)
+from core_platform.constants import get_currency_symbol
+from core_platform.constants.currency import format_amount_with_unit
+
+DISPLAY_UNIT_LAKHS = {"L", "LAC", "LACS", "LAKHS", "LAKH"}
+DISPLAY_UNIT_CRORES = {"CR", "CRORE", "CRORES"}
+
+
+def normalize_unit(unit: Optional[str]) -> str:
+    """
+    Normalize currency/display unit strings.
+
+    Default to 'LACS' (system-wide display unit) when not provided.
+    """
+    if not unit:
+        return "LACS"
+    return unit.strip().upper()
+
+
+def to_absolute(amount_display: Decimal, unit: Optional[str]) -> Decimal:
+    """
+    Convert a display-unit amount (e.g., ₹5 L) to absolute rupees.
+    """
+    normalized = normalize_unit(unit)
+    if normalized in DISPLAY_UNIT_LAKHS:
+        return amount_display * Decimal("100000")
+    if normalized in DISPLAY_UNIT_CRORES:
+        return amount_display * Decimal("10000000")
+    # Already absolute (INR, USD, etc.)
+    return amount_display
+
+
+def to_display(amount_abs: Decimal, unit: Optional[str]) -> Decimal:
+    """
+    Convert absolute rupees back to the configured display unit.
+    """
+    normalized = normalize_unit(unit)
+    if normalized in DISPLAY_UNIT_LAKHS:
+        return amount_abs / Decimal("100000")
+    if normalized in DISPLAY_UNIT_CRORES:
+        return amount_abs / Decimal("10000000")
+    return amount_abs
+
+
+def amount_payload(amount_abs: Decimal, unit: Optional[str]) -> dict:
+    """
+    Helper to build `{amount_abs, amount_display, currency_unit}` dict snippets.
+    """
+    normalized = normalize_unit(unit)
+    return {
+        "amount_abs": float(amount_abs),
+        "amount_display": float(to_display(amount_abs, normalized)),
+        "currency_unit": normalized,
+    }
 
 
 def format_currency(
-    amount: Optional[Decimal],
-    currency_code: str = "INR",
-    include_symbol: bool = True,
-    decimals: int = 2
+    amount: Optional[Union[Decimal, float, int]],
+    currency: str = "INR",
+    *,
+    value_is_display_unit: bool = True,
+    decimals: int = 1,
 ) -> str:
     """
-    Format currency amount with proper symbol and unit based on currency configuration.
-
-    This function now uses the centralized currency configuration to provide
-    currency-aware formatting (INR → Lakhs/Crores, USD → absolute, etc.)
-
-    Args:
-        amount: Amount to format (in base currency units)
-        currency_code: ISO currency code (INR, USD, EUR, GBP)
-        include_symbol: Whether to include currency symbol
-        decimals: Number of decimal places
-
-    Returns:
-        Formatted currency string (e.g., "₹50L", "$50,000", "€5M")
-
-    Examples:
-        >>> format_currency(Decimal("5000000"), "INR")
-        '₹50L'
-        >>> format_currency(Decimal("10000000"), "INR")
-        '₹1Cr'
-        >>> format_currency(Decimal("50000"), "USD")
-        '$50,000'
+    Format currency for display with optional Lakhs/Crores abbreviations.
     """
     if amount is None:
-        symbol = get_currency_symbol(currency_code) if include_symbol else ""
+        symbol = get_currency_symbol(currency)
         return f"{symbol}0"
 
-    try:
-        # Convert to float for formatting
-        amount_float = float(amount)
+    if isinstance(amount, Decimal):
+        amount = float(amount)
+    elif not isinstance(amount, (int, float)):
+        symbol = get_currency_symbol(currency)
+        return f"{symbol}0"
 
-        # Use centralized formatting function
-        return format_amount_with_unit(
-            amount_float,
-            currency_code,
-            include_symbol,
-            decimals
-        )
+    if value_is_display_unit and currency.upper() == "INR":
+        amount = amount * 100000
 
-    except Exception as e:
-        logger.error(f"Error formatting currency: {e}")
-        symbol = get_currency_symbol(currency_code) if include_symbol else ""
-        return f"{symbol}{amount}"
+    return format_amount_with_unit(
+        amount,
+        currency_code=currency,
+        include_symbol=True,
+        decimals=decimals,
+    )
 
 
-# Legacy function for backward compatibility
-def format_currency_legacy(
-    amount: Optional[Decimal],
-    currency: str = "LACS",
-    locale: str = "en_IN"
+def format_currency_full(
+    amount: Optional[Union[Decimal, float, int]],
+    currency: str = "INR",
+    *,
+    value_is_display_unit: bool = True,
 ) -> str:
     """
-    DEPRECATED: Legacy format_currency function for backward compatibility.
-
-    This function uses the old parameter names (currency="LACS" instead of currency_code="INR").
-    Use format_currency() with currency_code parameter instead.
-
-    Args:
-        amount: Amount to format
-        currency: Unit type (LACS, CRORES) - legacy parameter
-        locale: Locale for formatting (unused)
-
-    Returns:
-        Formatted currency string
+    Full currency formatting (larger decimal precision).
     """
-    if amount is None:
-        return "₹0"
-
-    try:
-        amount_float = float(amount)
-
-        # Map legacy currency parameter to proper formatting
-        if currency.upper() in ["LACS", "LAKHS", "LAC"]:
-            formatted = f"₹{amount_float:,.2f}L"
-        elif currency.upper() in ["CRORES", "CRORE", "CR"]:
-            formatted = f"₹{amount_float:,.2f}Cr"
-        else:
-            formatted = f"₹{amount_float:,.2f}"
-
-        return formatted
-
-    except Exception as e:
-        logger.error(f"Error formatting currency: {e}")
-        return f"₹{amount}"
+    return format_currency(amount, currency, value_is_display_unit=value_is_display_unit, decimals=2)
 

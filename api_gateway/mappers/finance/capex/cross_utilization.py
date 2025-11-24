@@ -8,6 +8,7 @@ Following the established pattern:
 """
 
 from typing import List
+from decimal import Decimal
 
 from core_platform.entities.finance import (
     CrossUtilizationRequest,
@@ -17,9 +18,11 @@ from api_gateway.contracts.v1.finance.capex.cross_utilization import (
     CrossUtilizationRequestResponse,
     AllocationResponse
 )
+from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
+from core_platform.utils.currency_utils import normalize_unit
 
 
-class CrossUtilizationMapper:
+class CrossUtilizationMapper(BaseDisplayMapper):
     """Maps cross-utilization entities to response contracts"""
 
     @staticmethod
@@ -33,18 +36,43 @@ class CrossUtilizationMapper:
         Returns:
             AllocationResponse instance
         """
+        display_unit = normalize_unit('Lacs')
+        currency_code = "INR"
+        allocated_fields = CrossUtilizationMapper.build_amount_fields(
+            "allocated_amount",
+            amount_abs=Decimal(str(allocation.allocated_amount or 0)),
+            currency_unit=display_unit,
+        )
+        donor_available_fields = CrossUtilizationMapper.build_amount_fields(
+            "donor_available_budget",
+            amount_abs=Decimal(str(allocation.donor_available_budget or 0)),
+            currency_unit=display_unit,
+        )
+        allocated_display_value = allocated_fields.get("allocated_amount_display_value")
+        donor_display_value = donor_available_fields.get("donor_available_budget_display_value")
+
         return AllocationResponse(
             id=allocation.id,
             donor_budget_id=allocation.donor_budget_id,
             allocated_amount=allocation.allocated_amount,
-            allocated_amount_display=f"₹{allocation.allocated_amount:,.2f}" if allocation.allocated_amount else None,
+            allocated_amount_display=CrossUtilizationMapper.format_currency(
+                float(allocated_display_value),
+                currency=currency_code,
+                value_is_display_unit=True,
+            ) if allocated_display_value is not None else None,
             status=allocation.status,
             allocated_by=allocation.allocated_by,
             donor_name=allocation.donor_name,
             donor_code=allocation.donor_code,
             donor_available_budget=allocation.donor_available_budget,
-            donor_available_budget_display=f"₹{allocation.donor_available_budget:,.2f}" if allocation.donor_available_budget else None,
-            created_at=allocation.created_at
+            donor_available_budget_display=CrossUtilizationMapper.format_currency(
+                float(donor_display_value),
+                currency=currency_code,
+                value_is_display_unit=True,
+            ) if donor_display_value is not None else None,
+            created_at=allocation.created_at,
+            **allocated_fields,
+            **donor_available_fields,
         )
 
     @staticmethod
@@ -68,6 +96,20 @@ class CrossUtilizationMapper:
                 CrossUtilizationMapper.allocation_to_response(alloc)
                 for alloc in request.allocations
             ]
+        display_unit = normalize_unit('Lacs')
+        currency_code = "INR"
+        requested_fields = CrossUtilizationMapper.build_amount_fields(
+            "requested_amount",
+            amount_abs=Decimal(str(request.requested_amount or 0)),
+            currency_unit=display_unit,
+        )
+        total_allocated_fields = CrossUtilizationMapper.build_amount_fields(
+            "total_allocated",
+            amount_abs=Decimal(str(request.total_allocated or 0)),
+            currency_unit=display_unit,
+        )
+        requested_display_value = requested_fields.get("requested_amount_display_value")
+        total_allocated_display_value = total_allocated_fields.get("total_allocated_display_value")
 
         return CrossUtilizationRequestResponse(
             id=request.id,
@@ -80,15 +122,25 @@ class CrossUtilizationMapper:
             requesting_entity_id=request.requesting_entity_id,
             type=request.type,
             requested_amount=request.requested_amount,
-            requested_amount_display=f"₹{request.requested_amount:,.2f}" if request.requested_amount else None,
+            requested_amount_display=CrossUtilizationMapper.format_currency(
+                float(requested_display_value),
+                currency=currency_code,
+                value_is_display_unit=True,
+            ) if requested_display_value is not None else None,
             total_allocated=request.total_allocated,
-            total_allocated_display=f"₹{request.total_allocated:,.2f}" if request.total_allocated else None,
+            total_allocated_display=CrossUtilizationMapper.format_currency(
+                float(total_allocated_display_value),
+                currency=currency_code,
+                value_is_display_unit=True,
+            ) if total_allocated_display_value is not None else None,
             justification=request.justification,
             status=request.status,
             initiated_by=request.initiated_by,
             created_at=request.created_at,
             updated_at=request.updated_at,
-            allocations=allocations
+            allocations=allocations,
+            **requested_fields,
+            **total_allocated_fields,
         )
 
     @staticmethod

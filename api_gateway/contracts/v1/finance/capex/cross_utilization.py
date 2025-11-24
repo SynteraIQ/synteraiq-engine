@@ -116,12 +116,36 @@ class AllocationResponse(BaseModel):
     donor_budget_id: UUID
     allocated_amount: Decimal
     allocated_amount_display: Optional[str] = None  # Formatted: "₹1,234,567.89"
+    allocated_amount_abs: Optional[Decimal] = Field(
+        None,
+        description="Allocated amount converted to absolute rupees"
+    )
+    allocated_amount_display_value: Optional[Decimal] = Field(
+        None,
+        description="Allocated amount in display units (e.g., Lacs)"
+    )
+    allocated_amount_currency_unit: Optional[str] = Field(
+        None,
+        description="Display unit for allocated amount"
+    )
     status: str
     allocated_by: UUID
     donor_name: Optional[str] = None
     donor_code: Optional[str] = None
     donor_available_budget: Optional[Decimal] = None
     donor_available_budget_display: Optional[str] = None  # Formatted: "₹1,234,567.89"
+    donor_available_budget_abs: Optional[Decimal] = Field(
+        None,
+        description="Donor available budget converted to absolute rupees"
+    )
+    donor_available_budget_display_value: Optional[Decimal] = Field(
+        None,
+        description="Donor available budget in display units"
+    )
+    donor_available_budget_currency_unit: Optional[str] = Field(
+        None,
+        description="Display unit for donor available budget"
+    )
     created_at: datetime
 
     class Config:
@@ -142,8 +166,32 @@ class CrossUtilizationRequestResponse(BaseModel):
     type: str
     requested_amount: Decimal
     requested_amount_display: Optional[str] = None  # Formatted: "₹1,234,567.89"
+    requested_amount_abs: Optional[Decimal] = Field(
+        None,
+        description="Requested amount converted to absolute rupees"
+    )
+    requested_amount_display_value: Optional[Decimal] = Field(
+        None,
+        description="Requested amount in display units"
+    )
+    requested_amount_currency_unit: Optional[str] = Field(
+        None,
+        description="Display unit for requested amount"
+    )
     total_allocated: Decimal
     total_allocated_display: Optional[str] = None  # Formatted: "₹1,234,567.89"
+    total_allocated_abs: Optional[Decimal] = Field(
+        None,
+        description="Total allocated amount converted to absolute rupees"
+    )
+    total_allocated_display_value: Optional[Decimal] = Field(
+        None,
+        description="Total allocated amount in display units"
+    )
+    total_allocated_currency_unit: Optional[str] = Field(
+        None,
+        description="Display unit for total allocated amount"
+    )
     justification: Optional[str] = None
     status: str
     initiated_by: UUID
