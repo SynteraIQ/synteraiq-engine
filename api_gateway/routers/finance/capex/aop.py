@@ -14,6 +14,7 @@ Endpoints:
 from typing import Optional, Dict, Any
 from uuid import UUID
 from fastapi import APIRouter, Query, File, UploadFile, Form, Depends
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.service_handler import ServiceHandler
@@ -208,6 +209,84 @@ async def get_project_insights(
             message="An unexpected error occurred while calculating insights",
             code="INTERNAL_ERROR"
         )
+
+
+@router.get("/projects/export")
+async def export_projects(
+    playbook_slug: str,
+    ctx: ResolvedContext = Depends(resolve_context),
+    # Filters (same as list endpoint)
+    fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
+    department_id: Optional[UUID] = Query(None, description="Filter by department"),
+    status: Optional[str] = Query(None, description="Filter by status"),
+    type: Optional[str] = Query(None, description="Filter by project type"),
+    priority: Optional[str] = Query(None, description="Filter by priority"),
+    # Search
+    search_term: Optional[str] = Query(None, description="Search in name, project_no, description"),
+    # Sorting
+    sort_by: Optional[str] = Query("created_at", description="Sort field"),
+    sort_order: Optional[str] = Query("asc", description="Sort order: asc, desc"),
+    # Authentication only - READ is public to all authenticated users
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> StreamingResponse:
+    """
+    Export AOP projects to Excel.
+
+    Exports ALL matching projects (no pagination limit) with dynamic fiscal year columns.
+    """
+    from fastapi.responses import JSONResponse
+    from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
+    from core_platform.services.finance.capex.aop.aop_export_service import AOPExportService
+
+    handler = ServiceHandler(session, current_user)
+
+    try:
+        logger.info(f"Exporting AOP projects: playbook={playbook_slug}, search={search_term}")
+
+        # Fetch ALL projects (no pagination)
+        result = await handler.execute_service(
+            service_class=AOPProjectService,
+            method_name="list_projects",
+            account_id=current_user.account_id,
+            workspace_id=ctx.workspace_id,
+            search=search_term,
+            department_id=department_id,
+            status=status,
+            project_type=type,
+            priority=priority,
+            fiscal_year=fiscal_year,
+            limit=10000,
+            offset=0,
+            sort_by=sort_by,
+            sort_order=sort_order
+        )
+
+        if not result.success:
+            return JSONResponse(status_code=400, content={"success": False, "message": result.message})
+
+        projects = result.data.get('items', [])
+        if not projects:
+            return JSONResponse(status_code=400, content={"success": False, "message": "No projects to export"})
+
+        # Transform entities via mapper
+        transformed = [AOPMapper.to_project_response(p).model_dump() for p in projects]
+
+        # Generate Excel via service
+        output = AOPExportService.generate_excel(transformed)
+        filename = AOPExportService.get_export_filename()
+
+        logger.info(f"✅ Exported {len(transformed)} projects to {filename}")
+
+        return StreamingResponse(
+            output,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename={filename}"}
+        )
+
+    except Exception as e:
+        logger.error(f"Export error: {str(e)}", exc_info=True)
+        return JSONResponse(status_code=500, content={"success": False, "message": "Export failed"})
 
 
 @router.get("/projects/{project_id}")
