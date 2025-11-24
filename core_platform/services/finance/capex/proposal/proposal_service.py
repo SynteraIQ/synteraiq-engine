@@ -1086,10 +1086,17 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         explicit_fields = {
             'name', 'description', 'amount', 'category', 'priority', 'justification',
             'account_id', 'workspace_id', 'aop_project_id', 'department_id',
-            'status', 'proposal_no', 'fiscal_year', 'created_by', 'currency'
+            'status', 'proposal_no', 'fiscal_year', 'created_by', 'currency',
+            # Dual-value helper fields should not be passed to the ORM constructor
+            'total_budget_abs', 'total_budget_display_value', 'total_budget_currency_unit',
+            'budget_available_abs', 'budget_available_display_value', 'budget_available_currency_unit',
+            'budget_reserved_abs', 'budget_reserved_display_value', 'budget_reserved_currency_unit',
+            'budget_allocated_abs', 'budget_allocated_display_value', 'budget_allocated_currency_unit',
         }
-        filtered_additional = {k: v for k, v in additional_data.items()
-                             if k not in explicit_fields}
+        filtered_additional = {
+            k: v for k, v in additional_data.items()
+            if k not in explicit_fields
+        }
 
         # Store cross_util_initiator_selections directly (frontend already sends in account currency unit)
         # All monetary values (amount, budget_shortfall, initiator_selections.amount) are in same unit
