@@ -116,14 +116,12 @@ class ChatResponse:
         actions: Optional[List[Dict[str, Any]]] = None,
         metadata: Optional[Dict[str, Any]] = None,
         dynamic_components: Optional[List[Dict[str, Any]]] = None,
-        applied_filters: Optional[Dict[str, Any]] = None,
     ):
         self.message = message
         self.suggestions = suggestions or []
         self.actions = actions or []
         self.metadata = metadata or {}
         self.dynamic_components = dynamic_components or []
-        self.applied_filters = applied_filters
 
 
 class ChatService(BaseService):
@@ -313,9 +311,6 @@ class ChatService(BaseService):
         # Extract dynamic_components from response attribute, not metadata
         dynamic_components = response.dynamic_components or response_metadata.pop("dynamic_components", [])
 
-        # Extract applied_filters if present (from agent result or metadata)
-        applied_filters = response.applied_filters or response_metadata.pop("applied_filters", None)
-
         response_metadata.update({
             "suggestions": response.suggestions,
             "actions": response.actions,
@@ -327,10 +322,6 @@ class ChatService(BaseService):
             "metadata": response_metadata,
             "dynamic_components": dynamic_components,
         }
-
-        # Only add applied_filters if it exists and is non-empty
-        if applied_filters:
-            result["applied_filters"] = applied_filters
 
         return result
 
@@ -643,16 +634,12 @@ class ChatService(BaseService):
                 }
             )
         if agent_result:
-            # Include applied_filters in metadata if available
             metadata = agent_result.metadata or {}
-            if agent_result.applied_filters:
-                metadata["applied_filters"] = agent_result.applied_filters
 
             return ChatResponse(
                 message=agent_result.message,
                 metadata=metadata,
                 dynamic_components=agent_result.dynamic_components or [],
-                applied_filters=agent_result.applied_filters,
             )
         return None
 

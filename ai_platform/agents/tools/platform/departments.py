@@ -33,7 +33,6 @@ class ListDepartmentsOutput(ToolOutput):
     total_count: int = 0
     metadata: Dict[str, Any] = Field(default_factory=dict)
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListDepartmentsTool(BaseTool):
@@ -119,7 +118,6 @@ class GetDepartmentDetailOutput(ToolOutput):
     sub_departments: List[Dict[str, Any]] = Field(default_factory=list)
     member_count: int = 0
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetDepartmentDetailTool(BaseTool):
@@ -182,7 +180,8 @@ class GetDepartmentDetailTool(BaseTool):
 
 class GetDepartmentMembersInput(ToolInput):
     """Input for getting department members."""
-    department_id: UUID
+    department_id: Optional[UUID] = None
+    department_name: Optional[str] = None
     include_sub_departments: bool = False
 
 
@@ -191,13 +190,12 @@ class GetDepartmentMembersOutput(ToolOutput):
     members: List[Dict[str, Any]] = Field(default_factory=list)
     total_count: int = 0
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetDepartmentMembersTool(BaseTool):
     """Get all members of a department."""
     name = "get_department_members"
-    description = "Get all members of a department"
+    description = "Get all members of a department by name or ID"
     required_permissions = ("departments.read", "users.read")
     input_model = GetDepartmentMembersInput
     output_model = GetDepartmentMembersOutput
@@ -206,8 +204,13 @@ class GetDepartmentMembersTool(BaseTool):
         self._service = department_service
 
     async def run(self, payload: GetDepartmentMembersInput, context: ToolContext) -> GetDepartmentMembersOutput:
+        if not payload.department_id and not payload.department_name:
+            raise ToolExecutionError("department_id or department_name required", code="MISSING_IDENTIFIER")
+
         result = await self._service.get_department_members_with_result(
             department_id=payload.department_id,
+            department_name=payload.department_name,
+            account_id=context.account_id,
             include_sub_departments=payload.include_sub_departments
         )
 

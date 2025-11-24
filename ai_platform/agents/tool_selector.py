@@ -281,23 +281,9 @@ class ToolSelector:
                 return None
 
             payload = selection_data.get("payload", {})
-            confidence = selection_data.get("confidence", 0.5)
-            reasoning = selection_data.get("reasoning", "")
+            confidence = selection_data.get("confidence", 0.9)
 
-            # Skip if confidence too low
-            if confidence < 0.5:
-                logger.info(
-                    f"Tool selection confidence too low: {confidence}",
-                    extra={
-                        "tool_name": tool_name,
-                        "confidence": confidence,
-                        "reasoning": reasoning,
-                        "user_id": str(context.user_id),
-                    }
-                )
-                return None
-
-            # Validate tool exists
+            # Find tool by name
             tool = next((t for t in available_tools if t.name == tool_name), None)
             if not tool:
                 logger.warning(
@@ -306,38 +292,15 @@ class ToolSelector:
                         "selected_tool": tool_name,
                         "available_tools": [t.name for t in available_tools],
                         "user_id": str(context.user_id),
-                        "reasoning": reasoning,
                     }
                 )
                 return None
-
-            # Validate payload against tool's input schema
-            try:
-                validated_payload = tool.input_model.model_validate(payload)
-                # Use validated payload (handles defaults, type coercion, etc.)
-                payload = validated_payload.model_dump(exclude_unset=True)
-            except Exception as e:
-                logger.warning(
-                    f"Tool payload validation failed: {e}",
-                    extra={
-                        "tool_name": tool_name,
-                        "payload": payload,
-                        "error": str(e),
-                        "user_id": str(context.user_id),
-                        "input_schema": tool.input_model.model_json_schema(),
-                    }
-                )
-                # Try to fix common issues
-                # If validation fails, log but still try to proceed with original payload
-                # The tool's run() method will handle validation errors
-                pass
 
             logger.info(
                 f"✅ LLM selected tool: {tool_name}",
                 extra={
                     "tool_name": tool_name,
                     "confidence": confidence,
-                    "reasoning": reasoning,
                     "user_id": str(context.user_id),
                     "message_preview": message[:100],
                 }
@@ -361,66 +324,48 @@ class ToolSelector:
         tool_descriptions: List[Dict[str, Any]],
         context: ToolContext
     ) -> str:
-        """Build system prompt for tool selection."""
+        """Build minimal system prompt for tool selection."""
 
-        # Format tools for prompt
+        # Format tools for prompt - minimal descriptions
         tools_section = []
         for tool_info in tool_descriptions:
+            # Only include essential fields from schema
+            schema = tool_info['input_schema']
+            required_params = schema.get('required', [])
+            properties = schema.get('properties', {})
+
+            # Build simple param list
+            params = []
+            for prop_name in required_params:
+                if prop_name in properties:
+                    prop_desc = properties[prop_name].get('description', prop_name)
+                    params.append(f"{prop_name} ({prop_desc})")
+
+            param_text = ", ".join(params) if params else "no required params"
+
             tools_section.append(
-                f"- **{tool_info['name']}**: {tool_info['description']}\n"
-                f"  Input schema: {json.dumps(tool_info['input_schema'], indent=2)}"
+                f"- {tool_info['name']}: {tool_info['description']} [{param_text}]"
             )
 
-        tools_text = "\n\n".join(tools_section)
+        tools_text = "\n".join(tools_section)
 
-        # Add context hints
-        context_hints = []
-        if context.workspace_id:
-            context_hints.append(f"- Workspace ID: {context.workspace_id}")
-        if context.row_context:
-            current_module = context.row_context.get("current_module")
-            if current_module:
-                context_hints.append(f"- Current module: {current_module}")
-            agent_type = context.row_context.get("agent_type")
-            if agent_type:
-                context_hints.append(f"- Agent type: {agent_type}")
-
-        context_text = "\n".join(context_hints) if context_hints else "None"
-
-        prompt = f"""You are a tool selection assistant. Your task is to select the most appropriate tool to handle the user's request.
+        prompt = f"""You are a tool selector. Choose the most appropriate tool and extract all required parameters from the user's message.
 
 Available Tools:
 {tools_text}
 
-Context:
-{context_text}
-
 Instructions:
-1. Analyze the user's message semantically (don't rely on exact keyword matches)
-2. Select the tool that best matches the intent, even if the wording is different
-3. Extract parameters from the message according to the tool's input schema
-4. Set confidence score based on how well the tool matches the request (0.0 to 1.0)
-5. Provide a brief reasoning for your selection
+1. Select the tool that best matches the user's intent
+2. Extract ALL required parameters from the message (shown in brackets above)
+3. If a required parameter is not in the message, use a sensible default or current value
+4. Return confidence 0.0-1.0 based on match quality
 
-If no tool matches the request well (confidence < 0.5), return null for tool_name.
-
-CRITICAL: You MUST return ONLY valid JSON. No markdown, no code blocks, no explanatory text. Just the raw JSON object.
-
-Response Format (JSON):
+Response format:
 {{
-    "tool_name": "name_of_tool" or null,
-    "payload": {{"param1": "value1", ...}},
-    "confidence": 0.0-1.0,
-    "reasoning": "Brief explanation"
-}}
+    "tool_name": "tool_name" or null,
+    "payload": {{"param": "value"}},
+    "confidence": 0.9
+}}"""
 
-Remember: Return ONLY the JSON object, nothing else. Ensure all strings are properly quoted, all commas are present, and all braces are closed.
-
-Examples:
-- User: "show me active users" → {{"tool_name": "list_users", "payload": {{"status": "active"}}, "confidence": 0.9}}
-- User: "who are the employees in Engineering?" → {{"tool_name": "list_users", "payload": {{"department_name": "Engineering"}}, "confidence": 0.85}}
-- User: "what proposals are pending?" → {{"tool_name": "list_proposals", "payload": {{"status": "pending_approval"}}, "confidence": 0.9}}
-- User: "hello" → {{"tool_name": null, "payload": {{}}, "confidence": 0.0, "reasoning": "Greeting, no tool needed"}}
-"""
         return prompt
 

@@ -33,7 +33,7 @@ PROJECT_BUDGET_PATTERNS: Sequence[str] = (
 
 
 class GetBudgetSummaryInput(ToolInput):
-    fiscal_year: int
+    fiscal_year: Optional[int] = None
     department_id: Optional[UUID] = None
     budget_type: str = "capex"
     page: int = 1
@@ -61,9 +61,12 @@ class GetBudgetSummaryTool(BaseTool):
         self._budget_service = budget_service
 
     async def run(self, payload: GetBudgetSummaryInput, context: ToolContext) -> GetBudgetSummaryOutput:
+        # Default fiscal_year to current year if not provided
+        fiscal_year = payload.fiscal_year or datetime.utcnow().year
+
         result = await self._budget_service.list_budget_allocations(
             account_id=context.account_id,
-            fiscal_year=payload.fiscal_year,
+            fiscal_year=fiscal_year,
             department_id=payload.department_id,
             budget_type=payload.budget_type,
             page=payload.page,
@@ -96,31 +99,16 @@ class GetBudgetSummaryTool(BaseTool):
                         "total_available": summary.get("total_available"),
                         "currency": summary.get("currency", "INR"),
                     },
+                    enableRowChat=False,
                 )
             )
 
-        # Capture applied filters for UI display - only when useful for refinement
-        applied_filters = {}
-        filter_count = 0
-
-        if payload.fiscal_year:
-            applied_filters["fiscal_year"] = payload.fiscal_year
-            filter_count += 1
-        if payload.department_id:
-            applied_filters["department_id"] = str(payload.department_id)
-            filter_count += 1
-        if payload.budget_type and payload.budget_type != "capex":
-            applied_filters["budget_type"] = payload.budget_type
-            filter_count += 1
-
-        # Only return applied_filters if there are 2+ filters (useful for refinement)
         return GetBudgetSummaryOutput(
             allocations=allocations,
             summary=summary,
             total_count=total_count,
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
-            applied_filters=applied_filters if len(applied_filters) >= 2 else None,
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
@@ -160,7 +148,6 @@ class GetProjectBudgetOutput(ToolOutput):
     total_matches: int
     query: str
     metadata: Dict[str, Any] = {}
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetProjectBudgetTool(BaseTool):
@@ -205,22 +192,12 @@ class GetProjectBudgetTool(BaseTool):
         matched_projects = [project_to_summary(p) for p in projects if matches(p)]
         primary_project = matched_projects[0] if matched_projects else (project_to_summary(projects[0]) if projects else None)
 
-        # Capture applied filters for UI display
-        applied_filters = {
-            k: v for k, v in {
-                "project_name": payload.project_name,
-                "status": payload.status,
-                "fiscal_year": payload.fiscal_year,
-            }.items() if v is not None
-        }
-
         return GetProjectBudgetOutput(
             primary_project=primary_project,
             candidates=matched_projects[:10],
             total_matches=len(matched_projects) if matched_projects else len(projects),
             query=payload.project_name,
             metadata=result.metadata or {},
-            applied_filters=applied_filters if applied_filters else None,
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
@@ -272,7 +249,6 @@ class GetDepartmentBudgetOutput(ToolOutput):
     totals: Dict[str, Any]
     total_projects: int
     metadata: Dict[str, Any] = {}
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetDepartmentBudgetTool(BaseTool):
@@ -381,7 +357,6 @@ class ListWorkspaceProjectsOutput(ToolOutput):
     projects: List[Dict[str, Any]]
     total: int
     metadata: Dict[str, Any] = {}
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListWorkspaceProjectsTool(BaseTool):
@@ -453,7 +428,6 @@ class GetWorkspaceBudgetSummaryInput(ToolInput):
 class GetWorkspaceBudgetSummaryOutput(ToolOutput):
     summary: Dict[str, Any]
     metadata: Dict[str, Any] = {}
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetWorkspaceBudgetSummaryTool(BaseTool):
@@ -537,7 +511,6 @@ class GetAOPUploadHistoryOutput(ToolOutput):
     total_count: int
     pagination: Dict[str, Any]
     metadata: Dict[str, Any] = {}
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetAOPUploadHistoryTool(BaseTool):

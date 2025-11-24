@@ -28,7 +28,6 @@ class ListBudgetMovementsOutput(ToolOutput):
     movements: List[Dict[str, Any]]
     total: int
     metadata: Dict[str, Any] = {}
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListBudgetMovementsTool(BaseTool):

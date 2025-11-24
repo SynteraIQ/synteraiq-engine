@@ -54,7 +54,6 @@ class SearchDefaults:
     # Response metadata keys
     META_KEYS = {
         "PAGINATION": "pagination",
-        "APPLIED_FILTERS": "applied_filters",
         "SEARCH_TIME_MS": "search_time_ms",
         "TOTAL_COUNT": "total_count",
         "HAS_MORE": "has_more",

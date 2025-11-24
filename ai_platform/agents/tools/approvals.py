@@ -40,7 +40,6 @@ class ListApprovalsOutput(ToolOutput):
     total: int
     metadata: Dict[str, Any] = {}
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListApprovalsTool(BaseTool):
@@ -115,44 +114,11 @@ class ListApprovalsTool(BaseTool):
                 )
             )
 
-        # Capture applied filters for UI display - only when useful for refinement
-        # Don't show filters for simple queries (e.g., "my pending approvals" = just my_approvals)
-        # Only show when there are multiple filters or when it adds value
-        applied_filters = {}
-        filter_count = 0
-
-        if payload.category:
-            applied_filters["category"] = payload.category
-            filter_count += 1
-        if payload.search_term:
-            applied_filters["search"] = payload.search_term
-            filter_count += 1
-        # Only include status if it's user-friendly and not redundant with my_approvals
-        if payload.status and not payload.my_approvals:
-            # Map internal status back to user-friendly terms
-            status_lower = payload.status.lower()
-            if status_lower == "running":
-                applied_filters["status"] = "pending"
-            elif status_lower in ("completed", "approved"):
-                applied_filters["status"] = "approved"
-            elif status_lower in ("failed", "rejected"):
-                applied_filters["status"] = "rejected"
-            else:
-                applied_filters["status"] = payload.status
-            filter_count += 1
-
-        # Only include my_approvals if there are other filters (otherwise it's obvious from context)
-        if payload.my_approvals and filter_count > 0:
-            applied_filters["my_approvals"] = True
-
-        # Only return applied_filters if there are 2+ filters (useful for refinement)
-        # or if there's a search term (users might want to clear it)
         return ListApprovalsOutput(
             items=items,
             total=data.get("total", 0),
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
-            applied_filters=applied_filters if len(applied_filters) >= 2 or payload.search_term else None,
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:

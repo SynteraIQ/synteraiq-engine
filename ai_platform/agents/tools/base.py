@@ -47,9 +47,6 @@ class ToolInput(BaseModel):
 class ToolOutput(BaseModel):
     """Base class for tool response payloads."""
 
-    # Optional field for applied filters (for UI feedback)
-    applied_filters: Optional[Dict[str, Any]] = Field(default=None, description="Filters applied to this result")
-
 
 class ToolContext(BaseModel):
     """

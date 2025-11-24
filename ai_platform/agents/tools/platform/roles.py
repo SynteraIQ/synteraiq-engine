@@ -38,7 +38,6 @@ class ListRolesOutput(ToolOutput):
     total_count: int = Field(default=0)
     metadata: Dict[str, Any] = Field(default_factory=dict)
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListRolesTool(BaseTool):
@@ -86,25 +85,11 @@ class ListRolesTool(BaseTool):
                     )
                 )
 
-            # Capture applied filters for UI display - only when useful for refinement
-            applied_filters = {}
-            filter_count = 0
-            
-            if payload.scope:
-                applied_filters["scope"] = payload.scope
-                filter_count += 1
-            if payload.search_term:
-                applied_filters["search"] = payload.search_term  # Use "search" for consistency
-                filter_count += 1
-            
-            # Only return applied_filters if there are 2+ filters (useful for refinement)
-            # or if there's a search term (users might want to clear it)
             return ListRolesOutput(
                 roles=roles_data,
                 total_count=total_count,
                 metadata=result.metadata or {},
                 dynamic_components=dynamic_components,
-                applied_filters=applied_filters if len(applied_filters) >= 2 or payload.search_term else None,
             )
 
         except ToolExecutionError:
@@ -156,7 +141,6 @@ class GetRoleDetailOutput(ToolOutput):
     user_count: int = Field(default=0)
     metadata: Dict[str, Any] = Field(default_factory=dict)
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetRoleDetailTool(BaseTool):
@@ -267,7 +251,6 @@ class GetUserRolesOutput(ToolOutput):
     effective_permissions: List[str] = Field(default_factory=list)
     metadata: Dict[str, Any] = Field(default_factory=dict)
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class GetUserRolesTool(BaseTool):

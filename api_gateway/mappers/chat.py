@@ -66,9 +66,6 @@ class ChatMapper:
 
         session_value = session_id or metadata.pop("session_id", None)
 
-        # Extract applied_filters from response_data or metadata
-        applied_filters = response_data.get("applied_filters") or metadata.pop("applied_filters", None)
-
         final_response = {
             "success": True,
             "response": {
@@ -78,7 +75,6 @@ class ChatMapper:
                 "agent": agent_type,
                 "metadata": metadata,
                 "dynamic_components": dynamic_components,
-                "applied_filters": applied_filters,  # Added for filter chips
             },
             "session_id": session_value
         }

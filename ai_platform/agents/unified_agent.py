@@ -105,21 +105,18 @@ class UnifiedAgent:
             rendered = tool.render_result(raw_result)
             if rendered:
                 dynamic_components = raw_result.get("dynamic_components", [])
-                applied_filters = raw_result.get("applied_filters")
                 logger.info(
                     f"🎯 UNIFIED_AGENT: Creating AgentHandleResult with dynamic_components",
                     extra={
                         "tool_name": tool.name,
                         "dynamic_components_extracted": dynamic_components,
                         "dynamic_components_count": len(dynamic_components) if isinstance(dynamic_components, list) else 0,
-                        "applied_filters": applied_filters,
                     }
                 )
                 return AgentHandleResult(
                     message=rendered,
                     metadata={"tool": tool.name, "auto_generated": True, "agent": "unified"},
                     dynamic_components=dynamic_components,
-                    applied_filters=applied_filters,
                 )
         return None
 

@@ -30,7 +30,6 @@ class ListAOPProjectsOutput(ToolOutput):
     items: List[Dict[str, Any]]
     total: int
     metadata: Dict[str, Any] = Field(default_factory=dict)
-    applied_filters: Optional[Dict[str, Any]] = None
 
 
 class ListAOPProjectsTool(BaseTool):
@@ -66,27 +65,10 @@ class ListAOPProjectsTool(BaseTool):
         data = result.data or {}
         items = [project_to_summary(project) for project in data.get("items", [])]
 
-        # Capture applied filters for UI display - only when useful for refinement
-        applied_filters = {}
-        filter_count = 0
-
-        if payload.search_term:
-            applied_filters["search"] = payload.search_term  # Use "search" for consistency
-            filter_count += 1
-        if payload.fiscal_year:
-            applied_filters["fiscal_year"] = payload.fiscal_year
-            filter_count += 1
-        if payload.department_id:
-            applied_filters["department_id"] = str(payload.department_id)
-            filter_count += 1
-
-        # Only return applied_filters if there are 2+ filters (useful for refinement)
-        # or if there's a search term (users might want to clear it)
         return ListAOPProjectsOutput(
             items=items,
             total=data.get("total", len(items)),
             metadata=result.metadata or {},
-            applied_filters=applied_filters if len(applied_filters) >= 2 or payload.search_term else None,
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
@@ -120,7 +102,6 @@ class GetAOPProjectStatusSummaryInput(ToolInput):
 class GetAOPProjectStatusSummaryOutput(ToolOutput):
     summary: Dict[str, Any]
     metadata: Dict[str, Any] = {}
-    applied_filters: Optional[Dict[str, Any]] = None
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
@@ -209,26 +190,10 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
                 )
             )
 
-        # Capture applied filters - only when useful for refinement
-        applied_filters = {}
-        filter_count = 0
-
-        if fiscal_year:
-            applied_filters["fiscal_year"] = fiscal_year
-            filter_count += 1
-        if payload.department_filter:
-            applied_filters["department_filter"] = payload.department_filter
-            filter_count += 1
-        if payload.status_filter:
-            applied_filters["status_filter"] = payload.status_filter
-            filter_count += 1
-
-        # Only return applied_filters if there are 2+ filters (useful for refinement)
         return GetAOPProjectStatusSummaryOutput(
             summary=data,
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
-            applied_filters=applied_filters if len(applied_filters) >= 2 else None,
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
