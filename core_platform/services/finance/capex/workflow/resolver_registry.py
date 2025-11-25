@@ -269,6 +269,91 @@ class DonorDepartmentsResolver:
         return users
 
 
+class SimpleRoleResolver:
+    """
+    Resolves approver by role only (no department or context constraints).
+
+    Example: Any user with REVIEWER role
+    - business_role_code: "REVIEWER"
+    - No department filter
+    - No account-level constraint
+
+    Returns all users with this role (first match used for approval).
+    Use this for simple, non-contextual approvals.
+    """
+
+    def can_resolve(self, context: Dict[str, Any]) -> bool:
+        """
+        Check if this resolver can handle the given context.
+
+        Args:
+            context: Resolution context
+
+        Returns:
+            True if all required context is available
+        """
+        required = ["account_id", "business_role_code"]
+        return all(key in context and context[key] is not None for key in required)
+
+    async def resolve(
+        self,
+        session: AsyncSession,
+        context: Dict[str, Any]
+    ) -> List[User]:
+        """
+        Find any approver with given role (no department filter).
+
+        Required context:
+            - account_id: UUID
+            - business_role_code: str
+
+        Returns:
+            List of Users with this role (may be multiple)
+        """
+        account_id = context.get("account_id")
+        business_role_code = context.get("business_role_code")
+
+        if not all([account_id, business_role_code]):
+            logger.warning(f"Missing required context for SimpleRoleResolver: {context}")
+            return []
+
+        # Find business role
+        business_role_repo = BusinessRoleRepository(session)
+        role = await business_role_repo.find_by_code(
+            account_id=account_id,
+            code=business_role_code,
+            playbook_id=None
+        )
+
+        if not role:
+            logger.warning(f"Business role {business_role_code} not found")
+            return []
+
+        # Find all role maps for this role (no department/workspace filter)
+        role_map_repo = RoleMapRepository(session)
+        role_maps = await role_map_repo.find_by_role(
+            business_role_id=role.id,
+            account_id=account_id,
+            workspace_id=None,  # No workspace filter
+            department_id=None  # No department filter
+        )
+
+        if not role_maps:
+            logger.warning(f"No role maps found for {business_role_code}")
+            return []
+
+        # Get all users
+        user_repo = UserRepository(session)
+        users = []
+        for role_map in role_maps:
+            user = await user_repo.get_by_id(role_map.user_id)
+            if user:
+                users.append(user)
+
+        logger.info(f"✅ Resolved {len(users)} user(s) with role {business_role_code}")
+        return users
+
+
 class AccountResolver:
     """
     Resolves account-level approver (no department).
@@ -433,6 +518,23 @@ class ResolverRegistry:
 # ========== Auto-Registration ==========
 
 # Register built-in resolvers on module import
+ResolverRegistry.register(
+    code="role",
+    resolver=SimpleRoleResolver(),
+    metadata=ResolverMetadata(
+        code="role",
+        name="Role-based (Simple)",
+        description="Any user with this role (no department context required)",
+        scope="role",
+        required_context=["account_id", "business_role_code"],
+        use_cases=[
+            "Simple role-based approval",
+            "Non-contextual approvals",
+            "Generic approval steps"
+        ]
+    )
+)
+
 ResolverRegistry.register(
     code="source",
     resolver=RequestingDepartmentResolver(),

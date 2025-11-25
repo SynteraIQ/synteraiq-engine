@@ -954,6 +954,59 @@ class WorkflowSubmissionService(BaseService):
             )
         return inferred
 
+    def _generate_step_name(
+        self,
+        business_role: Optional[BusinessRole],
+        resolver_code: str,
+        level_config: Dict[str, Any],
+        level_idx: int
+    ) -> str:
+        """
+        Auto-generate a descriptive step name based on business role and resolver.
+
+        Format examples:
+        - "HOD Approval" (role resolver)
+        - "HOD (Requesting Department)" (source resolver)
+        - "HOD (Contributing Departments)" (donors resolver)
+        - "VP (Strategic)" (strategic resolver)
+
+        Args:
+            business_role: BusinessRole entity (if available)
+            resolver_code: Resolver code (role, source, donors, strategic)
+            level_config: Approval level configuration
+            level_idx: Level index (0-based)
+
+        Returns:
+            Generated step name
+        """
+        # 1. Check if user provided explicit name in level_config (respect user choice)
+        if level_config.get('name'):
+            return level_config['name']
+
+        # 2. Get role name (prefer entity name, fallback to code)
+        role_name = None
+        if business_role and business_role.name:
+            role_name = business_role.name
+        elif business_role and business_role.code:
+            role_name = business_role.code
+        else:
+            role_name = level_config.get('business_role_code', 'Approver')
+
+        # 3. Add resolver context suffix
+        resolver_suffix_map = {
+            'role': '',  # No suffix for simple role-based
+            'source': ' (Requesting Department)',
+            'donors': ' (Contributing Departments)',
+            'strategic': ' (Strategic)'
+        }
+
+        suffix = resolver_suffix_map.get(resolver_code, '')
+
+        # 4. Combine role + suffix
+        step_name = f"{role_name}{suffix}"
+
+        return step_name
+
     async def _get_donor_department_ids(self, proposal: CapExProposal) -> List[UUID]:
         """
         Extract donor department IDs from proposal's cross-util project selections.
@@ -1052,20 +1105,14 @@ class WorkflowSubmissionService(BaseService):
         # Store resolved users in metadata only (for tracking/debugging)
         # Permission checks happen at runtime based on assignment type
         step_id = f"{chain_id}_level_{level_idx + 1}"
-        # Ensure step_name is always a valid string (required by ApprovalStep Pydantic model)
-        # Use business role name if available, otherwise use level config name, otherwise fallback
-        raw_step_name = None
-        if business_role and business_role.name:
-            # Prefer business role name for better UX
-            raw_step_name = business_role.name
-        elif level_config.get('name'):
-            raw_step_name = level_config.get('name')
-
-        # Validate and set default if needed
-        if not raw_step_name or not isinstance(raw_step_name, str) or not raw_step_name.strip():
-            step_name = f'Level {level_idx + 1}: {business_role_code}' if business_role_code else f'Level {level_idx + 1}'
-        else:
-            step_name = raw_step_name.strip()
+        
+        # Auto-generate step name based on business role + resolver
+        step_name = self._generate_step_name(
+            business_role=business_role,
+            resolver_code=resolver_code,
+            level_config=level_config,
+            level_idx=level_idx
+        )
 
         # Build BusinessRoleAssignment (always, regardless of whether users were resolved)
         business_role_assignment = BusinessRoleAssignment(

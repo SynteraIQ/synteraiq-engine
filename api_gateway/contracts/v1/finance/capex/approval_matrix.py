@@ -18,9 +18,9 @@ class ApprovalLevelData(BaseModel):
     level: int = Field(..., ge=1, le=20, description="Sequential order (1-20)")
     business_role_id: UUID = Field(..., description="Business role identifier")
     business_role_code: Optional[str] = Field(None, description="Business role code (e.g., 'GM', 'VP')")
-    name: Optional[str] = Field(None, description="Human-readable step name (e.g., 'Source HOD Approval')")
+    name: Optional[str] = Field(None, description="Step name (auto-generated if not provided)")
     description: Optional[str] = Field(None, description="Step description")
-    resolver: Optional[str] = Field(None, description="Resolver type: 'source', 'donors', 'strategic'")
+    resolver: Optional[str] = Field(None, description="Resolver type: 'role', 'source', 'donors', 'strategic'")
     when: Optional[str] = Field(None, description="Execution condition (e.g., 'always', 'shortfall_exists')")
     approval_requirement: Optional[str] = Field(None, description="How many approvers required ('any'|'all')")
     sla_hours: Optional[int] = Field(None, ge=1, description="SLA in hours")
@@ -32,7 +32,7 @@ class ApprovalLevelData(BaseModel):
     def validate_resolver(cls, v):
         """Validate resolver type if provided."""
         if v is not None:
-            valid_resolvers = ['source', 'donors', 'strategic']
+            valid_resolvers = ['role', 'source', 'donors', 'strategic']
             if v not in valid_resolvers:
                 raise ValueError(f"Resolver must be one of: {', '.join(valid_resolvers)}")
         return v
