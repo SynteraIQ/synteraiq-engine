@@ -440,7 +440,7 @@ class CrossUtilWorkflowGenerator:
             "step_type": "spg_allocation",
             "step_name": level_config.get("name", "Approval Step"),  # From matrix config
             "business_role_code": level_config.get("business_role_code", "SPG"),
-            "resolver": level_config.get("resolver", "account"),  # SPG is account-level
+            "resolver": level_config.get("resolver", "strategic"),  # SPG is strategic-level
             "status": "pending",
             "conditional": True,
             "when": condition,  # Evaluated by ConditionEvaluator at runtime
@@ -494,7 +494,7 @@ class CrossUtilWorkflowGenerator:
         and resolved using the account resolver.
         """
         business_role_code = level_config.get("business_role_code")
-        resolver_code = level_config.get("resolver", "account")
+        resolver_code = level_config.get("resolver", "strategic")
 
         # Resolve senior approver using resolver registry
         approver = None

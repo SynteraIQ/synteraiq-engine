@@ -933,20 +933,21 @@ class WorkflowSubmissionService(BaseService):
     ) -> str:
         """
         Infer resolver based on business role scope.
+        Maps to new canonical resolver codes: source, donors, strategic.
         """
         if not business_role or not getattr(business_role, "scope", None):
-            return "account"
+            return "strategic"  # Default to strategic (central) level
 
         scope = (business_role.scope or "").lower()
         scope_map = {
-            "department": "department",
-            "project": "department",
-            "multi_department": "departments",
-            "account": "account",
-            "workspace": "account",
+            "department": "source",
+            "project": "source",
+            "multi_department": "donors",
+            "account": "strategic",
+            "workspace": "strategic",
         }
 
-        inferred = scope_map.get(scope, "account")
+        inferred = scope_map.get(scope, "strategic")
         if scope not in scope_map:
             logger.debug(
                 f"    ℹ️ Unmapped business role scope '{scope}' - defaulting resolver to '{inferred}'"
@@ -1082,7 +1083,7 @@ class WorkflowSubmissionService(BaseService):
         allows_delegation = level_config.get('can_delegate', level_config.get('allows_delegation', True))
 
         # For multi-department resolver, create one step per user (parallel)
-        if resolver_code == "departments" and users:
+        if resolver_code == "donors" and users:
             for user_idx, user in enumerate(users):
                 step_id = f"{chain_id}_level_{level_idx + 1}_user_{user_idx + 1}"
                 # Ensure step_name_with_user is always valid
