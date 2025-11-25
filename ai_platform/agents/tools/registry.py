@@ -19,6 +19,7 @@ from core_platform.services.core.department_service import DepartmentService
 from core_platform.services.core.workspace_service import WorkspaceService
 from core_platform.services.audit.event_store_service import EventStoreService
 from core_platform.services.finance.capex import BudgetQueryService, CapExProposalService
+from core_platform.services.finance.capex.budget.analytics_service import BudgetAnalyticsService
 from core_platform.services.finance.capex.approval.approval_query_service import ApprovalQueryService
 from core_platform.services.finance.capex.approval.approval_matrix_service import ApprovalMatrixService
 from core_platform.services.finance.capex.aop.aop_project_service import AOPProjectService
@@ -103,6 +104,7 @@ class ToolRegistry:
         # CapEx services
         proposal_service = CapExProposalService(session)
         budget_service = BudgetQueryService(session)
+        budget_analytics_service = BudgetAnalyticsService(session)
         approval_service = ApprovalQueryService(session)
         matrix_service = ApprovalMatrixService(
             matrix_repo=ApprovalMatrixRepository(session),
@@ -128,7 +130,7 @@ class ToolRegistry:
                 name=GetBudgetSummaryTool.name,
                 description=GetBudgetSummaryTool.description,
                 required_permissions=tuple(GetBudgetSummaryTool.required_permissions),
-                instance=GetBudgetSummaryTool(budget_service),
+                instance=GetBudgetSummaryTool(budget_analytics_service),
             ),
             GetProjectBudgetTool.name: ToolDescriptor(
                 name=GetProjectBudgetTool.name,

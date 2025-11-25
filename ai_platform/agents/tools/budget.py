@@ -10,6 +10,7 @@ from uuid import UUID
 
 from core_platform.dynamic_components import build_dynamic_component
 from core_platform.services.finance.capex import BudgetQueryService
+from core_platform.services.finance.capex.budget.analytics_service import BudgetAnalyticsService
 from core_platform.services.finance.capex.aop.aop_project_service import AOPProjectService
 from core_platform.services.finance.capex.aop.aop_upload_service import AOPUploadService
 from pydantic import Field
@@ -41,9 +42,9 @@ class GetBudgetSummaryInput(ToolInput):
 
 
 class GetBudgetSummaryOutput(ToolOutput):
-    allocations: List[Dict[str, Any]]
-    summary: Dict[str, Any]
-    total_count: int
+    departments: List[Dict[str, Any]]
+    totals: Dict[str, Any]
+    department_count: int
     metadata: Dict[str, Any] = {}
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
 
@@ -57,70 +58,66 @@ class GetBudgetSummaryTool(BaseTool):
     input_model = GetBudgetSummaryInput
     output_model = GetBudgetSummaryOutput
 
-    def __init__(self, budget_service: BudgetQueryService):
-        self._budget_service = budget_service
+    def __init__(self, analytics_service: BudgetAnalyticsService):
+        self._analytics_service = analytics_service
 
     async def run(self, payload: GetBudgetSummaryInput, context: ToolContext) -> GetBudgetSummaryOutput:
         # Default fiscal_year to current year if not provided
         fiscal_year = payload.fiscal_year or datetime.utcnow().year
 
-        result = await self._budget_service.list_budget_allocations(
+        # Call SAME service as API endpoint
+        result = await self._analytics_service.get_department_breakdown(
             account_id=context.account_id,
             fiscal_year=fiscal_year,
-            department_id=payload.department_id,
-            budget_type=payload.budget_type,
-            page=payload.page,
-            page_size=payload.page_size,
+            workspace_id=context.workspace_id,
+            sort_by="total_budget",
+            sort_order="desc",
+            limit=payload.page_size,
         )
 
         if not result.success:
             raise ToolExecutionError(
                 result.message,
-                code="BUDGET_SERVICE_ERROR",
-                details={"errors": result.errors, "status": getattr(result.status, "value", None)},
+                code="BUDGET_ANALYTICS_ERROR",
+                details={"errors": result.errors},
             )
 
         data = result.data or {}
-        allocations = data.get("allocations", [])
-        summary = data.get("summary", {})
-        total_count = data.get("total_count", len(allocations))
-        dynamic_components: List[Dict[str, Any]] = []
-        department_rows = _aggregate_department_allocations(allocations)
+        # Extract component-ready data (same as API!)
+        departments = data.get("departments", [])
+        totals = data.get("totals", {})
+        department_count = data.get("department_count", 0)
 
-        if department_rows:
+        dynamic_components: List[Dict[str, Any]] = []
+        if departments:
+            # Wrap in dynamic component for chat rendering
             dynamic_components.append(
                 build_dynamic_component(
                     component_type="department-budget-summary",
-                    data=department_rows,
-                    totals={
-                        "total_budget": summary.get("total_budget"),
-                        "total_allocated": summary.get("total_allocated"),
-                        "total_reserved": summary.get("total_reserved"),
-                        "total_available": summary.get("total_available"),
-                        "currency": summary.get("currency", "INR"),
-                    },
-                    enableRowChat=False,
+                    data=departments,  # Same data structure as API
+                    totals=totals,     # Same totals structure as API
+                    enableRowChat=True,  # Chat-specific feature
                 )
             )
 
         return GetBudgetSummaryOutput(
-            allocations=allocations,
-            summary=summary,
-            total_count=total_count,
+            departments=departments,
+            totals=totals,
+            department_count=department_count,
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
-        summary = result.get("summary") if isinstance(result, dict) else None
-        if not summary:
+        totals = result.get("totals") if isinstance(result, dict) else None
+        if not totals:
             return "I couldn't gather the budget summary for that request."
 
-        total_budget = summary.get("total_budget_display") or format_inr(summary.get("total_budget"))
-        total_allocated = summary.get("total_allocated_display") or format_inr(summary.get("total_allocated"))
-        total_reserved = summary.get("total_reserved_display") or format_inr(summary.get("total_reserved"))
-        total_available = summary.get("total_available_display") or format_inr(summary.get("total_available"))
-        total_count = result.get("total_count", 0)
+        total_budget = totals.get("total_budget_display") or format_inr(totals.get("total_budget", 0))
+        total_allocated = totals.get("total_allocated_display") or format_inr(totals.get("total_allocated", 0))
+        total_reserved = totals.get("total_reserved_display") or format_inr(totals.get("total_reserved", 0))
+        total_available = totals.get("total_available_display") or format_inr(totals.get("total_available", 0))
+        department_count = result.get("department_count", 0)
 
         lines = [
             "Here is the CapEx budget summary:",
@@ -128,7 +125,7 @@ class GetBudgetSummaryTool(BaseTool):
             f"• Allocated: {total_allocated}",
             f"• Reserved: {total_reserved}",
             f"• Available: {total_available}",
-            f"• Allocations reviewed: {total_count}",
+            f"• Departments: {department_count}",
         ]
 
         return "\n".join(lines)
@@ -561,42 +558,3 @@ class GetAOPUploadHistoryTool(BaseTool):
         if history is None:
             return "I couldn't retrieve the AOP upload history."
         return summarize_upload_history(history)
-
-
-def _aggregate_department_allocations(allocations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Aggregate allocation rows by department for summaries/components."""
-    if not allocations:
-        return []
-
-    department_totals: Dict[str, Dict[str, float]] = {}
-    for allocation in allocations:
-        department = allocation.get("department_name") or "Unassigned department"
-        bucket = department_totals.setdefault(
-            department,
-            {"total": 0.0, "allocated": 0.0, "reserved": 0.0, "available": 0.0, "count": 0},
-        )
-        bucket["total"] += float(allocation.get("total", 0) or 0)
-        bucket["allocated"] += float(allocation.get("allocated_amount", 0) or 0)
-        bucket["reserved"] += float(allocation.get("reserved", 0) or 0)
-        bucket["available"] += float(allocation.get("available_budget", 0) or 0)
-        bucket["count"] += 1
-
-    rows = []
-    for department, metrics in department_totals.items():
-        rows.append(
-            {
-                "department_name": department,
-                "total_budget": metrics["total"],
-                "total_budget_display": format_inr(metrics["total"]),
-                "allocated_amount": metrics["allocated"],
-                "allocated_display": format_inr(metrics["allocated"]),
-                "reserved": metrics["reserved"],
-                "reserved_display": format_inr(metrics["reserved"]),
-                "available_budget": metrics["available"],
-                "available_display": format_inr(metrics["available"]),
-                "allocation_count": metrics["count"],
-            }
-        )
-
-    rows.sort(key=lambda row: row["total_budget"], reverse=True)
-    return rows
