@@ -26,7 +26,7 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
     2. Queries approval matrix with entity attributes + workflow_type
     3. Generates approval steps from matrix.approval_levels
     4. Supports advanced ApprovalLevel features:
-       - resolver: requesting_department, donor_departments, account
+       - resolver: source, donors, strategic
        - strategy: parallel execution for multi-entity approvals
        - when: conditional approvals (shortfall_exists, etc.)
        - approval_requirement: any/all for multi-approver steps
@@ -38,8 +38,8 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         # Cross-util approval matrix with donor HoDs:
         # approval_level = {
         #   "business_role_code": "HOD",
-        #   "resolver": "donor_departments",
-        #   "strategy": {"mode": "parallel", "for_each": "donor_departments"}
+        #   "resolver": "donors",
+        #   "strategy": {"mode": "parallel", "for_each": "donors"}
         # }
         # Returns: [HR HOD Approval, IT HOD Approval, Finance HOD Approval]
     """
@@ -205,7 +205,7 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         Generate approval steps from approval matrix levels.
 
         Supports advanced ApprovalLevel features:
-        - resolver: requesting_department, donor_departments, account
+        - resolver: source, donors, strategic
         - strategy: parallel execution for multi-entity approvals
         - when: conditional approvals
         - approval_requirement: any/all
@@ -329,8 +329,8 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         Generate approval steps for a single approval level.
 
         Handles resolver types:
-        - requesting_department: Single step for requesting dept HOD
-        - donor_departments: Multiple steps (one per donor)
+        - source: Single step for proposal department HOD
+        - donors: Multiple steps (one per donor department)
         - account: Single step for account-level role
 
         Args:
@@ -359,7 +359,7 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
 
         base_level = level_offset + level_config.get('level', level_index + 1)
 
-        if resolver == 'requesting_department':
+        if resolver == 'source':
             # Single step for requesting department HOD
             return [self._create_approval_step(
                 step_id=f"approval_{role_code.lower()}_requesting",
@@ -370,10 +370,10 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                 assignment_path=f"departments.{context.workflow_context.get('requesting_department_id')}.head",
                 level_config=level_config,
                 amount=amount,
-                metadata={'resolver': 'requesting_department'}
+                metadata={'resolver': 'source'}
             )]
 
-        elif resolver == 'donor_departments':
+        elif resolver == 'donors':
             # Multiple steps (one per donor department)
             donor_departments = self._get_donor_departments(context)
 
@@ -405,7 +405,7 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                     level_config=level_config,
                     amount=amount,
                     metadata={
-                        'resolver': 'donor_departments',
+                        'resolver': 'donors',
                         'department_id': str(dept_id),
                         'department_code': dept_code,
                         'department_name': dept_name,

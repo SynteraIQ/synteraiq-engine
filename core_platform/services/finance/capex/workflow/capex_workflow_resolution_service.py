@@ -33,10 +33,6 @@ from core_platform.utils.currency_utils import format_currency
 
 logger = get_logger(__name__)
 
-# Workflow type constants
-WORKFLOW_TYPE_CROSS_UTIL = "cross_utilization"
-
-
 def _ensure_json_serializable(obj: Any) -> Any:
     """
     Recursively convert UUID and other non-JSON-serializable objects to strings.
@@ -322,7 +318,7 @@ class CapExWorkflowResolutionService:
                 f"category={proposal.category} | "
                 f"is_budgeted={proposal.category == 'budgeted'} | "
                 f"is_cross_util={needs_cross_util} | "
-                f"workflow_type={WORKFLOW_TYPE_CROSS_UTIL if needs_cross_util else 'proposal'} | "
+                f"requires_cross_util={needs_cross_util} | "
                 f"workspace={proposal.workspace_id}"
             )
             raise BusinessException(
@@ -419,16 +415,15 @@ class CapExWorkflowResolutionService:
         Conditions checked:
         - amount_min <= proposal.amount (in account currency unit)
         - amount_max >= proposal.amount (in account currency unit)
-        - is_budgeted matches (if set)
-        - workflow_type: "cross_utilization" (if is_cross_util=True)
+        - category (budgeted/unbudgeted)
+        - requires_cross_util flag
         - Other custom conditions in matrix.conditions JSON
 
         Args:
             proposal: The proposal to match
             override_amount: Optional amount to use instead of proposal.amount
-                           (used for cross-util shortfall matching, in account currency unit)
-            is_cross_util: If True, match cross-util approval matrices
-                          (with workflow_type="cross_utilization")
+                             (used for cross-util shortfall matching, in account currency unit)
+            is_cross_util: Indicates whether we are matching the cross-util branch
 
         Returns:
             Matching ApprovalMatrix or None if no match
@@ -450,17 +445,11 @@ class CapExWorkflowResolutionService:
 
         proposal_conditions = {
             "amount": float(amount_to_match),  # In account currency unit (same as matrix storage)
+            "category": proposal.category,
             "is_budgeted": (proposal.category == 'budgeted'),
+            "requires_cross_util": is_cross_util,
+            "cross_util_type": proposal.cross_util_type,
         }
-
-        # Add workflow_type for cross-util proposals
-        if is_cross_util:
-            proposal_conditions["workflow_type"] = WORKFLOW_TYPE_CROSS_UTIL
-            logger.info(f"Matching CROSS-UTIL approval matrix (workflow_type={WORKFLOW_TYPE_CROSS_UTIL})")
-        else:
-            # For regular proposals, don't set workflow_type
-            # This allows matching matrices without workflow_type condition
-            pass
 
         if proposal.department_id:
             proposal_conditions["department_id"] = str(proposal.department_id)

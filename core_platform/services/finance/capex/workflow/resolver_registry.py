@@ -1,11 +1,11 @@
 """
-Resolver Registry for Cross-Utilization Workflow
+Resolver Registry for Approval Chain Resolution
 
 Provides a registry of approver resolution strategies with metadata for Admin UI configuration.
 
 Usage:
     # Get resolver for a level
-    resolver = ResolverRegistry.get("requesting_department")
+    resolver = ResolverRegistry.get("source")
     users = await resolver.resolve(session, context)
 
     # List available resolvers (for Admin UI)
@@ -79,7 +79,7 @@ class ResolverMetadata:
     Metadata for a resolver (used by Admin UI).
 
     Attributes:
-        code: Unique resolver code (e.g., "requesting_department")
+        code: Unique resolver code (e.g., "source", "donors", "strategic")
         name: Human-readable name (e.g., "Requesting Department")
         description: What this resolver does
         scope: "department" | "account" | "multi_department"
@@ -377,7 +377,7 @@ class ResolverRegistry:
         Register a resolver with metadata.
 
         Args:
-            code: Unique resolver code (e.g., "requesting_department")
+            code: Unique resolver code (e.g., "source", "donors", "strategic")
             resolver: Resolver instance
             metadata: Resolver metadata for Admin UI
         """
@@ -434,54 +434,54 @@ class ResolverRegistry:
 
 # Register built-in resolvers on module import
 ResolverRegistry.register(
-    code="requesting_department",
+    code="source",
     resolver=RequestingDepartmentResolver(),
     metadata=ResolverMetadata(
-        code="requesting_department",
+        code="source",
         name="Requesting Department",
-        description="Resolves approver from the department initiating the request",
+        description="Department making the proposal (e.g., Source HOD)",
         scope="department",
         required_context=["account_id", "business_role_code", "department_id"],
         use_cases=[
-            "Initiator HOD approval",
-            "Source department manager",
-            "Department head review"
+            "Source HOD approval",
+            "Proposal department manager",
+            "Requesting department head"
         ]
     )
 )
 
 ResolverRegistry.register(
-    code="donor_departments",
+    code="donors",
     resolver=DonorDepartmentsResolver(),
     metadata=ResolverMetadata(
-        code="donor_departments",
-        name="Donor Departments",
-        description="Resolves approvers from multiple donor departments (parallel execution)",
+        code="donors",
+        name="Contributing Departments",
+        description="Departments providing budget (parallel approval at runtime)",
         scope="multi_department",
         required_context=["account_id", "business_role_code", "department_ids"],
         use_cases=[
             "Donor HOD approvals (parallel)",
-            "Multiple department heads",
+            "Budget contributor approvals",
             "Cross-department coordination"
         ]
     )
 )
 
 ResolverRegistry.register(
-    code="account",
+    code="strategic",
     resolver=AccountResolver(),
     metadata=ResolverMetadata(
-        code="account",
-        name="Account Level",
-        description="Resolves account-level approver (no department filter)",
+        code="strategic",
+        name="Strategic (Central)",
+        description="Strategic/central approvers (SPG, VP, EVP, CFO, CEO)",
         scope="account",
         required_context=["account_id", "business_role_code"],
         use_cases=[
+            "SPG allocation",
             "VP approval",
             "EVP approval",
-            "CEO approval",
-            "SPG allocation",
-            "Senior leadership"
+            "CFO approval",
+            "CEO approval"
         ]
     )
 )

@@ -136,54 +136,18 @@ class ApprovalMatrixService:
         try:
             logger.info(f"📝 Creating approval matrix | name={name} | levels={len(approval_levels)}")
 
-            # Check if this is a cross-util matrix
-            workflow_type = conditions.get('workflow_type')
-            is_cross_util = (workflow_type == 'cross_utilization')
-
-            # Validate conditions based on matrix type
+            # Validate conditions
             if not conditions:
                 return ServiceResult.error_result(message="Conditions cannot be empty")
 
-            if is_cross_util:
-                # For cross-util matrices, check uniqueness - only ONE allowed per playbook
-                existing_cross_util = await self.matrix_repo.find_cross_util_matrix(
-                    account_id=account_id,
-                    playbook_id=playbook_id
-                )
-
-                if existing_cross_util:
-                    return ServiceResult.error_result(
-                        message=(
-                            f"A cross-utilization approval matrix already exists for this playbook "
-                            f"('{existing_cross_util.name}'). Only one cross-util matrix is allowed per playbook. "
-                            f"Please update the existing matrix or delete it first."
-                        )
-                    )
-
-                logger.info(f"✓ Cross-util matrix uniqueness check passed for playbook={playbook_id}")
-            else:
-                # For regular proposal matrices, amount_min is required
-                if "amount_min" not in conditions:
-                    return ServiceResult.error_result(message="Conditions must include 'amount_min' for non-cross-util matrices")
+            if "amount_min" not in conditions:
+                return ServiceResult.error_result(message="Conditions must include 'amount_min'")
 
             # Validate approval levels
             if not approval_levels or len(approval_levels) == 0:
                 return ServiceResult.error_result(message="At least one approval level required")
 
-            # Verify all business_role_codes exist
-            for level in approval_levels:
-                role_code = level.get("business_role_code")
-                if not role_code:
-                    return ServiceResult.error_result(
-                        message=f"Level {level.get('level')}: business_role_code is required"
-                    )
-
-                # Verify business role exists
-                business_role = await self.business_role_repo.find_by_code(account_id, role_code)
-                if not business_role:
-                    return ServiceResult.error_result(
-                        message=f"Business role '{role_code}' not found"
-                    )
+            normalized_levels = await self._normalize_approval_levels(account_id, approval_levels)
 
             matrix = ApprovalMatrix(
                 account_id=account_id,
@@ -192,7 +156,7 @@ class ApprovalMatrixService:
                 name=name,
                 description=description,
                 conditions=conditions,
-                approval_levels=approval_levels,
+                approval_levels=normalized_levels,
                 priority=priority,
                 is_active=True,
                 created_by=current_user_id,
@@ -291,33 +255,12 @@ class ApprovalMatrixService:
                     data=None
                 )
 
-            # If updating conditions to cross-util type, check uniqueness
-            if 'conditions' in update_data:
-                new_conditions = update_data['conditions']
-                new_workflow_type = new_conditions.get('workflow_type')
-                old_workflow_type = matrix.conditions.get('workflow_type')
-
-                # Check if changing TO cross-util (or already is cross-util)
-                if new_workflow_type == 'cross_utilization':
-                    # Only check if NOT already cross-util (to allow updating existing cross-util matrix)
-                    if old_workflow_type != 'cross_utilization':
-                        # Changing from regular to cross-util - check uniqueness
-                        existing_cross_util = await self.matrix_repo.find_cross_util_matrix(
-                            account_id=matrix.account_id,
-                            playbook_id=matrix.playbook_id,
-                            exclude_id=matrix_id  # Exclude current matrix
-                        )
-
-                        if existing_cross_util:
-                            return ServiceResult.error_result(
-                                message=(
-                                    f"A cross-utilization approval matrix already exists for this playbook "
-                                    f"('{existing_cross_util.name}'). Only one cross-util matrix is allowed per playbook. "
-                                    f"Please delete the existing matrix first or update it instead."
-                                )
-                            )
-
-                        logger.info(f"✓ Cross-util matrix uniqueness check passed for update")
+            # Normalize approval levels if provided
+            if 'approval_levels' in update_data and update_data['approval_levels']:
+                update_data['approval_levels'] = await self._normalize_approval_levels(
+                    matrix.account_id,
+                    update_data['approval_levels']
+                )
 
             # Update fields
             for field, value in update_data.items():
@@ -395,3 +338,35 @@ class ApprovalMatrixService:
             return ServiceResult.error_result(
                 message=f"Failed to delete approval matrix: {str(e)}"
             )
+
+    async def _normalize_approval_levels(
+        self,
+        account_id: UUID,
+        approval_levels: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """
+        Ensure each approval level carries a valid business role ID/code pair.
+        """
+        normalized: List[Dict[str, Any]] = []
+
+        for level in approval_levels:
+            role_id_raw = level.get("business_role_id")
+            if not role_id_raw:
+                raise ValueError(f"Level {level.get('level')}: business_role_id is required")
+
+            try:
+                role_uuid = UUID(str(role_id_raw))
+            except (TypeError, ValueError):
+                raise ValueError(f"Level {level.get('level')}: invalid business_role_id '{role_id_raw}'")
+
+            business_role = await self.business_role_repo.get_by_id(role_uuid)
+            if not business_role or business_role.account_id != account_id:
+                raise ValueError(f"Business role '{role_id_raw}' not found in this account")
+
+            normalized.append({
+                **level,
+                "business_role_id": str(role_uuid),
+                "business_role_code": business_role.code,
+            })
+
+        return normalized

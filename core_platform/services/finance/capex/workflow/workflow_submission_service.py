@@ -25,10 +25,12 @@ from core_platform.entities.workflow.workflow_run import WorkflowRun
 from core_platform.entities.workflow.step_run import StepRun
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.repositories.core.user import UserRepository
+from core_platform.repositories.core.business_role import BusinessRoleRepository
 from core_platform.repositories.finance.capex.approval.approval_matrix_repository import ApprovalMatrixRepository
 from core_platform.services.finance.capex.workflow.resolver_registry import ResolverRegistry
 from core_platform.entities.workflow.steps import ApprovalStep
 from core_platform.entities.workflow.steps.assignment_types import BusinessRoleAssignment
+from core_platform.entities.core.business_role import BusinessRole
 
 from .cross_util_metadata_enricher import enrich_steps_with_cross_util_metadata
 from core_platform.utils.currency_utils import normalize_unit, to_display
@@ -91,6 +93,8 @@ class WorkflowSubmissionService(BaseService):
     ):
         super().__init__(session)
         self._workflow_resolution_service = workflow_resolution_service
+        self._business_role_repo = BusinessRoleRepository(session)
+        self._business_role_cache: Dict[str, Optional[BusinessRole]] = {}
 
         if workflow_resolution_service is None:
             raise ValueError("workflow_resolution_service is required (dependency injection)")
@@ -737,8 +741,7 @@ class WorkflowSubmissionService(BaseService):
         expanded_steps = []
         for level_idx, level_config in enumerate(approval_matrix.approval_levels or []):
             # Get required fields from level config
-            # Default resolver to "account" if not configured (for both budgeted and unbudgeted proposals, most roles like VP, EVP, CEO are account-level)
-            resolver_code = level_config.get('resolver') or 'account'
+            resolver_code = level_config.get('resolver')
             business_role_code = level_config.get('business_role_code')
             level_name = level_config.get('name', f"Level {level_idx + 1}")
 
@@ -749,6 +752,15 @@ class WorkflowSubmissionService(BaseService):
                 raise BusinessException(
                     message=f"Approval matrix '{approval_matrix.name}' level {level_idx + 1} ({level_name}) is missing required 'business_role_code' field. Please configure it via Admin UI.",
                     code="MISSING_BUSINESS_ROLE_CONFIG"
+                )
+
+            business_role = await self._get_business_role(account_id, business_role_code)
+
+            if not resolver_code:
+                resolver_code = self._infer_resolver_from_business_role(business_role)
+                logger.info(
+                    f"  ℹ️ Level {level_idx + 1}: {level_name} - no resolver configured, "
+                    f"defaulting to '{resolver_code}' (role scope='{getattr(business_role, 'scope', 'unknown')}')"
                 )
 
             logger.info(f"  📍 Level {level_idx + 1}: {level_name} (resolver={resolver_code}, role={business_role_code})")
@@ -770,16 +782,16 @@ class WorkflowSubmissionService(BaseService):
             level_context = {**context, "business_role_code": business_role_code}
 
             # Add resolver-specific context
-            if resolver_code == "requesting_department":
+            if resolver_code == "source":
                 level_context["department_id"] = str(proposal.department_id) if proposal.department_id else None
-            elif resolver_code == "donor_departments":
-                # IMPORTANT: donor_departments should ALWAYS be resolved at runtime, not at submission time
+            elif resolver_code == "donors":
+                # IMPORTANT: multi-department resolver should ALWAYS be resolved at runtime, not at submission time
                 # Reason: Source HOD can change allocations during approval, so donor departments
                 # should be determined based on final allocations (after source HOD approval),
                 # not initial selections. Creating concrete steps at submission would be incorrect
                 # if source HOD modifies allocations.
                 logger.info(
-                    f"    ⏸️  donor_departments resolver - ALWAYS deferred to runtime | "
+                    f"    ⏸️  multi-department resolver - ALWAYS deferred to runtime | "
                     f"reason: Source HOD can change allocations, so donor departments must be "
                     f"determined at runtime based on final allocations"
                 )
@@ -791,16 +803,17 @@ class WorkflowSubmissionService(BaseService):
                 pass
 
             # Check if resolver can resolve now
-            # For donor_departments, this will ALWAYS be False (empty department_ids)
+            # For donor department approvals, this will ALWAYS be False (empty department_ids)
             # because we always want runtime expansion to get final allocations
-            if resolver.can_resolve(level_context) and resolver_code != "donor_departments":
+            if resolver.can_resolve(level_context) and resolver_code != "donors":
                 logger.info(f"    ✅ Can resolve now - creating concrete step(s)")
                 concrete_steps = await self._create_concrete_steps_from_level(
                     level_config,
                     level_context,
                     approval_chain_item,
                     level_idx,
-                    resolver_code
+                    resolver_code,
+                    business_role=business_role
                 )
                 expanded_steps.extend(concrete_steps)
             else:
@@ -812,8 +825,8 @@ class WorkflowSubmissionService(BaseService):
                     level_config
                 )
 
-                # For donor_departments resolver, ensure placeholder is configured for parallel expansion
-                if resolver_code == "donor_departments":
+                # For donors resolver, ensure placeholder is configured for parallel expansion
+                if resolver_code == "donors":
                     # NOTE: execution_type must be 'sequential' (ApprovalChainStep requirement)
                     # Parallel execution is handled by the expanded approval steps themselves
                     # (multiple steps at same level with different level_order = parallel execution)
@@ -822,13 +835,13 @@ class WorkflowSubmissionService(BaseService):
                     placeholder['metadata']['resolver'] = resolver_code
                     placeholder['metadata']['business_role_code'] = business_role_code
                     placeholder['metadata']['runtime_expansion'] = True
-                    placeholder['metadata']['expansion_type'] = 'donor_departments'
+                    placeholder['metadata']['expansion_type'] = 'departments'
                     # Indicate that expanded steps should execute in parallel
                     placeholder['metadata']['expanded_steps_execution'] = 'parallel'
                     # Store reason: source HOD can change allocations, so we need runtime expansion
                     placeholder['metadata']['deferred_reason'] = 'Source HOD can modify allocations during approval'
                     logger.info(
-                        f"    ⏸️  Created donor_departments placeholder | "
+                        f"    ⏸️  Created multi-department placeholder | "
                         f"expanded_steps_execution=parallel | "
                         f"reason: Source HOD can change allocations | "
                         f"will expand at runtime into multiple parallel steps (one per donor department) "
@@ -876,6 +889,69 @@ class WorkflowSubmissionService(BaseService):
         )
 
         return expanded_steps
+
+    async def _get_business_role(
+        self,
+        account_id: Optional[UUID],
+        business_role_code: Optional[str]
+    ) -> Optional[BusinessRole]:
+        """
+        Fetch and cache BusinessRole entities by (account_id, role_code).
+        """
+        if not account_id or not business_role_code:
+            return None
+
+        try:
+            normalized_account_id = account_id if isinstance(account_id, UUID) else UUID(str(account_id))
+        except (ValueError, TypeError):
+            logger.warning(
+                f"    ⚠️ Invalid account_id '{account_id}' while resolving business role '{business_role_code}'"
+            )
+            return None
+
+        cache_key = f"{normalized_account_id}:{business_role_code}"
+        if cache_key in self._business_role_cache:
+            return self._business_role_cache[cache_key]
+
+        try:
+            role = await self._business_role_repo.find_by_code(
+                account_id=normalized_account_id,
+                code=business_role_code
+            )
+        except Exception as exc:
+            logger.warning(
+                f"    ⚠️ Failed to look up business role '{business_role_code}': {exc}"
+            )
+            role = None
+
+        self._business_role_cache[cache_key] = role
+        return role
+
+    def _infer_resolver_from_business_role(
+        self,
+        business_role: Optional[BusinessRole]
+    ) -> str:
+        """
+        Infer resolver based on business role scope.
+        """
+        if not business_role or not getattr(business_role, "scope", None):
+            return "account"
+
+        scope = (business_role.scope or "").lower()
+        scope_map = {
+            "department": "department",
+            "project": "department",
+            "multi_department": "departments",
+            "account": "account",
+            "workspace": "account",
+        }
+
+        inferred = scope_map.get(scope, "account")
+        if scope not in scope_map:
+            logger.debug(
+                f"    ℹ️ Unmapped business role scope '{scope}' - defaulting resolver to '{inferred}'"
+            )
+        return inferred
 
     async def _get_donor_department_ids(self, proposal: CapExProposal) -> List[UUID]:
         """
@@ -929,7 +1005,8 @@ class WorkflowSubmissionService(BaseService):
         context: Dict[str, Any],
         approval_chain_item: Dict[str, Any],
         level_idx: int,
-        resolver_code: str
+        resolver_code: str,
+        business_role: Optional[BusinessRole] = None
     ) -> List[Dict[str, Any]]:
         """
         Create concrete approval step(s) from a level config.
@@ -959,26 +1036,15 @@ class WorkflowSubmissionService(BaseService):
 
         # CRITICAL: Look up business role entity to get role_id and role_name
         # This ensures we store the UUID for proper matching, not just the code
-        business_role = None
-        if business_role_code and account_id:
-            from core_platform.repositories.core.business_role import BusinessRoleRepository
-            business_role_repo = BusinessRoleRepository(self.session)
-            try:
-                business_role = await business_role_repo.find_by_code(
-                    account_id=UUID(account_id) if isinstance(account_id, str) else account_id,
-                    code=business_role_code
+        if (business_role is None) and business_role_code and account_id:
+            business_role = await self._get_business_role(account_id, business_role_code)
+            if business_role:
+                logger.debug(
+                    f"    ✅ Looked up business role: {business_role.name} (id={business_role.id}, code={business_role.code})"
                 )
-                if business_role:
-                    logger.debug(
-                        f"    ✅ Looked up business role: {business_role.name} (id={business_role.id}, code={business_role.code})"
-                    )
-                else:
-                    logger.warning(
-                        f"    ⚠️ Business role '{business_role_code}' not found in account {account_id} - will use code only"
-                    )
-            except Exception as e:
+            else:
                 logger.warning(
-                    f"    ⚠️ Failed to lookup business role '{business_role_code}': {e} - will use code only"
+                    f"    ⚠️ Business role '{business_role_code}' not found in account {account_id} - will use code only"
                 )
 
         # CRITICAL: Always create BusinessRoleAssignment based on approval matrix requirement
@@ -1015,8 +1081,8 @@ class WorkflowSubmissionService(BaseService):
         sla_hours = level_config.get('sla_hours', 72)
         allows_delegation = level_config.get('can_delegate', level_config.get('allows_delegation', True))
 
-        # For donor_departments resolver, create one step per user (parallel)
-        if resolver_code == "donor_departments" and users:
+        # For multi-department resolver, create one step per user (parallel)
+        if resolver_code == "departments" and users:
             for user_idx, user in enumerate(users):
                 step_id = f"{chain_id}_level_{level_idx + 1}_user_{user_idx + 1}"
                 # Ensure step_name_with_user is always valid
@@ -1058,7 +1124,7 @@ class WorkflowSubmissionService(BaseService):
                 step_dict = _ensure_json_serializable(step_dict)
                 steps.append(step_dict)
         else:
-            # Single step (requesting_department, account, or no users found)
+            # Single step (department, account, or no users found)
             # Create ApprovalStep Pydantic instance
             approval_step = ApprovalStep(
                 id=step_id,

@@ -60,11 +60,13 @@ def enrich_step_with_cross_util_metadata(
     if 'metadata' not in step:
         step['metadata'] = {}
 
-    # Add can_edit_allocations from level config
-    can_edit_allocations = level_config.get('can_edit_allocations', False)
+    # Auto-determine can_edit_allocations based on resolver and level
+    # Only Source HOD (source resolver, first level) can edit allocations
+    resolver = level_config.get('resolver')
+    can_edit_allocations = (resolver == 'source' and level_idx == 0)
     if can_edit_allocations:
         step['metadata']['can_edit_allocations'] = True
-        logger.info(f"  ✓ Added can_edit_allocations=true to step '{step.get('name')}'")
+        logger.info(f"  ✓ Auto-set can_edit_allocations=true (source resolver, level 0)")
 
     # Add cross-util identifiers
     step['metadata']['is_cross_util_step'] = True
@@ -174,11 +176,11 @@ def enrich_step_with_cross_util_metadata(
 
     # Determine cross-util action based on level and resolver
     resolver = level_config.get('resolver')
-    if resolver == 'requesting_department' and level_idx == 0:
-        # First level with requesting_department resolver = Source HOD
+    if resolver == 'source' and level_idx == 0:
+        # First level with source resolver = Source HOD
         step['metadata']['cross_util_action'] = 'allocate'
         step['metadata']['step_role'] = 'source_hod'
-    elif resolver == 'donor_departments':
+    elif resolver == 'donors':
         # Donor HOD steps
         step['metadata']['cross_util_action'] = 'approve_allocation'
         step['metadata']['step_role'] = 'donor_hod'
