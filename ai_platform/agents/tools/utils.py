@@ -77,16 +77,145 @@ def extract_phrase_after(
 
 
 def extract_first_fiscal_year(text: str) -> Optional[int]:
-    """Return the first 4-digit year that looks like a fiscal year."""
+    """
+    Return the first fiscal year found in the text.
+
+    Handles various formats:
+    - FY26, FY2026 → 2026
+    - FY25, FY2025 → 2025
+    - 2025, 2026 → direct year
+    - "fiscal 2025" → 2025
+    - "fiscal year 26" → 2026
+    """
     if not text:
         return None
-    match = re.search(r"\b(20[2-9][0-9])\b", text)
-    if match:
+
+    # Try to extract fiscal year using comprehensive parser
+    years = parse_fiscal_year_references(text)
+    return years[0] if years else None
+
+
+def parse_fiscal_year_references(text: str) -> list[int]:
+    """
+    Parse various fiscal year formats from text and return list of years.
+
+    Supported formats:
+    - FY26, FY2026, FY'26 → [2026]
+    - FY25-26, FY2025-26, FY25-FY26, FY2025-FY2026 → [2025, 2026]
+    - "fiscal year 2025" → [2025]
+    - "fiscal 26" → [2026]
+    - Plain years: 2024, 2025 → [2024], [2025]
+    - Ranges: 2024-2025, 2024 to 2025 → [2024, 2025]
+
+    Returns:
+        List of fiscal years as 4-digit integers, sorted ascending
+    """
+    if not text:
+        return []
+
+    years: set[int] = set()
+    text_lower = text.lower()
+
+    # Pattern 1: FY range format - FY25-26, FY2025-26, FY25-FY26, FY2025-FY2026
+    # Also handles: FY'25-26, FY'25-FY'26
+    range_pattern = re.compile(
+        r"fy['\s]*(\d{2,4})[\s]*[-–to]+[\s]*(?:fy['\s]*)?(\d{2,4})",
+        re.IGNORECASE
+    )
+    for match in range_pattern.finditer(text):
+        start_year = _normalize_year(match.group(1))
+        end_year = _normalize_year(match.group(2))
+        if start_year:
+            years.add(start_year)
+        if end_year:
+            years.add(end_year)
+
+    # Pattern 2: Single FY format - FY26, FY2026, FY'26
+    single_fy_pattern = re.compile(
+        r"fy['\s]*(\d{2,4})(?![0-9\-–])",
+        re.IGNORECASE
+    )
+    for match in single_fy_pattern.finditer(text):
+        year = _normalize_year(match.group(1))
+        if year:
+            years.add(year)
+
+    # Pattern 3: "fiscal year 2025" or "fiscal 26"
+    fiscal_pattern = re.compile(
+        r"fiscal\s*(?:year)?\s*['\s]*(\d{2,4})",
+        re.IGNORECASE
+    )
+    for match in fiscal_pattern.finditer(text):
+        year = _normalize_year(match.group(1))
+        if year:
+            years.add(year)
+
+    # Pattern 4: Plain year range - "2024-2025", "2024 to 2025", "2024 vs 2025"
+    plain_range_pattern = re.compile(
+        r"\b(20[2-9]\d)\s*[-–]?\s*(?:to|vs|versus|and)?\s*(20[2-9]\d)\b",
+        re.IGNORECASE
+    )
+    for match in plain_range_pattern.finditer(text):
         try:
-            return int(match.group(1))
+            years.add(int(match.group(1)))
+            years.add(int(match.group(2)))
         except ValueError:
-            return None
-    return None
+            pass
+
+    # Pattern 5: Single 4-digit year (only if no other patterns matched)
+    if not years:
+        plain_year_pattern = re.compile(r"\b(20[2-9]\d)\b")
+        for match in plain_year_pattern.finditer(text):
+            try:
+                years.add(int(match.group(1)))
+            except ValueError:
+                pass
+
+    return sorted(years)
+
+
+def _normalize_year(year_str: str) -> Optional[int]:
+    """
+    Normalize a 2 or 4 digit year string to a 4-digit year.
+
+    - "26" or "25" → 2026 or 2025 (assumes 2000s)
+    - "2026" or "2025" → 2026 or 2025
+    """
+    if not year_str:
+        return None
+
+    try:
+        year_int = int(year_str)
+
+        # 2-digit year: assume 2000s
+        if 20 <= year_int <= 99:
+            return 2000 + year_int
+
+        # 4-digit year in valid range
+        if 2020 <= year_int <= 2099:
+            return year_int
+
+        return None
+    except ValueError:
+        return None
+
+
+def get_current_fiscal_year() -> int:
+    """
+    Get the current fiscal year.
+
+    Fiscal year runs April to March:
+    - Jan-Mar 2025 → FY2025 (ending)
+    - Apr-Dec 2025 → FY2026 (starting)
+    """
+    from datetime import datetime
+    now = datetime.utcnow()
+
+    # If we're in Jan-Mar, we're in the fiscal year that started previous calendar year
+    if now.month <= 3:
+        return now.year
+    else:
+        return now.year + 1
 
 
 def project_to_summary(project: Any) -> Dict[str, Any]:

@@ -47,6 +47,7 @@ class GetBudgetSummaryOutput(ToolOutput):
     department_count: int
     metadata: Dict[str, Any] = {}
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    suggestions: List[str] = Field(default_factory=list)
 
 
 class GetBudgetSummaryTool(BaseTool):
@@ -83,20 +84,95 @@ class GetBudgetSummaryTool(BaseTool):
             )
 
         data = result.data or {}
-        # Extract component-ready data (same as API!)
         departments = data.get("departments", [])
         totals = data.get("totals", {})
         department_count = data.get("department_count", 0)
 
+        # Calculate health metrics
+        total_budget = totals.get("total_budget", 0)
+        allocated = totals.get("allocated", 0)
+        reserved = totals.get("reserved", 0)
+        available = totals.get("available", 0)
+
+        utilization_pct = (allocated / total_budget * 100) if total_budget > 0 else 0
+        reserved_pct = (reserved / total_budget * 100) if total_budget > 0 else 0
+        available_pct = (available / total_budget * 100) if total_budget > 0 else 0
+
+        # Determine health status
+        health_score, health_status, health_label = self._calculate_health(utilization_pct)
+
+        # Generate insights based on data
+        insights = self._generate_insights(departments, totals, utilization_pct)
+
+        # Generate contextual suggestions
+        suggestions = self._generate_suggestions(departments, totals)
+
+        # Build enhanced dynamic component
         dynamic_components: List[Dict[str, Any]] = []
-        if departments:
-            # Wrap in dynamic component for chat rendering
+        if departments or totals:
             dynamic_components.append(
                 build_dynamic_component(
-                    component_type="department-budget-summary",
-                    data=departments,  # Same data structure as API
-                    totals=totals,     # Same totals structure as API
-                    enableRowChat=True,  # Chat-specific feature
+                    component_type="budget-summary-card",
+                    fiscalYear=fiscal_year,
+                    header={
+                        "title": "CapEx Budget Summary",
+                        "subtitle": f"FY{fiscal_year} (Apr {fiscal_year - 1} - Mar {fiscal_year})",
+                        "healthScore": health_score,
+                        "healthStatus": health_status,
+                        "healthLabel": health_label,
+                    },
+                    metrics={
+                        "totalBudget": {
+                            "value": total_budget,
+                            "display": totals.get("total_budget_display", format_inr(total_budget)),
+                            "label": "Total Budget",
+                        },
+                        "allocated": {
+                            "value": allocated,
+                            "display": totals.get("allocated_display", format_inr(allocated)),
+                            "percentage": round(utilization_pct, 1),
+                            "label": "Allocated",
+                        },
+                        "reserved": {
+                            "value": reserved,
+                            "display": totals.get("reserved_display", format_inr(reserved)),
+                            "percentage": round(reserved_pct, 1),
+                            "label": "Reserved",
+                        },
+                        "available": {
+                            "value": available,
+                            "display": totals.get("available_display", format_inr(available)),
+                            "percentage": round(available_pct, 1),
+                            "label": "Available",
+                        },
+                    },
+                    utilizationChart={
+                        "type": "donut",
+                        "segments": [
+                            {"label": "Allocated", "value": round(utilization_pct, 1), "color": "#3b82f6"},
+                            {"label": "Reserved", "value": round(reserved_pct, 1), "color": "#f59e0b"},
+                            {"label": "Available", "value": round(available_pct, 1), "color": "#10b981"},
+                        ],
+                    },
+                    departments=[
+                        {
+                            "id": dept.get("department_id"),
+                            "name": dept.get("department_name"),
+                            "totalBudget": dept.get("total_budget"),
+                            "totalBudgetDisplay": dept.get("total_budget_display", format_inr(dept.get("total_budget", 0))),
+                            "allocated": dept.get("allocated_amount"),
+                            "allocatedDisplay": dept.get("allocated_display", format_inr(dept.get("allocated_amount", 0))),
+                            "available": dept.get("available_budget"),
+                            "availableDisplay": dept.get("available_display", format_inr(dept.get("available_budget", 0))),
+                            "utilizationPercentage": dept.get("utilization_percentage", 0),
+                            "allocationCount": dept.get("allocation_count", 0),
+                        }
+                        for dept in departments
+                    ],
+                    insights=insights,
+                    suggestions=suggestions,
+                    enableRowChat=True,
+                    lastUpdated=datetime.utcnow().isoformat() + "Z",
                 )
             )
 
@@ -106,7 +182,90 @@ class GetBudgetSummaryTool(BaseTool):
             department_count=department_count,
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
+            suggestions=suggestions,
         )
+
+    def _calculate_health(self, utilization_pct: float) -> tuple:
+        """Calculate health score, status and label based on utilization."""
+        if utilization_pct > 100:
+            return (0, "exceeded", "Over budget")
+        elif utilization_pct > 90:
+            return (int(100 - utilization_pct) * 5, "critical", "Near capacity")
+        elif utilization_pct > 70:
+            return (int(80 - (utilization_pct - 70) * 2), "warning", "Approaching capacity")
+        elif utilization_pct > 40:
+            return (int(75 + (utilization_pct - 40) * 0.5), "healthy", "Healthy utilization")
+        else:
+            return (int(50 + utilization_pct), "low", "Room for growth")
+
+    def _generate_insights(
+        self, departments: List[Dict], totals: Dict, utilization_pct: float
+    ) -> List[Dict[str, Any]]:
+        """Generate actionable insights based on budget data."""
+        insights = []
+
+        # Overall utilization insight
+        if utilization_pct > 90:
+            insights.append({
+                "type": "warning",
+                "icon": "alert-triangle",
+                "message": f"Budget utilization is at {utilization_pct:.0f}%, approaching capacity",
+            })
+        elif utilization_pct > 70:
+            insights.append({
+                "type": "info",
+                "icon": "trending-up",
+                "message": f"Budget utilization is at {utilization_pct:.0f}%, on track for the fiscal year",
+            })
+        elif utilization_pct < 30:
+            insights.append({
+                "type": "info",
+                "icon": "info",
+                "message": f"Budget utilization is at {utilization_pct:.0f}%, consider accelerating project approvals",
+            })
+
+        # Department-specific insights
+        high_util_depts = [d for d in departments if d.get("utilization_percentage", 0) > 85]
+        if high_util_depts:
+            dept_names = ", ".join([d.get("department_name", "") for d in high_util_depts[:2]])
+            insights.append({
+                "type": "warning",
+                "icon": "alert-circle",
+                "message": f"{dept_names} {'is' if len(high_util_depts) == 1 else 'are'} at high utilization",
+            })
+
+        # Low utilization departments
+        low_util_depts = [d for d in departments if d.get("utilization_percentage", 0) < 20 and d.get("total_budget", 0) > 0]
+        if low_util_depts:
+            insights.append({
+                "type": "info",
+                "icon": "info",
+                "message": f"{len(low_util_depts)} department{'s' if len(low_util_depts) > 1 else ''} with low budget utilization",
+            })
+
+        return insights[:4]  # Limit to 4 insights
+
+    def _generate_suggestions(self, departments: List[Dict], totals: Dict) -> List[str]:
+        """Generate contextual follow-up suggestions."""
+        suggestions = []
+
+        if departments:
+            top_dept = departments[0].get("department_name", "")
+            if top_dept:
+                suggestions.append(f"Show detailed budget for {top_dept}")
+
+        total_budget = totals.get("total_budget", 0)
+        total_allocated = totals.get("total_allocated", 0)
+        if total_budget > 0:
+            utilization = (total_allocated / total_budget) * 100
+            if utilization > 80:
+                suggestions.append("Show proposals pending approval")
+            elif utilization < 40:
+                suggestions.append("Why is budget utilization low?")
+
+        suggestions.append("Compare with previous fiscal year")
+        suggestions.append("Show top budget consumers")
+        return suggestions[:4]
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         totals = result.get("totals") if isinstance(result, dict) else None
@@ -114,19 +273,55 @@ class GetBudgetSummaryTool(BaseTool):
             return "I couldn't gather the budget summary for that request."
 
         total_budget = totals.get("total_budget_display") or format_inr(totals.get("total_budget", 0))
-        total_allocated = totals.get("total_allocated_display") or format_inr(totals.get("total_allocated", 0))
-        total_reserved = totals.get("total_reserved_display") or format_inr(totals.get("total_reserved", 0))
-        total_available = totals.get("total_available_display") or format_inr(totals.get("total_available", 0))
+        total_allocated = totals.get("allocated_display") or totals.get("total_allocated_display") or format_inr(totals.get("total_allocated", 0))
+        total_reserved = totals.get("reserved_display") or totals.get("total_reserved_display") or format_inr(totals.get("total_reserved", 0))
+        total_available = totals.get("available_display") or totals.get("total_available_display") or format_inr(totals.get("total_available", 0))
         department_count = result.get("department_count", 0)
 
+        # Calculate utilization for insight
+        budget_val = totals.get("total_budget", 0)
+        allocated_val = totals.get("allocated", totals.get("total_allocated", 0))
+        utilization_pct = (allocated_val / budget_val * 100) if budget_val > 0 else 0
+
+        # Determine health indicator
+        if utilization_pct > 90:
+            status_emoji = "🔴"
+            status_note = "Near capacity"
+        elif utilization_pct > 70:
+            status_emoji = "🟡"
+            status_note = "Healthy utilization"
+        else:
+            status_emoji = "🟢"
+            status_note = "Room for growth"
+
         lines = [
-            "Here is the CapEx budget summary:",
-            f"• Total budget: {total_budget}",
-            f"• Allocated: {total_allocated}",
-            f"• Reserved: {total_reserved}",
-            f"• Available: {total_available}",
-            f"• Departments: {department_count}",
+            f"## CapEx Budget Summary {status_emoji}",
+            "",
+            f"**Total Budget:** {total_budget}",
+            f"**Allocated:** {total_allocated} ({utilization_pct:.1f}% utilized) — {status_note}",
+            f"**Reserved:** {total_reserved}",
+            f"**Available:** {total_available}",
+            "",
+            f"Across **{department_count}** departments",
         ]
+
+        # Add top departments if available
+        departments = result.get("departments", [])
+        if departments and len(departments) > 0:
+            lines.append("")
+            lines.append("**Top Departments by Budget:**")
+            for dept in departments[:3]:
+                dept_name = dept.get("department_name", "Unknown")
+                dept_budget = dept.get("total_budget_display", format_inr(dept.get("total_budget", 0)))
+                lines.append(f"  • {dept_name}: {dept_budget}")
+
+        # Add suggestions
+        suggestions = result.get("suggestions", [])
+        if suggestions:
+            lines.append("")
+            lines.append("**You might also want to:**")
+            for suggestion in suggestions[:3]:
+                lines.append(f"  → {suggestion}")
 
         return "\n".join(lines)
 

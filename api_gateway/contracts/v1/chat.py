@@ -15,7 +15,6 @@ from api_gateway.contracts.v1.base import BaseRequest, BaseResponse
 class ChatMessageRequest(BaseRequest):
     """Request model for chat messages"""
     message: str = Field(..., min_length=1, max_length=5000, description="Chat message")
-    agent_type: Optional[str] = Field("general", description="Type of agent to use")
     context: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional context")
     session_id: Optional[str] = Field(None, description="Session ID for conversation tracking")
 

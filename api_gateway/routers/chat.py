@@ -84,15 +84,6 @@ async def send_message(
                 detail={"message": "Message cannot be empty", "code": "EMPTY_MESSAGE"}
             )
 
-        # Validate agent type
-        agent_type = validated_data.get("agent_type", "general")
-        is_valid_agent, agent_error = ChatValidator.validate_agent_type(agent_type)
-        if not is_valid_agent:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"message": agent_error, "code": "INVALID_AGENT"}
-            )
-
         # Normalize session_id: treat "None" (string) as None
         session_id = validated_data.get("session_id")
         if session_id == "None" or session_id == "null":
@@ -114,22 +105,15 @@ async def send_message(
         account_id = current_user.account_id
         workspace_id = current_user.workspace_id
 
-        # If no session_id provided, get or create playbook-scoped session based on context
-        from core_platform.services.chat_service import _map_agent_type_to_playbook
+        # If no session_id provided, get or create session based on workspace
         from core_platform.services.chat.chat_session_service import ChatSessionService
 
+        # Determine playbook_id from workspace
+        # TODO: In future, look up workspace's playbook from config
+        # For now, all workspaces use "capex" playbook (this is a CapEx platform)
+        playbook_id = "capex" if workspace_id else None
+
         if not session_id:
-            # Extract context information
-            context = validated_data.get("context", {})
-            current_module = context.get("current_module")
-
-            # Map agent_type to playbook_id for session scoping
-            playbook_id = _map_agent_type_to_playbook(agent_type, current_module)
-
-            # If playbook_id is None (unified) or workspace_id is None, use "unified"
-            if playbook_id is None or workspace_id is None:
-                playbook_id = "unified"
-
             # Get or create playbook-scoped session (per user + workspace)
             chat_session_service = ChatSessionService(
                 session=session,
@@ -141,7 +125,7 @@ async def send_message(
                 user_id=user_id,
                 workspace_id=workspace_id,
                 account_id=account_id,
-                playbook_id=playbook_id
+                playbook_id=playbook_id or "unified"
             )
 
             session_id = chat_session.id
@@ -151,10 +135,10 @@ async def send_message(
             f"Processing chat message for user: {current_user.email}",
             extra={
                 "request_id": request_id,
-                "workspace_id": str(workspace_id),
+                "workspace_id": str(workspace_id) if workspace_id else None,
                 "account_id": str(account_id),
                 "user_id": str(user_id),
-                "agent_type": agent_type,
+                "playbook_id": playbook_id,
                 "session_id": str(session_id) if session_id else None,
                 "message_length": len(message)
             }
@@ -162,14 +146,17 @@ async def send_message(
 
         chat_service = ChatService(session, current_user_id=current_user.id, request_id=request_id)
 
+        # Build context with playbook_id for agent resolution
+        request_context = validated_data.get("context", {})
+        request_context["playbook_id"] = playbook_id
+
         try:
             response_data = await chat_service.process_message(
                 message=message,
-                agent_type=agent_type,
                 workspace_id=workspace_id,
                 user_id=user_id,
                 account_id=account_id,
-                context=validated_data.get("context", {}),
+                context=request_context,
                 session_id=session_id
             )
         except ChatServiceError as exc:
@@ -202,19 +189,16 @@ async def send_message(
             user_agent=user_agent,
             request_id=request_id,
             details={
-                "agent_type": agent_type,
                 "message_length": len(message),
-                "workspace_id": str(workspace_id),
+                "workspace_id": str(workspace_id) if workspace_id else None,
                 "processing_type": "sync",
                 "user_email": current_user.email
             }
         )
 
         # Transform to response using mapper
-        # Use normalized session_id (None if not provided or invalid)
         mapped_response = ChatMapper.to_message_response_dict(
             response_data=response_data,
-            agent_type=agent_type,
             session_id=str(session_id) if session_id else ""
         )
 
@@ -250,7 +234,6 @@ async def send_message(
             request_id=request_id,
             details={
                 "error": str(e),
-                "agent_type": validated_data.get("agent_type", "unknown"),
                 "user_email": current_user.email
             }
         )

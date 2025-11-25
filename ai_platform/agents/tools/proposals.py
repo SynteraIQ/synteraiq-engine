@@ -230,6 +230,7 @@ class ListProposalsOutput(ToolOutput):
     workspace: Optional[Dict[str, Any]] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    suggestions: List[str] = Field(default_factory=list)
 
 
 class GetProposalDetailInput(ToolInput):
@@ -295,37 +296,106 @@ class ListProposalsTool(BaseTool):
                 )
             )
 
+        # Generate contextual suggestions
+        suggestions = self._generate_suggestions(serialized_items, payload)
+
         return ListProposalsOutput(
             items=serialized_items,
             total=data.get("total", len(serialized_items)),
             workspace=data.get("workspace"),
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
+            suggestions=suggestions,
         )
+
+    def _generate_suggestions(self, items: List[Dict], payload: ListProposalsInput) -> List[str]:
+        """Generate contextual follow-up suggestions."""
+        suggestions = []
+
+        if items:
+            # Suggest viewing first proposal's details
+            first_proposal = items[0].get("proposal_no") or items[0].get("name", "")
+            if first_proposal:
+                suggestions.append(f"Show details for {first_proposal}")
+
+        # Suggest based on current filter
+        if payload.status == "pending_approval":
+            suggestions.append("Show my pending approvals")
+        elif payload.status == "draft":
+            suggestions.append("Show pending proposals")
+        else:
+            suggestions.append("Filter by pending proposals")
+
+        if not payload.created_by_me:
+            suggestions.append("Show my proposals")
+
+        suggestions.append("Create a new proposal")
+        return suggestions[:4]
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None
         if not items:
-            return "I couldn't find any proposals matching that filter."
+            return "No proposals found matching your criteria. You can create a new proposal or adjust your filters."
 
         total = result.get("total", len(items))
+
+        # Group by status for summary
+        status_counts = {}
+        total_amount = 0
+        for item in items:
+            status = item.get("status", "unknown")
+            status_counts[status] = status_counts.get(status, 0) + 1
+            amount = item.get("amount") or item.get("total_cost") or 0
+            total_amount += amount
+
         lines = [
-            f"Found {total} proposal{'s' if total != 1 else ''}:",
+            f"## Found {total} Proposal{'s' if total != 1 else ''}",
             "",
         ]
-        for proposal in items[:10]:
+
+        # Add status summary if multiple statuses
+        if len(status_counts) > 1:
+            status_summary = ", ".join([f"{count} {status.replace('_', ' ')}" for status, count in status_counts.items()])
+            lines.append(f"**Status breakdown:** {status_summary}")
+            lines.append("")
+
+        # Add total amount if significant
+        if total_amount > 0:
+            from .utils import format_inr
+            lines.append(f"**Total value:** {format_inr(total_amount)}")
+            lines.append("")
+
+        lines.append("**Recent proposals:**")
+        for proposal in items[:8]:
             number = proposal.get("proposal_no") or proposal.get("id", "N/A")
             title = proposal.get("name", "Unnamed")
             status = proposal.get("status", "unknown").replace("_", " ")
-            priority = proposal.get("priority")
-            if priority:
-                lines.append(f"• {number} – {title} (status: {status}, priority: {priority})")
-            else:
-                lines.append(f"• {number} – {title} (status: {status})")
+            amount = proposal.get("amount_display") or proposal.get("total_cost_display")
 
-        if total > 10:
+            # Status emoji
+            status_emoji = {
+                "draft": "📝",
+                "pending approval": "⏳",
+                "approved": "✅",
+                "rejected": "❌",
+                "on hold": "⏸️",
+            }.get(status, "•")
+
+            if amount:
+                lines.append(f"  {status_emoji} **{number}** — {title} ({amount})")
+            else:
+                lines.append(f"  {status_emoji} **{number}** — {title}")
+
+        if total > 8:
+            lines.append(f"  ...and {total - 8} more")
+
+        # Add suggestions
+        suggestions = result.get("suggestions", [])
+        if suggestions:
             lines.append("")
-            lines.append(f"…and {total - 10} more")
+            lines.append("**Quick actions:**")
+            for suggestion in suggestions[:3]:
+                lines.append(f"  → {suggestion}")
 
         return "\n".join(lines)
 

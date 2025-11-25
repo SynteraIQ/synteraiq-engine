@@ -53,6 +53,12 @@ from .proposals import (
 from .approvals import ListApprovalsTool
 from .aop_projects import ListAOPProjectsTool, GetAOPProjectStatusSummaryTool
 from .approval_matrix import ListApprovalMatricesTool
+from .budget_analytics import (
+    CompareFiscalYearsTool,
+    GetTopBudgetConsumersTool,
+    GetCategoryDistributionTool,
+    GetBudgetHealthTool,
+)
 from .platform import (
     ListUsersTool,
     GetUserDetailTool,
@@ -215,6 +221,31 @@ class ToolRegistry:
                 description=ProposalWorkflowStepActionTool.description,
                 required_permissions=tuple(ProposalWorkflowStepActionTool.required_permissions),
                 instance=ProposalWorkflowStepActionTool(),
+            ),
+            # Budget analytics tools
+            CompareFiscalYearsTool.name: ToolDescriptor(
+                name=CompareFiscalYearsTool.name,
+                description=CompareFiscalYearsTool.description,
+                required_permissions=tuple(CompareFiscalYearsTool.required_permissions),
+                instance=CompareFiscalYearsTool(budget_analytics_service),
+            ),
+            GetTopBudgetConsumersTool.name: ToolDescriptor(
+                name=GetTopBudgetConsumersTool.name,
+                description=GetTopBudgetConsumersTool.description,
+                required_permissions=tuple(GetTopBudgetConsumersTool.required_permissions),
+                instance=GetTopBudgetConsumersTool(budget_analytics_service),
+            ),
+            GetCategoryDistributionTool.name: ToolDescriptor(
+                name=GetCategoryDistributionTool.name,
+                description=GetCategoryDistributionTool.description,
+                required_permissions=tuple(GetCategoryDistributionTool.required_permissions),
+                instance=GetCategoryDistributionTool(budget_analytics_service),
+            ),
+            GetBudgetHealthTool.name: ToolDescriptor(
+                name=GetBudgetHealthTool.name,
+                description=GetBudgetHealthTool.description,
+                required_permissions=tuple(GetBudgetHealthTool.required_permissions),
+                instance=GetBudgetHealthTool(budget_analytics_service),
             ),
             # Core platform tools
             ListUsersTool.name: ToolDescriptor(

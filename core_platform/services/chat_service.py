@@ -43,44 +43,6 @@ class ChatServiceError(Exception):
         self.details = details or {}
 
 
-def _map_agent_type_to_playbook(agent_type: str, current_module: Optional[str] = None) -> Optional[str]:
-    """
-    Map frontend agent_type to backend playbook identifier.
-
-    Mapping Rules:
-    - CapEx modules (aop, proposal, budget, approval) → "capex"
-    - Explicit "capex" → "capex"
-    - "platform" → "platform"
-    - "general" or missing → None (indicates UnifiedAgent for account-level)
-
-    Args:
-        agent_type: Frontend agent type identifier (e.g., "aop", "proposal", "capex", "platform", "general")
-        current_module: Optional current module for additional context
-
-    Returns:
-        Playbook ID string ("capex", "platform") or None (for UnifiedAgent)
-    """
-    if not agent_type or agent_type == "general":
-        return None
-
-    agent_type_lower = agent_type.lower()
-
-    # CapEx playbook modules
-    if agent_type_lower in ("aop", "proposal", "budget", "approval") or agent_type_lower == "capex":
-        return "capex"
-
-    # Platform tools
-    if agent_type_lower == "platform":
-        return "platform"
-
-    # If current_module is provided and is a CapEx module, use CapEx playbook
-    if current_module and current_module.lower() in ("aop", "proposal", "budget", "approval"):
-        return "capex"
-
-    # Default to None (UnifiedAgent for account-level)
-    return None
-
-
 def _get_default_chat_llm_client() -> LLMClient:
     global _chat_llm_client_cache
     if _chat_llm_client_cache is None:
@@ -246,7 +208,6 @@ class ChatService(BaseService):
     async def process_message(
         self,
         message: str,
-        agent_type: str,
         user_id: UUID,
         workspace_id: Optional[UUID],
         account_id: UUID,
@@ -258,7 +219,6 @@ class ChatService(BaseService):
 
         Args:
             message: User's message
-            agent_type: Type of AI agent to use
             user_id: ID of the user sending the message
             workspace_id: Optional workspace context (None for account-level)
             account_id: Account for multi-tenant isolation
@@ -274,7 +234,6 @@ class ChatService(BaseService):
                 "user_id": str(user_id),
                 "workspace_id": str(workspace_id) if workspace_id else None,
                 "account_id": str(account_id),
-                "agent_type": agent_type,
                 "session_id": str(session_id) if session_id else None,
                 "message_length": len(message)
             }
@@ -285,8 +244,7 @@ class ChatService(BaseService):
             user_id=user_id,
             workspace_id=workspace_id,
             account_id=account_id,
-            additional_context=context,
-            agent_type=agent_type
+            additional_context=context
         )
 
         # Process message with AI
@@ -313,8 +271,7 @@ class ChatService(BaseService):
 
         response_metadata.update({
             "suggestions": response.suggestions,
-            "actions": response.actions,
-            "agent_type": agent_type
+            "actions": response.actions
         })
 
         result = {
@@ -366,7 +323,6 @@ class ChatService(BaseService):
         user_id: UUID,
         workspace_id: UUID,
         account_id: UUID,
-        agent_type: str,
         additional_context: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """Build comprehensive context for AI processing"""
@@ -376,7 +332,6 @@ class ChatService(BaseService):
             "workspace_id": str(workspace_id) if workspace_id is not None else None,
             "account_id": str(account_id),
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "agent_type": agent_type,
             "capabilities": [
                 "capex_proposals",
                 "workflow_management",
@@ -645,39 +600,33 @@ class ChatService(BaseService):
 
     def _resolve_agent(self, context: Dict[str, Any]):
         """
-        Resolve the appropriate agent based on context.
+        Resolve the appropriate agent based on playbook_id.
+
+        Playbooks are at the account level and define which agent handles queries.
 
         Returns:
-            UnifiedAgent for account-level queries (playbook_id=None, workspace_id=None)
-            PlaybookAgent for workspace-level queries (playbook_id set)
+            UnifiedAgent for account-level queries (no playbook_id)
+            PlaybookAgent for playbook-scoped queries (playbook_id set)
         """
-        # Extract agent_type and current_module from context
-        agent_type = context.get("agent_type", "general")
-        current_module = context.get("current_module")
         workspace_id = _parse_uuid(context.get("workspace_id"))
         playbook_id = context.get("playbook_id")
 
-        # Map agent_type to playbook_id
-        mapped_playbook_id = _map_agent_type_to_playbook(agent_type, current_module)
-
-        # If workspace_id is None (account-level) and playbook_id is None, use UnifiedAgent
-        if workspace_id is None and (mapped_playbook_id is None or playbook_id is None):
+        # If no workspace and no playbook, use UnifiedAgent (account-level)
+        if workspace_id is None and not playbook_id:
             return self._get_unified_agent()
 
-        # Otherwise, use playbook agent
-        # Use mapped_playbook_id if available, otherwise use playbook_id from context (if string)
-        final_playbook_id = mapped_playbook_id
-        if final_playbook_id is None and playbook_id:
-            # If playbook_id is a UUID string, convert to playbook identifier
-            # For now, assume playbook_id in context might be a string identifier
-            if isinstance(playbook_id, str) and playbook_id not in ("capex", "platform"):
-                # It's likely a UUID, try to map based on context
-                final_playbook_id = _map_agent_type_to_playbook(agent_type, current_module) or "platform"
-            else:
-                final_playbook_id = playbook_id
-
+        # Use playbook_id to determine the agent
+        # playbook_id can be: "capex", "platform", or a UUID string
         agent_registry = self._get_playbook_agents()
-        return agent_registry.get(final_playbook_id or "platform")
+
+        if playbook_id:
+            # Normalize playbook_id - it could be a string identifier or UUID
+            if isinstance(playbook_id, str) and playbook_id.lower() in ("capex", "platform"):
+                return agent_registry.get(playbook_id.lower())
+
+        # Default to CapEx for workspaces without explicit playbook
+        # (This platform is CapEx-focused, so this is the sensible default)
+        return agent_registry.get("capex")
 
     def _resolve_playbook_agent(self, context: Dict[str, Any]):
         """

@@ -40,6 +40,7 @@ class ListApprovalsOutput(ToolOutput):
     total: int
     metadata: Dict[str, Any] = {}
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
+    suggestions: List[str] = Field(default_factory=list)
 
 
 class ListApprovalsTool(BaseTool):
@@ -114,36 +115,103 @@ class ListApprovalsTool(BaseTool):
                 )
             )
 
+        # Generate contextual suggestions
+        suggestions = self._generate_suggestions(items, payload)
+
         return ListApprovalsOutput(
             items=items,
             total=data.get("total", 0),
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
+            suggestions=suggestions,
         )
+
+    def _generate_suggestions(self, items: List[Dict], payload: ListApprovalsInput) -> List[str]:
+        """Generate contextual follow-up suggestions."""
+        suggestions = []
+
+        if items:
+            # Suggest viewing first approval's details
+            first_item = items[0]
+            proposal = first_item.get("proposal") if isinstance(first_item.get("proposal"), dict) else first_item
+            first_no = proposal.get("proposal_no") or proposal.get("name", "")
+            if first_no:
+                suggestions.append(f"View approval steps for {first_no}")
+
+        if payload.my_approvals:
+            suggestions.append("Show all pending proposals")
+        else:
+            suggestions.append("Show my pending approvals")
+
+        suggestions.append("Show budget summary")
+        return suggestions[:3]
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         items = result.get("items") if isinstance(result, dict) else None
 
         if not items:
-            # Simple, helpful message without mentioning filters
-            return "I couldn't find any approvals matching your request. There may be no pending approvals assigned to you, or no active approval workflows in this workspace."
+            return "No pending approvals found. You're all caught up! 🎉"
 
         total = result.get("total", len(items))
-        lines = [f"Found {total} approval{'s' if total != 1 else ''}:", ""]
 
-        for item in items[:10]:
-            # Handle both enriched proposal format and direct proposal format
+        # Calculate total value
+        total_value = 0
+        for item in items:
+            proposal = item.get("proposal") if isinstance(item.get("proposal"), dict) else item
+            amount = proposal.get("total_cost") or proposal.get("amount") or 0
+            total_value += amount
+
+        lines = [
+            f"## {total} Approval{'s' if total != 1 else ''} Pending Your Review",
+            "",
+        ]
+
+        if total_value > 0:
+            # Format total value
+            if total_value >= 10000000:  # 1 Cr
+                value_display = f"₹{total_value/10000000:.1f} Cr"
+            elif total_value >= 100000:  # 1 Lakh
+                value_display = f"₹{total_value/100000:.1f} L"
+            else:
+                value_display = f"₹{total_value:,.0f}"
+            lines.append(f"**Total value:** {value_display}")
+            lines.append("")
+
+        for item in items[:8]:
             proposal = item.get("proposal") if isinstance(item.get("proposal"), dict) else item
             number = proposal.get("proposal_no") or proposal.get("id", "N/A")
             title = proposal.get("name", "Unnamed")
             status = proposal.get("status", "unknown").replace("_", " ")
             amount = proposal.get("total_cost") or proposal.get("amount")
-            if amount:
-                lines.append(f"• {number} – {title} (₹{amount:,.0f}, status: {status})")
-            else:
-                lines.append(f"• {number} – {title} (status: {status})")
+            department = proposal.get("department_name", "")
 
-        if total > 10:
-            lines.extend(["", f"…and {total - 10} more"])
+            # Priority indicator
+            priority = proposal.get("priority", "").lower()
+            priority_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(priority, "⏳")
+
+            if amount:
+                if amount >= 10000000:
+                    amount_display = f"₹{amount/10000000:.1f}Cr"
+                elif amount >= 100000:
+                    amount_display = f"₹{amount/100000:.1f}L"
+                else:
+                    amount_display = f"₹{amount:,.0f}"
+                lines.append(f"  {priority_emoji} **{number}** — {title}")
+                lines.append(f"      {amount_display} | {department}")
+            else:
+                lines.append(f"  {priority_emoji} **{number}** — {title}")
+                if department:
+                    lines.append(f"      {department}")
+
+        if total > 8:
+            lines.append(f"  ...and {total - 8} more awaiting review")
+
+        # Add suggestions
+        suggestions = result.get("suggestions", [])
+        if suggestions:
+            lines.append("")
+            lines.append("**Quick actions:**")
+            for suggestion in suggestions[:3]:
+                lines.append(f"  → {suggestion}")
 
         return "\n".join(lines)

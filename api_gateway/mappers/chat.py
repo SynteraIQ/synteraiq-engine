@@ -20,7 +20,6 @@ class ChatMapper:
     @staticmethod
     def to_message_response_dict(
         response_data: Dict[str, Any],
-        agent_type: str = "general",
         session_id: str = None
     ) -> Dict[str, Any]:
         """
@@ -28,7 +27,6 @@ class ChatMapper:
 
         Args:
             response_data: Response data from chat service
-            agent_type: Type[Any]of agent used
             session_id: Session ID if provided
 
         Returns:
@@ -72,7 +70,6 @@ class ChatMapper:
                 "id": f"msg-{datetime.now(timezone.utc).timestamp()}",
                 "text": response_data.get("content", ""),
                 "timestamp": datetime.now(timezone.utc).isoformat(),
-                "agent": agent_type,
                 "metadata": metadata,
                 "dynamic_components": dynamic_components,
             },
@@ -101,34 +98,16 @@ class ChatMapper:
         return {
             "agents": [
                 {
-                    "id": "general",
-                    "name": "General Assistant",
-                    "description": "General purpose chat assistant",
-                    "capabilities": ["general_qa", "help", "guidance"]
-                },
-                {
                     "id": "capex",
                     "name": "CapEx Assistant",
-                    "description": "Capital expenditure proposal assistant",
-                    "capabilities": ["capex_creation", "capex_validation", "capex_guidance"]
-                },
-                {
-                    "id": "aop",
-                    "name": "AOP Assistant",
-                    "description": "Annual operating plan assistant",
-                    "capabilities": ["aop_upload", "aop_validation", "budget_analysis"]
-                },
-                {
-                    "id": "proposals",
-                    "name": "Proposals Assistant",
-                    "description": "CapEx proposal management specialist",
-                    "capabilities": ["proposal_list", "approval_tracking", "workflow_management"]
-                },
-                {
-                    "id": "approvals",
-                    "name": "Approvals Assistant",
-                    "description": "Approval workflow management specialist",
-                    "capabilities": ["approval_list", "approval_tracking", "workflow_management"]
+                    "description": "Capital expenditure management assistant for budgets, proposals, approvals, and AOP projects",
+                    "capabilities": [
+                        "budget_analysis",
+                        "proposal_management",
+                        "approval_workflows",
+                        "aop_projects",
+                        "financial_insights"
+                    ]
                 }
             ]
         }

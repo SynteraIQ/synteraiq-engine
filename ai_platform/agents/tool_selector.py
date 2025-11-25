@@ -18,6 +18,7 @@ from ai_platform.llm_gateway.types import LLMMessage, Role
 from ai_platform.llm_gateway.parser import OutputFormat
 from ai_platform.agents.tools.base import BaseTool, ToolContext
 from ai_platform.agents.tools.registry import ToolRegistry
+from ai_platform.agents.tools.utils import parse_fiscal_year_references, get_current_fiscal_year
 
 logger = logging.getLogger(__name__)
 
@@ -123,12 +124,21 @@ class ToolSelector:
             }
             tool_descriptions.append(tool_info)
 
+        # Pre-process: Extract fiscal years from the message
+        extracted_fiscal_years = parse_fiscal_year_references(message)
+        fiscal_year_hint = ""
+        if extracted_fiscal_years:
+            if len(extracted_fiscal_years) == 1:
+                fiscal_year_hint = f"\n\n**Pre-extracted fiscal year: {extracted_fiscal_years[0]}** (use this value for fiscal_year parameter)"
+            else:
+                fiscal_year_hint = f"\n\n**Pre-extracted fiscal years: {extracted_fiscal_years}** (use these values for fiscal_years parameter when comparing)"
+
         # Build selection prompt with system instructions
         system_prompt = self._build_selection_prompt(tool_descriptions, context)
 
         # Combine system prompt and user message for LLM
         # The execute method will handle this correctly
-        full_prompt = f"{system_prompt}\n\nUser Request: {message}"
+        full_prompt = f"{system_prompt}{fiscal_year_hint}\n\nUser Request: {message}"
 
         # Use LLM Gateway to select tool
         llm_client = self._get_llm_client()
@@ -283,6 +293,12 @@ class ToolSelector:
             payload = selection_data.get("payload", {})
             confidence = selection_data.get("confidence", 0.9)
 
+            # Post-process: Remove context parameters that should come from context, not LLM
+            payload = self._strip_context_params(payload)
+
+            # Post-process: Ensure fiscal years are correctly populated
+            payload = self._enrich_fiscal_years(payload, extracted_fiscal_years, tool_name)
+
             # Find tool by name
             tool = next((t for t in available_tools if t.name == tool_name), None)
             if not tool:
@@ -324,48 +340,176 @@ class ToolSelector:
         tool_descriptions: List[Dict[str, Any]],
         context: ToolContext
     ) -> str:
-        """Build minimal system prompt for tool selection."""
+        """Build domain-aware system prompt for tool selection."""
 
-        # Format tools for prompt - minimal descriptions
+        # Format tools for prompt with richer descriptions
         tools_section = []
         for tool_info in tool_descriptions:
-            # Only include essential fields from schema
             schema = tool_info['input_schema']
             required_params = schema.get('required', [])
             properties = schema.get('properties', {})
 
-            # Build simple param list
+            # Build param list including optional params
             params = []
-            for prop_name in required_params:
-                if prop_name in properties:
-                    prop_desc = properties[prop_name].get('description', prop_name)
-                    params.append(f"{prop_name} ({prop_desc})")
+            for prop_name, prop_info in properties.items():
+                prop_desc = prop_info.get('description', prop_name)
+                is_required = prop_name in required_params
+                marker = "*" if is_required else ""
+                params.append(f"{prop_name}{marker}: {prop_desc}")
 
-            param_text = ", ".join(params) if params else "no required params"
+            param_text = "; ".join(params) if params else "no params"
 
             tools_section.append(
-                f"- {tool_info['name']}: {tool_info['description']} [{param_text}]"
+                f"- **{tool_info['name']}**: {tool_info['description']}\n  Params: {param_text}"
             )
 
         tools_text = "\n".join(tools_section)
 
-        prompt = f"""You are a tool selector. Choose the most appropriate tool and extract all required parameters from the user's message.
+        # Build context string
+        context_info = []
+        if context.workspace_id:
+            context_info.append(f"workspace_id: {context.workspace_id}")
+        context_str = ", ".join(context_info) if context_info else "account-level (no workspace)"
 
-Available Tools:
+        prompt = f"""You are a CapEx (Capital Expenditure) domain expert selecting tools for user requests.
+
+## Domain Knowledge
+- **Proposals**: CapEx spending requests that go through approval workflows
+- **AOP Projects**: Annual Operating Plan projects with allocated budgets
+- **Budget**: Financial allocations to departments/projects for capital spending
+- **Approvals**: Workflow steps where designated approvers review proposals
+- **Fiscal Year**: The financial year (e.g., FY2025 = April 2025 to March 2026)
+
+## Current Context
+{context_str}
+
+## Available Tools
 {tools_text}
 
-Instructions:
-1. Select the tool that best matches the user's intent
-2. Extract ALL required parameters from the message (shown in brackets above)
-3. If a required parameter is not in the message, use a sensible default or current value
-4. Return confidence 0.0-1.0 based on match quality
+## Selection Guidelines
+1. **Match Intent**: Select the tool that best matches what the user wants to accomplish
+2. **Extract Parameters**: Pull values from the message (names, dates, amounts, statuses)
+3. **Map Status Terms**:
+   - "pending" → "pending_approval"
+   - "my approvals" → set my_approvals=true
+   - "my proposals" → set created_by_me=true
+4. **Handle Ambiguity**: If multiple tools could work, prefer the more specific one
+5. **Fiscal Year Parsing** (IMPORTANT - extract as 4-digit years):
+   - "FY26" or "FY'26" → 2026
+   - "FY2026" → 2026
+   - "FY25-26" or "FY25-FY26" or "FY2025-FY2026" → fiscal_years: [2025, 2026]
+   - "fiscal 2025" or "fiscal year 25" → 2025
+   - "this year" or "current FY" → current fiscal year (Apr-Mar cycle)
+   - "last year" or "previous FY" → previous fiscal year
+   - "compare 2024 vs 2025" or "2024-2025" → fiscal_years: [2024, 2025]
 
-Response format:
-{{
-    "tool_name": "tool_name" or null,
-    "payload": {{"param": "value"}},
-    "confidence": 0.9
-}}"""
+## Common Patterns
+- "show budget", "budget summary", "department budget summary" (no specific dept) → get_budget_summary (shows ALL departments)
+- "budget for [specific department name]", "[department] budget" → get_department_budget (requires department_name)
+- "pending approvals" → list_approvals with my_approvals=true
+- "compare 2024 vs 2025" → compare_fiscal_years
+- "top spenders" → get_top_budget_consumers
+- "project X details" → get_project_budget (if about budget) or list_aop_projects (if general)
+- "create proposal" → create_proposal
+- "what needs my approval" → list_approvals with my_approvals=true
+
+## Tool Selection Rules
+- get_budget_summary: Use for OVERALL budget view across ALL departments. No department_name needed.
+- get_department_budget: Use ONLY when a SPECIFIC department name is mentioned (e.g., "IT budget", "Engineering budget")
+
+## Response
+Return JSON with:
+- tool_name: selected tool name or null if no tool matches
+- payload: extracted parameters as key-value pairs (ONLY include explicitly mentioned values)
+- confidence: 0.0-1.0 based on match quality
+- reasoning: brief explanation (optional)
+
+## IMPORTANT: Context Parameters (DO NOT include in payload)
+These parameters are automatically provided from the user's session context:
+- workspace_id - NEVER include, auto-populated from context
+- account_id - NEVER include, auto-populated from context
+- user_id - NEVER include, auto-populated from context
+
+Only include parameters that have actual values extracted from the user's message.
+If unsure about a parameter value, OMIT IT rather than guessing.
+
+Example: {{"tool_name": "get_budget_summary", "payload": {{"fiscal_year": 2025}}, "confidence": 0.95}}"""
 
         return prompt
+
+    def _strip_context_params(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Remove context parameters that should NOT be provided by LLM.
+
+        These parameters are auto-populated from the user's session context.
+        If the LLM incorrectly includes them with invalid values (like
+        workspace_id='workspace'), this strips them out.
+        """
+        # Parameters that come from context, not LLM extraction
+        context_params = {"workspace_id", "account_id", "user_id"}
+
+        stripped = {}
+        for key, value in payload.items():
+            if key in context_params:
+                # Only strip if value looks invalid (not a UUID)
+                # Valid UUIDs should be 36 chars with hyphens
+                if isinstance(value, str) and len(value) != 36:
+                    logger.debug(
+                        f"Stripping invalid context param: {key}={value}",
+                        extra={"key": key, "value": value}
+                    )
+                    continue
+            stripped[key] = value
+
+        return stripped
+
+    def _enrich_fiscal_years(
+        self,
+        payload: Dict[str, Any],
+        extracted_years: list[int],
+        tool_name: str
+    ) -> Dict[str, Any]:
+        """
+        Ensure fiscal year parameters are correctly populated in payload.
+
+        This is a post-processing safety net - if the LLM didn't extract
+        fiscal years correctly but we detected them, add them to payload.
+        """
+        if not extracted_years:
+            return payload
+
+        # Tools that accept fiscal_years (list) for comparisons
+        multi_year_tools = {"compare_fiscal_years"}
+
+        # Tools that accept fiscal_year (single int)
+        single_year_tools = {
+            "get_budget_summary",
+            "get_department_budget",
+            "get_project_budget",
+            "get_workspace_budget_summary",
+            "get_aop_project_status_summary",
+            "list_aop_projects",
+            "get_top_budget_consumers",
+            "get_category_distribution",
+            "get_budget_health",
+        }
+
+        if tool_name in multi_year_tools:
+            # If fiscal_years not set or empty, use extracted years
+            if not payload.get("fiscal_years"):
+                payload["fiscal_years"] = extracted_years
+                logger.debug(
+                    f"Enriched payload with fiscal_years: {extracted_years}",
+                    extra={"tool_name": tool_name}
+                )
+        elif tool_name in single_year_tools:
+            # If fiscal_year not set, use first extracted year
+            if not payload.get("fiscal_year") and extracted_years:
+                payload["fiscal_year"] = extracted_years[0]
+                logger.debug(
+                    f"Enriched payload with fiscal_year: {extracted_years[0]}",
+                    extra={"tool_name": tool_name}
+                )
+
+        return payload
 

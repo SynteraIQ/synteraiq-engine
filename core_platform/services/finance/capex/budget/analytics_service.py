@@ -135,13 +135,13 @@ class BudgetAnalyticsService(BaseService):
                 year_summary = {
                     "fiscal_year": fiscal_year,
                     "total_budget": float(year_total_budget),
-                    "total_budget_display": format_number(year_total_budget, currency="INR"),
+                    "total_budget_display": format_number(year_total_budget),
                     "allocated": float(year_allocated),
-                    "allocated_display": format_number(year_allocated, currency="INR"),
+                    "allocated_display": format_number(year_allocated),
                     "reserved": float(year_reserved),
-                    "reserved_display": format_number(year_reserved, currency="INR"),
+                    "reserved_display": format_number(year_reserved),
                     "available": float(year_available),
-                    "available_display": format_number(year_available, currency="INR"),
+                    "available_display": format_number(year_available),
                     "utilization_percentage": round(utilization_percentage, 2),
                     "department_count": len(department_ids),
                     "project_count": len(project_ids),
@@ -180,19 +180,19 @@ class BudgetAnalyticsService(BaseService):
                 "fiscal_years": year_summaries,
                 "totals": {
                     "total_budget": float(overall_totals["total_budget"]),
-                    "total_budget_display": format_number(overall_totals["total_budget"], currency="INR"),
+                    "total_budget_display": format_number(overall_totals["total_budget"]),
                     "allocated": float(overall_totals["allocated"]),
-                    "allocated_display": format_number(overall_totals["allocated"], currency="INR"),
+                    "allocated_display": format_number(overall_totals["allocated"]),
                     "reserved": float(overall_totals["reserved"]),
-                    "reserved_display": format_number(overall_totals["reserved"], currency="INR"),
+                    "reserved_display": format_number(overall_totals["reserved"]),
                     "available": float(overall_totals["available"]),
-                    "available_display": format_number(overall_totals["available"], currency="INR"),
+                    "available_display": format_number(overall_totals["available"]),
                 },
                 "year_over_year_change": year_over_year_change,
                 "currency": "INR",
             }
 
-            return self.success_response(
+            return ServiceResult.success_result(
                 data=result_data,
                 message=f"Retrieved fiscal year summary for {len(fiscal_years)} year(s)",
                 metadata={"fiscal_years": fiscal_years, "query_timestamp": datetime.utcnow().isoformat()},
@@ -204,9 +204,8 @@ class BudgetAnalyticsService(BaseService):
                 exc_info=True,
                 extra={"account_id": str(account_id), "fiscal_years": fiscal_years},
             )
-            return self.error_response(
+            return ServiceResult.error_result(
                 message=f"Failed to fetch fiscal year summary: {str(exc)}",
-                error_code="FISCAL_YEAR_SUMMARY_ERROR",
             )
 
     async def get_department_breakdown(
@@ -253,7 +252,6 @@ class BudgetAnalyticsService(BaseService):
                 account_id=account_id,
                 workspace_id=workspace_id,
                 fiscal_year=fiscal_year,
-                budget_type="capex",
             )
 
             # Filter by amount if specified
@@ -286,13 +284,13 @@ class BudgetAnalyticsService(BaseService):
                     "department_id": str(dept_alloc["department_id"]),
                     "department_name": dept_alloc["department_name"],
                     "total_budget": float(total_budget),
-                    "total_budget_display": format_number(total_budget, currency="INR"),
+                    "total_budget_display": format_number(total_budget),
                     "allocated_amount": float(allocated),
-                    "allocated_display": format_number(allocated, currency="INR"),
+                    "allocated_display": format_number(allocated),
                     "reserved": float(reserved),
-                    "reserved_display": format_number(reserved, currency="INR"),
+                    "reserved_display": format_number(reserved),
                     "available_budget": float(available),
-                    "available_display": format_number(available, currency="INR"),
+                    "available_display": format_number(available),
                     "utilization_percentage": round(utilization, 2),
                     "allocation_count": dept_alloc["allocation_count"],
                 })
@@ -322,19 +320,19 @@ class BudgetAnalyticsService(BaseService):
                 "departments": departments,
                 "totals": {
                     "total_budget": float(total_budget_sum),
-                    "total_budget_display": format_number(total_budget_sum, currency="INR"),
+                    "total_budget_display": format_number(total_budget_sum),
                     "allocated": float(total_allocated_sum),
-                    "allocated_display": format_number(total_allocated_sum, currency="INR"),
+                    "allocated_display": format_number(total_allocated_sum),
                     "reserved": float(total_reserved_sum),
-                    "reserved_display": format_number(total_reserved_sum, currency="INR"),
+                    "reserved_display": format_number(total_reserved_sum),
                     "available": float(total_available_sum),
-                    "available_display": format_number(total_available_sum, currency="INR"),
+                    "available_display": format_number(total_available_sum),
                 },
                 "department_count": len(departments),
                 "currency": "INR",
             }
 
-            return self.success_response(
+            return ServiceResult.success_result(
                 data=result_data,
                 message=f"Retrieved breakdown for {len(departments)} department(s)",
                 metadata={"fiscal_year": fiscal_year, "query_timestamp": datetime.utcnow().isoformat()},
@@ -346,9 +344,8 @@ class BudgetAnalyticsService(BaseService):
                 exc_info=True,
                 extra={"account_id": str(account_id), "fiscal_year": fiscal_year},
             )
-            return self.error_response(
+            return ServiceResult.error_result(
                 message=f"Failed to fetch department breakdown: {str(exc)}",
-                error_code="DEPARTMENT_BREAKDOWN_ERROR",
             )
 
     async def get_top_consumers(
@@ -393,7 +390,6 @@ class BudgetAnalyticsService(BaseService):
                     account_id=account_id,
                     workspace_id=workspace_id,
                     fiscal_year=fiscal_year,
-                    budget_type="capex",
                 )
                 entity_name_key = "department_name"
                 entity_id_key = "department_id"
@@ -410,9 +406,8 @@ class BudgetAnalyticsService(BaseService):
                 entity_id_key = "category"
 
             else:
-                return self.error_response(
+                return ServiceResult.error_result(
                     message=f"Unsupported entity_type: {entity_type}",
-                    error_code="INVALID_ENTITY_TYPE",
                 )
 
             # Calculate metric values and sort
@@ -442,9 +437,9 @@ class BudgetAnalyticsService(BaseService):
                     "entity_type": entity_type,
                     "metric": metric,
                     "value": float(metric_value),
-                    "value_display": format_number(metric_value, currency="INR") if metric != "utilization" else f"{metric_value:.2f}%",
+                    "value_display": format_number(metric_value) if metric != "utilization" else f"{metric_value:.2f}%",
                     "total_budget": float(item["total_budget"]),
-                    "total_budget_display": format_number(item["total_budget"], currency="INR"),
+                    "total_budget_display": format_number(item["total_budget"]),
                 })
 
             # Sort by metric value
@@ -466,7 +461,7 @@ class BudgetAnalyticsService(BaseService):
                 "currency": "INR",
             }
 
-            return self.success_response(
+            return ServiceResult.success_result(
                 data=result_data,
                 message=f"Retrieved top {len(top_consumers)} {entity_type}(s) by {metric}",
                 metadata={"fiscal_year": fiscal_year, "query_timestamp": datetime.utcnow().isoformat()},
@@ -478,9 +473,8 @@ class BudgetAnalyticsService(BaseService):
                 exc_info=True,
                 extra={"account_id": str(account_id), "fiscal_year": fiscal_year},
             )
-            return self.error_response(
+            return ServiceResult.error_result(
                 message=f"Failed to fetch top consumers: {str(exc)}",
-                error_code="TOP_CONSUMERS_ERROR",
             )
 
     async def get_category_distribution(
@@ -538,11 +532,11 @@ class BudgetAnalyticsService(BaseService):
                 categories.append({
                     "category": category_alloc["category"],
                     "total_budget": float(total_budget),
-                    "total_budget_display": format_number(total_budget, currency="INR"),
+                    "total_budget_display": format_number(total_budget),
                     "allocated": float(allocated),
-                    "allocated_display": format_number(allocated, currency="INR"),
+                    "allocated_display": format_number(allocated),
                     "available": float(available),
-                    "available_display": format_number(available, currency="INR"),
+                    "available_display": format_number(available),
                 })
 
                 total_budget_sum += total_budget
@@ -570,12 +564,12 @@ class BudgetAnalyticsService(BaseService):
                 "categories": categories,
                 "chart_data": chart_data,
                 "total_budget": float(total_budget_sum),
-                "total_budget_display": format_number(total_budget_sum, currency="INR"),
+                "total_budget_display": format_number(total_budget_sum),
                 "category_count": len(categories),
                 "currency": "INR",
             }
 
-            return self.success_response(
+            return ServiceResult.success_result(
                 data=result_data,
                 message=f"Retrieved distribution for {len(categories)} category(ies)",
                 metadata={"fiscal_year": fiscal_year, "query_timestamp": datetime.utcnow().isoformat()},
@@ -587,9 +581,8 @@ class BudgetAnalyticsService(BaseService):
                 exc_info=True,
                 extra={"account_id": str(account_id), "fiscal_year": fiscal_year},
             )
-            return self.error_response(
+            return ServiceResult.error_result(
                 message=f"Failed to fetch category distribution: {str(exc)}",
-                error_code="CATEGORY_DISTRIBUTION_ERROR",
             )
 
     async def get_allocation_status_summary(
@@ -679,21 +672,21 @@ class BudgetAnalyticsService(BaseService):
 
             result_data = {
                 "total_budget": float(total_budget),
-                "total_budget_display": format_number(total_budget, currency="INR"),
+                "total_budget_display": format_number(total_budget),
                 "allocated": float(total_allocated),
-                "allocated_display": format_number(total_allocated, currency="INR"),
+                "allocated_display": format_number(total_allocated),
                 "allocated_percentage": round(allocated_percentage, 2),
                 "reserved": float(total_reserved),
-                "reserved_display": format_number(total_reserved, currency="INR"),
+                "reserved_display": format_number(total_reserved),
                 "reserved_percentage": round(reserved_percentage, 2),
                 "available": float(total_available),
-                "available_display": format_number(total_available, currency="INR"),
+                "available_display": format_number(total_available),
                 "available_percentage": round(available_percentage, 2),
                 "chart_data": chart_data,
                 "currency": "INR",
             }
 
-            return self.success_response(
+            return ServiceResult.success_result(
                 data=result_data,
                 message="Retrieved allocation status summary",
                 metadata={"fiscal_year": fiscal_year, "query_timestamp": datetime.utcnow().isoformat()},
@@ -705,7 +698,6 @@ class BudgetAnalyticsService(BaseService):
                 exc_info=True,
                 extra={"account_id": str(account_id), "fiscal_year": fiscal_year},
             )
-            return self.error_response(
+            return ServiceResult.error_result(
                 message=f"Failed to fetch allocation status summary: {str(exc)}",
-                error_code="STATUS_SUMMARY_ERROR",
             )
