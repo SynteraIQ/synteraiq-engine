@@ -1,11 +1,11 @@
 """
-Resolver Registry for Cross-Utilization Workflow
+Resolver Registry for Approval Chain Resolution
 
 Provides a registry of approver resolution strategies with metadata for Admin UI configuration.
 
 Usage:
     # Get resolver for a level
-    resolver = ResolverRegistry.get("requesting_department")
+    resolver = ResolverRegistry.get("source")
     users = await resolver.resolve(session, context)
 
     # List available resolvers (for Admin UI)
@@ -79,7 +79,7 @@ class ResolverMetadata:
     Metadata for a resolver (used by Admin UI).
 
     Attributes:
-        code: Unique resolver code (e.g., "requesting_department")
+        code: Unique resolver code (e.g., "source", "donors", "strategic")
         name: Human-readable name (e.g., "Requesting Department")
         description: What this resolver does
         scope: "department" | "account" | "multi_department"
@@ -269,6 +269,91 @@ class DonorDepartmentsResolver:
         return users
 
 
+class SimpleRoleResolver:
+    """
+    Resolves approver by role only (no department or context constraints).
+
+    Example: Any user with REVIEWER role
+    - business_role_code: "REVIEWER"
+    - No department filter
+    - No account-level constraint
+
+    Returns all users with this role (first match used for approval).
+    Use this for simple, non-contextual approvals.
+    """
+
+    def can_resolve(self, context: Dict[str, Any]) -> bool:
+        """
+        Check if this resolver can handle the given context.
+
+        Args:
+            context: Resolution context
+
+        Returns:
+            True if all required context is available
+        """
+        required = ["account_id", "business_role_code"]
+        return all(key in context and context[key] is not None for key in required)
+
+    async def resolve(
+        self,
+        session: AsyncSession,
+        context: Dict[str, Any]
+    ) -> List[User]:
+        """
+        Find any approver with given role (no department filter).
+
+        Required context:
+            - account_id: UUID
+            - business_role_code: str
+
+        Returns:
+            List of Users with this role (may be multiple)
+        """
+        account_id = context.get("account_id")
+        business_role_code = context.get("business_role_code")
+
+        if not all([account_id, business_role_code]):
+            logger.warning(f"Missing required context for SimpleRoleResolver: {context}")
+            return []
+
+        # Find business role
+        business_role_repo = BusinessRoleRepository(session)
+        role = await business_role_repo.find_by_code(
+            account_id=account_id,
+            code=business_role_code,
+            playbook_id=None
+        )
+
+        if not role:
+            logger.warning(f"Business role {business_role_code} not found")
+            return []
+
+        # Find all role maps for this role (no department/workspace filter)
+        role_map_repo = RoleMapRepository(session)
+        role_maps = await role_map_repo.find_by_role(
+            business_role_id=role.id,
+            account_id=account_id,
+            workspace_id=None,  # No workspace filter
+            department_id=None  # No department filter
+        )
+
+        if not role_maps:
+            logger.warning(f"No role maps found for {business_role_code}")
+            return []
+
+        # Get all users
+        user_repo = UserRepository(session)
+        users = []
+        for role_map in role_maps:
+            user = await user_repo.get_by_id(role_map.user_id)
+            if user:
+                users.append(user)
+
+        logger.info(f"✅ Resolved {len(users)} user(s) with role {business_role_code}")
+        return users
+
+
 class AccountResolver:
     """
     Resolves account-level approver (no department).
@@ -377,7 +462,7 @@ class ResolverRegistry:
         Register a resolver with metadata.
 
         Args:
-            code: Unique resolver code (e.g., "requesting_department")
+            code: Unique resolver code (e.g., "source", "donors", "strategic")
             resolver: Resolver instance
             metadata: Resolver metadata for Admin UI
         """
@@ -434,54 +519,71 @@ class ResolverRegistry:
 
 # Register built-in resolvers on module import
 ResolverRegistry.register(
-    code="requesting_department",
-    resolver=RequestingDepartmentResolver(),
+    code="role",
+    resolver=SimpleRoleResolver(),
     metadata=ResolverMetadata(
-        code="requesting_department",
-        name="Requesting Department",
-        description="Resolves approver from the department initiating the request",
-        scope="department",
-        required_context=["account_id", "business_role_code", "department_id"],
+        code="role",
+        name="Role-based (Simple)",
+        description="Any user with this role (no department context required)",
+        scope="role",
+        required_context=["account_id", "business_role_code"],
         use_cases=[
-            "Initiator HOD approval",
-            "Source department manager",
-            "Department head review"
+            "Simple role-based approval",
+            "Non-contextual approvals",
+            "Generic approval steps"
         ]
     )
 )
 
 ResolverRegistry.register(
-    code="donor_departments",
+    code="source",
+    resolver=RequestingDepartmentResolver(),
+    metadata=ResolverMetadata(
+        code="source",
+        name="Requesting Department",
+        description="Department making the proposal (e.g., Source HOD)",
+        scope="department",
+        required_context=["account_id", "business_role_code", "department_id"],
+        use_cases=[
+            "Source HOD approval",
+            "Proposal department manager",
+            "Requesting department head"
+        ]
+    )
+)
+
+ResolverRegistry.register(
+    code="donors",
     resolver=DonorDepartmentsResolver(),
     metadata=ResolverMetadata(
-        code="donor_departments",
-        name="Donor Departments",
-        description="Resolves approvers from multiple donor departments (parallel execution)",
+        code="donors",
+        name="Contributing Departments",
+        description="Departments providing budget (parallel approval at runtime)",
         scope="multi_department",
         required_context=["account_id", "business_role_code", "department_ids"],
         use_cases=[
             "Donor HOD approvals (parallel)",
-            "Multiple department heads",
+            "Budget contributor approvals",
             "Cross-department coordination"
         ]
     )
 )
 
 ResolverRegistry.register(
-    code="account",
+    code="strategic",
     resolver=AccountResolver(),
     metadata=ResolverMetadata(
-        code="account",
-        name="Account Level",
-        description="Resolves account-level approver (no department filter)",
+        code="strategic",
+        name="Strategic (Central)",
+        description="Strategic/central approvers (SPG, VP, EVP, CFO, CEO)",
         scope="account",
         required_context=["account_id", "business_role_code"],
         use_cases=[
+            "SPG allocation",
             "VP approval",
             "EVP approval",
-            "CEO approval",
-            "SPG allocation",
-            "Senior leadership"
+            "CFO approval",
+            "CEO approval"
         ]
     )
 )

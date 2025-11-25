@@ -56,13 +56,11 @@ class ApprovalConditions(TypedDict, total=False):
     amount_max: Optional[float]  # Maximum amount in account currency unit (null = unlimited)
 
     # Proposal Filters
-    is_budgeted: bool  # Is proposal budgeted?
-    category: str  # Category filter
+    category: Literal["budgeted", "unbudgeted"]  # Proposal category filter
+    requires_cross_util: bool  # True -> only when cross-utilization enabled, False -> only when not enabled
+    cross_util_type: Literal["internal", "external"]  # Optional subtype for cross-util flows
     department_id: str  # Department filter (UUID as string)
     priority: str  # Priority filter
-
-    # Workflow Type (NEW)
-    workflow_type: str  # "cross_utilization" or "proposal" - determines which workflow this matrix applies to
 
 
 class ApprovalLevel(TypedDict, total=False):
@@ -82,7 +80,7 @@ class ApprovalLevel(TypedDict, total=False):
     - cross_util_max_amount: Different threshold for cross-util
 
     Data-Driven Workflow Fields (NEW):
-    - resolver: Approver resolution strategy ("requesting_department", "donor_departments", "account")
+    - resolver: Approver resolution strategy ("source", "donors", "strategic")
     - when: Execution condition ("always", "shortfall_exists", "request.type == 'external'")
     - approval_requirement: How many approvers needed ("any" or "all")
     - strategy: Parallel execution config ({"mode": "parallel", "for_each": "...", "require": "all"})
@@ -92,30 +90,25 @@ class ApprovalLevel(TypedDict, total=False):
     # Required
     level: int
     business_role_code: str
+    business_role_id: str  # UUID reference for the business role
 
     # Display & Metadata
     name: str  # Step name (e.g., "Source HOD Review", "SPG Allocation")
     description: str  # Step description shown to users
-    note: str  # Additional note (e.g., "This step only executes if shortfall exists")
 
     # SLA & Delegation
     sla_hours: int
     can_delegate: bool
 
     # Approver Resolution
-    resolver: str  # "requesting_department", "donor_departments", "account"
+    resolver: str  # "source", "donors", "strategic"
     approval_requirement: Literal["any", "all"]  # For multiple users with same role
 
     # Conditional Execution
     when: str  # "always", "shortfall_exists", "request.type == 'external'"
 
     # Parallel Execution Strategy
-    strategy: Dict[str, Any]  # {"mode": "parallel", "for_each": "donor_departments", "require": "all"}
-
-    # Cross-Utilization Support (Legacy)
-    applies_to: Literal["both", "proposal_only", "cross_util_only"]
-    cross_util_min_amount: Optional[float]  # In account currency unit (NOT absolute rupees)
-    cross_util_max_amount: Optional[float]  # In account currency unit (NOT absolute rupees)
+    strategy: Dict[str, Any]  # {"mode": "parallel", "for_each": "donors", "require": "all"}
 
 
 class ApprovalMatrix(BaseEntity, StandardEntityMixin):

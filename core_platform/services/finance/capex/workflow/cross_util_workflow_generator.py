@@ -294,8 +294,8 @@ class CrossUtilWorkflowGenerator:
         for matrix in matrices:
             conditions = matrix.conditions or {}
 
-            # Must be cross-util workflow type
-            if conditions.get("workflow_type") != "cross_utilization":
+            # Must be marked as cross-util
+            if not conditions.get("requires_cross_util"):
                 continue
 
             # Check amount range
@@ -386,7 +386,7 @@ class CrossUtilWorkflowGenerator:
         HOD is resolved using the resolver from ApprovalMatrix config.
         """
         business_role_code = level_config.get("business_role_code", "HOD")
-        resolver_code = level_config.get("resolver", "requesting_department")
+        resolver_code = level_config.get("resolver", "source")
 
         # Resolve approver using resolver registry
         approver = None
@@ -416,7 +416,7 @@ class CrossUtilWorkflowGenerator:
             "approver_email": approver_email,
             "status": "pending",
             "sla_hours": level_config.get("sla_hours", 48),
-            "can_edit_allocations": level_config.get("can_edit_allocations", True),
+            "can_edit_allocations": (level_config.get("resolver") == "source"),  # Auto-determined
             "description": level_config.get("description", "")  # From matrix config
         }
 
@@ -440,7 +440,7 @@ class CrossUtilWorkflowGenerator:
             "step_type": "spg_allocation",
             "step_name": level_config.get("name", "Approval Step"),  # From matrix config
             "business_role_code": level_config.get("business_role_code", "SPG"),
-            "resolver": level_config.get("resolver", "account"),  # SPG is account-level
+            "resolver": level_config.get("resolver", "strategic"),  # SPG is strategic-level
             "status": "pending",
             "conditional": True,
             "when": condition,  # Evaluated by ConditionEvaluator at runtime
@@ -458,14 +458,14 @@ class CrossUtilWorkflowGenerator:
         Generate placeholder for donor HOD approvals.
 
         Actual steps will be generated after allocations are finalized.
-        Uses donor_departments resolver for parallel HOD resolution.
+        Uses donors resolver for parallel HOD resolution.
         """
         step_data = {
             "step_number": level_config.get("level", 3),
             "step_type": "donor_hod",
             "step_name": level_config.get("name", "Approval Step"),  # From matrix config
             "business_role_code": level_config.get("business_role_code", "HOD"),
-            "resolver": level_config.get("resolver", "donor_departments"),
+            "resolver": level_config.get("resolver", "donors"),
             "status": "pending",
             "parallel": True,
             "dynamic": True,
@@ -494,7 +494,7 @@ class CrossUtilWorkflowGenerator:
         and resolved using the account resolver.
         """
         business_role_code = level_config.get("business_role_code")
-        resolver_code = level_config.get("resolver", "account")
+        resolver_code = level_config.get("resolver", "strategic")
 
         # Resolve senior approver using resolver registry
         approver = None
@@ -577,7 +577,7 @@ class CrossUtilWorkflowGenerator:
 
         # Use resolver to get all donor HODs at once
         dept_ids = list(dept_allocations.keys())
-        resolver = ResolverRegistry.get("donor_departments")
+        resolver = ResolverRegistry.get("donors")
 
         # Resolve all donor HODs
         donor_hods = []
@@ -618,7 +618,7 @@ class CrossUtilWorkflowGenerator:
                 "step_type": "donor_hod_approval",
                 "step_name": f"Donor HOD Approval",
                 "business_role_code": "HOD",
-                "resolver": "donor_departments",
+                "resolver": "donors",
                 "department_id": str(dept_id),
                 "approver_name": approver or "TBD",
                 "approver_email": approver_email,

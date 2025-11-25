@@ -16,20 +16,23 @@ class ApprovalLevelData(BaseModel):
     """JSON data for a single approval level (embedded in matrix)."""
 
     level: int = Field(..., ge=1, le=20, description="Sequential order (1-20)")
-    business_role_code: str = Field(..., min_length=1, max_length=50, description="Business role code (e.g., 'GM', 'VP')")
-    resolver: Optional[str] = Field(None, description="Resolver type: 'requesting_department', 'donor_departments', 'account'")
+    business_role_id: UUID = Field(..., description="Business role identifier")
+    business_role_code: Optional[str] = Field(None, description="Business role code (e.g., 'GM', 'VP')")
+    name: Optional[str] = Field(None, description="Step name (auto-generated if not provided)")
+    description: Optional[str] = Field(None, description="Step description")
+    resolver: Optional[str] = Field(None, description="Resolver type: 'role', 'source', 'donors', 'strategic'")
+    when: Optional[str] = Field(None, description="Execution condition (e.g., 'always', 'shortfall_exists')")
+    approval_requirement: Optional[str] = Field(None, description="How many approvers required ('any'|'all')")
     sla_hours: Optional[int] = Field(None, ge=1, description="SLA in hours")
     can_delegate: bool = Field(False, description="Can approver delegate?")
-    is_parallel: bool = Field(False, description="Parallel approval at this level?")
-    name: Optional[str] = Field(None, description="Human-readable step name (e.g., 'Source HOD Approval')")
-    can_edit_allocations: Optional[bool] = Field(None, description="Allow editing project allocations (cross-util only)")
+    # can_edit_allocations removed - auto-determined based on resolver (source) and level (0)
 
     @field_validator('resolver')
     @classmethod
     def validate_resolver(cls, v):
         """Validate resolver type if provided."""
         if v is not None:
-            valid_resolvers = ['requesting_department', 'donor_departments', 'account']
+            valid_resolvers = ['role', 'source', 'donors', 'strategic']
             if v not in valid_resolvers:
                 raise ValueError(f"Resolver must be one of: {', '.join(valid_resolvers)}")
         return v
@@ -56,22 +59,12 @@ class ApprovalMatrixCreateRequest(BaseModel):
         if not v:
             raise ValueError('Conditions cannot be empty')
 
-        # Check if this is a cross-util matrix
-        workflow_type = v.get('workflow_type')
+        if 'amount_min' not in v:
+            raise ValueError('Condition "amount_min" is required')
 
-        if workflow_type == 'cross_utilization':
-            # For cross-util matrices, amount fields are NOT required
-            # A single cross-util matrix applies to all cross-util requests regardless of amount
-            pass
-        else:
-            # For regular proposal matrices, amount_min is required
-            if 'amount_min' not in v:
-                raise ValueError('Condition "amount_min" is required for non-cross-util matrices')
-
-            # Validate amount_max if present
-            if 'amount_max' in v and v['amount_max'] is not None:
-                if v['amount_max'] < v['amount_min']:
-                    raise ValueError('amount_max must be >= amount_min')
+        if 'amount_max' in v and v['amount_max'] is not None:
+            if v['amount_max'] < v['amount_min']:
+                raise ValueError('amount_max must be >= amount_min')
 
         return v
 

@@ -58,7 +58,7 @@ class BusinessRoleAssignment(BaseModel):
     role_name: Optional[str] = Field(None, description="Display name (Chief Financial Officer)")
 
     # Cross-utilization support (optional fields for runtime resolution)
-    resolver: Optional[str] = Field(None, description="Resolver code for cross-util (requesting_department, donor_departments, account)")
+    resolver: Optional[str] = Field(None, description="Resolver code (source, donors, strategic)")
     context: Optional[Any] = Field(None, description="Resolution context for runtime assignment")
 
 
