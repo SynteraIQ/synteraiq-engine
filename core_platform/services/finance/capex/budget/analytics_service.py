@@ -273,16 +273,22 @@ class BudgetAnalyticsService(BaseService):
             total_available_sum = Decimal("0")
 
             for dept_alloc in department_allocations:
-                total_budget = Decimal(str(dept_alloc["total_budget"]))
-                allocated = Decimal(str(dept_alloc["allocated_amount"]))
-                reserved = Decimal(str(dept_alloc["reserved"]))
-                available = Decimal(str(dept_alloc["available_budget"]))
+                total_budget = Decimal(str(dept_alloc.get("total_budget", 0)))
+                allocated = Decimal(str(dept_alloc.get("allocated_amount", 0)))
+                # Repository may return 'committed_amount' instead of 'reserved'
+                reserved = Decimal(str(dept_alloc.get("reserved", dept_alloc.get("committed_amount", 0))))
+                # Repository may return 'available' instead of 'available_budget'
+                available = Decimal(str(dept_alloc.get("available_budget", dept_alloc.get("available", 0))))
 
                 utilization = float((allocated / total_budget * 100) if total_budget > 0 else 0)
 
+                # Handle different key names from repository
+                dept_id = dept_alloc.get("department_id") or dept_alloc.get("id", "")
+                dept_name = dept_alloc.get("department_name") or dept_alloc.get("name", "Unknown")
+
                 departments.append({
-                    "department_id": str(dept_alloc["department_id"]),
-                    "department_name": dept_alloc["department_name"],
+                    "department_id": str(dept_id),
+                    "department_name": dept_name,
                     "total_budget": float(total_budget),
                     "total_budget_display": format_number(total_budget),
                     "allocated_amount": float(allocated),
@@ -292,7 +298,7 @@ class BudgetAnalyticsService(BaseService):
                     "available_budget": float(available),
                     "available_display": format_number(available),
                     "utilization_percentage": round(utilization, 2),
-                    "allocation_count": dept_alloc["allocation_count"],
+                    "allocation_count": dept_alloc.get("allocation_count", 1),
                 })
 
                 total_budget_sum += total_budget
