@@ -107,72 +107,45 @@ class GetBudgetSummaryTool(BaseTool):
         # Generate contextual suggestions
         suggestions = self._generate_suggestions(departments, totals)
 
-        # Build enhanced dynamic component
+        # Build dynamic component using existing budget-health-dashboard type
         dynamic_components: List[Dict[str, Any]] = []
         if departments or totals:
+            # Map insights to alert format expected by budget-health-dashboard
+            alerts = []
+            for insight in insights:
+                alert_type = "info"
+                if insight.get("type") == "warning":
+                    alert_type = "warning"
+                elif insight.get("type") == "critical":
+                    alert_type = "critical"
+                alerts.append({
+                    "type": alert_type,
+                    "message": insight.get("message", ""),
+                    "detail": "",
+                })
+
             dynamic_components.append(
                 build_dynamic_component(
-                    component_type="budget-summary-card",
-                    fiscalYear=fiscal_year,
-                    header={
-                        "title": "CapEx Budget Summary",
-                        "subtitle": f"FY{fiscal_year} (Apr {fiscal_year - 1} - Mar {fiscal_year})",
-                        "healthScore": health_score,
-                        "healthStatus": health_status,
-                        "healthLabel": health_label,
+                    component_type="budget-health-dashboard",
+                    fiscal_year=fiscal_year,
+                    title=f"CapEx Budget Summary - FY{fiscal_year}",
+                    status={
+                        "total_budget": total_budget,
+                        "total_budget_display": totals.get("total_budget_display", format_inr(total_budget)),
+                        "allocated": allocated,
+                        "allocated_display": totals.get("allocated_display", format_inr(allocated)),
+                        "allocated_percentage": round(utilization_pct, 1),
+                        "reserved": reserved,
+                        "reserved_display": totals.get("reserved_display", format_inr(reserved)),
+                        "reserved_percentage": round(reserved_pct, 1),
+                        "available": available,
+                        "available_display": totals.get("available_display", format_inr(available)),
+                        "available_percentage": round(available_pct, 1),
                     },
-                    metrics={
-                        "totalBudget": {
-                            "value": total_budget,
-                            "display": totals.get("total_budget_display", format_inr(total_budget)),
-                            "label": "Total Budget",
-                        },
-                        "allocated": {
-                            "value": allocated,
-                            "display": totals.get("allocated_display", format_inr(allocated)),
-                            "percentage": round(utilization_pct, 1),
-                            "label": "Allocated",
-                        },
-                        "reserved": {
-                            "value": reserved,
-                            "display": totals.get("reserved_display", format_inr(reserved)),
-                            "percentage": round(reserved_pct, 1),
-                            "label": "Reserved",
-                        },
-                        "available": {
-                            "value": available,
-                            "display": totals.get("available_display", format_inr(available)),
-                            "percentage": round(available_pct, 1),
-                            "label": "Available",
-                        },
-                    },
-                    utilizationChart={
-                        "type": "donut",
-                        "segments": [
-                            {"label": "Allocated", "value": round(utilization_pct, 1), "color": "#3b82f6"},
-                            {"label": "Reserved", "value": round(reserved_pct, 1), "color": "#f59e0b"},
-                            {"label": "Available", "value": round(available_pct, 1), "color": "#10b981"},
-                        ],
-                    },
-                    departments=[
-                        {
-                            "id": dept.get("department_id"),
-                            "name": dept.get("department_name"),
-                            "totalBudget": dept.get("total_budget"),
-                            "totalBudgetDisplay": dept.get("total_budget_display", format_inr(dept.get("total_budget", 0))),
-                            "allocated": dept.get("allocated_amount"),
-                            "allocatedDisplay": dept.get("allocated_display", format_inr(dept.get("allocated_amount", 0))),
-                            "available": dept.get("available_budget"),
-                            "availableDisplay": dept.get("available_display", format_inr(dept.get("available_budget", 0))),
-                            "utilizationPercentage": dept.get("utilization_percentage", 0),
-                            "allocationCount": dept.get("allocation_count", 0),
-                        }
-                        for dept in departments
-                    ],
-                    insights=insights,
-                    suggestions=suggestions,
-                    enableRowChat=True,
-                    lastUpdated=datetime.utcnow().isoformat() + "Z",
+                    health_score=health_score,
+                    health_grade=health_label,
+                    alerts=alerts,
+                    recommendations=suggestions,
                 )
             )
 
@@ -186,17 +159,21 @@ class GetBudgetSummaryTool(BaseTool):
         )
 
     def _calculate_health(self, utilization_pct: float) -> tuple:
-        """Calculate health score, status and label based on utilization."""
+        """Calculate health score, status and label based on utilization.
+
+        Returns: (health_score, health_status, health_grade)
+        health_grade must be: Excellent, Good, Fair, or Poor (for UI component)
+        """
         if utilization_pct > 100:
-            return (0, "exceeded", "Over budget")
+            return (0, "exceeded", "Poor")
         elif utilization_pct > 90:
-            return (int(100 - utilization_pct) * 5, "critical", "Near capacity")
+            return (int(100 - utilization_pct) * 5, "critical", "Poor")
         elif utilization_pct > 70:
-            return (int(80 - (utilization_pct - 70) * 2), "warning", "Approaching capacity")
+            return (int(80 - (utilization_pct - 70) * 2), "warning", "Fair")
         elif utilization_pct > 40:
-            return (int(75 + (utilization_pct - 40) * 0.5), "healthy", "Healthy utilization")
+            return (int(75 + (utilization_pct - 40) * 0.5), "healthy", "Good")
         else:
-            return (int(50 + utilization_pct), "low", "Room for growth")
+            return (int(50 + utilization_pct), "low", "Excellent")
 
     def _generate_insights(
         self, departments: List[Dict], totals: Dict, utilization_pct: float
