@@ -11,7 +11,7 @@ def build_dynamic_component(
     component_type: str,
     data: Optional[Any] = None,
     *,
-    status: Optional[Dict[str, Any]] = None,
+    component_status: Optional[Dict[str, Any]] = None,
     **config
 ) -> Dict[str, Any]:
     """
@@ -20,8 +20,9 @@ def build_dynamic_component(
     Args:
         component_type: Registry key (e.g., 'department-budget-summary')
         data: Optional shortcut to populate props['data']
-        status: Optional status metadata for loading/empty/error display
-        config: Additional props forwarded verbatim
+        component_status: Optional status metadata for loading/empty/error display
+                         (renamed from 'status' to avoid conflict with props.status)
+        config: Additional props forwarded verbatim (including 'status' for component data)
     """
 
     props = {**config}
@@ -33,7 +34,7 @@ def build_dynamic_component(
         "props": props,
     }
 
-    if status is not None:
-        component["status"] = status
+    if component_status is not None:
+        component["componentStatus"] = component_status
 
     return component
