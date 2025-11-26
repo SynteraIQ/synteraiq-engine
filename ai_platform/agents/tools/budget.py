@@ -530,9 +530,9 @@ class GetDepartmentBudgetTool(BaseTool):
                 health_grade=health_label,
                 alerts=[],
                 recommendations=[
-                    f"View projects in {matched_dept.get('department_name', payload.department_name)}",
-                    f"Compare {matched_dept.get('department_name', payload.department_name)} with other departments",
-                    f"Show budget trends for {matched_dept.get('department_name', payload.department_name)}",
+                    f"View projects in {matched_dept.get('department_name', payload.department_name)} department",
+                    f"Compare {matched_dept.get('department_name', payload.department_name)} department with other departments",
+                    f"Show budget trends for {matched_dept.get('department_name', payload.department_name)} department",
                 ],
             )
         )

@@ -12,6 +12,7 @@ from datetime import datetime
 from pydantic import Field
 
 from core_platform.dynamic_components import build_dynamic_component
+from core_platform.services.core.department_service import DepartmentService
 from core_platform.services.finance.capex.aop.aop_project_service import AOPProjectService
 from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
 from .utils import extract_first_fiscal_year, extract_phrase_after, get_current_fiscal_year, project_to_summary
@@ -22,6 +23,7 @@ class ListAOPProjectsInput(ToolInput):
     search_term: Optional[str] = None
     fiscal_year: Optional[int] = None
     department_id: Optional[UUID] = None
+    department_name: Optional[str] = None
     limit: int = 20
     offset: int = 0
 
@@ -41,16 +43,33 @@ class ListAOPProjectsTool(BaseTool):
     input_model = ListAOPProjectsInput
     output_model = ListAOPProjectsOutput
 
-    def __init__(self, aop_service: AOPProjectService):
+    def __init__(self, aop_service: AOPProjectService, department_service: DepartmentService):
         self._aop_service = aop_service
+        self._department_service = department_service
 
     async def run(self, payload: ListAOPProjectsInput, context: ToolContext) -> ListAOPProjectsOutput:
+        department_id = payload.department_id
+
+        # Resolve department_name to department_id if needed
+        if department_id is None and payload.department_name:
+            dept_result = await self._department_service.list_departments_with_result(
+                account_id=context.account_id,
+                workspace_id=context.workspace_id,
+                search_term=payload.department_name,
+            )
+            if dept_result.success and dept_result.data:
+                dept_name_lower = payload.department_name.lower()
+                for dept in dept_result.data.get("items", []):
+                    if dept.get("name", "").lower() == dept_name_lower or dept_name_lower in dept.get("name", "").lower():
+                        department_id = UUID(dept.get("id"))
+                        break
+
         result = await self._aop_service.list_projects(
             account_id=context.account_id,
             workspace_id=context.workspace_id,
             search=payload.search_term,
             fiscal_year=payload.fiscal_year,
-            department_id=payload.department_id,
+            department_id=department_id,
             limit=payload.limit,
             offset=payload.offset,
         )

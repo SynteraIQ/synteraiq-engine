@@ -196,7 +196,7 @@ class ToolRegistry:
                 name=ListAOPProjectsTool.name,
                 description=ListAOPProjectsTool.description,
                 required_permissions=tuple(ListAOPProjectsTool.required_permissions),
-                instance=ListAOPProjectsTool(aop_service),
+                instance=ListAOPProjectsTool(aop_service, department_service),
             ),
             GetApprovalStepsTool.name: ToolDescriptor(
                 name=GetApprovalStepsTool.name,
