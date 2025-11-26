@@ -74,7 +74,7 @@ async def check_budget_availability(
 @router.get("/allocations/search")  # Alias for backward compatibility
 async def search_budget_allocations(
     playbook_slug: str,
-    fiscal_year: int = Query(..., description="Fiscal year"),
+    fiscal_year: Optional[int] = Query(None, description="Fiscal year (optional - if not provided, returns all fiscal years)"),
     # Filters
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     budget_type: Optional[str] = Query("capex", description="Budget type: capex, opex"),

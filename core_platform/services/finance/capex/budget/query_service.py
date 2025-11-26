@@ -52,7 +52,7 @@ class BudgetQueryService(BaseService):
         self,
         *,
         account_id: UUID,
-        fiscal_year: int,
+        fiscal_year: Optional[int] = None,
         department_id: Optional[UUID] = None,
         budget_type: str = "capex",
         search: Optional[str] = None,
@@ -79,7 +79,7 @@ class BudgetQueryService(BaseService):
 
             allocations, total_count = await self._budget_repo.list_by_filters(
                 account_id=account_id,
-                fiscal_year=fiscal_year,
+                fiscal_year=fiscal_year,  # Can be None to get all fiscal years
                 budget_type=budget_type,
                 is_active=True,
                 entity_id=department_id,

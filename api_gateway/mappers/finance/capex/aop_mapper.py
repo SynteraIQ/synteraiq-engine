@@ -633,8 +633,17 @@ class AOPMapper(BaseDisplayMapper):
             Dict with formatted insights including _display fields
         """
         currency = data.get('currency', 'INR')
+        display_unit = normalize_unit('Lacs')  # Default display unit for AOP
 
-        # Format top-level metrics
+        # Format top-level metrics using build_amount_fields to convert absolute to display units
+        total_budget_abs = Decimal(str(data.get('total_budget', 0.0)))
+        total_actuals_abs = Decimal(str(data.get('total_actuals', 0.0)))
+        total_balance_abs = Decimal(str(data.get('total_balance', 0.0)))
+
+        total_budget_fields = cls.build_amount_fields('total_budget', amount_abs=total_budget_abs, currency_unit=display_unit)
+        total_actuals_fields = cls.build_amount_fields('total_actuals', amount_abs=total_actuals_abs, currency_unit=display_unit)
+        total_balance_fields = cls.build_amount_fields('total_balance', amount_abs=total_balance_abs, currency_unit=display_unit)
+
         response = {
             # Raw values
             'total_projects': data.get('total_projects', 0),
@@ -643,35 +652,73 @@ class AOPMapper(BaseDisplayMapper):
             'total_balance': data.get('total_balance', 0.0),
             'currency': currency,
 
-            # Display values (formatted)
-            'total_budget_display': cls.format_currency(data.get('total_budget', 0.0), currency),
-            'total_actuals_display': cls.format_currency(data.get('total_actuals', 0.0), currency),
-            'total_balance_display': cls.format_currency(data.get('total_balance', 0.0), currency),
+            # Display values (formatted from display units)
+            'total_budget_display': cls.format_currency(
+                float(total_budget_fields.get('total_budget_display_value', 0.0)),
+                currency=currency,
+                value_is_display_unit=True
+            ),
+            'total_actuals_display': cls.format_currency(
+                float(total_actuals_fields.get('total_actuals_display_value', 0.0)),
+                currency=currency,
+                value_is_display_unit=True
+            ),
+            'total_balance_display': cls.format_currency(
+                float(total_balance_fields.get('total_balance_display_value', 0.0)),
+                currency=currency,
+                value_is_display_unit=True
+            ),
         }
 
-        # Format status breakdown
+        # Format status breakdown (convert absolute to display units)
         status_breakdown = []
         for status, info in data.get('status_breakdown', {}).items():
+            budget_abs = Decimal(str(info['budget']))
+            budget_fields = cls.build_amount_fields('budget', amount_abs=budget_abs, currency_unit=display_unit)
             status_breakdown.append({
                 'status': status,
                 'status_label': cls.get_status_label(status) if hasattr(cls, 'get_status_label') else status.title(),
                 'count': info['count'],
                 'budget': info['budget'],
-                'budget_display': cls.format_currency(info['budget'], currency)
+                'budget_display': cls.format_currency(
+                    float(budget_fields.get('budget_display_value', 0.0)),
+                    currency=currency,
+                    value_is_display_unit=True
+                )
             })
         response['status_breakdown'] = sorted(status_breakdown, key=lambda x: x['budget'], reverse=True)
 
-        # Format department budgets (sorted by budget desc)
+        # Format department budgets (convert absolute to display units)
         department_budgets = []
         for dept_name, info in data.get('department_budgets', {}).items():
+            budget_abs = Decimal(str(info['budget']))
+            actuals_abs = Decimal(str(info['actuals']))
+            balance_abs = Decimal(str(info['balance']))
+
+            budget_fields = cls.build_amount_fields('budget', amount_abs=budget_abs, currency_unit=display_unit)
+            actuals_fields = cls.build_amount_fields('actuals', amount_abs=actuals_abs, currency_unit=display_unit)
+            balance_fields = cls.build_amount_fields('balance', amount_abs=balance_abs, currency_unit=display_unit)
+
             department_budgets.append({
                 'department_name': dept_name,
                 'budget': info['budget'],
-                'budget_display': cls.format_currency(info['budget'], currency),
+                'budget_display': cls.format_currency(
+                    float(budget_fields.get('budget_display_value', 0.0)),
+                    currency=currency,
+                    value_is_display_unit=True
+                ),
                 'actuals': info['actuals'],
-                'actuals_display': cls.format_currency(info['actuals'], currency),
+                'actuals_display': cls.format_currency(
+                    float(actuals_fields.get('actuals_display_value', 0.0)),
+                    currency=currency,
+                    value_is_display_unit=True
+                ),
                 'balance': info['balance'],
-                'balance_display': cls.format_currency(info['balance'], currency),
+                'balance_display': cls.format_currency(
+                    float(balance_fields.get('balance_display_value', 0.0)),
+                    currency=currency,
+                    value_is_display_unit=True
+                ),
                 'project_count': info['count']
             })
         response['department_budgets'] = sorted(department_budgets, key=lambda x: x['budget'], reverse=True)
