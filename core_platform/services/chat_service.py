@@ -7,9 +7,9 @@ Provides context-aware responses for business workflows and data queries.
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, Type
+from typing import Any, AsyncGenerator, Dict, List, Optional, Type
 from datetime import datetime, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.base_service import BaseService
@@ -281,6 +281,241 @@ class ChatService(BaseService):
         }
 
         return result
+
+    async def process_message_stream(
+        self,
+        message: str,
+        user_id: UUID,
+        workspace_id: Optional[UUID],
+        account_id: UUID,
+        context: Optional[Dict[str, Any]] = None,
+        session_id: Optional[UUID] = None
+    ) -> AsyncGenerator[Dict[str, Any], None]:
+        """
+        Process a chat message and stream response chunks.
+
+        This is the streaming version of process_message that yields chunks
+        as they're generated instead of waiting for the complete response.
+
+        Yields chunks with types:
+        - content: Partial text content
+        - tool_start: Tool execution starting
+        - tool_result: Tool result with dynamic components
+        - suggestions: Follow-up suggestions
+        - done: Stream completion signal
+
+        Args:
+            message: User's message
+            user_id: ID of the user sending the message
+            workspace_id: Optional workspace context
+            account_id: Account for multi-tenant isolation
+            context: Additional context
+            session_id: Optional chat session ID
+
+        Yields:
+            Dictionary chunks for SSE streaming
+        """
+        self.logger.info(
+            "Processing streaming chat message",
+            extra={
+                "user_id": str(user_id),
+                "workspace_id": str(workspace_id) if workspace_id else None,
+                "session_id": str(session_id) if session_id else None,
+            }
+        )
+
+        # Build context for AI
+        ai_context = await self._build_context(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            account_id=account_id,
+            additional_context=context
+        )
+
+        # Try tool execution first (fast path)
+        agent = self._resolve_agent(ai_context)
+
+        # Yield tool start notification
+        tool_response = await self._auto_execute_tool_from_intent(message, ai_context, agent)
+
+        if tool_response:
+            # Tool handled the request - yield result
+            yield {
+                "type": "tool_result",
+                "dynamic_components": tool_response.dynamic_components,
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            }
+
+            # Yield the text content
+            if tool_response.message:
+                yield {
+                    "type": "content",
+                    "chunk": tool_response.message,
+                    "timestamp": datetime.now(timezone.utc).isoformat()
+                }
+
+            # Yield suggestions if available
+            if tool_response.suggestions:
+                yield {
+                    "type": "suggestions",
+                    "suggestions": tool_response.suggestions,
+                    "timestamp": datetime.now(timezone.utc).isoformat()
+                }
+
+            # Log interaction
+            await self._log_interaction(
+                session=self.session,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                message=message,
+                response=tool_response.message,
+                session_id=session_id
+            )
+
+            # Yield done signal
+            yield {
+                "type": "done",
+                "session_id": str(session_id) if session_id else None,
+                "message_id": str(uuid4()),
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            }
+            return
+
+        # Fall back to LLM streaming
+        self.logger.info(
+            "Streaming via LLM gateway",
+            extra={"user_id": str(user_id), "workspace_id": str(workspace_id)}
+        )
+
+        # Build the prompt (same as _process_with_llm)
+        conversation_id = f"chat_{user_id}_{workspace_id}"
+        chat_history = await self._get_chat_history(conversation_id)
+
+        history_lines: List[str] = []
+        for entry in chat_history[-10:]:
+            role = "User" if entry.get("role") == "human" else "Assistant"
+            content = entry.get("content", "").strip()
+            if content:
+                history_lines.append(f"{role}: {content}")
+        history_text = "\n".join(history_lines) if history_lines else "(No prior conversation.)"
+
+        tool_section = self._format_tool_instructions(ai_context.get("tool_catalog", []))
+
+        prompt_parts = [
+            "You are SynteraIQ's virtual assistant. Provide concise, actionable answers grounded in "
+            "enterprise workflow and CapEx knowledge. Cite system capabilities when relevant.",
+        ]
+
+        if hasattr(agent, "get_system_prompt"):
+            system_prompt = agent.get_system_prompt()
+            if system_prompt:
+                prompt_parts.extend(system_prompt)
+
+        if tool_section:
+            prompt_parts.append(f"Available Tools:\n{tool_section}")
+
+        prompt_parts.append(f"Conversation History:\n{history_text}")
+        prompt_parts.append(f"User: {message}\nAssistant:")
+
+        prompt = "\n\n".join(prompt_parts)
+
+        # Create streaming LLM request
+        from ai_platform.llm_gateway.types import LLMRequest, LLMMessage
+        from ai_platform.llm_gateway.router import RoutingCriteria
+
+        llm_client = self._get_llm_client()
+
+        # Check if the client has router with streaming support
+        if hasattr(llm_client, 'router') and llm_client.router:
+            try:
+                criteria = RoutingCriteria(
+                    task_type="conversation",
+                    max_latency_ms=30000,
+                )
+
+                llm_request = LLMRequest(
+                    messages=[LLMMessage(role="user", content=prompt)],
+                    max_tokens=900,
+                    temperature=0.3,
+                    stream=True
+                )
+
+                full_response = ""
+                async for chunk in llm_client.router.stream(criteria, llm_request):
+                    full_response += chunk
+                    yield {
+                        "type": "content",
+                        "chunk": chunk,
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    }
+
+                # Save the interaction
+                await self._save_chat_interaction(conversation_id, message, full_response)
+
+                # Log interaction
+                await self._log_interaction(
+                    session=self.session,
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    message=message,
+                    response=full_response,
+                    session_id=session_id
+                )
+
+            except Exception as exc:
+                self.logger.error(f"Streaming LLM failed: {exc}", exc_info=True)
+                # Fall back to non-streaming
+                fallback_response = await self._process_rule_based(message, ai_context)
+                yield {
+                    "type": "content",
+                    "chunk": fallback_response.message,
+                    "timestamp": datetime.now(timezone.utc).isoformat()
+                }
+        else:
+            # No streaming support, use regular execution and yield as single chunk
+            llm_request = LLMExecutorRequest(
+                task_type="conversation",
+                prompt=prompt,
+                conversation_id=conversation_id,
+                user_id=str(user_id),
+                cache_enabled=False,
+                context={"max_tokens": 900, "temperature": 0.3}
+            )
+
+            try:
+                llm_result = await llm_client.execute(llm_request)
+                output_message = (llm_result.get("content") or "").strip()
+
+                if output_message:
+                    yield {
+                        "type": "content",
+                        "chunk": output_message,
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    }
+                    await self._save_chat_interaction(conversation_id, message, output_message)
+                else:
+                    fallback = await self._process_rule_based(message, ai_context)
+                    yield {
+                        "type": "content",
+                        "chunk": fallback.message,
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    }
+            except Exception as exc:
+                self.logger.error(f"LLM execution failed: {exc}", exc_info=True)
+                fallback = await self._process_rule_based(message, ai_context)
+                yield {
+                    "type": "content",
+                    "chunk": fallback.message,
+                    "timestamp": datetime.now(timezone.utc).isoformat()
+                }
+
+        # Yield done signal
+        yield {
+            "type": "done",
+            "session_id": str(session_id) if session_id else None,
+            "message_id": str(uuid4()),
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        }
 
     async def get_suggestions(
         self,

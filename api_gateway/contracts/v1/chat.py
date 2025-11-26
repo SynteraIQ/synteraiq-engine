@@ -4,6 +4,7 @@ Chat Contracts - API request/response models
 Defines Pydantic models for chat-related API operations.
 """
 
+from enum import Enum
 from typing import Optional, Dict, Any, List
 from uuid import UUID
 from datetime import datetime
@@ -173,3 +174,52 @@ class DeleteChatSessionResponse(BaseResponse):
     """Response for deleting a chat session"""
     success: bool = Field(..., description="Whether deletion was successful")
     message: str = Field(..., description="Status message")
+
+
+# ========== Streaming Contracts ==========
+
+class StreamingChunkType(str, Enum):
+    """Types of streaming chunks - using Enum for type safety"""
+    CONTENT = "content"          # Text content chunk
+    TOOL_START = "tool_start"    # Tool execution starting
+    TOOL_RESULT = "tool_result"  # Tool execution result
+    SUGGESTIONS = "suggestions"  # Follow-up suggestions
+    ERROR = "error"              # Error occurred
+    DONE = "done"                # Stream complete
+
+
+class StreamingChatChunk(BaseModel):
+    """
+    Model for SSE streaming chat response chunks.
+
+    Each chunk represents a partial response that can be:
+    - Content: Partial text from LLM
+    - Tool: Tool execution notification
+    - Suggestions: Follow-up suggestions
+    - Done: Stream completion signal
+    """
+    type: str = Field(..., description="Chunk type: content, tool_start, tool_result, suggestions, error, done")
+
+    # For content chunks
+    chunk: Optional[str] = Field(None, description="Partial text content")
+
+    # For tool chunks
+    tool_name: Optional[str] = Field(None, description="Name of tool being executed")
+    tool_result: Optional[Dict[str, Any]] = Field(None, description="Tool execution result")
+
+    # For dynamic components (can come with tool_result or at end)
+    dynamic_components: Optional[List[Dict[str, Any]]] = Field(None, description="Dynamic UI components")
+
+    # For suggestions
+    suggestions: Optional[List[str]] = Field(None, description="Follow-up suggestions")
+
+    # For error chunks
+    error: Optional[str] = Field(None, description="Error message")
+    code: Optional[str] = Field(None, description="Error code")
+
+    # For done chunks
+    session_id: Optional[str] = Field(None, description="Chat session ID")
+    message_id: Optional[str] = Field(None, description="Message ID for the complete response")
+
+    # Metadata
+    timestamp: Optional[str] = Field(None, description="ISO timestamp of chunk")

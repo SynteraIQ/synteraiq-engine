@@ -9,11 +9,14 @@ Follows clean architecture principles:
 - Returns plain dictionaries
 """
 
+import json
 import logging
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, AsyncGenerator
 from uuid import UUID
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Response, Body
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.validators.chat import ChatValidator
@@ -242,6 +245,134 @@ async def send_message(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"message": f"Failed to process message: {str(e)}", "code": "PROCESSING_ERROR"}
         )
+
+
+@router.post(
+    "/message/stream",
+    summary="Send Chat Message (Streaming)",
+    description="Send a message and receive streaming SSE response as it's generated"
+)
+@limiter.limit("50 per minute")
+async def stream_chat_message(
+    request: Request,
+    request_data: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> StreamingResponse:
+    """
+    Process a chat message and stream AI response via Server-Sent Events (SSE).
+
+    Returns chunks as they're generated:
+    - content: Partial text from LLM
+    - tool_start: Tool execution notification
+    - tool_result: Tool result with dynamic components
+    - suggestions: Follow-up suggestions
+    - done: Stream complete with session/message IDs
+
+    Example SSE output:
+        data: {"type": "content", "chunk": "Here's the "}
+        data: {"type": "content", "chunk": "budget summary"}
+        data: {"type": "tool_result", "dynamic_components": [...]}
+        data: {"type": "done", "session_id": "xxx"}
+    """
+    # Validate input
+    is_valid, validated_data, error_msg = ChatValidator.validate_chat_message(request_data)
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
+        )
+
+    message = validated_data["message"].strip()
+    if not message:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": "Message cannot be empty", "code": "EMPTY_MESSAGE"}
+        )
+
+    # Normalize session_id
+    session_id = validated_data.get("session_id")
+    if session_id == "None" or session_id == "null":
+        session_id = None
+    if session_id:
+        try:
+            UUID(str(session_id))
+        except (ValueError, TypeError):
+            session_id = None
+
+    user_id = current_user.id
+    account_id = current_user.account_id
+    workspace_id = current_user.workspace_id
+    playbook_id = "capex" if workspace_id else None
+
+    # Get or create session if needed
+    from core_platform.services.chat.chat_session_service import ChatSessionService
+
+    if not session_id:
+        chat_session_service = ChatSessionService(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request_id
+        )
+        chat_session = await chat_session_service.get_or_create_playbook_session(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            account_id=account_id,
+            playbook_id=playbook_id or "unified"
+        )
+        session_id = chat_session.id
+        await session.commit()
+
+    logger.info(
+        f"Starting streaming chat for user: {current_user.email}",
+        extra={
+            "request_id": request_id,
+            "workspace_id": str(workspace_id) if workspace_id else None,
+            "session_id": str(session_id) if session_id else None,
+        }
+    )
+
+    chat_service = ChatService(session, current_user_id=current_user.id, request_id=request_id)
+
+    request_context = validated_data.get("context", {})
+    request_context["playbook_id"] = playbook_id
+
+    async def generate_sse() -> AsyncGenerator[str, None]:
+        """Generate SSE events from chat service stream."""
+        try:
+            async for chunk in chat_service.process_message_stream(
+                message=message,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                account_id=account_id,
+                context=request_context,
+                session_id=session_id
+            ):
+                # Format as SSE: data: {json}\n\n
+                yield f"data: {json.dumps(chunk)}\n\n"
+
+        except Exception as e:
+            logger.error(f"Streaming error: {e}", exc_info=True)
+            error_chunk = {
+                "type": "error",
+                "error": str(e),
+                "code": "STREAMING_ERROR",
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            }
+            yield f"data: {json.dumps(error_chunk)}\n\n"
+
+    return StreamingResponse(
+        generate_sse(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",  # Disable nginx buffering
+        }
+    )
 
 
 @router.get(
