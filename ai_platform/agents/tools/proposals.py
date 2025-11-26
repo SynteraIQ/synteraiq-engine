@@ -214,14 +214,26 @@ def _validate_initial_data(data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 class ListProposalsInput(ToolInput):
-    status: Optional[str] = None
-    priority: Optional[str] = None
-    category: Optional[str] = None
-    department_id: Optional[UUID] = None
-    search_term: Optional[str] = None
-    created_by_me: bool = False
-    limit: int = 50
-    offset: int = 0
+    status: Optional[str] = Field(
+        default=None,
+        description=(
+            "Filter proposals by status. Common values: "
+            "'pending_approval' (proposals awaiting approval), "
+            "'draft' (not yet submitted), "
+            "'approved', 'rejected', 'on_hold'. "
+            "Use 'pending_approval' when user asks for 'pending proposals'."
+        )
+    )
+    priority: Optional[str] = Field(default=None, description="Filter by priority: 'high', 'medium', 'low'")
+    category: Optional[str] = Field(default=None, description="Filter by category: 'budgeted', 'unbudgeted'")
+    department_id: Optional[UUID] = Field(default=None, description="Filter by department UUID")
+    search_term: Optional[str] = Field(default=None, description="Search term for proposal name or number")
+    created_by_me: bool = Field(
+        default=False,
+        description="If true, only show proposals created by the current user"
+    )
+    limit: int = Field(default=50, description="Maximum results to return")
+    offset: int = Field(default=0, description="Pagination offset")
 
 
 class ListProposalsOutput(ToolOutput):
@@ -239,8 +251,8 @@ class GetProposalDetailInput(ToolInput):
     Prefer proposal_id when available (e.g., from row context). Fall back to proposal_no
     when only the human-readable number is known.
     """
-    proposal_id: Optional[UUID] = None
-    proposal_no: Optional[str] = None
+    proposal_id: Optional[UUID] = Field(default=None, description="UUID of the proposal")
+    proposal_no: Optional[str] = Field(default=None, description="Proposal number (e.g., 'PROP-001')")
 
 
 class GetProposalDetailOutput(ToolOutput):
@@ -253,7 +265,12 @@ class ListProposalsTool(BaseTool):
     """Return proposals visible to the current user."""
 
     name = "list_proposals"
-    description = "List CapEx proposals for the current workspace with status and priority filters."
+    description = (
+        "List CapEx proposals (spending requests) for the workspace. "
+        "Use this for 'show proposals', 'pending proposals', 'my proposals', 'all proposals'. "
+        "For 'pending proposals' use status='pending_approval'. "
+        "NOTE: This is different from list_approvals which shows approval tasks assigned to a user."
+    )
     required_permissions: tuple[str, ...] = ()
     input_model = ListProposalsInput
     output_model = ListProposalsOutput
@@ -461,10 +478,10 @@ class GetProposalDetailTool(BaseTool):
         list_item = CapExProposalMapper.to_list_item_response(enriched)
         proposal_payload = list_item.model_dump()
 
-        # Emit a dynamic component so the UI can render a styled details card
+        # Emit a dynamic component so the UI can render comprehensive proposal details
         dynamic_components: List[Dict[str, Any]] = [
             build_dynamic_component(
-                component_type="proposal-details-card",
+                component_type="proposal-full-details",
                 data=proposal_payload,
             )
         ]

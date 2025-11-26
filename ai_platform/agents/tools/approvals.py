@@ -48,10 +48,10 @@ class ListApprovalsTool(BaseTool):
 
     name = "list_approvals"
     description = (
-        "List CapEx approvals (proposals with active workflows). "
-        "Use my_approvals=true to get approvals assigned to the current user. "
-        "For pending approvals, set my_approvals=true (status filter is handled automatically). "
-        "The tool returns enriched proposal data with workflow information."
+        "List approval tasks assigned to the user (items in their approval queue). "
+        "Use this for 'my approvals', 'my pending approvals', 'what needs my approval', 'approval queue'. "
+        "Set my_approvals=true to get approvals assigned to the current user. "
+        "NOTE: This is different from list_proposals. Use list_proposals for 'show proposals' or 'pending proposals'."
     )
     required_permissions: tuple[str, ...] = ()
     input_model = ListApprovalsInput

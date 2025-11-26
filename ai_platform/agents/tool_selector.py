@@ -413,12 +413,27 @@ class ToolSelector:
 ## Common Patterns
 - "show budget", "budget summary", "department budget summary" (no specific dept) → get_budget_summary (shows ALL departments)
 - "budget for [specific department name]", "[department] budget" → get_department_budget (requires department_name)
-- "pending approvals" → list_approvals with my_approvals=true
 - "compare 2024 vs 2025" → compare_fiscal_years
 - "top spenders" → get_top_budget_consumers
 - "project X details" → get_project_budget (if about budget) or list_aop_projects (if general)
 - "create proposal" → create_proposal
-- "what needs my approval" → list_approvals with my_approvals=true
+
+## IMPORTANT: Proposals vs Approvals (MUST distinguish carefully)
+**Proposals** are CapEx spending requests. **Approvals** are workflow tasks assigned to approvers.
+
+### Use list_proposals for:
+- "show proposals", "list proposals", "all proposals" → list_proposals
+- "pending proposals", "proposals pending approval" → list_proposals with status="pending_approval"
+- "draft proposals" → list_proposals with status="draft"
+- "approved proposals" → list_proposals with status="approved"
+- "my proposals", "proposals I created" → list_proposals with created_by_me=true
+- "show me the proposals" → list_proposals
+
+### Use list_approvals for:
+- "my approvals", "my pending approvals", "approvals assigned to me" → list_approvals with my_approvals=true
+- "what needs my approval", "what do I need to approve" → list_approvals with my_approvals=true
+- "pending approvals" (without "proposals") → list_approvals with my_approvals=true
+- "approval queue", "approval inbox" → list_approvals with my_approvals=true
 
 ## Tool Selection Rules
 - get_budget_summary: Use for OVERALL budget view across ALL departments. No department_name needed.

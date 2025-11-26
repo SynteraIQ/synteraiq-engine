@@ -41,6 +41,33 @@ class CapExProposalMapper(BaseDisplayMapper):
         return None
 
     @staticmethod
+    def _enrich_cross_util_selections(selections: Optional[List[Dict[str, Any]]], currency_unit: str) -> Optional[List[Dict[str, Any]]]:
+        """
+        Enrich cross-utilization selections with amount_display.
+
+        Args:
+            selections: List of cross-util selections with amount, project_id, project_name
+            currency_unit: Currency unit for formatting
+
+        Returns:
+            Enriched selections with amount_display added
+        """
+        if not selections:
+            return selections
+
+        enriched = []
+        for selection in selections:
+            enriched_selection = dict(selection)  # Copy to avoid mutation
+            amount = selection.get('amount')
+            if amount is not None and 'amount_display' not in selection:
+                # Format amount using the standard currency formatter
+                enriched_selection['amount_display'] = CapExProposalMapper.format_currency(
+                    float(amount) if not isinstance(amount, (int, float)) else amount
+                )
+            enriched.append(enriched_selection)
+        return enriched
+
+    @staticmethod
     def _build_display_amount_fields(field: str, value: Optional[float], currency_unit: str) -> Dict[str, Any]:
         """
         Helper to build amount fields when the stored value is already in display units (e.g., Lacs).
@@ -341,7 +368,10 @@ class CapExProposalMapper(BaseDisplayMapper):
 
             # Cross-Utilization
             cross_util_type=proposal.cross_util_type if hasattr(proposal, 'cross_util_type') else None,
-            cross_util_initiator_selections=proposal.cross_util_initiator_selections if hasattr(proposal, 'cross_util_initiator_selections') else None,
+            cross_util_initiator_selections=CapExProposalMapper._enrich_cross_util_selections(
+                proposal.cross_util_initiator_selections if hasattr(proposal, 'cross_util_initiator_selections') else None,
+                currency_unit
+            ),
 
             # Additional flags
             has_attachments=enriched_data.get('attachment_count', 0) > 0,
