@@ -14,7 +14,7 @@ from pydantic import Field
 from core_platform.dynamic_components import build_dynamic_component
 from core_platform.services.finance.capex.aop.aop_project_service import AOPProjectService
 from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
-from .utils import extract_first_fiscal_year, extract_phrase_after, project_to_summary
+from .utils import extract_first_fiscal_year, extract_phrase_after, get_current_fiscal_year, project_to_summary
 from .utils import format_inr
 
 
@@ -118,7 +118,7 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
         self._aop_service = aop_service
 
     async def run(self, payload: GetAOPProjectStatusSummaryInput, context: ToolContext) -> GetAOPProjectStatusSummaryOutput:
-        fiscal_year = payload.fiscal_year_filter or datetime.utcnow().year
+        fiscal_year = payload.fiscal_year_filter or get_current_fiscal_year()
 
         result = await self._aop_service.get_insights(
             account_id=context.account_id,

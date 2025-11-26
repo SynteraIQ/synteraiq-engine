@@ -16,13 +16,14 @@ from pydantic import Field
 from core_platform.dynamic_components import build_dynamic_component
 from core_platform.services.finance.capex.budget.analytics_service import BudgetAnalyticsService
 from .base import BaseTool, ToolContext, ToolExecutionError, ToolInput, ToolOutput
-from .utils import format_inr
+from .utils import format_inr, get_current_fiscal_year
 
 
 class CompareFiscalYearsInput(ToolInput):
     """Input for comparing budget across fiscal years."""
-    fiscal_years: List[int] = Field(
-        description="List of fiscal years to compare (e.g., [2024, 2025])"
+    fiscal_years: Optional[List[int]] = Field(
+        default=None,
+        description="List of fiscal years to compare (e.g., [2025, 2026]). Defaults to current and previous fiscal year if not specified."
     )
     department_id: Optional[UUID] = Field(
         default=None,
@@ -60,7 +61,7 @@ class CompareFiscalYearsTool(BaseTool):
         # Default to current and previous year if not specified
         fiscal_years = payload.fiscal_years
         if not fiscal_years:
-            current_year = datetime.utcnow().year
+            current_year = get_current_fiscal_year()
             fiscal_years = [current_year - 1, current_year]
 
         result = await self._analytics_service.get_fiscal_year_summary(
@@ -219,7 +220,7 @@ class GetTopBudgetConsumersTool(BaseTool):
         self._analytics_service = analytics_service
 
     async def run(self, payload: GetTopBudgetConsumersInput, context: ToolContext) -> GetTopBudgetConsumersOutput:
-        fiscal_year = payload.fiscal_year or datetime.utcnow().year
+        fiscal_year = payload.fiscal_year or get_current_fiscal_year()
 
         result = await self._analytics_service.get_top_consumers(
             account_id=context.account_id,
@@ -373,7 +374,7 @@ class GetCategoryDistributionTool(BaseTool):
         self._analytics_service = analytics_service
 
     async def run(self, payload: GetCategoryDistributionInput, context: ToolContext) -> GetCategoryDistributionOutput:
-        fiscal_year = payload.fiscal_year or datetime.utcnow().year
+        fiscal_year = payload.fiscal_year or get_current_fiscal_year()
 
         result = await self._analytics_service.get_category_distribution(
             account_id=context.account_id,
@@ -485,6 +486,7 @@ class GetBudgetHealthInput(ToolInput):
 
 class GetBudgetHealthOutput(ToolOutput):
     """Output for budget health status."""
+    fiscal_year: int
     status: Dict[str, Any]
     health_score: float
     health_grade: str
@@ -512,7 +514,7 @@ class GetBudgetHealthTool(BaseTool):
         self._analytics_service = analytics_service
 
     async def run(self, payload: GetBudgetHealthInput, context: ToolContext) -> GetBudgetHealthOutput:
-        fiscal_year = payload.fiscal_year or datetime.utcnow().year
+        fiscal_year = payload.fiscal_year or get_current_fiscal_year()
 
         # Get allocation status summary
         result = await self._analytics_service.get_allocation_status_summary(
@@ -553,6 +555,8 @@ class GetBudgetHealthTool(BaseTool):
         dynamic_components.append(
             build_dynamic_component(
                 component_type="budget-health-dashboard",
+                fiscal_year=fiscal_year,
+                title=f"Budget Health - FY{fiscal_year}",
                 status=status,
                 health_score=health_score,
                 health_grade=health_grade,
@@ -565,6 +569,7 @@ class GetBudgetHealthTool(BaseTool):
         suggestions = self._generate_suggestions(alerts, health_grade)
 
         return GetBudgetHealthOutput(
+            fiscal_year=fiscal_year,
             status=status,
             health_score=health_score,
             health_grade=health_grade,
@@ -625,17 +630,15 @@ class GetBudgetHealthTool(BaseTool):
             })
             recommendations.append("Review reserved budgets and release unused reservations")
 
-        # Determine grade
-        if health_score >= 90:
-            health_grade = "A"
-        elif health_score >= 80:
-            health_grade = "B"
-        elif health_score >= 70:
-            health_grade = "C"
+        # Determine grade (must match UI: Excellent, Good, Fair, Poor)
+        if health_score >= 80:
+            health_grade = "Excellent"
         elif health_score >= 60:
-            health_grade = "D"
+            health_grade = "Good"
+        elif health_score >= 40:
+            health_grade = "Fair"
         else:
-            health_grade = "F"
+            health_grade = "Poor"
 
         if not alerts:
             alerts.append({
@@ -668,19 +671,20 @@ class GetBudgetHealthTool(BaseTool):
         if not isinstance(result, dict):
             return "I couldn't analyze budget health."
 
+        fiscal_year = result.get("fiscal_year", get_current_fiscal_year())
         health_score = result.get("health_score", 0)
         health_grade = result.get("health_grade", "N/A")
         status = result.get("status", {})
         alerts = result.get("alerts", [])
         recommendations = result.get("recommendations", [])
 
-        # Health emoji
+        # Health emoji (matches UI grades: Excellent, Good, Fair, Poor)
         grade_emoji = {
-            "A": "🟢", "B": "🟡", "C": "🟠", "D": "🔴", "F": "⛔"
+            "Excellent": "🟢", "Good": "🟡", "Fair": "🟠", "Poor": "🔴"
         }.get(health_grade, "⚪")
 
         lines = [
-            f"## Budget Health Report {grade_emoji}",
+            f"## Budget Health Report - FY{fiscal_year} {grade_emoji}",
             "",
             f"**Health Score:** {health_score:.0f}/100 (Grade: {health_grade})",
             "",

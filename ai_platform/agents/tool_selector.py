@@ -342,6 +342,10 @@ class ToolSelector:
     ) -> str:
         """Build domain-aware system prompt for tool selection."""
 
+        # Get current and previous fiscal years for prompt
+        current_fy = get_current_fiscal_year()
+        last_fy = current_fy - 1
+
         # Format tools for prompt with richer descriptions
         tools_section = []
         for tool_info in tool_descriptions:
@@ -378,7 +382,9 @@ class ToolSelector:
 - **AOP Projects**: Annual Operating Plan projects with allocated budgets
 - **Budget**: Financial allocations to departments/projects for capital spending
 - **Approvals**: Workflow steps where designated approvers review proposals
-- **Fiscal Year**: The financial year (e.g., FY2025 = April 2025 to March 2026)
+- **Fiscal Year**: Indian fiscal year runs April to March (e.g., FY2026 = April 2025 to March 2026)
+- **Current Fiscal Year**: FY{current_fy} (this is the default if user doesn't specify)
+- **Previous Fiscal Year**: FY{last_fy}
 
 ## Current Context
 {context_str}
@@ -399,9 +405,10 @@ class ToolSelector:
    - "FY2026" → 2026
    - "FY25-26" or "FY25-FY26" or "FY2025-FY2026" → fiscal_years: [2025, 2026]
    - "fiscal 2025" or "fiscal year 25" → 2025
-   - "this year" or "current FY" → current fiscal year (Apr-Mar cycle)
-   - "last year" or "previous FY" → previous fiscal year
+   - "this year" or "current FY" → {current_fy} (current fiscal year)
+   - "last year" or "previous FY" → {last_fy} (previous fiscal year)
    - "compare 2024 vs 2025" or "2024-2025" → fiscal_years: [2024, 2025]
+   - **If NO fiscal year mentioned** → DO NOT include fiscal_year param (system defaults to FY{current_fy})
 
 ## Common Patterns
 - "show budget", "budget summary", "department budget summary" (no specific dept) → get_budget_summary (shows ALL departments)
@@ -430,10 +437,19 @@ These parameters are automatically provided from the user's session context:
 - account_id - NEVER include, auto-populated from context
 - user_id - NEVER include, auto-populated from context
 
+## IMPORTANT: Fiscal Year Defaults
+- If the user does NOT mention a specific fiscal year, DO NOT include fiscal_year in the payload
+- The system will automatically default to the CURRENT fiscal year (FY{current_fy})
+- Only include fiscal_year when the user explicitly mentions: "FY25", "FY2025", "fiscal year 2025", "this year", "last year", etc.
+- Examples:
+  - "show budget summary" → payload: {{}} (no fiscal_year - defaults to current FY{current_fy})
+  - "show budget for FY2025" → payload: {{"fiscal_year": 2025}}
+  - "show last year budget" → payload: {{"fiscal_year": {last_fy}}}
+
 Only include parameters that have actual values extracted from the user's message.
 If unsure about a parameter value, OMIT IT rather than guessing.
 
-Example: {{"tool_name": "get_budget_summary", "payload": {{"fiscal_year": 2025}}, "confidence": 0.95}}"""
+Example: {{"tool_name": "get_budget_summary", "payload": {{}}, "confidence": 0.95}}"""
 
         return prompt
 

@@ -20,6 +20,7 @@ from .utils import (
     extract_first_fiscal_year,
     extract_phrase_after,
     format_inr,
+    get_current_fiscal_year,
     project_to_summary,
     summarize_upload_history,
 )
@@ -64,7 +65,7 @@ class GetBudgetSummaryTool(BaseTool):
 
     async def run(self, payload: GetBudgetSummaryInput, context: ToolContext) -> GetBudgetSummaryOutput:
         # Default fiscal_year to current year if not provided
-        fiscal_year = payload.fiscal_year or datetime.utcnow().year
+        fiscal_year = payload.fiscal_year or get_current_fiscal_year()
 
         # Call SAME service as API endpoint
         result = await self._analytics_service.get_department_breakdown(
@@ -414,100 +415,181 @@ class GetDepartmentBudgetInput(ToolInput):
 
 class GetDepartmentBudgetOutput(ToolOutput):
     department_name: str
-    projects: List[Dict[str, Any]]
+    department_id: Optional[str] = None
     totals: Dict[str, Any]
-    total_projects: int
+    dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
     metadata: Dict[str, Any] = {}
 
 
 class GetDepartmentBudgetTool(BaseTool):
-    """Aggregate project budgets for a given department."""
+    """Get budget details for a specific department."""
 
     name = "get_department_budget"
-    description = "Summarize CapEx budgets for all AOP projects within a department."
+    description = "Get detailed CapEx budget allocation for a specific department by name."
     required_permissions: Sequence[str] = ()
     input_model = GetDepartmentBudgetInput
     output_model = GetDepartmentBudgetOutput
 
-    def __init__(self, aop_service: AOPProjectService):
-        self._aop_service = aop_service
+    def __init__(self, analytics_service: BudgetAnalyticsService):
+        self._analytics_service = analytics_service
 
     async def run(self, payload: GetDepartmentBudgetInput, context: ToolContext) -> GetDepartmentBudgetOutput:
-        workspace_scope = payload.workspace_id or context.workspace_id
-        fiscal_year = payload.fiscal_year or datetime.utcnow().year
+        fiscal_year = payload.fiscal_year or get_current_fiscal_year()
 
-        result = await self._aop_service.list_projects(
+        # Get department breakdown from analytics service
+        result = await self._analytics_service.get_department_breakdown(
             account_id=context.account_id,
-            workspace_id=workspace_scope,
             fiscal_year=fiscal_year,
-            limit=payload.limit,
-            offset=0,
+            workspace_id=context.workspace_id,
+            limit=200,
         )
 
         if not result.success:
             raise ToolExecutionError(
                 result.message,
-                code="AOP_SERVICE_ERROR",
+                code="BUDGET_ANALYTICS_ERROR",
                 details={"errors": result.errors},
             )
 
-        projects = result.data.get("items", []) if result.data else []
+        data = result.data or {}
+        departments = data.get("departments", [])
         dept_lower = payload.department_name.lower()
 
-        summaries = []
-        for project in projects:
-            department = getattr(getattr(project, "department_entity", None), "name", "") or ""
-            if dept_lower in department.lower():
-                summaries.append(project_to_summary(project))
+        # Find the matching department (case-insensitive partial match)
+        matched_dept = None
+        for dept in departments:
+            dept_name = dept.get("department_name", "")
+            if dept_lower in dept_name.lower() or dept_name.lower() in dept_lower:
+                matched_dept = dept
+                break
 
-        total_budget = sum(p.get("total_budget", 0.0) for p in summaries)
-        total_actuals = sum(p.get("total_actuals", 0.0) for p in summaries)
-        total_available = total_budget - total_actuals
+        if not matched_dept:
+            # Return empty result with message
+            return GetDepartmentBudgetOutput(
+                department_name=payload.department_name,
+                department_id=None,
+                totals={
+                    "total_budget": 0,
+                    "total_budget_display": format_inr(0),
+                    "allocated": 0,
+                    "allocated_display": format_inr(0),
+                    "reserved": 0,
+                    "reserved_display": format_inr(0),
+                    "available": 0,
+                    "available_display": format_inr(0),
+                    "utilization_percentage": 0,
+                },
+                metadata={"message": f"No budget allocation found for department '{payload.department_name}'"},
+            )
+
+        # Extract department budget data
+        total_budget = matched_dept.get("total_budget", 0)
+        allocated = matched_dept.get("allocated_amount", 0)
+        reserved = matched_dept.get("reserved", 0)
+        available = matched_dept.get("available_budget", 0)
+        utilization = matched_dept.get("utilization_percentage", 0)
 
         totals = {
             "total_budget": total_budget,
-            "total_actuals": total_actuals,
-            "total_available": total_available,
-            "total_budget_display": format_inr(total_budget),
-            "total_actuals_display": format_inr(total_actuals),
-            "total_available_display": format_inr(total_available),
+            "total_budget_display": matched_dept.get("total_budget_display", format_inr(total_budget)),
+            "allocated": allocated,
+            "allocated_display": matched_dept.get("allocated_display", format_inr(allocated)),
+            "reserved": reserved,
+            "reserved_display": matched_dept.get("reserved_display", format_inr(reserved)),
+            "available": available,
+            "available_display": matched_dept.get("available_display", format_inr(available)),
+            "utilization_percentage": utilization,
         }
 
+        # Calculate health metrics
+        health_score, _, health_label = self._calculate_health(utilization)
+
+        # Build dynamic component for department budget
+        dynamic_components: List[Dict[str, Any]] = []
+        dynamic_components.append(
+            build_dynamic_component(
+                component_type="budget-health-dashboard",
+                fiscal_year=fiscal_year,
+                title=f"{matched_dept.get('department_name', payload.department_name)} Budget - FY{fiscal_year}",
+                status={
+                    "total_budget": total_budget,
+                    "total_budget_display": totals["total_budget_display"],
+                    "allocated": allocated,
+                    "allocated_display": totals["allocated_display"],
+                    "allocated_percentage": round(utilization, 1),
+                    "reserved": reserved,
+                    "reserved_display": totals["reserved_display"],
+                    "reserved_percentage": round((reserved / total_budget * 100) if total_budget > 0 else 0, 1),
+                    "available": available,
+                    "available_display": totals["available_display"],
+                    "available_percentage": round((available / total_budget * 100) if total_budget > 0 else 0, 1),
+                },
+                health_score=health_score,
+                health_grade=health_label,
+                alerts=[],
+                recommendations=[
+                    "View projects in this department",
+                    "Compare with other departments",
+                    f"Show budget trends for {matched_dept.get('department_name', payload.department_name)}",
+                ],
+            )
+        )
+
         return GetDepartmentBudgetOutput(
-            department_name=payload.department_name,
-            projects=summaries,
+            department_name=matched_dept.get("department_name", payload.department_name),
+            department_id=matched_dept.get("department_id"),
             totals=totals,
-            total_projects=len(summaries),
+            dynamic_components=dynamic_components,
             metadata=result.metadata or {},
         )
 
+    def _calculate_health(self, utilization_pct: float) -> tuple:
+        """Calculate health score, status and label based on utilization."""
+        if utilization_pct > 100:
+            return (0, "exceeded", "Poor")
+        elif utilization_pct > 90:
+            return (int(100 - utilization_pct) * 5, "critical", "Poor")
+        elif utilization_pct > 70:
+            return (int(80 - (utilization_pct - 70) * 2), "warning", "Fair")
+        elif utilization_pct > 40:
+            return (int(75 + (utilization_pct - 40) * 0.5), "Good", "Good")
+        else:
+            return (int(50 + utilization_pct), "low", "Excellent")
+
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         totals = result.get("totals") if isinstance(result, dict) else None
-        projects = result.get("projects") if isinstance(result, dict) else None
-        if totals is None or projects is None:
-            return "I couldn't calculate the department budget summary."
+        if totals is None:
+            return "I couldn't retrieve the department budget information."
+
+        department_name = result.get("department_name", "Unknown")
+
+        # Check if department was found
+        if totals.get("total_budget", 0) == 0:
+            metadata = result.get("metadata", {})
+            message = metadata.get("message", f"No budget allocation found for department '{department_name}'")
+            return message
+
+        utilization = totals.get("utilization_percentage", 0)
+
+        # Health indicator
+        if utilization > 90:
+            status_emoji = "🔴"
+            status_note = "Near capacity"
+        elif utilization > 70:
+            status_emoji = "🟡"
+            status_note = "Good utilization"
+        else:
+            status_emoji = "🟢"
+            status_note = "Room for growth"
 
         lines = [
-            f"Department budget summary for {result.get('department_name')}:",
-            f"• Total budget: {totals.get('total_budget_display')}",
-            f"• Spent to date: {totals.get('total_actuals_display')}",
-            f"• Remaining: {totals.get('total_available_display')}",
+            f"## {department_name} Budget {status_emoji}",
             "",
+            f"**Total Budget:** {totals.get('total_budget_display')}",
+            f"**Allocated:** {totals.get('allocated_display')} ({utilization:.1f}% utilized) — {status_note}",
+            f"**Reserved:** {totals.get('reserved_display')}",
+            f"**Available:** {totals.get('available_display')}",
         ]
-
-        if not projects:
-            lines.append("No projects were found for that department.")
-            return "\n".join(lines)
-
-        lines.append("Key projects:")
-        for project in projects[:10]:
-            lines.append(
-                f"• {project.get('project_no')} – {project.get('name')} "
-                f"(Budget {project.get('total_budget_display')}, "
-                f"Available {project.get('total_available_display')})"
-            )
-        if len(projects) > 10:
-            lines.append(f"...and {len(projects) - 10} more projects.")
 
         return "\n".join(lines)
 
@@ -613,7 +695,7 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
 
     async def run(self, payload: GetWorkspaceBudgetSummaryInput, context: ToolContext) -> GetWorkspaceBudgetSummaryOutput:
         workspace_scope = payload.workspace_id or context.workspace_id
-        fiscal_year = payload.fiscal_year_filter or datetime.utcnow().year
+        fiscal_year = payload.fiscal_year_filter or get_current_fiscal_year()
 
         result = await self._aop_service.get_insights(
             account_id=context.account_id,

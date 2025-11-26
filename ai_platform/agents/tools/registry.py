@@ -148,7 +148,7 @@ class ToolRegistry:
                 name=GetDepartmentBudgetTool.name,
                 description=GetDepartmentBudgetTool.description,
                 required_permissions=tuple(GetDepartmentBudgetTool.required_permissions),
-                instance=GetDepartmentBudgetTool(aop_service),
+                instance=GetDepartmentBudgetTool(budget_analytics_service),
             ),
             ListWorkspaceProjectsTool.name: ToolDescriptor(
                 name=ListWorkspaceProjectsTool.name,
