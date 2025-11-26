@@ -167,13 +167,8 @@ class ListApprovalsTool(BaseTool):
         ]
 
         if total_value > 0:
-            # Format total value
-            if total_value >= 10000000:  # 1 Cr
-                value_display = f"₹{total_value/10000000:.1f} Cr"
-            elif total_value >= 100000:  # 1 Lakh
-                value_display = f"₹{total_value/100000:.1f} L"
-            else:
-                value_display = f"₹{total_value:,.0f}"
+            # Values are stored in Lakhs, display with L suffix
+            value_display = f"₹{total_value:,.1f} L"
             lines.append(f"**Total value:** {value_display}")
             lines.append("")
 
@@ -190,12 +185,8 @@ class ListApprovalsTool(BaseTool):
             priority_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(priority, "⏳")
 
             if amount:
-                if amount >= 10000000:
-                    amount_display = f"₹{amount/10000000:.1f}Cr"
-                elif amount >= 100000:
-                    amount_display = f"₹{amount/100000:.1f}L"
-                else:
-                    amount_display = f"₹{amount:,.0f}"
+                # Values are stored in Lakhs, display with L suffix
+                amount_display = f"₹{amount:,.1f} L"
                 lines.append(f"  {priority_emoji} **{number}** — {title}")
                 lines.append(f"      {amount_display} | {department}")
             else:

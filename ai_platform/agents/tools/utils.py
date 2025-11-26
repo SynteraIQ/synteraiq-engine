@@ -27,16 +27,39 @@ def decimal_to_float(value: Any) -> float:
         return 0.0
 
 
-def format_inr(value: Any) -> str:
-    """Format amounts using INR-friendly units (₹, Lakhs, Crores)."""
+def format_inr(value: Any, unit: str = "lakhs") -> str:
+    """
+    Format amounts using INR-friendly units.
+
+    Args:
+        value: The numeric value to format
+        unit: The unit the value is already in ('lakhs', 'crores', 'absolute')
+              Default is 'lakhs' since database stores values in Lakhs.
+
+    Returns:
+        Formatted string like "₹100.00 L" or "₹10.00 Cr"
+    """
     amount = Decimal(str(value or 0))
-    crore = Decimal("10000000")
-    lakh = Decimal("100000")
-    if amount >= crore:
-        return f"₹{amount / crore:.2f} Cr"
-    if amount >= lakh:
-        return f"₹{amount / lakh:.2f} L"
-    return f"₹{amount:,.2f}"
+
+    if unit == "lakhs":
+        # Value is already in Lakhs, just display with L suffix
+        if amount == 0:
+            return "₹0 L"
+        return f"₹{float(amount):,.2f} L"
+    elif unit == "crores":
+        # Value is already in Crores, display with Cr suffix
+        if amount == 0:
+            return "₹0 Cr"
+        return f"₹{float(amount):,.2f} Cr"
+    else:
+        # Absolute value - convert to appropriate unit
+        crore = Decimal("10000000")
+        lakh = Decimal("100000")
+        if amount >= crore:
+            return f"₹{amount / crore:.2f} Cr"
+        if amount >= lakh:
+            return f"₹{amount / lakh:.2f} L"
+        return f"₹{amount:,.2f}"
 
 
 def extract_phrase_after(
