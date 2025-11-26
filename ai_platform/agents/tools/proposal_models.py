@@ -130,12 +130,19 @@ class ProposalWorkflowStepActionInput(BaseModel):
 
 class GetApprovalStepsInput(ToolInput):
     """Input for getting approval workflow steps."""
-    proposal_name: str = Field(description="Name or title of the proposal to get approval workflow steps for")
+    proposal_name: Optional[str] = Field(
+        default=None,
+        description="Name or title of the proposal to get approval workflow steps for. If not provided, shows available proposals."
+    )
+    proposal_no: Optional[str] = Field(
+        default=None,
+        description="Proposal number (e.g., 'ASO-2025-001', 'PROP-001'). Use this when user provides a proposal number/ID."
+    )
 
 
 class GetApprovalStepsOutput(ToolOutput):
     """Output for approval workflow steps."""
-    proposal_name: str
+    proposal_name: Optional[str] = None
     proposal_id: Optional[UUID] = None
     message: str
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)

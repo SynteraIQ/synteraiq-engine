@@ -526,10 +526,11 @@ class GetApprovalStepsTool(BaseTool):
 
     Use when user wants to approve, reject, or see approval steps/actions for a specific proposal.
     Handles queries like 'approve proposal X', 'reject proposal Y', 'show approval steps for Z'.
+    Accepts either proposal name or proposal number (e.g., 'ASO-2025-001', 'PROP-001').
     """
 
     name = "get_approval_steps"
-    description = "Show approval workflow and approval actions for a proposal. Use when user wants to approve, reject, or see approval steps/actions for a specific proposal."
+    description = "Show approval workflow and approval actions for a proposal. Accepts proposal name or number (e.g., 'ASO-2025-001'). Use when user wants to approve, reject, or see approval steps/actions."
     required_permissions: tuple[str, ...] = ()
     input_model = GetApprovalStepsInput
     output_model = GetApprovalStepsOutput
@@ -540,17 +541,31 @@ class GetApprovalStepsTool(BaseTool):
     async def run(self, payload: GetApprovalStepsInput, context: ToolContext) -> GetApprovalStepsOutput:
         """Get approval workflow steps for a specific proposal."""
         try:
+            search_term = payload.proposal_no or payload.proposal_name
             logger.info(
-                f"Getting approval steps for proposal: {payload.proposal_name} "
+                f"Getting approval steps for proposal: {search_term} "
                 f"in workspace: {context.workspace_id}"
             )
 
-            # Use proposal service to find matching proposal by name
-            proposal_entity = await self._proposal_service.get_matching_proposal_by_name(
-                proposal_name=payload.proposal_name,
-                account_id=context.account_id,
-                workspace_id=context.workspace_id
-            )
+            proposal_entity = None
+
+            # Try by proposal number first if provided
+            if payload.proposal_no:
+                result = await self._proposal_service.get_proposal_by_number_with_result(
+                    proposal_no=payload.proposal_no,
+                    workspace_id=context.workspace_id,
+                    account_id=context.account_id,
+                )
+                if result.success and result.data:
+                    proposal_entity = result.data.get('proposal')
+
+            # Fall back to name search
+            if not proposal_entity and payload.proposal_name:
+                proposal_entity = await self._proposal_service.get_matching_proposal_by_name(
+                    proposal_name=payload.proposal_name,
+                    account_id=context.account_id,
+                    workspace_id=context.workspace_id
+                )
 
             if proposal_entity:
                 title = proposal_entity.name
@@ -582,9 +597,10 @@ class GetApprovalStepsTool(BaseTool):
 
                     if raw_items:
                         serialized_items = CapExProposalMapper.transform_entities_to_response_list(raw_items)
+                        message = f"❌ Proposal '{search_term}' not found. Here are available proposals awaiting approval:" if search_term else "Here are proposals awaiting approval:"
                         return GetApprovalStepsOutput(
-                            proposal_name=payload.proposal_name,
-                            message=f"❌ Proposal '{payload.proposal_name}' not found. Here are available proposals awaiting approval:",
+                            proposal_name=search_term,
+                            message=message,
                             dynamic_components=[
                                 build_dynamic_component(
                                     component_type="proposals-table",
@@ -595,15 +611,16 @@ class GetApprovalStepsTool(BaseTool):
                         )
 
                 # No proposals found at all
+                message = f"❌ Proposal '{search_term}' not found and no proposals are available for approval." if search_term else "No proposals are available for approval."
                 return GetApprovalStepsOutput(
-                    proposal_name=payload.proposal_name,
-                    message=f"❌ Proposal '{payload.proposal_name}' not found and no proposals are available for approval."
+                    proposal_name=search_term,
+                    message=message
                 )
 
         except Exception as e:
-            logger.error(f"Error getting approval steps for '{payload.proposal_name}': {str(e)}")
+            logger.error(f"Error getting approval steps for '{search_term}': {str(e)}")
             raise ToolExecutionError(
-                f"Error getting approval steps for '{payload.proposal_name}'",
+                f"Error getting approval steps for '{search_term}'",
                 code="APPROVAL_STEPS_ERROR",
                 details={"error": str(e)}
             )
