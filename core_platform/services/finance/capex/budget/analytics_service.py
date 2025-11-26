@@ -397,8 +397,9 @@ class BudgetAnalyticsService(BaseService):
                     workspace_id=workspace_id,
                     fiscal_year=fiscal_year,
                 )
-                entity_name_key = "department_name"
-                entity_id_key = "department_id"
+                # Repository returns "id" and "name" keys
+                entity_name_key = "name"
+                entity_id_key = "id"
 
             elif entity_type == "category":
                 # Use category aggregation
@@ -448,8 +449,8 @@ class BudgetAnalyticsService(BaseService):
                     "total_budget_display": format_number(item["total_budget"]),
                 })
 
-            # Sort by metric value
-            consumers.sort(key=lambda x: x["value"], reverse=True)
+            # Sort by metric value, with total_budget as secondary sort
+            consumers.sort(key=lambda x: (x["value"], x["total_budget"]), reverse=True)
 
             # Apply limit and calculate percentages
             top_consumers = consumers[:limit]
@@ -465,6 +466,7 @@ class BudgetAnalyticsService(BaseService):
                 "metric": metric,
                 "entity_type": entity_type,
                 "currency": "INR",
+                "fiscal_year": fiscal_year,
             }
 
             return ServiceResult.success_result(

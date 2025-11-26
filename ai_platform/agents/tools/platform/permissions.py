@@ -88,6 +88,13 @@ class CheckUserPermissionsTool(BaseTool):
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            permissions = result.get("permissions", [])
+            roles = result.get("roles", [])
+            return f"Here are the user's {len(permissions)} permission{'s' if len(permissions) != 1 else ''} via {len(roles)} role{'s' if len(roles) != 1 else ''}:"
+
+        # Fallback: full text for clients without component support
         if not isinstance(result, dict):
             return None
 
@@ -104,24 +111,24 @@ class CheckUserPermissionsTool(BaseTool):
         if roles:
             lines.append(f"\nRoles:")
             for role in roles:
-                lines.append(f"  • {role}")
+                lines.append(f"  {role}")
 
         # Show access for resource if specified
         if can_access:
             lines.append(f"\nAccess to resource:")
             for action, has_access in can_access.items():
-                status = "✓" if has_access else "✗"
+                status = "Y" if has_access else "N"
                 lines.append(f"  {status} {action}")
 
         # Show some permissions
         if len(permissions) <= 10:
             lines.append(f"\nPermissions:")
             for perm in permissions:
-                lines.append(f"  • {perm}")
+                lines.append(f"  {perm}")
         else:
             lines.append(f"\nShowing first 10 of {len(permissions)} permissions:")
             for perm in permissions[:10]:
-                lines.append(f"  • {perm}")
+                lines.append(f"  {perm}")
 
         return "\n".join(lines)
 
@@ -190,6 +197,13 @@ class ListPermissionsTool(BaseTool):
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            total = result.get("total_count", 0)
+            categories = result.get("categories", [])
+            return f"Here are {total} permission{'s' if total != 1 else ''} across {len(categories)} categories:"
+
+        # Fallback: full text for clients without component support
         if not isinstance(result, dict):
             return None
 
@@ -221,7 +235,7 @@ class ListPermissionsTool(BaseTool):
             for perm in perms[:3]:  # Show first 3 from each
                 key = perm.get("key", "")
                 desc = perm.get("description", "")
-                lines.append(f"  • {key} - {desc}" if desc else f"  • {key}")
+                lines.append(f"  {key} - {desc}" if desc else f"  {key}")
             if len(perms) > 3:
                 lines.append(f"  ... and {len(perms) - 3} more in this category")
 

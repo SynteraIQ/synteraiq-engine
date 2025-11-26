@@ -10,16 +10,17 @@ from typing import Optional
 from core_platform.constants.currency import get_number_format_config
 
 
-def format_number(value: Optional[float], notation: str = "indian") -> str:
+def format_number(value: Optional[float], notation: str = "indian", currency: str = "INR") -> str:
     """
     Format number with proper comma notation and units.
 
     Args:
         value: Number to format
         notation: "indian", "international", or "absolute"
+        currency: Currency code (currently only INR supported, kept for API compatibility)
 
     Returns:
-        Formatted number with appropriate units (e.g., "50 L", "5 Cr", "50,000")
+        Formatted number with appropriate units (e.g., "₹50.00 L", "₹5.00 Cr")
     """
     if value is None:
         return "0"
@@ -36,11 +37,12 @@ def format_number(value: Optional[float], notation: str = "indian") -> str:
                 suffix = unit["suffix"]
 
                 if suffix:
-                    formatted = f"{value_in_unit:.4f}".rstrip("0").rstrip(".")
-                    return f"{formatted} {suffix}"
-                return f"{int(num):,}"
+                    # Use 2 decimal places for financial display
+                    formatted = f"{value_in_unit:,.2f}"
+                    return f"₹{formatted} {suffix}"
+                return f"₹{int(num):,}"
 
-        return f"{int(num):,}"
+        return f"₹{int(num):,}"
     except (ValueError, TypeError):
         return str(value)
 

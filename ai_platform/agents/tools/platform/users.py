@@ -122,6 +122,12 @@ class ListUsersTool(BaseTool):
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Render list users result as text."""
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            total = result.get("total_count", 0)
+            return f"Here are {total} user{'s' if total != 1 else ''}:"
+
+        # Fallback: full text for clients without component support
         if not isinstance(result, dict):
             return None
 
@@ -256,6 +262,13 @@ class GetUserDetailTool(BaseTool):
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Render user detail result as text."""
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            user = result.get("user", {})
+            name = user.get("full_name") or user.get("email", "the user") if user else "the user"
+            return f"Here are the details for {name}:"
+
+        # Fallback: full text for clients without component support
         if not isinstance(result, dict):
             return None
 

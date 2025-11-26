@@ -197,6 +197,11 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            return "Here's the AOP project status summary:"
+
+        # Fallback: full text for clients without component support
         summary = result.get("summary") if isinstance(result, dict) else None
         if not summary:
             return "I couldn't compute the project status summary right now."
@@ -208,14 +213,13 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
 
         department_budgets = summary.get("department_budgets") or {}
         status_breakdown = summary.get("status_breakdown") or {}
-        currency = summary.get("currency", "INR")
 
         lines = [
-            "📊 Project Status Summary",
-            f"• Total projects tracked: {total_projects}",
-            f"• Total budget: {format_inr(total_budget)}",
-            f"• Actual spend to date: {format_inr(total_actuals)}",
-            f"• Remaining balance: {format_inr(total_balance)}",
+            "Project Status Summary",
+            f"Total projects tracked: {total_projects}",
+            f"Total budget: {format_inr(total_budget)}",
+            f"Actual spend to date: {format_inr(total_actuals)}",
+            f"Remaining balance: {format_inr(total_balance)}",
             "",
         ]
 
@@ -224,7 +228,7 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
             for status, info in status_breakdown.items():
                 count = info.get("count", 0)
                 budget = info.get("budget", 0.0)
-                lines.append(f"• {status.title()}: {count} project(s), {format_inr(budget)} budget")
+                lines.append(f"  {status.title()}: {count} project(s), {format_inr(budget)} budget")
             lines.append("")
 
         department_lines: List[str] = []
@@ -234,7 +238,7 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
             actuals = info.get("actuals", 0.0)
             balance = info.get("balance", budget - actuals)
             department_lines.append(
-                f"• {dept_name}: {count} project(s), Budget {format_inr(budget)}, Actuals {format_inr(actuals)}, Balance {format_inr(balance)}"
+                f"  {dept_name}: {count} project(s), Budget {format_inr(budget)}, Actuals {format_inr(actuals)}, Balance {format_inr(balance)}"
             )
         if department_lines:
             lines.append("Department allocation snapshot:")
@@ -249,8 +253,8 @@ class GetAOPProjectStatusSummaryTool(BaseTool):
                 name = project.get("name", "Unamed project")
                 status = project.get("status", "unknown").replace("_", " ").title()
                 available = project.get("total_available_display") or format_inr(project.get("total_available", 0))
-                lines.append(f"• {name}: {status} — Available budget {available}")
+                lines.append(f"  {name}: {status} - Available budget {available}")
             if len(projects) > 5:
-                lines.append(f"…and {len(projects) - 5} more.")
+                lines.append(f"  ...and {len(projects) - 5} more.")
 
         return "\n".join(lines)

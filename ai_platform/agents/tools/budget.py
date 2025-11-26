@@ -106,7 +106,7 @@ class GetBudgetSummaryTool(BaseTool):
         insights = self._generate_insights(departments, totals, utilization_pct)
 
         # Generate contextual suggestions
-        suggestions = self._generate_suggestions(departments, totals)
+        suggestions = self._generate_suggestions(departments, totals, fiscal_year)
 
         # Build dynamic component using existing budget-health-dashboard type
         dynamic_components: List[Dict[str, Any]] = []
@@ -223,7 +223,7 @@ class GetBudgetSummaryTool(BaseTool):
 
         return insights[:4]  # Limit to 4 insights
 
-    def _generate_suggestions(self, departments: List[Dict], totals: Dict) -> List[str]:
+    def _generate_suggestions(self, departments: List[Dict], totals: Dict, fiscal_year: int) -> List[str]:
         """Generate contextual follow-up suggestions."""
         suggestions = []
 
@@ -239,13 +239,18 @@ class GetBudgetSummaryTool(BaseTool):
             if utilization > 80:
                 suggestions.append("Show proposals pending approval")
             elif utilization < 40:
-                suggestions.append("Why is budget utilization low?")
+                suggestions.append(f"Why is budget utilization low in FY{fiscal_year}?")
 
         suggestions.append("Compare with previous fiscal year")
-        suggestions.append("Show top budget consumers")
+        suggestions.append(f"Show top budget consumers in FY{fiscal_year}")
         return suggestions[:4]
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            return "Here's the CapEx budget summary:"
+
+        # Fallback: full text for clients without component support
         totals = result.get("totals") if isinstance(result, dict) else None
         if not totals:
             return "I couldn't gather the budget summary for that request."
@@ -263,43 +268,40 @@ class GetBudgetSummaryTool(BaseTool):
 
         # Determine health indicator
         if utilization_pct > 90:
-            status_emoji = "🔴"
             status_note = "Near capacity"
         elif utilization_pct > 70:
-            status_emoji = "🟡"
             status_note = "Healthy utilization"
         else:
-            status_emoji = "🟢"
             status_note = "Room for growth"
 
         lines = [
-            f"## CapEx Budget Summary {status_emoji}",
+            "CapEx Budget Summary",
             "",
-            f"**Total Budget:** {total_budget}",
-            f"**Allocated:** {total_allocated} ({utilization_pct:.1f}% utilized) — {status_note}",
-            f"**Reserved:** {total_reserved}",
-            f"**Available:** {total_available}",
+            f"Total Budget: {total_budget}",
+            f"Allocated: {total_allocated} ({utilization_pct:.1f}% utilized) - {status_note}",
+            f"Reserved: {total_reserved}",
+            f"Available: {total_available}",
             "",
-            f"Across **{department_count}** departments",
+            f"Across {department_count} departments",
         ]
 
         # Add top departments if available
         departments = result.get("departments", [])
         if departments and len(departments) > 0:
             lines.append("")
-            lines.append("**Top Departments by Budget:**")
+            lines.append("Top Departments by Budget:")
             for dept in departments[:3]:
                 dept_name = dept.get("department_name", "Unknown")
                 dept_budget = dept.get("total_budget_display", format_inr(dept.get("total_budget", 0)))
-                lines.append(f"  • {dept_name}: {dept_budget}")
+                lines.append(f"  {dept_name}: {dept_budget}")
 
         # Add suggestions
         suggestions = result.get("suggestions", [])
         if suggestions:
             lines.append("")
-            lines.append("**You might also want to:**")
+            lines.append("You might also want to:")
             for suggestion in suggestions[:3]:
-                lines.append(f"  → {suggestion}")
+                lines.append(f"  {suggestion}")
 
         return "\n".join(lines)
 
@@ -528,8 +530,8 @@ class GetDepartmentBudgetTool(BaseTool):
                 health_grade=health_label,
                 alerts=[],
                 recommendations=[
-                    "View projects in this department",
-                    "Compare with other departments",
+                    f"View projects in {matched_dept.get('department_name', payload.department_name)}",
+                    f"Compare {matched_dept.get('department_name', payload.department_name)} with other departments",
                     f"Show budget trends for {matched_dept.get('department_name', payload.department_name)}",
                 ],
             )
@@ -557,6 +559,12 @@ class GetDepartmentBudgetTool(BaseTool):
             return (int(50 + utilization_pct), "low", "Excellent")
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            department_name = result.get("department_name", "the department")
+            return f"Here's the budget summary for {department_name}:"
+
+        # Fallback: full text for clients without component support
         totals = result.get("totals") if isinstance(result, dict) else None
         if totals is None:
             return "I couldn't retrieve the department budget information."
@@ -573,22 +581,19 @@ class GetDepartmentBudgetTool(BaseTool):
 
         # Health indicator
         if utilization > 90:
-            status_emoji = "🔴"
             status_note = "Near capacity"
         elif utilization > 70:
-            status_emoji = "🟡"
             status_note = "Good utilization"
         else:
-            status_emoji = "🟢"
             status_note = "Room for growth"
 
         lines = [
-            f"## {department_name} Budget {status_emoji}",
+            f"{department_name} Budget",
             "",
-            f"**Total Budget:** {totals.get('total_budget_display')}",
-            f"**Allocated:** {totals.get('allocated_display')} ({utilization:.1f}% utilized) — {status_note}",
-            f"**Reserved:** {totals.get('reserved_display')}",
-            f"**Available:** {totals.get('available_display')}",
+            f"Total Budget: {totals.get('total_budget_display')}",
+            f"Allocated: {totals.get('allocated_display')} ({utilization:.1f}% utilized) - {status_note}",
+            f"Reserved: {totals.get('reserved_display')}",
+            f"Available: {totals.get('available_display')}",
         ]
 
         return "\n".join(lines)

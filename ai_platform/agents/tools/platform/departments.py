@@ -90,6 +90,12 @@ class ListDepartmentsTool(BaseTool):
             raise ToolExecutionError(f"Failed to list departments: {exc}", code="DEPT_LIST_ERROR") from exc
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            total = result.get("total_count", 0)
+            return f"Here are {total} department{'s' if total != 1 else ''}:"
+
+        # Fallback: full text for clients without component support
         total = result.get("total_count", 0)
         if total == 0:
             return "No departments found."

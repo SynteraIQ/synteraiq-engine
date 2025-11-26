@@ -100,6 +100,12 @@ class ListRolesTool(BaseTool):
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Render list roles result as text."""
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            total = result.get("total_count", 0)
+            return f"Here are {total} role{'s' if total != 1 else ''}:"
+
+        # Fallback: full text for clients without component support
         if not isinstance(result, dict):
             return None
 
@@ -211,6 +217,13 @@ class GetRoleDetailTool(BaseTool):
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Render role detail result as text."""
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            role = result.get("role", {})
+            name = role.get("name", "the role") if role else "the role"
+            return f"Here are the details for {name}:"
+
+        # Fallback: full text for clients without component support
         if not isinstance(result, dict):
             return None
 
@@ -321,6 +334,12 @@ class GetUserRolesTool(BaseTool):
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Render user roles result as text."""
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            roles = result.get("roles", [])
+            return f"Here are the user's {len(roles)} role{'s' if len(roles) != 1 else ''}:"
+
+        # Fallback: full text for clients without component support
         if not isinstance(result, dict):
             return None
 

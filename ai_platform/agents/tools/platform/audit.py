@@ -88,6 +88,12 @@ class QueryAuditLogsTool(BaseTool):
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            total = result.get("total_count", 0)
+            return f"Here are {total} audit event{'s' if total != 1 else ''}:"
+
+        # Fallback: full text for clients without component support
         if not isinstance(result, dict):
             return None
 
@@ -179,6 +185,12 @@ class GetUserActivityTool(BaseTool):
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            activities = result.get("activities", [])
+            return f"Here's the user's activity timeline ({len(activities)} events):"
+
+        # Fallback: full text for clients without component support
         if not isinstance(result, dict):
             return None
 
@@ -197,7 +209,7 @@ class GetUserActivityTool(BaseTool):
         if action_counts:
             lines.append("\nActions breakdown:")
             for action, count in sorted(action_counts.items(), key=lambda x: x[1], reverse=True):
-                lines.append(f"  • {action}: {count}")
+                lines.append(f"  {action}: {count}")
 
         # Show recent activities
         if activities:

@@ -147,10 +147,16 @@ class ListApprovalsTool(BaseTool):
         return suggestions[:3]
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            total = result.get("total", len(result.get("items", [])))
+            return f"Here are {total} approval{'s' if total != 1 else ''} pending your review:"
+
+        # Fallback: full text for clients without component support
         items = result.get("items") if isinstance(result, dict) else None
 
         if not items:
-            return "No pending approvals found. You're all caught up! 🎉"
+            return "No pending approvals found. You're all caught up!"
 
         total = result.get("total", len(items))
 
@@ -162,47 +168,34 @@ class ListApprovalsTool(BaseTool):
             total_value += amount
 
         lines = [
-            f"## {total} Approval{'s' if total != 1 else ''} Pending Your Review",
+            f"{total} Approval{'s' if total != 1 else ''} Pending Your Review",
             "",
         ]
 
         if total_value > 0:
             # Values are stored in Lakhs, display with L suffix
-            value_display = f"₹{total_value:,.1f} L"
-            lines.append(f"**Total value:** {value_display}")
+            value_display = f"{total_value:,.1f} L"
+            lines.append(f"Total value: {value_display}")
             lines.append("")
 
         for item in items[:8]:
             proposal = item.get("proposal") if isinstance(item.get("proposal"), dict) else item
             number = proposal.get("proposal_no") or proposal.get("id", "N/A")
             title = proposal.get("name", "Unnamed")
-            status = proposal.get("status", "unknown").replace("_", " ")
             amount = proposal.get("total_cost") or proposal.get("amount")
             department = proposal.get("department_name", "")
 
-            # Priority indicator
-            priority = proposal.get("priority", "").lower()
-            priority_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(priority, "⏳")
-
             if amount:
                 # Values are stored in Lakhs, display with L suffix
-                amount_display = f"₹{amount:,.1f} L"
-                lines.append(f"  {priority_emoji} **{number}** — {title}")
-                lines.append(f"      {amount_display} | {department}")
+                amount_display = f"{amount:,.1f} L"
+                lines.append(f"  {number} - {title}")
+                lines.append(f"    {amount_display} | {department}")
             else:
-                lines.append(f"  {priority_emoji} **{number}** — {title}")
+                lines.append(f"  {number} - {title}")
                 if department:
-                    lines.append(f"      {department}")
+                    lines.append(f"    {department}")
 
         if total > 8:
             lines.append(f"  ...and {total - 8} more awaiting review")
-
-        # Add suggestions
-        suggestions = result.get("suggestions", [])
-        if suggestions:
-            lines.append("")
-            lines.append("**Quick actions:**")
-            for suggestion in suggestions[:3]:
-                lines.append(f"  → {suggestion}")
 
         return "\n".join(lines)

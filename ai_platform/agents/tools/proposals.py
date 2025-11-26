@@ -350,6 +350,12 @@ class ListProposalsTool(BaseTool):
         return suggestions[:4]
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            total = result.get("total", len(result.get("items", [])))
+            return f"Here are {total} proposal{'s' if total != 1 else ''} matching your criteria:"
+
+        # Fallback: full text for clients without component support
         items = result.get("items") if isinstance(result, dict) else None
         if not items:
             return "No proposals found matching your criteria. You can create a new proposal or adjust your filters."
@@ -366,53 +372,36 @@ class ListProposalsTool(BaseTool):
             total_amount += amount
 
         lines = [
-            f"## Found {total} Proposal{'s' if total != 1 else ''}",
+            f"Found {total} Proposal{'s' if total != 1 else ''}",
             "",
         ]
 
         # Add status summary if multiple statuses
         if len(status_counts) > 1:
             status_summary = ", ".join([f"{count} {status.replace('_', ' ')}" for status, count in status_counts.items()])
-            lines.append(f"**Status breakdown:** {status_summary}")
+            lines.append(f"Status breakdown: {status_summary}")
             lines.append("")
 
         # Add total amount if significant
         if total_amount > 0:
             from .utils import format_inr
-            lines.append(f"**Total value:** {format_inr(total_amount)}")
+            lines.append(f"Total value: {format_inr(total_amount)}")
             lines.append("")
 
-        lines.append("**Recent proposals:**")
+        lines.append("Recent proposals:")
         for proposal in items[:8]:
             number = proposal.get("proposal_no") or proposal.get("id", "N/A")
             title = proposal.get("name", "Unnamed")
             status = proposal.get("status", "unknown").replace("_", " ")
             amount = proposal.get("amount_display") or proposal.get("total_cost_display")
 
-            # Status emoji
-            status_emoji = {
-                "draft": "📝",
-                "pending approval": "⏳",
-                "approved": "✅",
-                "rejected": "❌",
-                "on hold": "⏸️",
-            }.get(status, "•")
-
             if amount:
-                lines.append(f"  {status_emoji} **{number}** — {title} ({amount})")
+                lines.append(f"  {number} - {title} ({amount})")
             else:
-                lines.append(f"  {status_emoji} **{number}** — {title}")
+                lines.append(f"  {number} - {title}")
 
         if total > 8:
             lines.append(f"  ...and {total - 8} more")
-
-        # Add suggestions
-        suggestions = result.get("suggestions", [])
-        if suggestions:
-            lines.append("")
-            lines.append("**Quick actions:**")
-            for suggestion in suggestions[:3]:
-                lines.append(f"  → {suggestion}")
 
         return "\n".join(lines)
 
@@ -493,6 +482,13 @@ class GetProposalDetailTool(BaseTool):
         )
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            raw = result.get("proposal") if isinstance(result, dict) else {}
+            number = raw.get("proposal_no") or raw.get("id", "N/A") if raw else "N/A"
+            return f"Here are the details for proposal {number}:"
+
+        # Fallback: full text for clients without component support
         raw = result.get("proposal") if isinstance(result, dict) else None
         if not raw or not isinstance(raw, dict):
             return "I couldn't retrieve the details for that proposal."
@@ -506,17 +502,17 @@ class GetProposalDetailTool(BaseTool):
         owner = raw.get("submitted_by_name") or raw.get("requester_name") or "Unknown owner"
 
         lines = [
-            f"Proposal {number}{f' – {name}' if name else ''}:",
+            f"Proposal {number}{f' - {name}' if name else ''}:",
             "",
-            f"• Status: {status}",
-            f"• Department: {dept}",
-            f"• Budget: {amount}",
-            f"• Requester: {owner}",
+            f"  Status: {status}",
+            f"  Department: {dept}",
+            f"  Budget: {amount}",
+            f"  Requester: {owner}",
         ]
 
         justification = raw.get("justification")
         if justification:
-            lines.append(f"• Justification: {justification}")
+            lines.append(f"  Justification: {justification}")
 
         return "\n".join(lines)
 

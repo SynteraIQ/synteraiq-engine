@@ -122,24 +122,29 @@ class CompareFiscalYearsTool(BaseTool):
 
         if len(years_data) >= 2:
             latest = years_data[-1]
+            latest_fy = latest.get("fiscal_year", "")
             utilization = latest.get("utilization_percentage", 0)
             if utilization < 50:
-                suggestions.append("Why is budget utilization low this year?")
+                suggestions.append(f"Why is budget utilization low in FY{latest_fy}?" if latest_fy else "Why is budget utilization low?")
             elif utilization > 90:
-                suggestions.append("Show projects that are over budget")
+                suggestions.append(f"Show projects that are over budget in FY{latest_fy}" if latest_fy else "Show projects that are over budget")
 
         suggestions.append("Show budget breakdown by department")
         return suggestions[:3]
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            return "Here's the fiscal year comparison:"
+
+        # Fallback: full text for clients without component support
         years_data = result.get("fiscal_years") if isinstance(result, dict) else None
         if not years_data:
             return "I couldn't retrieve fiscal year comparison data."
 
         yoy_change = result.get("year_over_year_change", {})
-        totals = result.get("totals", {})
 
-        lines = ["📊 **Fiscal Year Comparison**", ""]
+        lines = ["Fiscal Year Comparison", ""]
 
         for year in years_data:
             fy = year.get("fiscal_year")
@@ -148,26 +153,17 @@ class CompareFiscalYearsTool(BaseTool):
             utilization = year.get("utilization_percentage", 0)
             projects = year.get("project_count", 0)
 
-            lines.append(f"**FY{fy}**")
-            lines.append(f"  • Budget: {budget}")
-            lines.append(f"  • Allocated: {allocated} ({utilization:.1f}% utilized)")
-            lines.append(f"  • Projects: {projects}")
+            lines.append(f"FY{fy}")
+            lines.append(f"  Budget: {budget}")
+            lines.append(f"  Allocated: {allocated} ({utilization:.1f}% utilized)")
+            lines.append(f"  Projects: {projects}")
             lines.append("")
 
         # Add YoY insights
         if yoy_change:
             budget_change = yoy_change.get("budget_change_percentage")
             if budget_change is not None:
-                direction = "📈" if budget_change > 0 else "📉"
-                lines.append(f"{direction} Year-over-year budget change: {budget_change:+.1f}%")
-
-        # Add suggestions
-        suggestions = result.get("suggestions", [])
-        if suggestions:
-            lines.append("")
-            lines.append("**You might also want to:**")
-            for suggestion in suggestions[:3]:
-                lines.append(f"  • {suggestion}")
+                lines.append(f"Year-over-year budget change: {budget_change:+.1f}%")
 
         return "\n".join(lines)
 
@@ -198,6 +194,7 @@ class GetTopBudgetConsumersOutput(ToolOutput):
     total_count: int
     metric: str
     entity_type: str
+    fiscal_year: int = Field(default=0, description="Fiscal year for the data")
     metadata: Dict[str, Any] = Field(default_factory=dict)
     dynamic_components: List[Dict[str, Any]] = Field(default_factory=list)
     suggestions: List[str] = Field(default_factory=list)
@@ -250,24 +247,26 @@ class GetTopBudgetConsumersTool(BaseTool):
                     data=consumers,
                     metric=payload.metric,
                     entity_type=payload.entity_type,
+                    fiscal_year=fiscal_year,
                 )
             )
 
         # Generate suggestions
-        suggestions = self._generate_suggestions(consumers, payload.metric, payload.entity_type)
+        suggestions = self._generate_suggestions(consumers, payload.metric, payload.entity_type, fiscal_year)
 
         return GetTopBudgetConsumersOutput(
             top_consumers=consumers,
             total_count=data.get("total_count", len(consumers)),
             metric=payload.metric,
             entity_type=payload.entity_type,
+            fiscal_year=fiscal_year,
             metadata=result.metadata or {},
             dynamic_components=dynamic_components,
             suggestions=suggestions,
         )
 
     def _generate_suggestions(
-        self, consumers: List[Dict], metric: str, entity_type: str
+        self, consumers: List[Dict], metric: str, entity_type: str, fiscal_year: int
     ) -> List[str]:
         """Generate contextual suggestions."""
         suggestions = []
@@ -277,14 +276,29 @@ class GetTopBudgetConsumersTool(BaseTool):
             suggestions.append(f"Show detailed budget for {top_dept}")
 
         if metric == "allocated":
-            suggestions.append("Show top consumers by utilization percentage")
+            suggestions.append(f"Show top consumers by utilization percentage in FY{fiscal_year}")
         elif metric == "utilization":
-            suggestions.append("Show top consumers by absolute spending")
+            suggestions.append(f"Show top consumers by absolute spending in FY{fiscal_year}")
 
         suggestions.append("Compare budget across fiscal years")
         return suggestions[:3]
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            metric = result.get("metric", "allocated")
+            entity_type = result.get("entity_type", "department")
+            fiscal_year = result.get("fiscal_year", 0)
+            current_fy = get_current_fiscal_year()
+            if fiscal_year == current_fy:
+                fy_text = f" for current fiscal year (FY{fiscal_year})"
+            elif fiscal_year:
+                fy_text = f" for FY{fiscal_year}"
+            else:
+                fy_text = ""
+            return f"Here are the top {entity_type}s by {metric}{fy_text}:"
+
+        # Fallback: full text for clients without component support
         consumers = result.get("top_consumers") if isinstance(result, dict) else None
         if not consumers:
             return "I couldn't find any budget consumers matching that criteria."
@@ -292,6 +306,8 @@ class GetTopBudgetConsumersTool(BaseTool):
         metric = result.get("metric", "allocated")
         entity_type = result.get("entity_type", "department")
         total_count = result.get("total_count", len(consumers))
+        fiscal_year = result.get("fiscal_year", 0)
+        current_fy = get_current_fiscal_year()
 
         metric_labels = {
             "allocated": "allocation",
@@ -301,8 +317,14 @@ class GetTopBudgetConsumersTool(BaseTool):
         }
         metric_label = metric_labels.get(metric, metric)
 
+        if fiscal_year == current_fy:
+            fy_text = f" - Current FY{fiscal_year}"
+        elif fiscal_year:
+            fy_text = f" - FY{fiscal_year}"
+        else:
+            fy_text = ""
         lines = [
-            f"🏆 **Top {entity_type.title()}s by {metric_label.title()}**",
+            f"Top {entity_type.title()}s by {metric_label.title()}{fy_text}",
             f"Showing top {len(consumers)} of {total_count} total",
             "",
         ]
@@ -313,23 +335,13 @@ class GetTopBudgetConsumersTool(BaseTool):
             percentage = consumer.get("percentage_of_total")
             budget = consumer.get("total_budget_display", "")
 
-            rank_emoji = "🥇" if i == 1 else "🥈" if i == 2 else "🥉" if i == 3 else f"{i}."
-
             if percentage:
-                lines.append(f"{rank_emoji} **{name}**: {value} ({percentage:.1f}% of total)")
+                lines.append(f"{i}. {name}: {value} ({percentage:.1f}% of total)")
             else:
-                lines.append(f"{rank_emoji} **{name}**: {value}")
+                lines.append(f"{i}. {name}: {value}")
 
             if budget and i <= 3:
                 lines.append(f"   Total budget: {budget}")
-
-        # Add suggestions
-        suggestions = result.get("suggestions", [])
-        if suggestions:
-            lines.append("")
-            lines.append("**Related insights:**")
-            for suggestion in suggestions[:3]:
-                lines.append(f"  • {suggestion}")
 
         return "\n".join(lines)
 
@@ -410,7 +422,7 @@ class GetCategoryDistributionTool(BaseTool):
             )
 
         # Generate suggestions
-        suggestions = self._generate_suggestions(categories)
+        suggestions = self._generate_suggestions(categories, fiscal_year)
 
         return GetCategoryDistributionOutput(
             categories=categories,
@@ -422,19 +434,24 @@ class GetCategoryDistributionTool(BaseTool):
             suggestions=suggestions,
         )
 
-    def _generate_suggestions(self, categories: List[Dict]) -> List[str]:
+    def _generate_suggestions(self, categories: List[Dict], fiscal_year: int) -> List[str]:
         """Generate contextual suggestions."""
         suggestions = []
 
         if categories:
             top_category = categories[0].get("category", "")
-            suggestions.append(f"Show projects in {top_category} category")
+            suggestions.append(f"Show projects in {top_category} category for FY{fiscal_year}")
 
         suggestions.append("Compare category distribution across years")
-        suggestions.append("Show top departments by spending")
+        suggestions.append(f"Show top departments by spending in FY{fiscal_year}")
         return suggestions[:3]
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            return "Here's the budget distribution by category:"
+
+        # Fallback: full text for clients without component support
         categories = result.get("categories") if isinstance(result, dict) else None
         if not categories:
             return "I couldn't retrieve category distribution data."
@@ -442,7 +459,7 @@ class GetCategoryDistributionTool(BaseTool):
         total_display = result.get("total_budget_display", "N/A")
 
         lines = [
-            "📊 **Budget Distribution by Category**",
+            "Budget Distribution by Category",
             f"Total CapEx Budget: {total_display}",
             "",
         ]
@@ -453,21 +470,9 @@ class GetCategoryDistributionTool(BaseTool):
             percentage = category.get("percentage", 0)
             allocated = category.get("allocated_display", "N/A")
 
-            # Use colored bar representation
-            bar_length = int(percentage / 5)  # Scale to max 20 chars
-            bar = "█" * bar_length + "░" * (20 - bar_length)
-
-            lines.append(f"**{name}** ({percentage:.1f}%)")
-            lines.append(f"  {bar}")
+            lines.append(f"{name} ({percentage:.1f}%)")
             lines.append(f"  Budget: {budget} | Allocated: {allocated}")
             lines.append("")
-
-        # Add suggestions
-        suggestions = result.get("suggestions", [])
-        if suggestions:
-            lines.append("**You might also want to:**")
-            for suggestion in suggestions[:3]:
-                lines.append(f"  • {suggestion}")
 
         return "\n".join(lines)
 
@@ -566,7 +571,7 @@ class GetBudgetHealthTool(BaseTool):
         )
 
         # Generate follow-up suggestions
-        suggestions = self._generate_suggestions(alerts, health_grade)
+        suggestions = self._generate_suggestions(alerts, health_grade, fiscal_year)
 
         return GetBudgetHealthOutput(
             fiscal_year=fiscal_year,
@@ -652,22 +657,28 @@ class GetBudgetHealthTool(BaseTool):
 
         return health_score, health_grade, alerts, recommendations
 
-    def _generate_suggestions(self, alerts: List[Dict], health_grade: str) -> List[str]:
+    def _generate_suggestions(self, alerts: List[Dict], health_grade: str, fiscal_year: int) -> List[str]:
         """Generate follow-up suggestions."""
         suggestions = []
 
-        if health_grade in ["D", "F"]:
-            suggestions.append("Show departments with highest allocation")
+        if health_grade in ["Poor", "Fair"]:
+            suggestions.append(f"Show departments with highest allocation in FY{fiscal_year}")
             suggestions.append("List proposals pending approval")
         else:
             suggestions.append("Compare with previous fiscal year")
 
-        suggestions.append("Show budget distribution by category")
-        suggestions.append("View top budget consumers")
+        suggestions.append(f"Show budget distribution by category for FY{fiscal_year}")
+        suggestions.append(f"View top budget consumers in FY{fiscal_year}")
 
         return suggestions[:3]
 
     def render_result(self, result: Dict[str, Any]) -> Optional[str]:
+        # If dynamic components exist, return minimal intro text
+        if result.get("dynamic_components"):
+            fiscal_year = result.get("fiscal_year", get_current_fiscal_year())
+            return f"Here's the budget health report for FY{fiscal_year}:"
+
+        # Fallback: full text for clients without component support
         if not isinstance(result, dict):
             return "I couldn't analyze budget health."
 
@@ -678,44 +689,29 @@ class GetBudgetHealthTool(BaseTool):
         alerts = result.get("alerts", [])
         recommendations = result.get("recommendations", [])
 
-        # Health emoji (matches UI grades: Excellent, Good, Fair, Poor)
-        grade_emoji = {
-            "Excellent": "🟢", "Good": "🟡", "Fair": "🟠", "Poor": "🔴"
-        }.get(health_grade, "⚪")
-
         lines = [
-            f"## Budget Health Report - FY{fiscal_year} {grade_emoji}",
+            f"Budget Health Report - FY{fiscal_year}",
             "",
-            f"**Health Score:** {health_score:.0f}/100 (Grade: {health_grade})",
+            f"Health Score: {health_score:.0f}/100 (Grade: {health_grade})",
             "",
-            "### Status",
-            f"• Total Budget: {status.get('total_budget_display', 'N/A')}",
-            f"• Allocated: {status.get('allocated_display', 'N/A')} ({status.get('allocated_percentage', 0):.1f}%)",
-            f"• Reserved: {status.get('reserved_display', 'N/A')} ({status.get('reserved_percentage', 0):.1f}%)",
-            f"• Available: {status.get('available_display', 'N/A')} ({status.get('available_percentage', 0):.1f}%)",
+            "Status",
+            f"  Total Budget: {status.get('total_budget_display', 'N/A')}",
+            f"  Allocated: {status.get('allocated_display', 'N/A')} ({status.get('allocated_percentage', 0):.1f}%)",
+            f"  Reserved: {status.get('reserved_display', 'N/A')} ({status.get('reserved_percentage', 0):.1f}%)",
+            f"  Available: {status.get('available_display', 'N/A')} ({status.get('available_percentage', 0):.1f}%)",
             "",
         ]
 
         if alerts:
-            lines.append("### Alerts")
+            lines.append("Alerts")
             for alert in alerts:
-                alert_type = alert.get("type", "info")
-                emoji = {"critical": "🚨", "warning": "⚠️", "info": "ℹ️", "success": "✅"}.get(alert_type, "•")
-                lines.append(f"{emoji} **{alert.get('message')}**")
-                lines.append(f"   {alert.get('detail', '')}")
+                lines.append(f"  {alert.get('message')}")
+                lines.append(f"    {alert.get('detail', '')}")
             lines.append("")
 
         if recommendations:
-            lines.append("### Recommendations")
+            lines.append("Recommendations")
             for rec in recommendations:
-                lines.append(f"• {rec}")
-            lines.append("")
-
-        # Add suggestions
-        suggestions = result.get("suggestions", [])
-        if suggestions:
-            lines.append("**Explore further:**")
-            for suggestion in suggestions[:3]:
-                lines.append(f"  → {suggestion}")
+                lines.append(f"  {rec}")
 
         return "\n".join(lines)
