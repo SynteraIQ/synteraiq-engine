@@ -74,7 +74,7 @@ async def check_budget_availability(
 @router.get("/allocations/search")  # Alias for backward compatibility
 async def search_budget_allocations(
     playbook_slug: str,
-    fiscal_year: Optional[int] = Query(None, description="Fiscal year (optional - if not provided, returns all fiscal years)"),
+    fiscal_year: Optional[int] = Query(None, description="Fiscal year (optional - if not provided, defaults to current fiscal year)"),
     # Filters
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     budget_type: Optional[str] = Query("capex", description="Budget type: capex, opex"),
@@ -92,10 +92,16 @@ async def search_budget_allocations(
     """
     Get list of budget allocations for CapEx with pagination.
     Returns allocations as array with summary and pagination in meta.
+
+    If fiscal_year is not provided, defaults to current fiscal year.
     """
     from api_gateway.utils.pagination_helper import build_paginated_response
+    from core_platform.utils.fiscal_year import get_current_fiscal_year
 
     handler = ServiceHandler(session, current_user)
+
+    # Default to current fiscal year if not specified
+    effective_fiscal_year = fiscal_year if fiscal_year is not None else get_current_fiscal_year()
 
     service_result = await handler.execute_service(
         service_class=BudgetQueryService,
@@ -148,7 +154,8 @@ async def search_budget_allocations(
             },
             "summary": summary,  # Summary in meta
             "filters_applied": {
-                "fiscal_year": fiscal_year,
+                "fiscal_year": effective_fiscal_year,  # Show effective fiscal year (defaults to current)
+                "fiscal_year_requested": fiscal_year,  # Original request (may be None)
                 "budget_type": budget_type,
                 "department_id": str(department_id) if department_id else None
             }

@@ -106,6 +106,15 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin):
         comment="Original project cost from Excel (optional, for reference only). Total budget is always calculated from sum of planned amounts in year allocations."
     )
 
+    # Total Budget (persistent field - sum of all years.planned, auto-updated when years change)
+    total_budget = Column(
+        DECIMAL(15, 2),
+        nullable=False,
+        default=0,
+        server_default='0',
+        comment="Total budget across all years (sum of planned amounts). Auto-calculated when years change, but can be manually updated. Stored for performance (avoids computing sum on every query)."
+    )
+
     # Relationships
     years = relationship(
         "AOPProjectYear",
@@ -166,12 +175,26 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin):
         """Check if project has WBS number assigned"""
         return bool(self.io_wbs_issued and self.wbs_number)
 
-    @property
-    def total_budget(self) -> Decimal:
-        """Calculate total budget across all years"""
+    def _calculate_total_budget_from_years(self) -> Decimal:
+        """Calculate total budget from years (used internally to update persistent field)"""
         if self.years:
             return sum(Decimal(str(year.planned or 0)) for year in self.years)
         return Decimal('0')
+
+    @property
+    def total_budget_property(self) -> Decimal:
+        """
+        Get total budget - returns persistent field if available, otherwise calculates from years.
+
+        NOTE: This property is kept for backward compatibility. The persistent `total_budget`
+        column should be used for queries. This property ensures consistency if the persistent
+        field is not yet updated.
+        """
+        # If persistent field exists and is set, use it (faster)
+        if hasattr(self, 'total_budget') and self.total_budget is not None:
+            return Decimal(str(self.total_budget))
+        # Fallback: calculate from years (for backward compatibility)
+        return self._calculate_total_budget_from_years()
 
     @property
     def total_actuals(self) -> Decimal:
@@ -183,8 +206,9 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin):
     @property
     def budget_utilization(self) -> float:
         """Calculate budget utilization percentage"""
-        if self.total_budget > 0:
-            return float(self.total_actuals / self.total_budget * 100)
+        total_budget_value = self.total_budget_property
+        if total_budget_value > 0:
+            return float(self.total_actuals / total_budget_value * 100)
         return 0.0
 
     def get_year_allocation(self, fiscal_year: int) -> Optional['AOPProjectYear']:
@@ -239,9 +263,12 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin):
     likely = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Likely total (absolute value in ₹)")
     approved = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Approved amount for HISTORICAL YEARS ONLY (FY ≤ 2025). For current/future years, use 'planned'. (absolute value in ₹)")
 
-    # Budget Tracking Fields (for proposals) - DEPRECATED: Use budget_allocations table via VIEW
-    allocated_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="⚠️ DEPRECATED: Use budget_allocations table. Amount allocated to approved proposals (computed from budget_allocations via aop_project_years_with_budget view)")
-    reserved_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="⚠️ DEPRECATED: Use budget_allocations table. Amount reserved by pending proposals (computed from budget_allocations via aop_project_years_with_budget view)")
+    # Budget Tracking Fields (from Excel/manual entry - SOURCE OF TRUTH)
+    # These values come from Excel columns or manual entry, NOT computed from budget_allocations
+    # For historical years: "Previously Approved Value for FY..." maps to allocated_amount
+    # For current/future years: allocated_amount can be set manually or defaults to 0
+    allocated_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Amount allocated to approved proposals (from Excel 'Previously Approved' or manual entry). This is the SOURCE OF TRUTH for budgeted projects - NOT computed from budget_allocations.")
+    reserved_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Amount reserved by pending proposals (from Excel if column exists, or manual entry). This is the SOURCE OF TRUTH for budgeted projects - NOT computed from budget_allocations.")
 
     # Upload metadata
     upload_unit = Column(String(10), nullable=False, default='L', comment="Unit used during upload: lakhs/crores (INR) or absolute (USD/EUR/GBP) - derived from account currency")

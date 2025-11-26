@@ -216,6 +216,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         actuals_till_date=Decimal(str(year_data.get('actuals_till_date', year_data.get('actuals', 0)))),  # Support both 'actuals' and 'actuals_till_date'
                         estimate=Decimal(str(year_data.get('estimate', 0))),
                         likely=Decimal(str(year_data.get('likely', 0))),
+                        # Allocated/reserved come from Excel/manual (source of truth)
+                        allocated_amount=Decimal(str(year_data.get('allocated_amount', year_data.get('approved', 0)))),  # From Excel "Previously Approved" or manual
+                        reserved_amount=Decimal(str(year_data.get('reserved_amount', 0))),  # From Excel if column exists, or manual
                         upload_unit=year_data.get('upload_unit', upload_unit),  # Use from year_data if provided, otherwise from project_data
                         created_by=user_id,
                         updated_by=user_id
@@ -235,9 +238,15 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                             selected_fiscal_year=project_data.get('fiscal_year')
                         )
 
+            # Update persistent total_budget field (Phase 2: Make AOPProjectYear source of truth)
+            project.total_budget = total_project_budget
+            project.updated_by = user_id
+            project.updated_at = datetime.utcnow()
+            await self._project_repo.update_entity(project)
+
             logger.info(
                 f"✓ Created AOP project {project.project_no} with ID {project.id}\n"
-                f"  Total Budget: ₹{total_project_budget:,.2f}\n"
+                f"  Total Budget: ₹{total_project_budget:,.2f} (persistent field updated)\n"
                 f"  Budget Allocations: {len(project_data.get('year_allocations', []))} created"
             )
 
@@ -699,7 +708,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     update_strategy=update_strategy
                 )
 
-                # Recalculate total budget from all years
+                # Recalculate total budget from all years and update persistent field
                 updated_project = await self._project_repo.get_by_id(
                     project_id,
                     load_relationships=['years']
@@ -710,9 +719,15 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         Decimal(str(year.planned or 0))
                         for year in updated_project.years
                     )
+                    # Update persistent total_budget field (Phase 2: Make AOPProjectYear source of truth)
+                    updated_project.total_budget = total_budget
+                    updated_project.updated_by = user_id
+                    updated_project.updated_at = datetime.utcnow()
+                    await self._project_repo.update_entity(updated_project)
+
                     logger.info(
-                        f"Recalculated total budget for project {project_id}: "
-                        f"₹{total_budget:,.2f} (from {len(updated_project.years)} years)"
+                        f"Recalculated and updated total budget for project {project_id}: "
+                        f"₹{total_budget:,.2f} (from {len(updated_project.years)} years, persistent field updated)"
                     )
                     result = updated_project
 
@@ -1092,15 +1107,15 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         )
 
         # Use user-selected fiscal year to determine historical vs current/future
-        # If not provided, fall back to current calendar year
-        from datetime import datetime
+        # If not provided, fall back to current fiscal year utility
+        from core_platform.utils.fiscal_year import get_current_fiscal_year
         if selected_fiscal_year:
             current_fiscal_year = selected_fiscal_year
             logger.info(f"    Using user-selected fiscal year: FY{current_fiscal_year}")
         else:
-            # Fallback: use current calendar year (not +1) to be safer
-            current_fiscal_year = datetime.now().year
-            logger.info(f"    No fiscal year selected, using current year: FY{current_fiscal_year}")
+            # Fallback: use current fiscal year utility (Indian fiscal year logic)
+            current_fiscal_year = get_current_fiscal_year()
+            logger.info(f"    No fiscal year selected, using current fiscal year: FY{current_fiscal_year}")
 
         # For historical years (FY < selected): use approved as total budget (already allocated in the past)
         # For current/future years (FY >= selected): use planned as total budget (new allocations)

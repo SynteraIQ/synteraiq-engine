@@ -18,17 +18,27 @@ from core_platform.entities.mixins import StandardEntityMixin
 
 class BudgetAllocation(BaseEntity, StandardEntityMixin):
     """
-    Budget allocation entity for managing departmental and categorical budgets.
+    Budget allocation entity for tracking operational budget usage.
 
-    Tracks budget allocations by:
-    - Fiscal year
-    - Department
-    - Category
-    - Cost center
-    - Project
+    **ARCHITECTURE (Phase 2 - Single Source of Truth)**:
+    - **AOPProjectYear** = Source of truth for budgeted projects (from Excel/manual)
+      - Contains: planned, allocated_amount, reserved_amount (all from Excel/manual)
+      - Real-time data for current fiscal year comes from AOPProjectYear
+    - **BudgetAllocation** = For unbudgeted proposals, playbook-level budgets, reserved funds
+      - NOT a mirror of AOPProjectYear
+      - Tracks: unbudgeted proposals (no aop_project_id), department/workspace-level budgets,
+        cross-utilization, reserved funds not yet allocated to projects
+    - **BudgetMovements** = Read-only audit trail (immutable)
 
-    Budget States:
-    - Total: Budget from AOP or other source
+    **Purpose**:
+    - Track unbudgeted proposals (proposals without AOP projects)
+    - Track playbook-level/department-level budgets (not tied to specific AOP projects)
+    - Track cross-utilization between projects/departments
+    - Track reserved funds that are not yet allocated to projects
+    - Provide operational tracking for budget mutations (reserve, allocate, transfer)
+
+    **Budget States**:
+    - Total: Budget from AOP (for project-linked) or other source (for unbudgeted/playbook-level)
     - Allocated: Used by approved proposals
     - Reserved: Locked by pending proposals/cross-util
     - Available: Total - Allocated - Reserved (free to use)

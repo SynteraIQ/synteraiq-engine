@@ -563,8 +563,8 @@ class AOPUploadService(BaseService):
                 if not any(value for value in row.values() if value and str(value).strip()):
                     continue
 
-                # Validate row
-                validation_result = self._validate_row(row, row_num)
+                # Validate row (pass fiscal_year for year extraction filtering)
+                validation_result = self._validate_row(row, row_num, fiscal_year)
                 if validation_result['error']:
                     # Log validation failure with currency context
                     logger.warning(
@@ -1149,10 +1149,15 @@ class AOPUploadService(BaseService):
 
         return error
 
-    def _validate_row(self, row: Dict[str, Any], row_num: int) -> Dict[str, Any]:
-        """Validate a single row - same logic as original"""
-        # This method would contain the same validation logic as the original
-        # but I'll abbreviate it here since it's quite long
+    def _validate_row(self, row: Dict[str, Any], row_num: int, fiscal_year: Optional[int] = None) -> Dict[str, Any]:
+        """
+        Validate a single row - same logic as original
+
+        Args:
+            row: Excel row data
+            row_num: Row number for error reporting
+            fiscal_year: User-selected fiscal year for filtering year allocations
+        """
         result = {'data': None, 'error': None}
         extracted_data = {}
         missing_fields = []
@@ -1234,8 +1239,9 @@ class AOPUploadService(BaseService):
             )
 
         # Extract year allocations (use project_cost as fallback if available, else 0)
+        # Pass fiscal_year to filter out previous years
         fallback_budget = final_data.get('project_cost', Decimal('0'))
-        year_allocations = self._extract_year_allocations(row, fallback_budget)
+        year_allocations = self._extract_year_allocations(row, fallback_budget, fiscal_year)
         final_data['year_allocations'] = year_allocations
 
         # Store upload unit for metadata tracking
@@ -1493,7 +1499,7 @@ class AOPUploadService(BaseService):
         }
         return priority_map.get(value_lower, "MEDIUM")
 
-    def _extract_year_allocations(self, row: Dict[str, Any], total_budget: Decimal) -> List[Dict[str, Any]]:
+    def _extract_year_allocations(self, row: Dict[str, Any], total_budget: Decimal, user_selected_fiscal_year: Optional[int] = None) -> List[Dict[str, Any]]:
         """
         Extract year allocations from row using config patterns.
 
@@ -1502,8 +1508,26 @@ class AOPUploadService(BaseService):
         - "Previously Approved Value for FY2024" → FY2024, type: approved
         - "FY2025 actual likely" → FY2025, type: actuals/likely
         - "Bal Project Value" → Total (aggregate)
+
+        Args:
+            row: Excel row data
+            total_budget: Total budget from project cost column
+            user_selected_fiscal_year: User-selected fiscal year during upload.
+                                      Only extract fiscal years >= this year (ignore previous years).
+                                      If None, uses current fiscal year from utility.
         """
+        from core_platform.utils.fiscal_year import get_current_fiscal_year
+
         years = {}
+        # Use user-selected fiscal year or current fiscal year utility
+        if user_selected_fiscal_year:
+            base_fiscal_year = user_selected_fiscal_year
+            logger.info(f"Using user-selected fiscal year: FY{base_fiscal_year}")
+        else:
+            base_fiscal_year = get_current_fiscal_year()
+            logger.info(f"No fiscal year selected, using current fiscal year: FY{base_fiscal_year}")
+
+        # Year range for pattern matching (wider range for extraction, but we'll filter later)
         current_year = datetime.now().year
         year_range_start = current_year - self.FISCAL_YEAR_PAST
         year_range_end = current_year + self.FISCAL_YEAR_FUTURE
@@ -1515,6 +1539,9 @@ class AOPUploadService(BaseService):
         actuals_keywords = [kw.upper() for kw in self.YEAR_PATTERNS.get('actuals', [])]
         estimate_keywords = [kw.upper() for kw in self.YEAR_PATTERNS.get('estimate', [])]
         likely_keywords = [kw.upper() for kw in self.YEAR_PATTERNS.get('likely', [])]
+        # Phase 2: Support allocated/reserved columns (source of truth from Excel)
+        allocated_keywords = ['ALLOCATED', 'PREVIOUSLY APPROVED', 'APPROVED VALUE']
+        reserved_keywords = ['RESERVED', 'PENDING', 'LOCKED']
 
         # First pass: Use regex patterns from config to extract years
         logger.info(f"Starting year extraction from row with {len(row)} columns")
@@ -1573,9 +1600,24 @@ class AOPUploadService(BaseService):
                 logger.warning(f"Invalid fiscal year {fiscal_year} extracted from column '{key}', skipping")
                 continue
 
+            # Filter: Only extract fiscal years >= user-selected fiscal year (ignore previous years)
+            if fiscal_year < base_fiscal_year:
+                logger.info(
+                    f"Skipping column '{key}' - fiscal year {fiscal_year} is before "
+                    f"user-selected fiscal year {base_fiscal_year}"
+                )
+                continue
+
             # Determine field type based on column name
-            # Check approved first (since "Previously Approved Value for FY2024" contains both approved and "Value for")
-            if any(kw in key_upper for kw in approved_keywords):
+            # Phase 2: Check allocated/reserved first (source of truth from Excel)
+            if any(kw in key_upper for kw in allocated_keywords):
+                field_type = 'allocated_amount'
+                logger.info(f"Column '{key}' matched allocated keywords (source of truth from Excel)")
+            elif any(kw in key_upper for kw in reserved_keywords):
+                field_type = 'reserved_amount'
+                logger.info(f"Column '{key}' matched reserved keywords (source of truth from Excel)")
+            # Check approved (since "Previously Approved Value for FY2024" contains both approved and "Value for")
+            elif any(kw in key_upper for kw in approved_keywords):
                 field_type = 'approved'
                 logger.info(f"Column '{key}' matched approved keywords")
             elif any(kw in key_upper for kw in actuals_keywords):
@@ -1609,7 +1651,10 @@ class AOPUploadService(BaseService):
                     'approved': Decimal('0'),
                     'actuals_till_date': Decimal('0'),
                     'estimate': Decimal('0'),
-                    'likely': Decimal('0')
+                    'likely': Decimal('0'),
+                    # Phase 2: Allocated/reserved come from Excel (source of truth)
+                    'allocated_amount': Decimal('0'),
+                    'reserved_amount': Decimal('0')
                 }
 
             # Parse and assign amount based on field type
@@ -1617,8 +1662,20 @@ class AOPUploadService(BaseService):
                 amount = self._parse_amount(value, self.currency_unit)
 
                 # Store the amount in the appropriate field
-                if field_type == 'approved':
+                if field_type == 'allocated_amount':
+                    years[fiscal_year]['allocated_amount'] = amount
+                    # Also set approved if not already set (for backward compatibility)
+                    if years[fiscal_year]['approved'] == 0:
+                        years[fiscal_year]['approved'] = amount
+                    logger.info(f"  → Set allocated_amount (source of truth from Excel): ₹{amount:,.2f}")
+                elif field_type == 'reserved_amount':
+                    years[fiscal_year]['reserved_amount'] = amount
+                    logger.info(f"  → Set reserved_amount (source of truth from Excel): ₹{amount:,.2f}")
+                elif field_type == 'approved':
                     years[fiscal_year]['approved'] = amount
+                    # If allocated_amount not set, use approved as allocated (for historical years)
+                    if years[fiscal_year]['allocated_amount'] == 0:
+                        years[fiscal_year]['allocated_amount'] = amount
                 elif field_type == 'actuals_till_date':
                     years[fiscal_year]['actuals_till_date'] = amount
                 elif field_type == 'estimate':
@@ -1639,19 +1696,26 @@ class AOPUploadService(BaseService):
                 )
                 # Don't set amount if parsing fails - keep default 0
 
-        # If no year allocations found, create default for current FY
+        # If no year allocations found, create default for user-selected fiscal year (or current fiscal year)
         if not years:
-            years[current_year] = {
-                'fiscal_year': current_year,
+            default_fiscal_year = base_fiscal_year
+            years[default_fiscal_year] = {
+                'fiscal_year': default_fiscal_year,
                 'currency': self._base_currency or 'INR',
                 'exchange_rate': Decimal('1.0'),
                 'planned': total_budget,
                 'approved': Decimal('0'),
                 'actuals_till_date': Decimal('0'),
                 'estimate': Decimal('0'),
-                'likely': Decimal('0')
+                'likely': Decimal('0'),
+                # Phase 2: Allocated/reserved default to 0 (source of truth from Excel)
+                'allocated_amount': Decimal('0'),
+                'reserved_amount': Decimal('0')
             }
-            logger.info(f"No year-specific columns found, using default for FY{current_year} with total_budget: ₹{total_budget:,.2f}")
+            logger.info(
+                f"No year-specific columns found, using default for FY{default_fiscal_year} "
+                f"(user-selected: {user_selected_fiscal_year}) with total_budget: ₹{total_budget:,.2f}"
+            )
         else:
             # Check if all planned values are zero but total_budget is not
             total_planned = sum(y.get('planned', Decimal('0')) for y in years.values())

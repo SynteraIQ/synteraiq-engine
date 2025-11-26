@@ -187,6 +187,9 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
                 'estimate': data.get('estimate', 0),
                 'likely': data.get('likely', 0),
                 'approved': data.get('approved', 0),
+                # Allocated/reserved come from Excel/manual (source of truth) - Phase 2
+                'allocated_amount': data.get('allocated_amount', data.get('approved', 0)),  # From Excel "Previously Approved" or manual
+                'reserved_amount': data.get('reserved_amount', 0),  # From Excel if column exists, or manual
                 'upload_unit': data.get('upload_unit', 'L'),  # Default to Lakhs
                 'created_at': datetime.now(timezone.utc),
                 'updated_at': datetime.now(timezone.utc)
@@ -203,6 +206,9 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
             'estimate': stmt.excluded.estimate,
             'likely': stmt.excluded.likely,
             'approved': stmt.excluded.approved,
+            # Allocated/reserved come from Excel/manual (source of truth) - Phase 2
+            'allocated_amount': stmt.excluded.allocated_amount,
+            'reserved_amount': stmt.excluded.reserved_amount,
             'upload_unit': stmt.excluded.upload_unit,
             'updated_at': stmt.excluded.updated_at
         }

@@ -25,7 +25,15 @@ from core_platform.exceptions import ValidationException, ResourceNotFoundExcept
 
 
 class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggingMixin):
-    """Handles all CapEx budget mutations (reserve, release, allocate, transfer)."""
+    """
+    Handles all CapEx budget mutations (reserve, release, allocate, transfer).
+
+    **ARCHITECTURE (Phase 2 - Single Source of Truth)**:
+    - This service ONLY updates BudgetAllocation (for unbudgeted proposals, playbook-level budgets)
+    - Does NOT update AOPProjectYear.allocated_amount/reserved_amount (those come from Excel/manual)
+    - AOPProjectYear is the source of truth for budgeted projects
+    - BudgetAllocation is for operational tracking of unbudgeted proposals and playbook-level budgets
+    """
 
     def __init__(
         self,

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.utils.number_formatting import format_number
+from core_platform.utils.fiscal_year import get_current_fiscal_year
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.repositories.finance.capex import (
     CapExProposalRepository,
@@ -62,11 +63,15 @@ class BudgetQueryService(BaseService):
         sort_order: str = "asc",
     ) -> ServiceResult:
         try:
+            # Default to current fiscal year if not specified
+            effective_fiscal_year = fiscal_year if fiscal_year is not None else get_current_fiscal_year()
+
             logger.info(
                 "Fetching budget allocations",
                 extra={
                     "account_id": str(account_id),
                     "fiscal_year": fiscal_year,
+                    "effective_fiscal_year": effective_fiscal_year,
                     "department_id": str(department_id) if department_id else None,
                     "budget_type": budget_type,
                     "search": search,
@@ -75,11 +80,37 @@ class BudgetQueryService(BaseService):
                 },
             )
 
-            offset = (page - 1) * page_size
+            # Fetch ALL allocations matching filters for summary calculation
+            # (Don't apply pagination here - we need totals across all matching records)
+            all_allocations_for_summary, _ = await self._budget_repo.list_by_filters(
+                account_id=account_id,
+                fiscal_year=effective_fiscal_year,  # Use effective fiscal year (defaults to current)
+                budget_type=budget_type,
+                is_active=True,
+                entity_id=department_id,
+                search=search,
+                limit=10000,  # High limit to get all matching records
+                offset=0,
+                # Don't need sorting for summary calculation
+            )
 
+            # Calculate summary from ALL matching allocations
+            total_budget = Decimal("0")
+            total_allocated = Decimal("0")
+            total_reserved = Decimal("0")
+            total_available = Decimal("0")
+
+            for allocation in all_allocations_for_summary:
+                total_budget += allocation.total_budget
+                total_allocated += allocation.allocated_amount
+                total_reserved += allocation.reserved
+                total_available += allocation.available_budget
+
+            # Now fetch the paginated subset for display
+            offset = (page - 1) * page_size
             allocations, total_count = await self._budget_repo.list_by_filters(
                 account_id=account_id,
-                fiscal_year=fiscal_year,  # Can be None to get all fiscal years
+                fiscal_year=effective_fiscal_year,  # Use effective fiscal year (defaults to current)
                 budget_type=budget_type,
                 is_active=True,
                 entity_id=department_id,
@@ -91,10 +122,6 @@ class BudgetQueryService(BaseService):
             )
 
             allocations_data: List[Dict[str, Any]] = []
-            total_budget = Decimal("0")
-            total_allocated = Decimal("0")
-            total_reserved = Decimal("0")
-            total_available = Decimal("0")
 
             for allocation in allocations:
                 project = allocation.aop_project
@@ -136,11 +163,6 @@ class BudgetQueryService(BaseService):
                         ),
                     }
                 )
-
-                total_budget += allocation.total_budget
-                total_allocated += allocation.allocated_amount
-                total_reserved += allocation.reserved
-                total_available += allocation.available_budget
 
             return ServiceResult.success_result(
                 message=f"Retrieved {len(allocations_data)} budget allocations",
