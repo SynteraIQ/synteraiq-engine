@@ -17,7 +17,8 @@ from core_platform.repositories import WorkflowDefinitionRepository, WorkflowRun
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.exceptions.workflow_exceptions import (
     WorkflowNotFoundException,
-    WorkflowValidationException
+    WorkflowValidationException,
+    TemporalErrorCodes
 )
 from core_platform.utils.logging import get_logger
 
@@ -556,7 +557,7 @@ class ReactFlowWorkflowService:
             if not workflow:
                 return ServiceResult.error_result(
                     message=f"No workflow found for type {workflow_type}",
-                    errors=["WORKFLOW_NOT_FOUND"]
+                    errors=[TemporalErrorCodes.WORKFLOW_NOT_FOUND]
                 )
 
             # Determine if workflow is active or inactive

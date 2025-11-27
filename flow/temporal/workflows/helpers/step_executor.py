@@ -156,7 +156,7 @@ async def execute_regular_step(
         )
 
     # Record step start in database
-    await workflow.execute_activity(
+    step_started_result = await workflow.execute_activity(
         "record_step_started",
         args=[{
             "workflow_run_id": str(workflow_run_id),
@@ -165,7 +165,7 @@ async def execute_regular_step(
             "timeout_hours": step.timeout_seconds / 3600 if step.timeout_seconds else None
         }],
         task_queue=ACTIVITY_TASK_QUEUE,
-        start_to_close_timeout=timedelta(seconds=10)
+        start_to_close_timeout=timedelta(seconds=30)
     )
 
     # Execute activity

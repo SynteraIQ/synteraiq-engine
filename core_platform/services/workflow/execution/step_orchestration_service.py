@@ -27,6 +27,7 @@ from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.constants import StepStatusEnum
 from core_platform.repositories.workflow import WorkflowRunRepository, StepRunRepository
 from core_platform.exceptions import BusinessException
+from core_platform.exceptions.workflow_exceptions import TemporalErrorCodes
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -119,7 +120,7 @@ class WorkflowStepOrchestrationService:
             )
             return ServiceResult.error_result(
                 message=f"Cannot {action}: Workflow has already completed",
-                errors=["WORKFLOW_ALREADY_COMPLETED"],
+                errors=[TemporalErrorCodes.WORKFLOW_ALREADY_COMPLETED],
                 metadata={
                     "workflow_id": workflow_id,
                     "action": action,
@@ -140,7 +141,7 @@ class WorkflowStepOrchestrationService:
             )
             return ServiceResult.error_result(
                 message=f"Communication error with workflow engine during {action}",
-                errors=["TEMPORAL_RPC_ERROR"],
+                errors=[TemporalErrorCodes.TEMPORAL_RPC_ERROR],
                 metadata={
                     "workflow_id": workflow_id,
                     "action": action,
@@ -217,7 +218,7 @@ class WorkflowStepOrchestrationService:
             if not workflow_run:
                 return ServiceResult.error_result(
                     message="Workflow run not found",
-                    errors=["WORKFLOW_NOT_FOUND"]
+                    errors=[TemporalErrorCodes.WORKFLOW_NOT_FOUND]
                 )
 
             # 2. Get all steps for this workflow
@@ -273,7 +274,7 @@ class WorkflowStepOrchestrationService:
                 logger.error(f"❌ No temporal_workflow_id found for workflow_run {workflow_run_id}")
                 return ServiceResult.error_result(
                     message="Workflow not properly initialized (missing Temporal workflow ID)",
-                    errors=["TEMPORAL_ID_MISSING"]
+                    errors=[TemporalErrorCodes.TEMPORAL_ID_MISSING]
                 )
 
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
@@ -369,7 +370,7 @@ class WorkflowStepOrchestrationService:
             if not workflow_run:
                 return ServiceResult.error_result(
                     message="Workflow run not found",
-                    errors=["WORKFLOW_NOT_FOUND"]
+                    errors=[TemporalErrorCodes.WORKFLOW_NOT_FOUND]
                 )
 
             # 2. Get all steps for this workflow
@@ -425,7 +426,7 @@ class WorkflowStepOrchestrationService:
             if not temporal_workflow_id:
                 return ServiceResult.error_result(
                     message="Workflow not properly initialized (missing Temporal workflow ID)",
-                    errors=["TEMPORAL_ID_MISSING"]
+                    errors=[TemporalErrorCodes.TEMPORAL_ID_MISSING]
                 )
 
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
@@ -516,7 +517,7 @@ class WorkflowStepOrchestrationService:
             if not workflow_run:
                 return ServiceResult.error_result(
                     message="Workflow run not found",
-                    errors=["WORKFLOW_NOT_FOUND"]
+                    errors=[TemporalErrorCodes.WORKFLOW_NOT_FOUND]
                 )
 
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
@@ -564,7 +565,7 @@ class WorkflowStepOrchestrationService:
             if not temporal_workflow_id:
                 return ServiceResult.error_result(
                     message="Workflow not properly initialized (missing Temporal workflow ID)",
-                    errors=["TEMPORAL_ID_MISSING"]
+                    errors=[TemporalErrorCodes.TEMPORAL_ID_MISSING]
                 )
 
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")
@@ -648,7 +649,7 @@ class WorkflowStepOrchestrationService:
             if not workflow_run:
                 return ServiceResult.error_result(
                     message="Workflow run not found",
-                    errors=["WORKFLOW_NOT_FOUND"]
+                    errors=[TemporalErrorCodes.WORKFLOW_NOT_FOUND]
                 )
 
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
@@ -689,7 +690,7 @@ class WorkflowStepOrchestrationService:
             if not temporal_workflow_id:
                 return ServiceResult.error_result(
                     message="Workflow not properly initialized (missing Temporal workflow ID)",
-                    errors=["TEMPORAL_ID_MISSING"]
+                    errors=[TemporalErrorCodes.TEMPORAL_ID_MISSING]
                 )
 
             logger.info(f"🎯 Temporal Workflow ID: {temporal_workflow_id}")

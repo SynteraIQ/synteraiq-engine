@@ -385,7 +385,7 @@ class WorkflowSubmissionService(BaseService):
                 logger.info(f"✓ Set proposal.submitted_by = {current_user_id}")
 
             # 1. Get or create workflow definition (idempotent - no DB writes yet)
-            logger.info(f"🔍 [STEP 1/5] Getting or creating workflow definition...")
+            logger.info(f"🔍 [STEP 1/6] Getting or creating workflow definition...")
             workflow_def = await self._get_or_create_workflow_definition(
                 proposal, workspace_id, account_id, current_user_id
             )
@@ -393,7 +393,7 @@ class WorkflowSubmissionService(BaseService):
 
             # 2. Validate Temporal availability BEFORE any DB writes
             # This ensures we fail fast if Temporal is unavailable, preventing orphaned records
-            logger.info(f"🔍 [STEP 2/5] Validating Temporal availability...")
+            logger.info(f"🔍 [STEP 2/6] Validating Temporal availability...")
             temporal_available = await self._validate_temporal_availability()
             if not temporal_available:
                 raise BusinessException(
@@ -403,14 +403,14 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"✅ Temporal service is available")
 
             # 3. Create workflow run (deterministic ID - idempotent)
-            logger.info(f"🎯 [STEP 3/5] Creating workflow run record...")
+            logger.info(f"🎯 [STEP 3/6] Creating workflow run record...")
             workflow_run = await self._create_workflow_run(
                 workflow_def, proposal, current_user_id, account_id, workspace_id, notes
             )
             logger.info(f"✅ Workflow run created: {workflow_run.id} (Run #{workflow_run.run_number})")
 
             # 4. Create step runs (deterministic IDs - idempotent)
-            logger.info(f"📋 [STEP 4/5] Creating workflow step runs...")
+            logger.info(f"📋 [STEP 4/6] Creating workflow step runs...")
             step_count = await self._create_step_runs(
                 workflow_def, workflow_run, proposal, current_user_id, account_id, workspace_id
             )
@@ -418,7 +418,7 @@ class WorkflowSubmissionService(BaseService):
 
             # 5. Start Temporal workflow (should succeed since we validated availability)
             # If this fails, transaction will rollback (no orphaned records)
-            logger.info(f"🚀 [STEP 5/5] Starting Temporal workflow execution...")
+            logger.info(f"🚀 [STEP 5/6] Starting Temporal workflow execution...")
             temporal_workflow_id = await self._start_temporal_workflow(
                 workflow_def=workflow_def,
                 workflow_run=workflow_run,
@@ -1155,7 +1155,9 @@ class WorkflowSubmissionService(BaseService):
                         'business_role_id': str(business_role.id) if business_role else None,
                         'resolved_at_submission': bool(users),
                         'parent_group_id': chain_id,
-                        'sequence': level_idx
+                        'sequence': level_idx,
+                        # CRITICAL: Include department_id for permission resolver scope filtering
+                        'department_id': context.get('department_id'),
                     }
                 )
 
@@ -1192,7 +1194,9 @@ class WorkflowSubmissionService(BaseService):
                     'resolved_at_submission': bool(users),
                     'requires_runtime_assignment': not bool(users),
                     'parent_group_id': chain_id,
-                    'sequence': level_idx
+                    'sequence': level_idx,
+                    # CRITICAL: Include department_id for permission resolver scope filtering
+                    'department_id': context.get('department_id'),
                 }
             )
 

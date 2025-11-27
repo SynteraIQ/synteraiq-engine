@@ -515,19 +515,26 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                                 assigned_to = []
 
                         if not assigned_to:
-                            # ⚠️ No users found - log warning but don't fail
+                            # ⚠️ No users found - workflow will wait for approval signal
+                            # Permission resolver will check at QUERY time (when UI loads)
+                            # Once admin assigns the business role, they'll be able to approve
                             logger.warning(
                                 f"  ⚠️ No users found for {assignment_type.upper()} assignment ({role_info}) "
                                 f"in account {workflow_run.account_id}. "
-                                f"Step will remain pending until users are assigned."
+                                f"Step will wait for approval - admin can assign role later."
                             )
+                            # Continue with empty assigned_to - don't fail the workflow
 
                     except Exception as e:
-                        logger.error(
-                            f"  ❌ Failed to resolve users for {assignment_type.upper()} assignment: {e}",
+                        # Log error but DON'T fail the workflow - let it wait
+                        # Permission resolver will handle validation at query/action time
+                        error_msg = str(e)
+                        logger.warning(
+                            f"  ⚠️ Error resolving {assignment_type.upper()} assignment: {error_msg}. "
+                            f"Step will wait for approval.",
                             exc_info=True
                         )
-                        # Don't fail the workflow - just log and continue
+                        # Continue with empty assigned_to - don't fail the workflow
                         assigned_to = []
 
             # Merge context metadata without losing existing config/resolution info
