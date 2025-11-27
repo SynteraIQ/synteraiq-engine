@@ -5,8 +5,39 @@ These exceptions provide detailed context for workflow failures and help
 with debugging, monitoring, and user feedback.
 """
 
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Set
 from uuid import UUID
+
+
+# =============================================================================
+# Temporal Error Codes
+# =============================================================================
+# These error codes are returned by workflow services when Temporal operations fail.
+# They are used to determine appropriate HTTP status codes (400 vs 500).
+
+class TemporalErrorCodes:
+    """Standardized error codes for Temporal workflow operations."""
+
+    # Workflow state errors (business errors - return 400)
+    WORKFLOW_ALREADY_COMPLETED = "WORKFLOW_ALREADY_COMPLETED"
+    WORKFLOW_NOT_FOUND = "WORKFLOW_NOT_FOUND"
+
+    # Temporal communication errors (business errors - return 400)
+    TEMPORAL_RPC_ERROR = "TEMPORAL_RPC_ERROR"
+    TEMPORAL_ID_MISSING = "TEMPORAL_ID_MISSING"
+
+    # All business errors that should return 400 instead of 500
+    BUSINESS_ERRORS: Set[str] = {
+        WORKFLOW_ALREADY_COMPLETED,
+        WORKFLOW_NOT_FOUND,
+        TEMPORAL_RPC_ERROR,
+        TEMPORAL_ID_MISSING,
+    }
+
+    @classmethod
+    def is_business_error(cls, error_code: str) -> bool:
+        """Check if an error code represents a business error (should return 400)."""
+        return error_code in cls.BUSINESS_ERRORS
 
 
 class WorkflowException(Exception):

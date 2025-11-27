@@ -403,9 +403,16 @@ async def execute_step_action(
     )
 
     if not service_result.success:
+        from core_platform.exceptions.workflow_exceptions import TemporalErrorCodes
+
+        error_code = service_result.errors[0] if service_result.errors else f"{request.action.upper()}_ERROR"
+        # Temporal/workflow state errors are business errors (400), not server errors (500)
+        status_code = 400 if TemporalErrorCodes.is_business_error(error_code) else 500
+
         return handler.error_response(
             message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else f"{request.action.upper()}_ERROR"
+            code=error_code,
+            status_code=status_code
         )
 
     # Return success with action-specific message
