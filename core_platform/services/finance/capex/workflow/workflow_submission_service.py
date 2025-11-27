@@ -1236,7 +1236,9 @@ class WorkflowSubmissionService(BaseService):
                         'business_role_id': str(business_role.id) if business_role else None,
                         'resolved_at_submission': bool(users),
                         'parent_group_id': chain_id,
-                        'sequence': level_idx
+                        'sequence': level_idx,
+                        # CRITICAL: Include department_id for permission resolver scope filtering
+                        'department_id': context.get('department_id'),
                     }
                 )
 
@@ -1273,7 +1275,9 @@ class WorkflowSubmissionService(BaseService):
                     'resolved_at_submission': bool(users),
                     'requires_runtime_assignment': not bool(users),
                     'parent_group_id': chain_id,
-                    'sequence': level_idx
+                    'sequence': level_idx,
+                    # CRITICAL: Include department_id for permission resolver scope filtering
+                    'department_id': context.get('department_id'),
                 }
             )
 

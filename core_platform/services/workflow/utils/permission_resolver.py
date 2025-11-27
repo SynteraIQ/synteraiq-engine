@@ -169,6 +169,43 @@ class WorkflowPermissionResolver:
             else:
                 return False, "You are not eligible to act on this step"
 
+    def _get_department_id_from_context(self, step_run: StepRun) -> Optional[UUID]:
+        """
+        Extract department_id from step run context.
+
+        The department_id is stored in context.metadata.department_id (for approval steps)
+        or in context.department_id (for other step types).
+
+        This is CRITICAL for proper scope filtering in business role resolution.
+        Without it, users with a business role in ANY department could approve
+        steps meant for a SPECIFIC department.
+
+        Returns:
+            UUID of the department if found, None otherwise
+        """
+        if not step_run.context:
+            return None
+
+        # Try metadata.department_id first (approval steps store context here)
+        metadata = step_run.context.get('metadata', {})
+        if isinstance(metadata, dict):
+            dept_id = metadata.get('department_id')
+            if dept_id:
+                try:
+                    return UUID(dept_id) if isinstance(dept_id, str) else dept_id
+                except (ValueError, TypeError):
+                    pass
+
+        # Fallback to context.department_id
+        dept_id = step_run.context.get('department_id')
+        if dept_id:
+            try:
+                return UUID(dept_id) if isinstance(dept_id, str) else dept_id
+            except (ValueError, TypeError):
+                pass
+
+        return None
+
     async def _resolve_eligible_users(
         self,
         assignment: any,
@@ -202,23 +239,28 @@ class WorkflowPermissionResolver:
 
         # Check 2: Business Role Assignment
         if isinstance(assignment, BusinessRoleAssignment):
+            # CRITICAL: Extract department_id from step context for proper scope filtering
+            department_id = self._get_department_id_from_context(step_run)
+
             # CRITICAL: Use role_id (UUID) if available for accurate matching, otherwise fallback to role_code
             if assignment.role_id:
                 logger.debug(
                     f"  → Resolving business role by ID: {assignment.role_id} "
-                    f"(code: {assignment.role_code})"
+                    f"(code: {assignment.role_code}, department_id: {department_id})"
                 )
                 user_ids = await self._resolve_business_role_members_by_id(
                     assignment.role_id,
                     step_run.account_id,
-                    getattr(step_run, 'department_id', None),  # For department-scoped roles
-                    getattr(step_run, 'workspace_id', None)    # For workspace-scoped roles
+                    department_id,  # From step context (CRITICAL for proper scope filtering)
+                    step_run.workspace_id  # From WorkspaceScopedMixin
                 )
             else:
-                logger.debug(
-                    f"  → Resolving business role by code: {assignment.role_code} "
-                    f"(role_id not available, using code fallback)"
+                logger.warning(
+                    f"  ⚠️ Resolving business role by code: {assignment.role_code} "
+                    f"(role_id not available - using code fallback WITHOUT department scope filtering)"
                 )
+                # NOTE: Code fallback doesn't support department scope filtering
+                # This may return users from ALL departments, not just the proposal's department
                 user_ids = await self._resolve_business_role_members(
                     assignment.role_code,
                     step_run.account_id
