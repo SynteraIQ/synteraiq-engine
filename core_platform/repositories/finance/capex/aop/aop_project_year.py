@@ -125,7 +125,7 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
         )
 
         result = await self.session.execute(stmt)
-        await self.session.commit()
+        await self.session.flush()
 
         if result.rowcount > 0:
             return await self.find_by_id(year_id)

@@ -16,7 +16,6 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
-from core_platform.utils.transaction import transactional
 # Removed deprecated audit_financial import - use @audit_event from core_platform.services.audit if needed
 from core_platform.utils.logging import (
     get_logger,
@@ -58,7 +57,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         """Return the service name for logging and metrics."""
         return "AOPProjectService"
 
-    @transactional()
     @log_timing("create_aop_project")
     async def create_project(
         self,
@@ -87,36 +85,13 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         try:
             logger.info(f"Creating AOP project for account {account_id}")
 
-            # Defensive check: If project already exists, update instead of create
-            # This makes uploads idempotent (safe to run multiple times)
-            project_no = project_data.get('project_no')
-            if project_no:
-                existing = await self._find_by_project_no(account_id, project_no)
-                if existing:
-                    logger.info(
-                        f"Project {project_no} already exists (ID: {existing.id}). "
-                        f"Updating instead of creating."
-                    )
-                    return await self.update_project(
-                        existing.id,
-                        account_id,
-                        project_data,
-                        user_id
-                    )
+            # NOTE:
+            # - Project existence check is done in upload service BEFORE calling create_project
+            # - Project_no is always auto-generated in upload service
+            # - This method assumes the project doesn't exist and project_no is already set
+            # - If project exists, update_project should be called instead
 
-            # Validate required fields
-            if not project_no:
-                self.service_logger.log_validation_error(
-                    field="project_no",
-                    value="<empty>",
-                    rule="required_field",
-                    entity_type="AOPProject"
-                )
-                return ServiceResult.error_result(
-                    message="Project number is required",
-                    errors=["project_no field is required"],
-                    metadata={"validation_error": True}
-                )
+            # Validate only name
             if not project_data.get('name'):
                 self.service_logger.log_validation_error(
                     field="name",
@@ -128,28 +103,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     message="Project name is required",
                     errors=["name field is required"],
                     metadata={"validation_error": True}
-                )
-
-            # Check for duplicate project number using repository
-            existing = await self._project_repo.find_by_project_no(
-                project_data['project_no'],  # project_no first
-                account_id                    # account_id second
-            )
-            if existing:
-                self.service_logger.log_business_rule_violation(
-                    rule="unique_project_number_per_account",
-                    entity_type="AOPProject",
-                    context={
-                        "project_no": project_data['project_no'],
-                        "account_id": str(account_id),
-                        "existing_project_id": str(existing.id)
-                    }
-                )
-
-                return ServiceResult.error_result(
-                    message=f"Project number '{project_data['project_no']}' already exists",
-                    errors=[f"Duplicate project number: {project_data['project_no']}"],
-                    metadata={"validation_error": True, "field": "project_no"}
                 )
 
             # Get or create department if not provided
@@ -165,6 +118,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     user_id=user_id
                 )
                 project_data['department_id'] = department.id
+
+            # Always auto-generate project_no (caller should not provide it)
+            project_no = await self._generate_project_no(
+                account_id=account_id,
+                department_id=project_data['department_id'],
+                workspace_id=workspace_id,
+                fiscal_year=project_data.get('fiscal_year')
+            )
+            project_data['project_no'] = project_no
+            logger.info(f"Auto-generated project_no: {project_no}")
 
             # Get playbook_id (from parameter or project_data)
             final_playbook_id = playbook_id or project_data.get('playbook_id')
@@ -242,7 +205,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             project.total_budget = total_project_budget
             project.updated_by = user_id
             project.updated_at = datetime.utcnow()
-            await self._project_repo.update_entity(project)
+            # Entity is already in session, just flush to persist changes
+            await self.session.flush()
 
             logger.info(
                 f"✓ Created AOP project {project.project_no} with ID {project.id}\n"
@@ -319,6 +283,132 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 errors=[f"System error: {str(e)}"]
             )
 
+    async def create_or_update(
+        self,
+        account_id: UUID,
+        workspace_id: UUID,
+        project_data: Dict[str, Any],
+        user_id: UUID,
+        playbook_id: Optional[UUID] = None,
+        update_strategy: str = 'incremental'
+    ) -> ServiceResult[AOPProject]:
+        """
+        Create or update an AOP project based on name + department.
+
+        This method:
+        1. Gets/creates department from project_data['department']
+        2. Finds existing project by name + department_id
+        3. If found → calls update_project()
+        4. If not found → calls create_project()
+
+        Args:
+            account_id: Account UUID
+            workspace_id: Workspace UUID
+            project_data: Project data dictionary (must include 'name' and 'department')
+            user_id: User performing the operation
+            playbook_id: Optional playbook UUID
+            update_strategy: Strategy for updating ('incremental', 'replace', 'hybrid')
+
+        Returns:
+            ServiceResult with created/updated AOPProject and metadata indicating action taken
+        """
+        try:
+            # Get project name and department name (required)
+            project_name = project_data.get('name', '').strip()
+            if not project_name:
+                return ServiceResult.error_result(
+                    message="Project name is required",
+                    errors=["name field is required"],
+                    metadata={"validation_error": True}
+                )
+
+            dept_name = project_data.get('department', '').strip()
+            if not dept_name:
+                return ServiceResult.error_result(
+                    message="Department is required",
+                    errors=["department field is required"],
+                    metadata={"validation_error": True}
+                )
+
+            # Get or create department
+            from core_platform.services.core import DepartmentService
+            dept_service = DepartmentService(self.session)
+            department = await dept_service.get_or_create_by_name(
+                account_id=account_id,
+                department_name=dept_name,
+                user_id=user_id
+            )
+            project_data['department_id'] = department.id
+
+            # Find existing project by name + department_id
+            # Use list_by_account with filters
+            projects = await self._project_repo.list_by_account(
+                account_id=account_id,
+                dept_id=department.id,
+                search=project_name,
+                limit=100
+            )
+
+            # Filter for exact name match (search does partial match)
+            existing_project = None
+            for project in projects:
+                if project.name.strip().lower() == project_name.lower():
+                    existing_project = project
+                    break
+
+            if existing_project:
+                # Project exists - update it
+                logger.info(
+                    f"Found existing project '{project_name}' in department '{dept_name}' (ID: {existing_project.id}). "
+                    f"Updating with strategy: {update_strategy}"
+                )
+
+                update_result = await self.update_project(
+                    project_id=existing_project.id,
+                    account_id=account_id,
+                    update_data=project_data,
+                    user_id=user_id,
+                    update_strategy=update_strategy
+                )
+
+                if update_result.success:
+                    # Add metadata to indicate this was an update
+                    update_result.metadata = update_result.metadata or {}
+                    update_result.metadata['action'] = 'updated'
+                    update_result.metadata['was_existing'] = True
+                    return update_result
+                else:
+                    return update_result
+            else:
+                # Project doesn't exist - create it
+                logger.info(
+                    f"Project '{project_name}' in department '{dept_name}' not found. Creating new project."
+                )
+
+                create_result = await self.create_project(
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    project_data=project_data,
+                    user_id=user_id,
+                    playbook_id=playbook_id
+                )
+
+                if create_result.success:
+                    # Add metadata to indicate this was a create
+                    create_result.metadata = create_result.metadata or {}
+                    create_result.metadata['action'] = 'created'
+                    create_result.metadata['was_existing'] = False
+                    return create_result
+                else:
+                    return create_result
+
+        except Exception as e:
+            logger.error(f"Error in create_or_update: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to create or update AOP project",
+                errors=[f"System error: {str(e)}"]
+            )
+
     async def get_project(
         self,
         project_id: UUID,
@@ -385,6 +475,93 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             }
         )
         return projects[0] if projects else None
+
+    async def _generate_project_no(
+        self,
+        account_id: UUID,
+        department_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None
+    ) -> str:
+        """
+        Generate project number in format: {DEPARTMENT_CODE}-{YEAR}-{SEQUENCE}
+
+        Example: AR-2025-001, AR-2025-002, ENG-2025-001
+
+        Args:
+            account_id: Account UUID
+            department_id: Department UUID (must exist)
+            workspace_id: Optional workspace UUID
+            fiscal_year: Fiscal year (or current year if not provided)
+
+        Returns:
+            Generated project number string
+        """
+        from datetime import datetime
+        from core_platform.repositories.core.department import DepartmentRepository
+
+        # Get department to get code
+        dept_repo = DepartmentRepository(self.session)
+        department = await dept_repo.get_by_id(department_id)
+
+        if not department:
+            raise ValueError(f"Department {department_id} not found")
+
+        dept_code = department.code.upper()
+
+        # Get fiscal year (from parameter or current year)
+        if fiscal_year:
+            year = fiscal_year
+        else:
+            year = datetime.now().year
+
+        # Query existing projects with pattern {DEPT_CODE}-{YEAR}-*
+        # to find the highest sequence number
+        pattern = f"{dept_code}-{year}-%"
+
+        try:
+            from sqlalchemy import select, func
+            from core_platform.entities.finance.capex import AOPProject
+
+            # Query projects matching the pattern
+            stmt = select(AOPProject.project_no).where(
+                AOPProject.account_id == account_id,
+                AOPProject.project_no.like(pattern)
+            )
+
+            if workspace_id:
+                stmt = stmt.where(AOPProject.workspace_id == workspace_id)
+
+            result = await self.session.execute(stmt)
+            existing_project_nos = [row[0] for row in result.fetchall()]
+
+            # Extract sequence numbers and find max
+            max_sequence = 0
+            for proj_no in existing_project_nos:
+                try:
+                    # Extract sequence from format {DEPT_CODE}-{YEAR}-{SEQ}
+                    parts = proj_no.split('-')
+                    if len(parts) == 3 and parts[0] == dept_code and parts[1] == str(year):
+                        seq = int(parts[2])
+                        max_sequence = max(max_sequence, seq)
+                except (ValueError, IndexError):
+                    continue
+
+            # Next sequence number
+            next_sequence = max_sequence + 1
+        except Exception as e:
+            logger.warning(f"Error querying existing project numbers: {e}, starting from sequence 1")
+            next_sequence = 1
+
+        # Format: {DEPT_CODE}-{YEAR}-{SEQ} (3-digit sequence, zero-padded)
+        project_no = f"{dept_code}-{year}-{next_sequence:03d}"
+
+        logger.info(
+            f"Generated project number: {project_no} "
+            f"(dept_code={dept_code}, year={year}, seq={next_sequence})"
+        )
+
+        return project_no
 
     @log_timing("list_aop_projects")
     async def list_projects(
@@ -723,7 +900,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     updated_project.total_budget = total_budget
                     updated_project.updated_by = user_id
                     updated_project.updated_at = datetime.utcnow()
-                    await self._project_repo.update_entity(updated_project)
+                    # Entity is already in session, just flush to persist changes
+                    await self.session.flush()
 
                     logger.info(
                         f"Recalculated and updated total budget for project {project_id}: "
@@ -888,9 +1066,32 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 if fy not in upload_years
             ]
 
-        # Perform bulk upsert for years to update/add
-        if years_to_update:
-            await self._year_repo.bulk_upsert(project_id, years_to_update, account_id)
+        # Perform individual create/update for years to update/add
+        # Valid columns for AOPProjectYear (exclude non-column fields)
+        valid_year_fields = {
+            'fiscal_year', 'planned', 'actuals_till_date', 'estimate', 'likely',
+            'approved', 'allocated_amount', 'reserved_amount', 'upload_unit',
+            'project_id', 'account_id', 'created_by', 'updated_by'
+        }
+
+        for year_data in years_to_update:
+            fiscal_year = year_data['fiscal_year']
+            existing_year = await self._year_repo.find_by_project_and_year(project_id, fiscal_year)
+
+            # Filter to only valid entity columns (exclude currency, exchange_rate, etc.)
+            filtered_year_data = {
+                k: v for k, v in year_data.items()
+                if k in valid_year_fields and v is not None
+            }
+
+            if existing_year:
+                # Update existing year
+                await self._year_repo.update(existing_year.id, filtered_year_data)
+            else:
+                # Create new year
+                filtered_year_data['project_id'] = project_id
+                filtered_year_data['account_id'] = account_id
+                await self._year_repo.create(**filtered_year_data)
 
         # Log update summary
         logger.info(

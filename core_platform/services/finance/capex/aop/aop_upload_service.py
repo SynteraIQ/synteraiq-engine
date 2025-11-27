@@ -1,16 +1,11 @@
 """
-Improved AOP Upload Processing Service
+AOP Upload Processing Service
 
-This is a comprehensive restructuring of the AOP upload functionality with proper
-transaction boundaries, error handling, audit trail, and rollback capability.
-
-Key Improvements:
+This service handles AOP file uploads with:
 1. Clear separation of concerns between parsing, validation, and database operations
-2. Proper transaction boundaries with batch processing
-3. Enhanced audit trail and error reporting
-4. Rollback capability for partial failures
-5. Batch processing for large files
-6. Independent transaction for upload history
+2. Enhanced audit trail and error reporting
+3. Processing of individual projects independently
+4. Upload history tracking
 """
 
 import io
@@ -19,7 +14,7 @@ import json
 import os
 import re
 import traceback
-from typing import List, Dict, Any, Optional, Set, Tuple
+from typing import List, Dict, Any, Optional, Tuple
 from uuid import UUID, uuid4
 from decimal import Decimal, InvalidOperation
 from datetime import datetime
@@ -42,7 +37,6 @@ from core_platform.repositories.core.account import AccountRepository
 from core_platform.repositories.core.user import UserRepository
 from core_platform.services.core.department_service import DepartmentService
 from core_platform.configuration.finance.column_mapping_loader import ColumnMappingLoader
-from core_platform.utils.transaction import Transactional, TransactionMode
 from core_platform.utils.logging import get_logger, log_audit_trail
 
 logger = get_logger(__name__)
@@ -58,8 +52,8 @@ class ProcessingStage(Enum):
 
 
 @dataclass
-class BatchResult:
-    """Result of processing a batch of projects"""
+class UploadResult:
+    """Result of processing upload projects"""
     created: int = 0
     updated: int = 0
     skipped: int = 0
@@ -80,7 +74,7 @@ class BatchResult:
 
 @dataclass
 class UploadSession:
-    """Tracks an upload session with rollback capability"""
+    """Tracks an upload session"""
     session_id: str
     filename: str
     account_id: UUID
@@ -91,186 +85,37 @@ class UploadSession:
     start_time: float
     update_mode: str = 'incremental'  # Strategy for updating existing projects
     total_rows: int = 0
-    processed_batches: List[BatchResult] = None
     project_ids_created: List[UUID] = None
     upload_history_id: Optional[UUID] = None
 
     def __post_init__(self):
-        if self.processed_batches is None:
-            self.processed_batches = []
         if self.project_ids_created is None:
             self.project_ids_created = []
 
-    @property
-    def total_result(self) -> BatchResult:
-        """Aggregate results from all batches"""
-        result = BatchResult()
-        for batch in self.processed_batches:
-            result.created += batch.created
-            result.updated += batch.updated
-            result.skipped += batch.skipped
-            result.errors.extend(batch.errors)
-        return result
 
-
-class BatchProcessor:
-    """Handles batch processing of projects with proper transaction boundaries"""
-
-    def __init__(self, session: AsyncSession, batch_size: int = 50):
-        self.session = session
-        self.batch_size = batch_size
-        self.logger = get_logger(f"{__name__}.BatchProcessor")
-
-    async def process_batches(
-        self,
-        upload_session: UploadSession,
-        validated_projects: List[Dict[str, Any]],
-        project_service
-    ) -> BatchResult:
-        """Process projects in batches with individual transaction boundaries"""
-
-        total_result = BatchResult()
-        batches = self._create_batches(validated_projects)
-
-        self.logger.info(
-            f"Processing {len(validated_projects)} projects in {len(batches)} batches",
-            extra={
-                'session_id': upload_session.session_id,
-                'total_projects': len(validated_projects),
-                'batch_count': len(batches),
-                'batch_size': self.batch_size
-            }
-        )
-
-        for batch_num, batch_projects in enumerate(batches, 1):
-            batch_result = await self._process_single_batch(
-                upload_session,
-                batch_projects,
-                batch_num,
-                project_service
-            )
-
-            total_result.created += batch_result.created
-            total_result.updated += batch_result.updated
-            total_result.skipped += batch_result.skipped
-            total_result.errors.extend(batch_result.errors)
-
-            upload_session.processed_batches.append(batch_result)
-
-            # Log batch completion
-            self.logger.info(
-                f"Batch {batch_num}/{len(batches)} completed",
-                extra={
-                    'session_id': upload_session.session_id,
-                    'batch_number': batch_num,
-                    'batch_result': {
-                        'created': batch_result.created,
-                        'updated': batch_result.updated,
-                        'skipped': batch_result.skipped,
-                        'error_count': len(batch_result.errors)
-                    }
-                }
-            )
-
-        return total_result
-
-    def _create_batches(self, projects: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
-        """Split projects into batches"""
-        batches = []
-        for i in range(0, len(projects), self.batch_size):
-            batch = projects[i:i + self.batch_size]
-            batches.append(batch)
-        return batches
-
-    async def _process_single_batch(
-        self,
-        upload_session: UploadSession,
-        batch_projects: List[Dict[str, Any]],
-        batch_num: int,
-        project_service
-    ) -> BatchResult:
-        """Process a single batch within its own transaction"""
-
-        batch_result = BatchResult()
-
-        try:
-            # Each batch gets its own transaction
-            async with Transactional(self.session):
-
-                for project_data in batch_projects:
-                    try:
-                        project_no = project_data.get('project_no')
-
-                        if project_data.get('_update_existing'):
-                            # Update existing project with strategy
-                            existing_id = project_data.get('_existing_id')
-                            update_result = await project_service.update_project(
-                                project_id=existing_id,
-                                account_id=upload_session.account_id,
-                                update_data=project_data,
-                                user_id=upload_session.user_id,
-                                update_strategy=upload_session.update_mode
-                            )
-
-                            if update_result.success:
-                                batch_result.updated += 1
-                                self.logger.info(f"✅ Updated project {project_no} in batch {batch_num}")
-                            else:
-                                error_msg = f"❌ Failed to update {project_no}: {update_result.message}"
-                                if update_result.errors:
-                                    error_msg += f" | Errors: {update_result.errors}"
-                                batch_result.errors.append(error_msg)
-                                batch_result.skipped += 1
-                                self.logger.warning(error_msg)
-                        else:
-                            # Create new project
-                            create_result = await project_service.create_project(
-                                account_id=upload_session.account_id,
-                                workspace_id=upload_session.workspace_id,
-                                project_data=project_data,
-                                user_id=upload_session.user_id,
-                                playbook_id=upload_session.playbook_id  # NEW: Pass playbook_id from upload session
-                            )
-
-                            if create_result.success:
-                                batch_result.created += 1
-                                upload_session.project_ids_created.append(create_result.data.id)
-                                self.logger.info(f"Created project {project_no} in batch {batch_num}")
-                            else:
-                                batch_result.errors.append(f"Failed to create {project_no}: {create_result.message}")
-                                batch_result.skipped += 1
-
-                    except Exception as e:
-                        error_msg = f"Error processing project {project_data.get('project_no', 'Unknown')}: {str(e)}"
-                        batch_result.errors.append(error_msg)
-                        batch_result.skipped += 1
-                        self.logger.error(error_msg, exc_info=True)
-
-                self.logger.info(f"Batch {batch_num} transaction committed successfully")
-
-        except Exception as e:
-            # Batch transaction failed - all projects in batch are skipped
-            batch_result.skipped = len(batch_projects)
-            batch_result.created = 0
-            batch_result.updated = 0
-            error_msg = f"Batch {batch_num} transaction failed: {str(e)}"
-            batch_result.errors = [error_msg]
-            self.logger.error(error_msg, exc_info=True)
-
-        return batch_result
 
 
 class AOPUploadService(BaseService):
     """
-    AOP Upload Service with proper architecture:
+    AOP Upload Service
 
-    1. Parse and validate file (no transaction)
-    2. Create/update projects in batches with proper transaction boundaries
-    3. Save upload history separately (independent transaction)
+    Responsibilities:
+    1. Parse and validate file
+    2. Process each project (calls project service)
+    3. Save upload history
     4. Maintain detailed audit trail
     """
 
-    def __init__(self, session: AsyncSession, batch_size: int = 50):
+    # Fields that can be updated during upload (whitelist)
+    # Note: department_id is NOT included - it's part of project identity used for matching
+    UPLOAD_UPDATABLE_FIELDS = {
+        'name', 'description', 'type', 'nature', 'priority',
+        'category', 'location', 'wbs_number', 'io_wbs_issued',
+        'covered_in_mytp', 'project_cost', 'fiscal_year',
+        'currency', 'year_allocations'
+    }
+
+    def __init__(self, session: AsyncSession):
         super().__init__(session)
 
         # Core components
@@ -281,7 +126,6 @@ class AOPUploadService(BaseService):
         self._user_repo = UserRepository(session)
 
         # Processing components
-        self.batch_processor = BatchProcessor(session, batch_size)
         self.mapping_loader = ColumnMappingLoader(session)
 
         # Upload configuration (set during upload)
@@ -292,11 +136,7 @@ class AOPUploadService(BaseService):
         self._load_column_mapping()
 
         # State tracking
-        self._existing_projects: Set[str] = set()
-        self._existing_project_numbers: Dict[str, UUID] = {}
         self._base_currency: Optional[str] = None
-        # Track sequence numbers per department+year within upload session
-        self._session_sequence_tracker: Dict[str, int] = {}  # Key: "{dept_code}-{year}", Value: current_sequence
 
     def get_service_name(self) -> str:
         return "AOPUploadService"
@@ -315,15 +155,15 @@ class AOPUploadService(BaseService):
         update_mode: str = 'incremental'  # NEW: Strategy for updating existing projects
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Enhanced upload with proper transaction boundaries.
+        Upload and process AOP file.
 
         Currency-aware upload: Uses account's currency_unit setting to determine
         how to interpret Excel values (lakhs, crores, or absolute).
 
         Process Flow:
-        1. Parse and validate file (no transaction)
-        2. Process projects in batches (separate transactions)
-        3. Save upload history (independent transaction)
+        1. Parse and validate file
+        2. Process each project (calls project service)
+        3. Save upload history
 
         Args:
             currency_unit: Unit for amount conversion ('lakhs', 'crores', 'absolute')
@@ -336,8 +176,6 @@ class AOPUploadService(BaseService):
         # Store currency_unit and update_mode for this upload session
         self.currency_unit = currency_unit
         self.update_mode = update_mode
-        # Reset sequence tracker for new upload session
-        self._session_sequence_tracker = {}
         logger.info(f"Upload currency unit: {currency_unit}, update mode: {update_mode}")
 
         # Create upload session for tracking
@@ -354,7 +192,7 @@ class AOPUploadService(BaseService):
         )
 
         try:
-            # Phase 1: Parse and validate (no transaction)
+            # Phase 1: Parse and validate
             logger.info(f"=== AOP Upload Started (Session: {upload_session.session_id}) ===")
             if fiscal_year:
                 logger.info(f"Upload includes fiscal_year: {fiscal_year}")
@@ -391,128 +229,180 @@ class AOPUploadService(BaseService):
                 rows, account_id, upload_session, fiscal_year
             )
 
+            # If all projects failed validation, still create upload history for audit trail
             if not validated_projects and validation_errors:
+                # Create an UploadResult to represent all skipped projects
+                upload_result = UploadResult()
+                upload_result.skipped = upload_session.total_rows
+                upload_result.errors = validation_errors
+
+                # Save upload history even when all projects fail validation
+                upload_session.stage = ProcessingStage.AUDIT_LOGGING
+                await self._save_upload_history(upload_session, upload_result)
+
                 return ServiceResult.error_result(
-                    message="File validation failed",
-                    errors=validation_errors
+                    message=f"File validation failed: {len(validation_errors)} errors, {upload_result.skipped} projects skipped",
+                    errors=validation_errors[:10]  # Limit errors in response
                 )
 
-            # Phase 2: Process in batches (separate transactions)
+            # Phase 2: Process projects - call create_or_update for each
             upload_session.stage = ProcessingStage.BATCH_PROCESSING
 
             # Import the project service here to avoid circular imports
             from .aop_project_service import AOPProjectService
             project_service = AOPProjectService(self.session)
 
-            # Workspace is optional for account-level AOP uploads
-            # If no workspace provided, upload_session.workspace_id remains None
+            # Process each project - create_or_update handles create/update decision
+            upload_result = UploadResult()
 
-            try:
-                batch_result = await self.batch_processor.process_batches(
-                    upload_session,
-                    validated_projects,
-                    project_service
-                )
-
-                # Include validation errors in final result
-                batch_result.errors.extend(validation_errors)
-
-                # Phase 3: Save upload history (independent transaction)
-                upload_session.stage = ProcessingStage.AUDIT_LOGGING
-                await self._save_upload_history(upload_session, batch_result)
-
-                # Phase 4: Complete processing
-                upload_session.stage = ProcessingStage.COMPLETED
-                processing_time = time.time() - upload_session.start_time
-
-                # Log audit trail for upload completion
-                success_rate = (batch_result.success_count / max(upload_session.total_rows, 1)) * 100
-                log_audit_trail(
-                    action="UPLOAD_COMPLETE",
-                    entity_type="AOPUpload",
-                    entity_id=upload_session.upload_history_id,
-                    user_id=upload_session.user_id,
-                    changes={
-                        "session_id": upload_session.session_id,
-                        "stage": upload_session.stage.value,
-                        "results": {
-                            "created": batch_result.created,
-                            "updated": batch_result.updated,
-                            "skipped": batch_result.skipped,
-                            "error_count": len(batch_result.errors),
-                            "success_rate": success_rate
-                        },
-                        "processing_time_ms": int(processing_time * 1000),
-                        "batches_processed": len(upload_session.processed_batches)
-                    }
-                )
-
-                # Determine success status
-
-                if batch_result.success_count == 0:
-                    status = "FAILED"
-                    is_success = False
-                elif len(batch_result.errors) == 0:
-                    status = "SUCCESS"
-                    is_success = True
-                else:
-                    status = "PARTIAL"
-                    is_success = False  # Partial success is considered a warning
-
-                result_data = {
+            logger.info(
+                f"Processing {len(validated_projects)} projects",
+                extra={
                     'session_id': upload_session.session_id,
-                    'success': is_success,
-                    'status': status,
-                    'projects_created': batch_result.created,
-                    'projects_updated': batch_result.updated,
-                    'projects_skipped': batch_result.skipped,
-                    'total_rows': upload_session.total_rows,
-                    'total_successful': batch_result.success_count,
-                    'total_failed': len(batch_result.errors),
-                    'success_rate': round(success_rate, 1),
-                    'errors': batch_result.errors[:10],  # Limit errors in response
-                    'error_count': len(batch_result.errors),
-                    'processing_time': processing_time,
-                    'batches_processed': len(upload_session.processed_batches)
+                    'total_projects': len(validated_projects)
                 }
+            )
 
-                # Log upload completion summary with currency context
-                logger.info(
-                    f"Upload processing complete:\n"
-                    f"  Currency Unit: {self.currency_unit}\n"
-                    f"  Total Rows: {upload_session.total_rows}\n"
-                    f"  Created: {batch_result.created}\n"
-                    f"  Updated: {batch_result.updated}\n"
-                    f"  Skipped: {batch_result.skipped}\n"
-                    f"  Failed: {len(batch_result.errors)}\n"
-                    f"  Success Rate: {success_rate:.1f}%\n"
-                    f"  Processing Time: {processing_time:.2f}s\n"
-                    f"  Conversion: {self.currency_unit} → absolute values"
+            for project_data in validated_projects:
+                project_name = project_data.get('name', 'Unknown')
+
+                # Each row gets its own transaction/savepoint
+                # Project creation + Budget allocation creation both in same transaction
+                # If either fails, entire row is rolled back
+                try:
+                    # Use begin_nested() - works whether we're in a transaction or not
+                    async with self.session.begin_nested():
+                        # Call create_or_update - it handles create/update decision
+                        # Budget allocation is created inside create_or_update
+                        # Both succeed or both fail together in this transaction
+                        result = await project_service.create_or_update(
+                            account_id=upload_session.account_id,
+                            workspace_id=upload_session.workspace_id,
+                            project_data=project_data,
+                            user_id=upload_session.user_id,
+                            playbook_id=upload_session.playbook_id,
+                            update_strategy=upload_session.update_mode
+                        )
+
+                        # Check if service returned an error
+                        if not result.success:
+                            # Service returned error - raise exception to trigger rollback
+                            error_msg = f"Failed to process '{project_name}': {result.message}"
+                            if result.errors:
+                                error_msg += f" | Errors: {result.errors}"
+                            raise Exception(error_msg)
+
+                        # Transaction will auto-commit if we reach here (no exception)
+                        # Both project creation and budget allocation creation succeeded
+                        action = result.metadata.get('action', 'unknown') if result.metadata else 'unknown'
+                        if action == 'created':
+                            upload_result.created += 1
+                            upload_session.project_ids_created.append(result.data.id)
+                            logger.info(f"✅ Created project '{project_name}' with budget allocation")
+                        elif action == 'updated':
+                            upload_result.updated += 1
+                            logger.info(f"✅ Updated project '{project_name}' with budget allocation")
+
+                except Exception as e:
+                    # Savepoint auto-rollbacks on exception
+                    upload_result.skipped += 1
+                    error_msg = f"Error processing project '{project_name}': {str(e)}"
+                    if error_msg not in upload_result.errors:
+                        upload_result.errors.append(error_msg)
+                    logger.error(f"❌ Failed project '{project_name}': {error_msg}", exc_info=True)
+                    # Continue to next project - each row is independent
+
+            # Include validation errors in final result
+            upload_result.errors.extend(validation_errors)
+
+            # Phase 3: Save upload history
+            upload_session.stage = ProcessingStage.AUDIT_LOGGING
+            await self._save_upload_history(upload_session, upload_result)
+
+            # Phase 4: Complete processing
+            upload_session.stage = ProcessingStage.COMPLETED
+            processing_time = time.time() - upload_session.start_time
+
+            # Log audit trail for upload completion
+            success_rate = (upload_result.success_count / max(upload_session.total_rows, 1)) * 100
+            log_audit_trail(
+                action="UPLOAD_COMPLETE",
+                entity_type="AOPUpload",
+                entity_id=upload_session.upload_history_id,
+                user_id=upload_session.user_id,
+                changes={
+                    "session_id": upload_session.session_id,
+                    "stage": upload_session.stage.value,
+                    "results": {
+                        "created": upload_result.created,
+                        "updated": upload_result.updated,
+                        "skipped": upload_result.skipped,
+                        "error_count": len(upload_result.errors),
+                        "success_rate": success_rate
+                    },
+                    "processing_time_ms": int(processing_time * 1000)
+                }
+            )
+
+            # Determine success status
+            if upload_result.success_count == 0:
+                status = "FAILED"
+                is_success = False
+            elif len(upload_result.errors) == 0:
+                status = "SUCCESS"
+                is_success = True
+            else:
+                status = "PARTIAL"
+                is_success = False  # Partial success is considered a warning
+
+            result_data = {
+                'session_id': upload_session.session_id,
+                'success': is_success,
+                'status': status,
+                'projects_created': upload_result.created,
+                'projects_updated': upload_result.updated,
+                'projects_skipped': upload_result.skipped,
+                'total_rows': upload_session.total_rows,
+                'total_successful': upload_result.success_count,
+                'total_failed': len(upload_result.errors),
+                'success_rate': round(success_rate, 1),
+                'errors': upload_result.errors[:10],  # Limit errors in response
+                'error_count': len(upload_result.errors),
+                'processing_time': processing_time
+            }
+
+            # Log upload completion summary with currency context
+            logger.info(
+                f"Upload processing complete:\n"
+                f"  Currency Unit: {self.currency_unit}\n"
+                f"  Total Rows: {upload_session.total_rows}\n"
+                f"  Created: {upload_result.created}\n"
+                f"  Updated: {upload_result.updated}\n"
+                f"  Skipped: {upload_result.skipped}\n"
+                f"  Failed: {len(upload_result.errors)}\n"
+                f"  Success Rate: {success_rate:.1f}%\n"
+                f"  Processing Time: {processing_time:.2f}s\n"
+                f"  Conversion: {self.currency_unit} → absolute values"
+            )
+
+            if is_success:
+                return ServiceResult.success_result(
+                    message=f"Upload completed successfully: {upload_result.success_count} projects processed",
+                    data=result_data
                 )
-
-                if is_success:
-                    return ServiceResult.success_result(
-                        message=f"Upload completed successfully: {batch_result.success_count} projects processed",
-                        data=result_data
-                    )
-                else:
-                    return ServiceResult.warning_result(
-                        message=f"Upload partially successful: {batch_result.success_count} processed, {len(batch_result.errors)} errors",
-                        data=result_data,
-                        warnings=[f"Upload had {len(batch_result.errors)} errors"]
-                    )
-
-            except Exception as batch_error:
-                # Handle batch processing failures
-                logger.error(f"Batch processing failed: {str(batch_error)}", exc_info=True)
-                raise batch_error
+            else:
+                return ServiceResult.warning_result(
+                    message=f"Upload partially successful: {upload_result.success_count} processed, {len(upload_result.errors)} errors",
+                    data=result_data,
+                    warnings=[f"Upload had {len(upload_result.errors)} errors"]
+                )
 
         except Exception as e:
             logger.error(f"Upload failed for session {upload_session.session_id}: {str(e)}", exc_info=True)
 
             # Try to save error history
             try:
-                error_result = BatchResult(errors=[f"Upload failed: {str(e)}"])
+                error_result = UploadResult(errors=[f"Upload failed: {str(e)}"])
                 await self._save_upload_history(upload_session, error_result)
             except:
                 logger.error("Failed to save error history", exc_info=True)
@@ -547,15 +437,21 @@ class AOPUploadService(BaseService):
         upload_session: UploadSession,
         fiscal_year: Optional[int] = None
     ) -> Tuple[List[Dict[str, Any]], List[str]]:
-        """Validate and prepare data without database transactions"""
+        """
+        Validate and prepare data - ONLY validation, no matching or department creation.
 
-        # Load configuration and existing projects
+        Project service will handle:
+        - Department creation/get
+        - Finding existing projects
+        - Create vs update decision
+        - Project_no generation
+        """
+
+        # Load configuration only (for currency unit, column mapping)
         await self._load_account_configuration(account_id)
-        await self._load_existing_projects(account_id)
 
         validated_projects = []
         errors = []
-        duplicate_check = set()
 
         for row_num, row in enumerate(rows, start=2):
             try:
@@ -576,52 +472,26 @@ class AOPUploadService(BaseService):
 
                 project_data = validation_result['data']
 
-                # Check if project already exists by name + department (for re-upload matching)
-                project_name = project_data.get('name', '')
-                dept_name = project_data.get('department', 'General')
-                name_dept_key = f"{project_name}_{dept_name}".lower().strip()
-
-                existing_project = self._existing_projects_by_name_dept.get(name_dept_key)
-                if existing_project:
-                    # Project exists - reuse existing project_no for UPDATE
-                    project_no = existing_project['project_no']
-                    project_data['project_no'] = project_no
-                    project_data['_update_existing'] = True
-                    project_data['_existing_id'] = existing_project['project_id']
-                    logger.info(
-                        f"Row {row_num}: Found existing project by name+dept match: "
-                        f"'{project_name}' + '{dept_name}' → {project_no}"
+                # Validate required fields (project service will handle creation/get)
+                dept_name = project_data.get('department', '').strip()
+                if not dept_name:
+                    errors.append(
+                        f"Row {row_num}: Department is required. Cannot create project without a valid department."
                     )
-                else:
-                    # New project - generate new project_no
-                    project_no = await self._generate_project_no(
-                        department_name=dept_name,
-                        account_id=account_id,
-                        fiscal_year=fiscal_year,
-                        workspace_id=upload_session.workspace_id
-                    )
-                    project_data['project_no'] = project_no
-                    logger.info(
-                        f"Row {row_num}: New project, generated project_no: {project_no}"
-                    )
-
-                # Check for duplicates within file
-                if project_no and project_no in duplicate_check:
-                    errors.append(f"Row {row_num}: Duplicate project number '{project_no}' in file")
                     continue
 
-                if project_no:
-                    duplicate_check.add(project_no)
-
-                # Set default department if missing
-                if 'department' not in project_data or not project_data.get('department'):
-                    project_data['department'] = 'General'
+                project_name = project_data.get('name', '').strip()
+                if not project_name:
+                    errors.append(f"Row {row_num}: Project name is required")
+                    continue
 
                 # Add fiscal_year if provided
                 if fiscal_year:
                     project_data['fiscal_year'] = fiscal_year
-                    self.logger.info(f"Added fiscal_year {fiscal_year} to project {project_no}")
+                    self.logger.info(f"Added fiscal_year {fiscal_year} to project '{project_name}'")
 
+                # Clean data ready for project service
+                # Project service will handle: department creation, matching, create/update decision
                 validated_projects.append(project_data)
 
             except Exception as e:
@@ -629,209 +499,60 @@ class AOPUploadService(BaseService):
 
         return validated_projects, errors
 
-    async def _generate_project_no(
-        self,
-        department_name: str,
-        account_id: UUID,
-        fiscal_year: Optional[int] = None,
-        workspace_id: Optional[UUID] = None
-    ) -> str:
-        """
-        Generate project number in format: {DEPARTMENT_CODE}-{YEAR}-{SEQUENCE}
-
-        Example: AR-2025-001, AR-2025-002, ENG-2025-001
-
-        Args:
-            department_name: Department name from Excel
-            account_id: Account UUID
-            fiscal_year: Fiscal year from upload context (or current year)
-            workspace_id: Optional workspace UUID
-
-        Returns:
-            Generated project number string
-        """
-        from datetime import datetime
-        from core_platform.services.core import DepartmentService
-
-        # Get or create department to get code
-        dept_service = DepartmentService(self.session)
-        # Use a dummy user_id for lookup (will be replaced with actual user_id in create_project)
-        # For now, we'll use a system user or get from account
-        # Actually, we need user_id - let's pass it or use a default
-        # For upload service, we can use the upload_session.user_id, but we don't have it here
-        # Let's make it a parameter or get from context
-
-        # For now, let's do a simple lookup without creating
-        # We'll get the department code, and if department doesn't exist, use a default code
-        try:
-            # Try to find existing department by name
-            from core_platform.repositories.core.department import DepartmentRepository
-            dept_repo = DepartmentRepository(self.session)
-
-            # Search for department by name
-            departments, _, _ = await dept_repo.find_by_account_with_pagination(
-                account_id=account_id,
-                page=1,
-                page_size=100,
-                search=department_name.strip(),
-                is_active=True
-            )
-
-            # Find exact match
-            department = None
-            for dept in departments:
-                if dept.name.lower() == department_name.lower():
-                    department = dept
-                    break
-
-            if department:
-                dept_code = department.code.upper()
-                logger.debug(f"Found department '{department_name}' with code: {dept_code}")
-            else:
-                # Department doesn't exist yet - generate code from name
-                # Will be created in project_service.create_project
-                # For now, use first 2-3 uppercase letters of department name
-                dept_code = department_name.strip().upper().replace(" ", "")[:3]
-                if len(dept_code) < 2:
-                    dept_code = "GEN"  # Default to GEN for General
-
-                logger.warning(
-                    f"Department '{department_name}' not found in system, using generated code: {dept_code}. "
-                    f"For consistent project numbering, consider either: "
-                    f"(1) creating the department in the system before upload, or "
-                    f"(2) adding a 'Dept_Code' column to your Excel with explicit codes."
-                )
-        except Exception as e:
-            logger.warning(
-                f"Error looking up department '{department_name}': {e}. "
-                f"Using default code 'GEN'. Please check your Excel file for data quality issues."
-            )
-            dept_code = "GEN"
-
-        # Get fiscal year (from upload context or current year)
-        if fiscal_year:
-            year = fiscal_year
-        else:
-            year = datetime.now().year
-
-        # Query existing projects with pattern {DEPT_CODE}-{YEAR}-*
-        # to find the highest sequence number
-        pattern = f"{dept_code}-{year}-%"
-
-        try:
-            from sqlalchemy import select, func
-            from core_platform.entities.finance.capex import AOPProject
-
-            # Query projects matching the pattern
-            stmt = select(AOPProject.project_no).where(
-                AOPProject.account_id == account_id,
-                AOPProject.project_no.like(pattern)
-            )
-
-            if workspace_id:
-                stmt = stmt.where(AOPProject.workspace_id == workspace_id)
-
-            result = await self.session.execute(stmt)
-            existing_project_nos = [row[0] for row in result.fetchall()]
-
-            # Extract sequence numbers and find max
-            max_sequence = 0
-            for proj_no in existing_project_nos:
-                try:
-                    # Extract sequence from format {DEPT_CODE}-{YEAR}-{SEQ}
-                    parts = proj_no.split('-')
-                    if len(parts) == 3 and parts[0] == dept_code and parts[1] == str(year):
-                        seq = int(parts[2])
-                        max_sequence = max(max_sequence, seq)
-                except (ValueError, IndexError):
-                    continue
-
-            # Next sequence number (start from max found in DB)
-            base_sequence = max_sequence
-        except Exception as e:
-            logger.warning(f"Error querying existing project numbers: {e}, starting from sequence 0")
-            base_sequence = 0
-
-        # Track sequence within this upload session to avoid duplicates
-        session_key = f"{dept_code}-{year}"
-        if session_key in self._session_sequence_tracker:
-            # Increment from last used sequence in this session
-            self._session_sequence_tracker[session_key] += 1
-            next_sequence = self._session_sequence_tracker[session_key]
-        else:
-            # First project for this dept+year in this session
-            next_sequence = base_sequence + 1
-            self._session_sequence_tracker[session_key] = next_sequence
-
-        # Format: {DEPT_CODE}-{YEAR}-{SEQ} (3-digit sequence, zero-padded)
-        project_no = f"{dept_code}-{year}-{next_sequence:03d}"
-
-        logger.info(
-            f"Generated project number: {project_no} "
-            f"(dept={department_name}, code={dept_code}, year={year}, seq={next_sequence})"
-        )
-
-        return project_no
-
     async def _save_upload_history(
         self,
         upload_session: UploadSession,
-        result: BatchResult
+        result: UploadResult
     ) -> None:
-        """Save upload history in independent transaction"""
-
+        """
+        Save upload history.
+        """
         try:
-            # Use independent transaction for audit trail
-            async with Transactional(self.session):
+            processing_time = time.time() - upload_session.start_time
+            success_rate = int((result.success_count / max(upload_session.total_rows, 1)) * 100)
 
-                processing_time = time.time() - upload_session.start_time
-                success_rate = int((result.success_count / max(upload_session.total_rows, 1)) * 100)
+            # Determine status
+            if result.success_count == 0:
+                status = "FAILED"
+            elif len(result.errors) == 0:
+                status = "SUCCESS"
+            else:
+                status = "PARTIAL"
 
-                # Determine status
-                if result.success_count == 0:
-                    status = "FAILED"
-                elif len(result.errors) == 0:
-                    status = "SUCCESS"
-                else:
-                    status = "PARTIAL"
+            upload_history = AOPUploadHistory(
+                account_id=upload_session.account_id,
+                workspace_id=upload_session.workspace_id,
+                playbook_id=upload_session.playbook_id,
+                filename=upload_session.filename,
+                original_filename=upload_session.filename,
+                file_size=0,  # Would need to pass file size
+                file_type=upload_session.filename.split('.')[-1].upper() if '.' in upload_session.filename else 'CSV',
+                status=status.upper(),
+                projects_created=result.created,
+                projects_updated=result.updated,
+                projects_skipped=result.skipped,
+                total_rows=upload_session.total_rows,
+                total_successful=result.success_count,
+                total_failed=len(result.errors),
+                success_rate=success_rate,
+                error_details=result.errors[:100],  # Store first 100 errors
+                error_count=len(result.errors),
+                processing_notes=f"Session: {upload_session.session_id}",
+                message=self._get_status_message(status, result.success_count, len(result.errors)),
+                processing_time=int(processing_time * 1000),
+                uploaded_by=upload_session.user_id,
+                uploaded_at=datetime.utcnow(),
+                processed_at=datetime.utcnow(),
+                created_by=upload_session.user_id,
+                updated_by=upload_session.user_id
+            )
 
-                upload_history = AOPUploadHistory(
-                    account_id=upload_session.account_id,
-                    workspace_id=upload_session.workspace_id,
-                    playbook_id=upload_session.playbook_id,  # NEW: Add playbook_id
-                    filename=upload_session.filename,
-                    original_filename=upload_session.filename,
-                    file_size=0,  # Would need to pass file size
-                    file_type=upload_session.filename.split('.')[-1].upper() if '.' in upload_session.filename else 'CSV',
-                    status=status.upper(),
-                    projects_created=result.created,
-                    projects_updated=result.updated,
-                    projects_skipped=result.skipped,
-                    total_rows=upload_session.total_rows,
-                    total_successful=result.success_count,
-                    total_failed=len(result.errors),
-                    success_rate=success_rate,
-                    error_details=result.errors[:100],  # Store first 100 errors
-                    error_count=len(result.errors),
-                    processing_notes=f"Session: {upload_session.session_id}. Batches: {len(upload_session.processed_batches)}",
-                    message=self._get_status_message(status, result.success_count, len(result.errors)),
-                    processing_time=int(processing_time * 1000),
-                    uploaded_by=upload_session.user_id,
-                    uploaded_at=datetime.utcnow(),
-                    processed_at=datetime.utcnow(),
-                    created_by=upload_session.user_id,
-                    updated_by=upload_session.user_id
-                )
+            # Use session to save (entity already created)
+            self.session.add(upload_history)
+            await self.session.flush()
+            upload_session.upload_history_id = upload_history.id
 
-                self.session.add(upload_history)
-                # NOTE: Intentional commit - upload history is saved in independent transaction
-                # This ensures audit trail is preserved even if main upload has issues
-                # Exception to ARCHITECTURE_RULES.md - documented and justified
-                await self.session.commit()
-
-                upload_session.upload_history_id = upload_history.id
-
-                logger.info(f"Saved upload history: {upload_history.id}")
+            logger.info(f"Saved upload history: {upload_history.id}")
 
         except Exception as e:
             logger.error(f"Failed to save upload history: {str(e)}", exc_info=True)
@@ -853,32 +574,6 @@ class AOPUploadService(BaseService):
         )
         self.COLUMN_MAPPING = column_config.get('column_mapping', {})
         self.YEAR_PATTERNS = column_config.get('year_patterns', {}).get('field_types', {})
-
-    async def _load_existing_projects(self, account_id: UUID) -> None:
-        """Load existing projects for duplicate checking and re-upload matching"""
-        # Use repository to get all projects for the account
-        projects = await self._project_repo.list_by_account(account_id=account_id)
-
-        self._existing_projects = set()
-        self._existing_project_numbers = {}
-        # NEW: Map name+dept key to project_no for re-upload matching
-        self._existing_projects_by_name_dept = {}
-
-        for project in projects:
-            if project.project_no:
-                self._existing_project_numbers[project.project_no] = project.id
-
-            dept_name = project.department_entity.name if project.department_entity else 'Unknown'
-            key = f"{project.name}_{dept_name}".lower().strip()
-            self._existing_projects.add(key)
-
-            # Store mapping: name+dept → (project_no, project_id)
-            # This allows re-upload to find and update existing projects
-            if project.project_no:
-                self._existing_projects_by_name_dept[key] = {
-                    'project_no': project.project_no,
-                    'project_id': project.id
-                }
 
     def _get_status_message(self, status: str, successful: int, failed: int) -> str:
         """Generate user-friendly status message"""
@@ -1244,10 +939,29 @@ class AOPUploadService(BaseService):
         year_allocations = self._extract_year_allocations(row, fallback_budget, fiscal_year)
         final_data['year_allocations'] = year_allocations
 
-        # Store upload unit for metadata tracking
-        final_data['upload_unit'] = self.currency_unit
+        # Store upload unit for metadata tracking (not part of project data)
+        upload_unit = self.currency_unit
 
-        result['data'] = final_data
+        # Filter to only updatable fields and remove None values
+        # This ensures we don't overwrite workflow-managed fields like status, department_id
+        # Note: 'department' (name) is kept for matching but is not a database column
+        filtered_data = {}
+
+        # Include whitelisted fields (non-None values only)
+        for k, v in final_data.items():
+            if k in self.UPLOAD_UPDATABLE_FIELDS and v is not None:
+                filtered_data[k] = v
+
+        # Always include year_allocations even if empty (special handling)
+        if 'year_allocations' in final_data:
+            filtered_data['year_allocations'] = final_data['year_allocations']
+
+        # Keep 'department' (name) for matching - it's not a database column, so won't be updated
+        # but is needed by create_or_update to find/create the department
+        if 'department' in final_data:
+            filtered_data['department'] = final_data['department']
+
+        result['data'] = filtered_data
         return result
 
     # Include other helper methods from original implementation
@@ -1645,8 +1359,6 @@ class AOPUploadService(BaseService):
             if fiscal_year not in years:
                 years[fiscal_year] = {
                     'fiscal_year': fiscal_year,
-                    'currency': self._base_currency or 'INR',
-                    'exchange_rate': Decimal('1.0'),
                     'planned': Decimal('0'),
                     'approved': Decimal('0'),
                     'actuals_till_date': Decimal('0'),
@@ -1654,7 +1366,8 @@ class AOPUploadService(BaseService):
                     'likely': Decimal('0'),
                     # Phase 2: Allocated/reserved come from Excel (source of truth)
                     'allocated_amount': Decimal('0'),
-                    'reserved_amount': Decimal('0')
+                    'reserved_amount': Decimal('0'),
+                    'upload_unit': self.currency_unit[0].upper()  # 'L' for lakhs, 'C' for crores, etc.
                 }
 
             # Parse and assign amount based on field type
