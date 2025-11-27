@@ -155,7 +155,7 @@ async def execute_regular_step(
             maximum_attempts=step.retries
         )
 
-    # Record step start in database (also resolves approvers for approval steps)
+    # Record step start in database
     step_started_result = await workflow.execute_activity(
         "record_step_started",
         args=[{
@@ -165,17 +165,8 @@ async def execute_regular_step(
             "timeout_hours": step.timeout_seconds / 3600 if step.timeout_seconds else None
         }],
         task_queue=ACTIVITY_TASK_QUEUE,
-        start_to_close_timeout=timedelta(seconds=30)  # Increased timeout for approver resolution
+        start_to_close_timeout=timedelta(seconds=30)
     )
-
-    # CRITICAL: Check if step started successfully (approver resolution may fail)
-    if not step_started_result.get("success", True):
-        error_msg = step_started_result.get("error", "Failed to start step")
-        error_code = step_started_result.get("error_code", "STEP_START_FAILED")
-        workflow.logger.error(
-            f"❌ Failed to start step {step.id}: {error_msg} (code: {error_code})"
-        )
-        raise RuntimeError(f"Step {step.id} failed to start: {error_msg}")
 
     # Execute activity
     workflow.logger.info(f"execute_regular_step - Calling execute_step_activity for step {step.id}")

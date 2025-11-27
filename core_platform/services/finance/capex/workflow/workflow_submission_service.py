@@ -385,23 +385,15 @@ class WorkflowSubmissionService(BaseService):
                 logger.info(f"✓ Set proposal.submitted_by = {current_user_id}")
 
             # 1. Get or create workflow definition (idempotent - no DB writes yet)
-            logger.info(f"🔍 [STEP 1/7] Getting or creating workflow definition...")
+            logger.info(f"🔍 [STEP 1/6] Getting or creating workflow definition...")
             workflow_def = await self._get_or_create_workflow_definition(
                 proposal, workspace_id, account_id, current_user_id
             )
             logger.info(f"✅ Workflow definition ready: {workflow_def.id} - {workflow_def.name}")
 
-            # 2. Validate approver assignments BEFORE starting workflow
-            # Ensures all business roles have assigned users (prevents Temporal failures)
-            logger.info(f"🔍 [STEP 2/7] Validating approver assignments...")
-            await self._validate_approver_assignments(
-                workflow_def, proposal, account_id, workspace_id
-            )
-            logger.info(f"✅ All approver assignments validated")
-
-            # 3. Validate Temporal availability BEFORE any DB writes
+            # 2. Validate Temporal availability BEFORE any DB writes
             # This ensures we fail fast if Temporal is unavailable, preventing orphaned records
-            logger.info(f"🔍 [STEP 3/7] Validating Temporal availability...")
+            logger.info(f"🔍 [STEP 2/6] Validating Temporal availability...")
             temporal_available = await self._validate_temporal_availability()
             if not temporal_available:
                 raise BusinessException(
@@ -410,23 +402,23 @@ class WorkflowSubmissionService(BaseService):
                 )
             logger.info(f"✅ Temporal service is available")
 
-            # 4. Create workflow run (deterministic ID - idempotent)
-            logger.info(f"🎯 [STEP 4/7] Creating workflow run record...")
+            # 3. Create workflow run (deterministic ID - idempotent)
+            logger.info(f"🎯 [STEP 3/6] Creating workflow run record...")
             workflow_run = await self._create_workflow_run(
                 workflow_def, proposal, current_user_id, account_id, workspace_id, notes
             )
             logger.info(f"✅ Workflow run created: {workflow_run.id} (Run #{workflow_run.run_number})")
 
-            # 5. Create step runs (deterministic IDs - idempotent)
-            logger.info(f"📋 [STEP 5/7] Creating workflow step runs...")
+            # 4. Create step runs (deterministic IDs - idempotent)
+            logger.info(f"📋 [STEP 4/6] Creating workflow step runs...")
             step_count = await self._create_step_runs(
                 workflow_def, workflow_run, proposal, current_user_id, account_id, workspace_id
             )
             logger.info(f"✅ Created {step_count} step runs for workflow execution")
 
-            # 6. Start Temporal workflow (should succeed since we validated availability)
+            # 5. Start Temporal workflow (should succeed since we validated availability)
             # If this fails, transaction will rollback (no orphaned records)
-            logger.info(f"🚀 [STEP 6/7] Starting Temporal workflow execution...")
+            logger.info(f"🚀 [STEP 5/6] Starting Temporal workflow execution...")
             temporal_workflow_id = await self._start_temporal_workflow(
                 workflow_def=workflow_def,
                 workflow_run=workflow_run,
@@ -438,8 +430,8 @@ class WorkflowSubmissionService(BaseService):
             workflow_run.temporal_workflow_id = temporal_workflow_id
             logger.info(f"📝 Stored Temporal workflow ID in workflow_run for signal routing")
 
-            # 7. Update proposal status ONLY AFTER workflow infrastructure is ready
-            logger.info(f"🔄 [STEP 7/7] Updating proposal with workflow information...")
+            # 6. Update proposal status ONLY AFTER workflow infrastructure is ready
+            logger.info(f"🔄 [STEP 6/6] Updating proposal with workflow information...")
             await self._update_proposal_for_workflow(
                 proposal, workflow_def, workflow_run, current_user_id, notes
             )
@@ -569,79 +561,6 @@ class WorkflowSubmissionService(BaseService):
             workspace_id=workspace_id,
             current_user_id=current_user_id
         )
-
-    async def _validate_approver_assignments(
-        self,
-        workflow_def: WorkflowDefinition,
-        proposal: CapExProposal,
-        account_id: UUID,
-        workspace_id: Optional[UUID]
-    ) -> None:
-        """
-        Validate that all business role assignments in the workflow have valid approvers.
-
-        This validation happens BEFORE starting the Temporal workflow to prevent
-        failures during workflow execution when approvers cannot be resolved.
-
-        Raises:
-            BusinessException: If any business role lacks assigned users
-        """
-        from core_platform.services.workflow.core.approver_resolution_service import ApproverResolutionService
-
-        approver_service = ApproverResolutionService(self.session)
-        missing_roles = []
-
-        # Extract workflow steps from the definition
-        definition = workflow_def.definition or {}
-        items = definition.get('items', [])
-
-        for item in items:
-            # Check if item has polymorphic assignment with BUSINESS_ROLE
-            assignment = item.get('assignment')
-            if not assignment or not isinstance(assignment, dict):
-                continue
-
-            assignment_type = assignment.get('type')
-            if assignment_type != 'BUSINESS_ROLE':
-                continue
-
-            business_role_id = assignment.get('business_role_id')
-            if not business_role_id:
-                continue
-
-            # Determine scope and context
-            scope = assignment.get('scope', 'department')
-            department_id = proposal.department_id if scope == 'department' else None
-
-            try:
-                # Try to resolve approvers - this will raise if none found
-                await approver_service.resolve_approvers_for_role(
-                    business_role_id=UUID(business_role_id) if isinstance(business_role_id, str) else business_role_id,
-                    department_id=department_id,
-                    workspace_id=workspace_id if scope == 'workspace' else None,
-                    account_id=account_id if scope == 'account' else None
-                )
-            except BusinessException as e:
-                # Collect missing role info for better error message
-                role_code = assignment.get('business_role_code', 'Unknown')
-                step_name = item.get('name', item.get('id', 'Unknown step'))
-                missing_roles.append({
-                    'step': step_name,
-                    'role': role_code,
-                    'scope': scope,
-                    'error': str(e)
-                })
-
-        if missing_roles:
-            # Build user-friendly error message
-            role_names = [f"{r['role']} ({r['scope']})" for r in missing_roles]
-            raise BusinessException(
-                message=f"Cannot submit proposal: Missing approver assignments for: {', '.join(role_names)}. "
-                        f"Please assign users to these roles before submitting.",
-                code="MISSING_APPROVER_ASSIGNMENT"
-            )
-
-        logger.info(f"✅ All business role assignments have valid approvers")
 
     async def _create_workflow_run(
         self,

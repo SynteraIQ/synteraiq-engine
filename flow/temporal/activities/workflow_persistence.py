@@ -515,47 +515,27 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                                 assigned_to = []
 
                         if not assigned_to:
-                            # ⚠️ No users found - this is a critical error for approval steps
-                            # The step cannot proceed without approvers
-                            error_msg = (
-                                f"No users found for {assignment_type.upper()} assignment ({role_info}) "
+                            # ⚠️ No users found - workflow will wait for approval signal
+                            # Permission resolver will check at QUERY time (when UI loads)
+                            # Once admin assigns the business role, they'll be able to approve
+                            logger.warning(
+                                f"  ⚠️ No users found for {assignment_type.upper()} assignment ({role_info}) "
                                 f"in account {workflow_run.account_id}. "
-                                f"Please assign users to this role before submitting."
+                                f"Step will wait for approval - admin can assign role later."
                             )
-                            logger.error(f"  ❌ {error_msg}")
-                            return {
-                                "success": False,
-                                "error": error_msg,
-                                "error_code": "NO_APPROVERS_ASSIGNED"
-                            }
+                            # Continue with empty assigned_to - don't fail the workflow
 
                     except Exception as e:
-                        # CRITICAL: Do NOT swallow business exceptions (like "No HOD assigned")
-                        # These are legitimate errors that should fail the step/workflow
-                        from core_platform.exceptions import BusinessException
-
+                        # Log error but DON'T fail the workflow - let it wait
+                        # Permission resolver will handle validation at query/action time
                         error_msg = str(e)
-                        if isinstance(e, BusinessException):
-                            logger.error(
-                                f"  ❌ Business error resolving {assignment_type.upper()} assignment: {error_msg}",
-                                exc_info=True
-                            )
-                            return {
-                                "success": False,
-                                "error": error_msg,
-                                "error_code": "APPROVER_RESOLUTION_FAILED"
-                            }
-                        else:
-                            # For unexpected errors, log but still fail (don't swallow)
-                            logger.error(
-                                f"  ❌ Unexpected error resolving {assignment_type.upper()} assignment: {error_msg}",
-                                exc_info=True
-                            )
-                            return {
-                                "success": False,
-                                "error": f"Failed to resolve approvers: {error_msg}",
-                                "error_code": "APPROVER_RESOLUTION_ERROR"
-                            }
+                        logger.warning(
+                            f"  ⚠️ Error resolving {assignment_type.upper()} assignment: {error_msg}. "
+                            f"Step will wait for approval.",
+                            exc_info=True
+                        )
+                        # Continue with empty assigned_to - don't fail the workflow
+                        assigned_to = []
 
             # Merge context metadata without losing existing config/resolution info
             existing_context = existing_step_run.context or {}
