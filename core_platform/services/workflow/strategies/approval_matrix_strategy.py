@@ -102,9 +102,8 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
 
         # Check if matrix was pre-selected during workflow definition creation
         matrix_id = context.approval_chain_step.metadata.get("matrix_id") if context.approval_chain_step and context.approval_chain_step.metadata else None
-        deferred_resolution = context.approval_chain_step.metadata.get("deferred_resolution", False) if context.approval_chain_step and context.approval_chain_step.metadata else False
 
-        if matrix_id and not deferred_resolution:
+        if matrix_id:
             # Use pre-selected matrix (already determined during workflow definition)
             logger.info(f"🎯 Using pre-selected approval matrix from workflow definition: matrix_id={matrix_id}")
 
@@ -115,23 +114,13 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
 
             logger.info(f"✅ Loaded pre-selected matrix: {approval_matrix.name} (priority={approval_matrix.priority})")
         else:
-            # Fall back to dynamic matching
-            if deferred_resolution:
-                logger.info(f"🔍 Deferred resolution - resolving matrix at runtime based on current entity state")
-                logger.info(f"   Reason: Matrix was not determinable at workflow definition time (e.g., cross-util with unknown final amount)")
-            else:
-                logger.info(f"🔍 No pre-selected matrix_id - falling back to dynamic matching (legacy behavior)")
+            # Fall back to dynamic matching (matrix_id not provided in metadata)
+            logger.info(f"🔍 No pre-selected matrix_id - falling back to dynamic matching")
 
             attributes = adapter.extract_attributes(entity)
 
             # Add workflow_type from entity or workflow context
-            # For deferred resolution in cross-util proposals, DO NOT add workflow_type="cross_utilization"
-            # because we want to match the REGULAR proposal matrix based on final amount
-            if deferred_resolution:
-                # For deferred resolution, entity.category should be used (e.g., "budgeted")
-                attributes["workflow_type"] = adapter.extract_workflow_type(entity)
-                logger.info(f"   Using entity workflow_type for deferred resolution: {attributes['workflow_type']}")
-            elif "workflow_type" in context.workflow_context:
+            if "workflow_type" in context.workflow_context:
                 attributes["workflow_type"] = context.workflow_context["workflow_type"]
             else:
                 attributes["workflow_type"] = adapter.extract_workflow_type(entity)
@@ -146,7 +135,6 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                 # No matching matrix found - return empty (no approvals needed)
                 logger.warning(f"⚠️ No approval matrix matched for entity {context.entity_id}")
                 logger.warning(f"   Attributes used: {attributes}")
-                logger.warning(f"   Deferred resolution: {deferred_resolution}")
                 return []
 
         # Extract approval levels from matrix

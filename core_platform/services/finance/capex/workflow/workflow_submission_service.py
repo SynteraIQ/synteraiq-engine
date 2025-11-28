@@ -696,13 +696,11 @@ class WorkflowSubmissionService(BaseService):
         # Load approval matrix from metadata
         metadata = approval_chain_item.get('metadata', {})
         matrix_id = metadata.get('matrix_id')
-        deferred_resolution = metadata.get('deferred_resolution', False)
 
-        # Handle deferred resolution (for cross-util proposals where regular matrix is resolved at runtime)
-        if deferred_resolution or not matrix_id or matrix_id == 'None' or matrix_id is None:
+        # If matrix_id is missing or invalid, create placeholder for runtime resolution
+        if not matrix_id or matrix_id == 'None' or matrix_id is None:
             logger.info(
                 f"⏸️  Matrix resolution deferred to runtime | "
-                f"deferred_resolution={deferred_resolution} | "
                 f"matrix_id={matrix_id} | "
                 f"creating placeholder"
             )

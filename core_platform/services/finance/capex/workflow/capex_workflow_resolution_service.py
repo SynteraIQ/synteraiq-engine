@@ -248,8 +248,6 @@ class CapExWorkflowResolutionService:
         else:
             logger.error(f"❌ NO APPROVAL matrix matched!")
 
-        approval_steps = []
-
         logger.info(f"🎯 Primary matrix for validation: {matrix.name if matrix else 'None'}")
 
         if not matrix:
@@ -294,20 +292,16 @@ class CapExWorkflowResolutionService:
 
             logger.info(f"Using {len(matrix.approval_levels)} approval levels from matrix JSON")
 
-            # Step 4: Resolve approvers for each level
-            approval_steps = await self._resolve_approval_steps(matrix.approval_levels, proposal)
-
-        # Step 5: Generate workflow definition
+        # Step 4: Generate workflow definition (approval steps are resolved inside based on cross-util vs regular)
         workflow_def = await self._generate_workflow_definition(
             proposal=proposal,
             matrix=matrix,
-            approval_steps=approval_steps,
             is_cross_util=needs_cross_util,
             budget_shortfall=budget_shortfall,
             cross_util_request_id=cross_util_request_id
         )
 
-        logger.info(f"✅ Workflow resolved | steps={len(approval_steps)} | cross_util={needs_cross_util}")
+        logger.info(f"✅ Workflow resolved | cross_util={needs_cross_util}")
 
         return workflow_def
 
@@ -380,114 +374,165 @@ class CapExWorkflowResolutionService:
     async def _resolve_approval_steps(
         self,
         approval_levels: List[Dict[str, Any]],
-        proposal: CapExProposal
+        proposal: CapExProposal,
+        matrix: ApprovalMatrix,
+        is_cross_util: bool = False
     ) -> List[Dict[str, Any]]:
         """
-        Resolve approvers for each level from JSON approval_levels.
+        Resolve approval steps from approval levels.
 
-        Converts approval level configurations from matrix into ApprovalStep objects.
-        Uses BusinessRoleAssignment for runtime user resolution.
+        Processes each approval level individually, creating either an ApprovalStep or
+        ApprovalChainStep based on whether the level has a dynamic resolver (e.g., "donors").
+        This allows mixing both step types in the same workflow definition.
 
         Args:
             approval_levels: JSON array of approval levels from ApprovalMatrix
             proposal: CapEx proposal
+            matrix: ApprovalMatrix entity (for metadata)
+            is_cross_util: Whether this is for a cross-util proposal
 
         Returns:
-            List of approval step dictionaries (JSON serializable)
+            List containing a mix of ApprovalStep and ApprovalChainStep dictionaries,
+            one per approval level. Each level produces its own step based on whether
+            it has a dynamic resolver.
 
         Note:
             - Does NOT resolve users at this stage (runtime resolution)
-            - Validates business_role_code exists
-            - Maps all relevant fields from ApprovalLevel to ApprovalStep
+            - Validates business_role_code exists for ApprovalStep instances
+            - Maps all relevant fields from ApprovalLevel to step instances
+            - Level and sequence are set based on approval level number from matrix
         """
-        approval_steps = []
+        result_steps = []
 
         # Preserve array order (UI uses array index for ordering, level field may not match)
-        for level_data in approval_levels:
+        # Process each level individually - can create mix of ApprovalStep and ApprovalChainStep
+        for idx, level_data in enumerate(approval_levels):
+            resolver = level_data.get('resolver')
             level_num = level_data.get('level', 0)
-            role_id = level_data.get('business_role_id')  # Already validated by ApprovalMatrixService._normalize_approval_levels
-            role_code = level_data.get('business_role_code')  # Always populated by ApprovalMatrixService._normalize_approval_levels
 
-            logger.info(
-                f"Resolving level {level_num} | "
-                f"role_id={role_id} | role_code={role_code}"
-            )
+            # Check if this level has a dynamic resolver (e.g., "donors")
+            if resolver == 'donors':  # Add other dynamic resolvers here if needed
+                # Create ApprovalChainStep for this level (dynamic expansion at runtime)
+                logger.info(f"   Level {idx + 1} (level {level_num}): Creating ApprovalChainStep with resolver '{resolver}'")
 
-            # Lookup business role by ID (already validated, faster than lookup by code)
-            try:
-                from uuid import UUID
-                business_role = await self.business_role_repo.get_by_id(UUID(str(role_id)))
-
-                if not business_role or business_role.account_id != proposal.account_id:
-                    raise BusinessException(
-                        f"Business role '{role_id}' not found or doesn't belong to account for level {level_num}",
-                        code="BUSINESS_ROLE_NOT_FOUND"
-                    )
-
-                logger.info(
-                    f"  ✅ Business role found: {business_role.name} (id={business_role.id}, code={business_role.code}) | "
-                    f"scope={business_role.scope}"
-                )
-
-                # IMPORTANT: Don't resolve users now - resolve at RUNTIME when step activates!
-                # This allows:
-                # 1. Workflow definition to be created even if no users assigned yet
-                # 2. Dynamic resolution (if users change after submission)
-                # 3. Graceful error handling (step waits instead of workflow failing)
-
-                # Use generic step name (don't include role name - it can be renamed)
-                # Name will be resolved at runtime from role_id/role_code
-                step_name = level_data.get('name') or f"Approval Level {level_num}"
-
-                # Extract strategy info for metadata
-                strategy = level_data.get('strategy', {})
-                is_parallel = strategy.get('mode') == 'parallel' if strategy else False
-                resolver = level_data.get('resolver')  # For dynamic resolution (e.g., "donors", "source")
-
-                # Create approval step with polymorphic BusinessRoleAssignment
-                # Store only identifiers (role_id, role_code) - names resolved at runtime
-                # This ensures workflow definitions don't become stale if roles are renamed
-                approval_step = ApprovalStep(
-                    id=f"approval_level_{level_num}",
-                    name=step_name,
-
-                    # ✅ Polymorphic assignment - only store identifiers, not names
-                    assignment=BusinessRoleAssignment(
-                        role_code=role_code,
-                        role_id=business_role.id,
-                        role_name=None,  # Don't store name - resolve at runtime to avoid stale data
-                        resolver=resolver  # For dynamic resolution (cross-util, etc.)
-                    ),
-
-                    # Approval-specific fields
-                    level=level_num,
-                    # level_order: Omitted - uses default=1 from ApprovalStep (for parallel steps at same level, not needed here)
-                    # decision_type: How multiple approvers make decisions ("any" = one approval suffices, "all" = all must approve)
-                    decision_type=level_data.get('approval_requirement', 'any'),
-                    sla_hours=level_data.get('sla_hours', 72),
-                    allows_delegation=level_data.get('can_delegate', True),
-
-                    # Optional metadata (preserve all level_data fields for runtime use)
+                chain_step = ApprovalChainStep(
+                    id=f"approval_chain_level_{level_num}",
+                    name=level_data.get('name') or f"Approval Chain Level {level_num}",
+                    type="approval_chain",
+                    execution_type="sequential",
+                    steps=[],  # Will be populated at runtime
+                    strategy="approval_matrix",
+                    expansion_config={
+                        "is_cross_util": is_cross_util,
+                        "resolver": resolver
+                    },
+                    level=level_num,  # Use approval level number from matrix
+                    sequence=idx + 1,  # Use index for sequence
                     metadata={
-                        'is_parallel': is_parallel,
-                        'resolver': level_data.get('resolver'),  # For dynamic resolution
-                        'when': level_data.get('when'),  # Conditional execution
-                        'strategy': strategy,  # Parallel execution config
-                        'description': level_data.get('description'),  # Step description
-                        'applies_to': level_data.get('applies_to'),  # Which approvals this applies to
+                        "matrix_id": str(matrix.id),
+                        "matrix_name": matrix.name,
+                        "level_num": level_num,
+                        "is_cross_util": is_cross_util,
+                        "phase": "proposal_approval",
+                        "resolver": resolver,
+                        "description": level_data.get('description'),
+                        "when": level_data.get('when'),
+                        "applies_to": level_data.get('applies_to')
                     }
                 )
 
-                # Convert to dict for workflow definition (exclude computed properties)
-                approval_step_dict = approval_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action'})
-                approval_step_dict = _ensure_json_serializable(approval_step_dict)
-                approval_steps.append(approval_step_dict)
+                chain_dict = chain_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action', 'is_dynamic'})
+                chain_dict = _ensure_json_serializable(chain_dict)
+                result_steps.append(chain_dict)
 
-            except BusinessException as e:
-                logger.error(f"Failed to lookup business role for level {level_num}: {e}")
-                raise
+            else:
+                # Create ApprovalStep for this level (concrete step)
+                role_id = level_data.get('business_role_id')  # Already validated by ApprovalMatrixService._normalize_approval_levels
+                role_code = level_data.get('business_role_code')  # Always populated by ApprovalMatrixService._normalize_approval_levels
 
-        return approval_steps
+                logger.info(
+                    f"   Level {idx + 1} (level {level_num}): Creating ApprovalStep | "
+                    f"role_id={role_id} | role_code={role_code}"
+                )
+
+                # Lookup business role by ID (already validated, faster than lookup by code)
+                try:
+                    from uuid import UUID
+                    business_role = await self.business_role_repo.get_by_id(UUID(str(role_id)))
+
+                    if not business_role or business_role.account_id != proposal.account_id:
+                        raise BusinessException(
+                            f"Business role '{role_id}' not found or doesn't belong to account for level {level_num}",
+                            code="BUSINESS_ROLE_NOT_FOUND"
+                        )
+
+                    logger.info(
+                        f"  ✅ Business role found: {business_role.name} (id={business_role.id}, code={business_role.code}) | "
+                        f"scope={business_role.scope}"
+                    )
+
+                    # IMPORTANT: Don't resolve users now - resolve at RUNTIME when step activates!
+                    # This allows:
+                    # 1. Workflow definition to be created even if no users assigned yet
+                    # 2. Dynamic resolution (if users change after submission)
+                    # 3. Graceful error handling (step waits instead of workflow failing)
+
+                    # Use generic step name (don't include role name - it can be renamed)
+                    # Name will be resolved at runtime from role_id/role_code
+                    step_name = level_data.get('name') or f"Approval Level {level_num}"
+
+                    # Extract strategy info for metadata
+                    strategy = level_data.get('strategy', {})
+                    is_parallel = strategy.get('mode') == 'parallel' if strategy else False
+                    resolver = level_data.get('resolver')  # For dynamic resolution (e.g., "donors", "source")
+
+                    # Create approval step with polymorphic BusinessRoleAssignment
+                    # Store only identifiers (role_id, role_code) - names resolved at runtime
+                    # This ensures workflow definitions don't become stale if roles are renamed
+                    approval_step = ApprovalStep(
+                        id=f"approval_level_{level_num}",
+                        name=step_name,
+
+                        # ✅ Polymorphic assignment - only store identifiers, not names
+                        assignment=BusinessRoleAssignment(
+                            role_code=role_code,
+                            role_id=business_role.id,
+                            role_name=None,  # Don't store name - resolve at runtime to avoid stale data
+                            resolver=resolver  # For dynamic resolution (cross-util, etc.)
+                        ),
+
+                        # Approval-specific fields
+                        level=level_num,  # Use approval level number from matrix
+                        sequence=idx + 1,  # Use index for sequence
+                        # level_order: Omitted - uses default=1 from ApprovalStep (for parallel steps at same level, not needed here)
+                        # decision_type: How multiple approvers make decisions ("any" = one approval suffices, "all" = all must approve)
+                        decision_type=level_data.get('approval_requirement', 'any'),
+                        sla_hours=level_data.get('sla_hours', 72),
+                        allows_delegation=level_data.get('can_delegate', True),
+
+                        # Optional metadata (preserve all level_data fields for runtime use)
+                        metadata={
+                            'is_parallel': is_parallel,
+                            'resolver': level_data.get('resolver'),  # For dynamic resolution
+                            'when': level_data.get('when'),  # Conditional execution
+                            'strategy': strategy,  # Parallel execution config
+                            'description': level_data.get('description'),  # Step description
+                            'applies_to': level_data.get('applies_to'),  # Which approvals this applies to
+                        }
+                    )
+
+                    # Convert to dict for workflow definition (exclude computed properties)
+                    approval_step_dict = approval_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action'})
+                    approval_step_dict = _ensure_json_serializable(approval_step_dict)
+                    result_steps.append(approval_step_dict)
+
+                except BusinessException as e:
+                    logger.error(f"Failed to lookup business role for level {level_num}: {e}")
+                    raise
+
+        # Return mixed list of ApprovalStep and ApprovalChainStep instances
+        logger.info(f"   Resolved {len(result_steps)} step(s) from {len(approval_levels)} approval level(s)")
+        return result_steps
 
     async def _check_budget_availability(
         self,
@@ -563,7 +608,6 @@ class CapExWorkflowResolutionService:
         self,
         proposal: CapExProposal,
         matrix: ApprovalMatrix,
-        approval_steps: List[Dict[str, Any]],
         is_cross_util: bool = False,
         budget_shortfall: Decimal = Decimal('0'),
         cross_util_request_id: Optional[UUID] = None
@@ -700,143 +744,26 @@ class CapExWorkflowResolutionService:
             logger.info(f"   - ID: cross_util_approval_chain")
             logger.info(f"   - Matrix ID in metadata: {matrix.id}")
 
-            # Add regular proposal approval chain/steps after cross-util chain
-            if matrix:
-                logger.info(f"🔧 Processing approval matrix...")
-                logger.info(f"   Matrix: {matrix.name} (id={matrix.id})")
-                logger.info(f"   Approval levels: {len(matrix.approval_levels)}")
+        # Add regular proposal approval chain/steps
+        if matrix:
+            logger.info(f"🔧 Processing approval matrix for regular approval steps...")
+            logger.info(f"   Matrix: {matrix.name} (id={matrix.id})")
+            logger.info(f"   Approval levels: {len(matrix.approval_levels)}")
 
-                # Check if any approval level has resolver="donors" (needs dynamic expansion)
-                has_donor_resolver = any(
-                    level.get('resolver') == 'donors'
-                    for level in (matrix.approval_levels or [])
-                )
+            regular_steps = await self._resolve_approval_steps(
+                approval_levels=matrix.approval_levels,
+                proposal=proposal,
+                matrix=matrix,
+                is_cross_util=False
+            )
 
-                if has_donor_resolver:
-                    # Use ApprovalChainStep for dynamic expansion (donor HODs determined at runtime)
-                    logger.info(f"   Detected 'donors' resolver - using ApprovalChainStep (dynamic expansion)")
-
-                    regular_chain_step = ApprovalChainStep(
-                        id="regular_approval_chain",
-                        name="Proposal Approval Chain",
-                        type="approval_chain",
-                        execution_type="sequential",
-                        steps=[],  # Will be populated at runtime
-                        strategy="approval_matrix",
-                        expansion_config={
-                            "is_cross_util": is_cross_util,
-                            "deferred_resolution": False
-                        },
-                        level=3,  # After cross-util chain
-                        sequence=3,
-                        metadata={
-                            "matrix_id": str(matrix.id),
-                            "matrix_name": matrix.name,
-                            "expected_levels": len(matrix.approval_levels),
-                            "is_cross_util": False,
-                            "phase": "proposal_approval",
-                            "deferred_resolution": False
-                        }
-                    )
-
-                    regular_chain_dict = regular_chain_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action', 'is_dynamic'})
-                    regular_chain_dict = _ensure_json_serializable(regular_chain_dict)
-                    steps.append(regular_chain_dict)
-                    logger.info(f"✅ Step 3 added: Regular ApprovalChainStep (dynamic)")
-                    logger.info(f"   - ID: regular_approval_chain")
-                    logger.info(f"   - Matrix ID: {matrix.id}")
-                else:
-                    # Create concrete ApprovalStep instances directly (no dynamic resolvers)
-                    logger.info(f"   No 'donors' resolver - creating concrete ApprovalStep instances directly")
-
-                    regular_approval_steps = await self._resolve_approval_steps(
-                        matrix.approval_levels,
-                        proposal
-                    )
-
-                    # Adjust level/sequence to come after cross-util chain
-                    base_level = 3
-                    base_sequence = 3
-                    for idx, step_dict in enumerate(regular_approval_steps):
-                        step_dict['level'] = base_level + idx
-                        step_dict['sequence'] = base_sequence + idx
-                        # Note: step_dict is already JSON serializable from _resolve_approval_steps()
-
-                    steps.extend(regular_approval_steps)
-                    logger.info(f"✅ Added {len(regular_approval_steps)} direct approval steps")
-                    logger.info(f"   - Steps start at level {base_level}, sequence {base_sequence}")
+            steps.extend(regular_steps)
+            logger.info(f"✅ Added {len(regular_steps)} regular approval step(s)")
         elif is_cross_util and not matrix:
             logger.error(f"❌ PROBLEM: is_cross_util=True but matrix is None!")
             logger.error(f"   This means approval matrix matching failed earlier.")
-
-        else:
-            # Regular proposal (non-cross-util): Add approval chain/steps only
-            if matrix:
-                logger.info(f"🔧 Processing approval matrix...")
-                logger.info(f"   Matrix: {matrix.name} (id={matrix.id})")
-                logger.info(f"   Approval levels: {len(matrix.approval_levels)}")
-
-                # Check if any approval level has resolver="donors" (needs dynamic expansion)
-                has_donor_resolver = any(
-                    level.get('resolver') == 'donors'
-                    for level in (matrix.approval_levels or [])
-                )
-
-                if has_donor_resolver:
-                    # Use ApprovalChainStep for dynamic expansion (donor HODs determined at runtime)
-                    logger.info(f"   Detected 'donors' resolver - using ApprovalChainStep (dynamic expansion)")
-
-                    regular_chain_step = ApprovalChainStep(
-                        id="regular_approval_chain",
-                        name="Proposal Approval Chain",
-                        type="approval_chain",
-                        execution_type="sequential",
-                        steps=[],  # Will be populated at runtime
-                        strategy="approval_matrix",
-                        expansion_config={
-                            "is_cross_util": is_cross_util,
-                            "deferred_resolution": False
-                        },
-                        level=2,  # Standalone (no cross-util chain before it)
-                        sequence=2,
-                        metadata={
-                            "matrix_id": str(matrix.id),
-                            "matrix_name": matrix.name,
-                            "expected_levels": len(matrix.approval_levels),
-                            "is_cross_util": False,
-                            "phase": "proposal_approval",
-                            "deferred_resolution": False
-                        }
-                    )
-
-                    regular_chain_dict = regular_chain_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action', 'is_dynamic'})
-                    regular_chain_dict = _ensure_json_serializable(regular_chain_dict)
-                    steps.append(regular_chain_dict)
-                    logger.info(f"✅ Step 2 added: Regular ApprovalChainStep (dynamic)")
-                    logger.info(f"   - ID: regular_approval_chain")
-                    logger.info(f"   - Matrix ID: {matrix.id}")
-                else:
-                    # Create concrete ApprovalStep instances directly (no dynamic resolvers)
-                    logger.info(f"   No 'donors' resolver - creating concrete ApprovalStep instances directly")
-
-                    regular_approval_steps = await self._resolve_approval_steps(
-                        matrix.approval_levels,
-                        proposal
-                    )
-
-                    # Adjust level/sequence for standalone proposal
-                    base_level = 2
-                    base_sequence = 2
-                    for idx, step_dict in enumerate(regular_approval_steps):
-                        step_dict['level'] = base_level + idx
-                        step_dict['sequence'] = base_sequence + idx
-                        # Note: step_dict is already JSON serializable from _resolve_approval_steps()
-
-                    steps.extend(regular_approval_steps)
-                    logger.info(f"✅ Added {len(regular_approval_steps)} direct approval steps")
-                    logger.info(f"   - Steps start at level {base_level}, sequence {base_sequence}")
-            else:
-                logger.error(f"❌ CRITICAL: Regular proposal has no matching approval matrix!")
+        elif not is_cross_util and not matrix:
+            logger.error(f"❌ CRITICAL: Regular proposal has no matching approval matrix!")
 
         # Log final workflow structure
         logger.info(f"")
@@ -897,7 +824,7 @@ class CapExWorkflowResolutionService:
             "approval_expansion_strategy": "approval_matrix",
             "total_workflow_steps": len(steps),
             "approval_levels": len(matrix.approval_levels) if matrix else 0,
-            "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in approval_steps) if approval_steps else 0
+            "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in steps if step.get("type") == "approval") if steps else 0
         }
 
         return workflow_def
