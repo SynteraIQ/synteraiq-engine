@@ -36,7 +36,6 @@ from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.workflow.workflow import WorkflowMapper
-from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.pagination_helper import build_paginated_response
 from api_gateway.contracts.v1.workflow.execution import WorkflowStepActionRequest
 
@@ -315,62 +314,26 @@ async def execute_step_action(
     - release: Release a workflow step from hold
 
     Actions work for all entity types:
-    - CapEx proposal approvals (requires capex.approval.approve)
-    - Purchase order approvals (requires po.approval.approve)
-    - Invoice approvals (requires invoice.approval.approve)
+    - CapEx proposal approvals
+    - Purchase order approvals
+    - Invoice approvals
     - Any future entity approvals
 
-    Permission Model:
-    - All actions (approve/reject/hold/release) require the SAME permission
-    - Permission is determined by entity type (CapExProposal, PurchaseOrder, etc.)
-    - If you can approve/reject, you can also hold/release
-    - Simplifies permission model for approvers
-
     Flow:
-    1. Fetches workflow run to determine entity type
-    2. Maps entity type to required approval permission
-    3. Validates user has approval permission (RBAC)
-    4. Routes to appropriate service method based on action type
-    5. Sends signal to Temporal
-    6. Temporal calls activity
-    7. Activity updates domain entity (CapEx, PO, etc.)
+    1. Routes to appropriate service method based on action type
+    2. Service validates user permission via WorkflowPermissionResolver
+    3. Sends signal to Temporal
+    4. Temporal calls activity
+    5. Activity updates domain entity (CapEx, PO, etc.)
+
+    Permission Model:
+    - Authorization handled by WorkflowPermissionResolver.can_user_act_on_step()
+    - Supports BusinessRoleAssignment, UserAssignment, RoleAssignment
+    - No separate platform RBAC check (workflow resolver handles all assignment types)
 
     Database updates happen via Temporal activities (Temporal-first!).
     """
     handler = ServiceHandler(session, current_user)
-
-    # Permission check - all workflow actions use entity-specific approval permission
-    from api_gateway.middleware.authorization import PermissionChecker as PermCheck
-
-    # Get workflow run to determine entity type
-    query_service = WorkflowQueryService(session)
-    workflow_run_result = await query_service.get_workflow_run(
-        workflow_run_id=run_id,
-        account_id=current_user.account_id
-    )
-
-    if not workflow_run_result or not workflow_run_result.success:
-        raise HTTPException(status_code=404, detail="Workflow run not found")
-
-    # Map entity type to approval permission
-    # All actions (approve/reject/hold/release) use the same permission
-    workflow_run = workflow_run_result.data
-    entity_type = workflow_run.entity_type if workflow_run else None
-    entity_permission_map = {
-        "CapExProposal": "capex.approval.approve",
-        # Future entity types can be added here:
-        # "PurchaseOrder": "po.approval.approve",
-        # "Invoice": "invoice.approval.approve",
-    }
-
-    required_permission = entity_permission_map.get(
-        entity_type,
-        "capex.approval.approve"  # Default for now, can introduce generic approval.approve later
-    )
-
-    # Check if user has required permission
-    permission_checker = PermCheck(required_permission)
-    await permission_checker(current_user, session)
 
     # Determine the service method based on action
     method_name = f"{request.action}_step"
