@@ -173,6 +173,9 @@ def enrich_step_with_cross_util_metadata(
     # Add department context for allocation
     if proposal.department_id:
         step['metadata']['department_id'] = str(proposal.department_id)
+        # Add department_name for UI display
+        if proposal.department:
+            step['metadata']['department_name'] = proposal.department.name
 
     # Determine cross-util action based on level and resolver
     resolver = level_config.get('resolver')

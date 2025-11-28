@@ -51,7 +51,8 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             )
         ).options(
             selectinload(CapExProposal.aop_project),
-            selectinload(CapExProposal.submitter)
+            selectinload(CapExProposal.submitter),
+            selectinload(CapExProposal.department)
         )
 
         if account_id:

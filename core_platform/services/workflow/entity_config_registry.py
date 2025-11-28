@@ -97,7 +97,7 @@ class EntityConfigRegistry:
             temporal_workflow_id_prefix="capex",
             workflow_type_field="category",
             condition_evaluators={
-                "shortfall_exists": lambda ctx: ctx.get("shortfall_after_hod", 0) > 0.01
+                "shortfall_exists": lambda ctx: ctx.get("remaining_shortfall", 0) > 0.01
             }
         ))
 
@@ -213,8 +213,12 @@ def _register_default_configs(registry: EntityConfigRegistry) -> None:
         workflow_type_field="category",
         default_workflow_type="budgeted",
         condition_evaluators={
-            "shortfall_exists": lambda ctx: ctx.get("shortfall_after_hod", 0) > 0.01,
-            "no_shortfall": lambda ctx: abs(ctx.get("shortfall_after_hod", 0)) <= 0.01,
+            # Generic shortfall check - not tied to specific step type
+            # Fallback to cross_util_requested_amount if remaining_shortfall not set yet
+            "shortfall_exists": lambda ctx: ctx.get("remaining_shortfall", ctx.get("cross_util_requested_amount", 0)) > 0.01,
+            "no_shortfall": lambda ctx: (
+                "remaining_shortfall" in ctx and abs(ctx.get("remaining_shortfall", 0)) <= 0.01
+            ),
         },
         metadata_fields=["amount", "department_id", "fiscal_year", "proposal_no"]
     ))

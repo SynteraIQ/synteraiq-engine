@@ -242,17 +242,25 @@ class WorkflowPermissionResolver:
             # CRITICAL: Extract department_id from step context for proper scope filtering
             department_id = self._get_department_id_from_context(step_run)
 
+            # Extract resolver type from step metadata for resolver-type-based logic
+            resolver_type = None
+            if step_run.context:
+                metadata = step_run.context.get('metadata', {})
+                if isinstance(metadata, dict):
+                    resolver_type = metadata.get('resolver')
+
             # CRITICAL: Use role_id (UUID) if available for accurate matching, otherwise fallback to role_code
             if assignment.role_id:
                 logger.debug(
                     f"  → Resolving business role by ID: {assignment.role_id} "
-                    f"(code: {assignment.role_code}, department_id: {department_id})"
+                    f"(code: {assignment.role_code}, department_id: {department_id}, resolver_type: {resolver_type})"
                 )
                 user_ids = await self._resolve_business_role_members_by_id(
                     assignment.role_id,
                     step_run.account_id,
                     department_id,  # From step context (CRITICAL for proper scope filtering)
-                    step_run.workspace_id  # From WorkspaceScopedMixin
+                    step_run.workspace_id,  # From WorkspaceScopedMixin
+                    resolver_type=resolver_type  # For resolver-type-based logic
                 )
             else:
                 logger.warning(
@@ -353,49 +361,91 @@ class WorkflowPermissionResolver:
         role_id: UUID,
         account_id: UUID,
         department_id: Optional[UUID] = None,
-        workspace_id: Optional[UUID] = None
+        workspace_id: Optional[UUID] = None,
+        resolver_type: Optional[str] = None
     ) -> List[UUID]:
         """
         Get all users with a specific business role by role ID (UUID).
-        
-        More accurate than role_code matching since UUID is unique and faster.
+
+        Resolution logic is based on resolver type:
+        - Department-scoped (source, donors, role): User must be member of department AND have role
+        - Account-level (strategic, account): User must have role with global assignment (department_id=NULL)
 
         Args:
             role_id: Business role UUID
             account_id: Account context (required)
             department_id: Optional department filter (for department-scoped roles)
             workspace_id: Optional workspace filter (for workspace-scoped roles)
+            resolver_type: Resolver type from step metadata (source, donors, role, strategic, account)
 
         Returns:
             List of user UUIDs with this business role
         """
+        # Resolver types that require department membership inference
+        department_scoped_resolvers = {'source', 'donors', 'role'}
+
         try:
             logger.debug(
                 f"  🔍 Querying business role members by ID:\n"
                 f"    Role ID: {role_id}\n"
                 f"    Account ID: {account_id}\n"
                 f"    Department ID: {department_id}\n"
-                f"    Workspace ID: {workspace_id}"
+                f"    Workspace ID: {workspace_id}\n"
+                f"    Resolver Type: {resolver_type}"
             )
 
-            # ✅ Use repository for clean architecture - UUID matching is more accurate
-            user_ids = await self.role_map_repo.get_user_ids_by_business_role_id(
-                business_role_id=role_id,
-                account_id=account_id,
-                department_id=department_id,
-                workspace_id=workspace_id
-            )
+            # Determine resolution strategy based on resolver type
+            if resolver_type in department_scoped_resolvers:
+                # Department-scoped: User must be member of department AND have the business role
+                if department_id:
+                    logger.info(
+                        f"  🏢 Department-scoped resolver '{resolver_type}': "
+                        f"Using membership inference | department_id={department_id}"
+                    )
+                    user_ids = await self.role_map_repo.get_users_by_membership_and_role(
+                        business_role_id=role_id,
+                        department_id=department_id,
+                        account_id=account_id
+                    )
+                    if user_ids:
+                        logger.info(
+                            f"  ✅ Found {len(user_ids)} users via department membership + business role"
+                        )
+                        logger.debug(f"    User IDs: {[str(uid) for uid in user_ids[:10]]}")
+                    else:
+                        logger.warning(
+                            f"  ⚠️ No users found with business role ID '{role_id}' "
+                            f"who are members of department {department_id}"
+                        )
+                    return user_ids
+                else:
+                    logger.warning(
+                        f"  ⚠️ Department-scoped resolver '{resolver_type}' but no department_id provided"
+                    )
+                    return []
 
-            logger.debug(f"  ✓ Found {len(user_ids)} users with business role ID '{role_id}'")
-            if user_ids:
-                logger.debug(f"    User IDs (first 10): {[str(uid) for uid in user_ids[:10]]}")
             else:
-                logger.warning(
-                    f"  ⚠️ No users found with business role ID '{role_id}' "
-                    f"in account {account_id}"
+                # Account-level (strategic, account, or unknown): Direct RoleMap matching
+                # Global roles should have department_id = NULL in role_maps
+                logger.info(
+                    f"  🌐 Account-level resolver '{resolver_type}': "
+                    f"Using direct RoleMap matching (global role)"
+                )
+                user_ids = await self.role_map_repo.get_user_ids_by_business_role_id(
+                    business_role_id=role_id,
+                    account_id=account_id,
+                    department_id=None,  # Global roles have NULL department_id
+                    workspace_id=workspace_id
                 )
 
-            return user_ids
+                if user_ids:
+                    logger.debug(f"  ✓ Found {len(user_ids)} users with global RoleMap assignment")
+                    logger.debug(f"    User IDs (first 10): {[str(uid) for uid in user_ids[:10]]}")
+                else:
+                    logger.warning(
+                        f"  ⚠️ No users found with global business role ID '{role_id}'"
+                    )
+                return user_ids
 
         except Exception as e:
             logger.error(

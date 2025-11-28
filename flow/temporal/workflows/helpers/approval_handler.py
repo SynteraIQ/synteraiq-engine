@@ -201,23 +201,29 @@ async def wait_for_approval_decision(
         if decision.decision == "approved":
             workflow.logger.info(f"✅ [APPROVAL-HANDLER] Approval received for step {step.id}")
 
-            # Save HOD project selections if provided (cross-util flow)
-            if decision.project_selections and len(decision.project_selections) > 0:
+            # Save HOD project selections for cross-util flow
+            # ALWAYS call activity if this is a cross-util flow (even if HOD cleared all selections)
+            # This ensures workflow context is updated for SPG condition evaluation
+            is_cross_util_flow = workflow_state.context.get("cross_util_request_id") is not None
+            project_selections = decision.project_selections or []
+
+            if is_cross_util_flow:
                 workflow.logger.info(
-                    f"💰 Saving HOD allocations | "
+                    f"💰 Processing HOD allocations (cross-util flow) | "
                     f"step={step.id} | "
-                    f"projects={len(decision.project_selections)} | "
-                    f"total_amount={sum(s.get('amount', 0) for s in decision.project_selections)}"
+                    f"projects={len(project_selections)} | "
+                    f"total_amount={sum(s.get('amount', 0) for s in project_selections) if project_selections else 0}"
                 )
 
                 try:
                     # Call activity to save allocations and calculate shortfall
+                    # Activity handles empty selections (sets shortfall = full requested amount)
                     allocation_result = await workflow.execute_activity(
-                        "save_hod_cross_util_allocations",
+                        "save_cross_util_allocations",
                         args=[{
                             "step_id": step.id,
                             "workflow_run_id": str(workflow_run_id),
-                            "project_selections": decision.project_selections,
+                            "project_selections": project_selections,  # Can be empty list
                             "allocated_by": str(decision.actor_id),
                             "context": workflow_state.context
                         }],
@@ -225,14 +231,15 @@ async def wait_for_approval_decision(
                         start_to_close_timeout=timedelta(seconds=60)
                     )
 
-                    # Update workflow context with shortfall info for SPG condition evaluation
+                    # Update workflow context with shortfall info for condition evaluation
+                    # Using generic names - not tied to specific step type (HOD/SPG/etc)
                     if allocation_result:
-                        workflow_state.context["shortfall_after_hod"] = allocation_result.get("remaining_shortfall", 0)
-                        workflow_state.context["hod_allocated_amount"] = allocation_result.get("total_allocated", 0)
+                        workflow_state.context["remaining_shortfall"] = allocation_result.get("remaining_shortfall", 0)
+                        workflow_state.context["total_allocated"] = allocation_result.get("total_allocated", 0)
                         if allocation_result.get("remaining_shortfall_display") is not None:
-                            workflow_state.context["shortfall_after_hod_display"] = allocation_result["remaining_shortfall_display"]
+                            workflow_state.context["remaining_shortfall_display"] = allocation_result["remaining_shortfall_display"]
                         if allocation_result.get("total_allocated_display") is not None:
-                            workflow_state.context["hod_allocated_amount_display"] = allocation_result["total_allocated_display"]
+                            workflow_state.context["total_allocated_display"] = allocation_result["total_allocated_display"]
                         if allocation_result.get("currency_unit"):
                             workflow_state.context["cross_util_currency_unit"] = allocation_result["currency_unit"]
 
@@ -242,8 +249,16 @@ async def wait_for_approval_decision(
                             f"remaining_shortfall={allocation_result.get('remaining_shortfall', 0)}"
                         )
                 except Exception as e:
-                    workflow.logger.error(f"❌ Failed to save HOD allocations: {e}")
-                    # Continue with approval even if allocation save fails (can be retried)
+                    workflow.logger.error(f"❌ Failed to save allocations: {e}")
+                    # For empty selections, still set context defaults so condition evaluation works
+                    if not project_selections:
+                        requested = workflow_state.context.get("cross_util_requested_amount", 0)
+                        workflow_state.context["remaining_shortfall"] = requested
+                        workflow_state.context["total_allocated"] = 0
+                        workflow.logger.warning(
+                            f"⚠️ Setting default shortfall context after error | "
+                            f"remaining_shortfall={requested}"
+                        )
 
             # Update step status to approved in database
             workflow.logger.info(

@@ -184,7 +184,8 @@ class CapExProposalWorkflowLifecycleHandler:
             'approved': 'approved',
             'completed': 'approved',  # Workflow passes 'completed' when all steps approved
             'rejected': 'rejected',
-            'cancelled': 'cancelled'
+            'cancelled': 'cancelled',
+            'failed': 'failed'  # Workflow failure → proposal failed (distinguishes from user-cancelled)
         }
 
         new_status = status_map.get(final_status, final_status)

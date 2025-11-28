@@ -2042,9 +2042,19 @@ class WorkflowSubmissionService(BaseService):
                 workflow_context["cross_util_requested_amount_abs"] = float(requested_amount_abs)
                 workflow_context["cross_util_requested_amount_display"] = float(requested_amount_display)
                 workflow_context["cross_util_currency_unit"] = currency_unit
+
+                # Initialize shortfall context for condition evaluation
+                # Before any allocation, remaining_shortfall = full requested amount
+                # Using generic names - not tied to specific step type (HOD/SPG/etc)
+                workflow_context["remaining_shortfall"] = float(requested_amount_abs)
+                workflow_context["remaining_shortfall_display"] = float(requested_amount_display)
+                workflow_context["total_allocated"] = 0
+                workflow_context["total_allocated_display"] = 0
+
                 logger.info(
                     f"📊 Cross-util context added: request_id={proposal.cross_util_request.id}, "
-                    f"type={proposal.cross_util_type}, amount={requested_amount_abs}"
+                    f"type={proposal.cross_util_type}, amount={requested_amount_abs}, "
+                    f"initial_shortfall={requested_amount_abs}"
                 )
 
             # Create WorkflowInput object

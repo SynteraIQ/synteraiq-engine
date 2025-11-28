@@ -146,6 +146,7 @@ PROPOSAL_STATUS_REJECTED = "rejected"
 PROPOSAL_STATUS_ON_HOLD = "on_hold"
 PROPOSAL_STATUS_CANCELLED = "cancelled"
 PROPOSAL_STATUS_WITHDRAWN = "withdrawn"
+PROPOSAL_STATUS_FAILED = "failed"
 
 ProposalStatus = Literal[
     "draft",
@@ -154,7 +155,8 @@ ProposalStatus = Literal[
     "rejected",
     "on_hold",
     "cancelled",
-    "withdrawn"
+    "withdrawn",
+    "failed"
 ]
 
 # Proposal Priority

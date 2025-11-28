@@ -415,3 +415,47 @@ class RoleMapRepository(BaseRepository[RoleMap]):
         # Extract user_id from tuples (user_id, is_primary)
         return [row[0] for row in result.all()]
 
+    async def get_users_by_membership_and_role(
+        self,
+        business_role_id: UUID,
+        department_id: UUID,
+        account_id: UUID
+    ) -> List[UUID]:
+        """
+        Find users who are department members AND have the business role.
+
+        This enables inference: "Users with HOD business role who are also
+        members of a department can approve for that department."
+
+        Unlike explicit RoleMap department assignment, this method finds users who:
+        1. Have the business role assigned (in ANY department context)
+        2. Are active members of the specified department
+
+        Args:
+            business_role_id: Business role UUID (e.g., HOD)
+            department_id: Department UUID to check membership in
+            account_id: Account UUID for scoping
+
+        Returns:
+            List of user UUIDs matching the criteria
+        """
+        from core_platform.entities.core.memberships import DepartmentMembership
+
+        stmt = (
+            select(RoleMap.user_id)
+            .join(DepartmentMembership, RoleMap.user_id == DepartmentMembership.user_id)
+            .where(
+                and_(
+                    RoleMap.business_role_id == business_role_id,
+                    RoleMap.account_id == account_id,
+                    DepartmentMembership.department_id == department_id,
+                    DepartmentMembership.status == 'active'
+                )
+            )
+        )
+        stmt = self._apply_soft_delete_filter(stmt)
+        stmt = stmt.distinct()
+
+        result = await self.session.execute(stmt)
+        return [row[0] for row in result.all()]
+
