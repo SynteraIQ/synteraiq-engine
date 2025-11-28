@@ -35,17 +35,17 @@ from core_platform.repositories.core.account import AccountRepository
 from core_platform.constants import get_currency_unit
 from core_platform.constants.finance.capex_workflow import (
     STEP_ID_TRIGGER,
-    STEP_ID_CROSS_UTIL_APPROVAL_CHAIN,
     STEP_ID_PATTERN_APPROVAL_CHAIN_LEVEL,
     STEP_ID_PATTERN_APPROVAL_LEVEL,
     STEP_NAME_TRIGGER,
-    STEP_NAME_CROSS_UTIL_CHAIN_TEMPLATE,
     ENTITY_TYPE_CAPEX_PROPOSAL,
     ENTITY_TYPE_CAPEX_PROPOSAL_LOWER,
     EXECUTION_TYPE_SEQUENTIAL,
     STRATEGY_APPROVAL_MATRIX,
-    PHASE_BUDGET_ASSEMBLY,
     WORKFLOW_TYPE_CAPEX_APPROVAL,
+    WORKFLOW_NAME_PREFIX,
+    WORKFLOW_NAME_SEPARATOR,
+    DEFAULT_MATRIX_NAME,
     DEFAULT_SUBMITTER_NAME,
     DEFAULT_UNKNOWN_USER,
 )
@@ -103,6 +103,34 @@ def _count_steps_in_items(items: List[Dict[str, Any]]) -> int:
     return total
 
 
+def _generate_workflow_name(
+    proposal_category: str,
+    proposal_id: UUID,
+    matrix_name: str,
+    prefix: str = WORKFLOW_NAME_PREFIX,
+    separator: str = WORKFLOW_NAME_SEPARATOR,
+    max_matrix_name_length: int = 20
+) -> str:
+    """
+    Generate dynamic workflow name from proposal and matrix metadata.
+
+    Args:
+        proposal_category: Proposal category (e.g., "budgeted", "unbudgeted")
+        proposal_id: Proposal UUID
+        matrix_name: Approval matrix name
+        prefix: Workflow name prefix (default: "WF")
+        separator: Separator between name parts (default: "_")
+        max_matrix_name_length: Maximum length for matrix name in workflow name
+
+    Returns:
+        Generated workflow name (e.g., "WF_BUDGETED_a1b2c3d4_Standard_Approval")
+    """
+    # Sanitize matrix name: limit length and replace special characters
+    safe_matrix_name = matrix_name[:max_matrix_name_length].replace(' ', separator).replace('-', separator)
+
+    return f"{prefix}{separator}{proposal_category.upper()}{separator}{proposal_id.hex[:8]}{separator}{safe_matrix_name}"
+
+
 class CapExWorkflowResolutionService:
     """
     Service for dynamically resolving workflows based on proposal details.
@@ -122,204 +150,6 @@ class CapExWorkflowResolutionService:
         self.user_repo = UserRepository(session)
         self.approver_service = ApproverResolutionService(session)
         self.account_repo = AccountRepository(session)
-
-    async def resolve_workflow_for_proposal(
-        self,
-        proposal: CapExProposal
-    ) -> Dict[str, Any]:
-        """
-        Complete workflow resolution for a proposal.
-
-        Steps:
-        1. Match approval matrix for the requested amount
-        2. Get approval chain
-        3. Resolve approvers for each level
-        4. If the proposal is a cross-util proposal, create a cross-utilization request
-        5. Generate workflow definition
-
-        Args:
-            proposal: CapEx proposal entity
-
-        Returns:
-            Workflow definition dict with steps and approvers
-
-        Raises:
-            BusinessException: If no matrix matches or no approvers found
-        """
-        logger.info(
-            f"Resolving workflow for proposal {proposal.id} | "
-            f"amount={proposal.amount} | "
-            f"category={proposal.category} | "
-            f"cross_util_type={proposal.cross_util_type}"
-        )
-
-        # Step 1: Use proposal's stored cross-util settings
-        # The shortfall and initiator selections were already calculated and saved during proposal creation
-        # Only budgeted proposals can use cross-utilization
-        needs_cross_util =  proposal.is_cross_util
-        budget_shortfall = Decimal('0')
-
-        # Debug logging for cross-util detection
-        logger.info(
-            f"🔍 Cross-util check | "
-            f"proposal_id={proposal.id} | "
-            f"category={proposal.category} | "
-            f"cross_util_type={proposal.cross_util_type} | "
-            f"is_cross_util={proposal.is_cross_util} | "
-            f"needs_cross_util={needs_cross_util}"
-        )
-
-        if needs_cross_util:
-            # Use proposal's stored budget_shortfall (calculated during proposal creation)
-            # This ensures consistency - no recalculation
-            budget_shortfall = proposal.budget_shortfall or Decimal('0')
-
-            logger.info(
-                f"🔄 Cross-utilization detected (using stored values) | "
-                f"type={proposal.cross_util_type} | "
-                f"shortfall={budget_shortfall} {proposal.currency} | "
-                f"aop_project={proposal.aop_project_id} | "
-                f"initiator_selections={'present' if proposal.cross_util_initiator_selections else 'none'}"
-            )
-
-        # Create CrossUtilizationRequest if needed
-        # IMPORTANT: Create cross-util request whenever cross-util is enabled,
-        # even if budget_shortfall is 0 or None (the shortfall might be covered by initiator selections)
-        cross_util_request_id = None
-        if needs_cross_util:
-            cross_util_service = CrossUtilizationService(self.session)
-
-            logger.info(
-                f"📝 Creating CrossUtilizationRequest for proposal {proposal.id} | "
-                f"needs_cross_util={needs_cross_util} | "
-                f"budget_shortfall={budget_shortfall} | "
-                f"cross_util_type={proposal.cross_util_type}"
-            )
-
-            # IMPORTANT: Use proposal.amount (requested amount) for cross-util request
-            # Approval matrices are matched based on requested amount, not budget_shortfall
-            # Cross-util is used only for filtering matrices (budgeted/unbudgeted)
-            # Convert to absolute currency using utility function (not hardcoded for India)
-            requested_amount_absolute = to_absolute(proposal.amount, proposal.currency)
-
-            logger.info(
-                f"💰 Cross-util amount conversion | "
-                f"requested_amount={proposal.amount} {proposal.currency or 'absolute'} | "
-                f"amount_absolute={requested_amount_absolute:,.2f}"
-            )
-
-            logger.info(
-                f"🔄 Creating CrossUtilizationRequest | "
-                f"proposal={proposal.id} | "
-                f"type={proposal.cross_util_type} | "
-                f"requested_amount={proposal.amount} {proposal.currency or 'absolute'} ({requested_amount_absolute:,.2f} absolute) | "
-                f"department={proposal.department_id} | "
-                f"fiscal_year={proposal.fiscal_year}"
-            )
-
-            # Use submitted_by if available, otherwise fallback to created_by
-            initiator_id = proposal.submitted_by or proposal.created_by
-
-            # Verify submitted_by is set (should be set by upper layer before workflow resolution)
-            if not proposal.submitted_by:
-                logger.warning(
-                    f"⚠️ proposal.submitted_by is not set, using created_by as fallback | "
-                    f"proposal_id={proposal.id} | created_by={proposal.created_by}"
-                )
-
-            cross_util_request = await cross_util_service.create_request(
-                account_id=proposal.account_id,
-                workspace_id=proposal.workspace_id,
-                playbook_id=proposal.playbook_id,
-                triggering_entity_type='CapExProposal',
-                triggering_entity_id=proposal.id,
-                requesting_entity_type='Department',
-                requesting_entity_id=proposal.department_id,
-                fiscal_year=proposal.fiscal_year,
-                request_type=proposal.cross_util_type,  # 'internal' or 'external'
-                requested_amount=requested_amount_absolute,  # ✅ Absolute currency
-                justification=proposal.justification or f"Budget shortfall for proposal {proposal.proposal_no}",
-                initiated_by=initiator_id,
-                requesting_department_id=proposal.department_id  # Same as requesting_entity_id for department requests
-            )
-            cross_util_request_id = cross_util_request.id
-            logger.info(
-                f"✅ Created CrossUtilizationRequest {cross_util_request_id} | "
-                f"shortfall={budget_shortfall} | type={proposal.cross_util_type}"
-            )
-
-        # Step 2: Match approval matrix (single matrix for all proposals)
-        logger.info(f"🔍 Matching approval matrix...")
-        logger.info(f"   Proposal: {proposal.id} | Amount: {proposal.amount} | Category: {proposal.category}")
-        if needs_cross_util:
-            logger.info(f"   Cross-util type: {proposal.cross_util_type} | Shortfall: {budget_shortfall}")
-
-        # Match approval matrix based on requested amount
-        # Cross-util flag is used only for filtering matrices (budgeted/unbudgeted)
-        matrix = await self._match_approval_matrix(proposal, is_cross_util=needs_cross_util)
-
-        if matrix:
-            logger.info(f"✅ APPROVAL matrix matched: {matrix.name} (id={matrix.id})")
-            logger.info(f"   Priority: {matrix.priority} | Levels: {len(matrix.approval_levels)}")
-        else:
-            logger.error(f"❌ NO APPROVAL matrix matched!")
-
-        logger.info(f"🎯 Primary matrix for validation: {matrix.name if matrix else 'None'}")
-
-        if not matrix:
-            # For ANY proposal (external cross-util or not), approval matrix is required
-            # Matrix matching is always based on requested amount (proposal.amount)
-            formatted_amount = format_currency(Decimal(str(proposal.amount)), proposal.currency or 'Lacs')
-            logger.error(
-                f"❌ NO APPROVAL MATRIX MATCHED | "
-                f"proposal={proposal.id} | "
-                f"amount={formatted_amount} | "
-                f"category={proposal.category} | "
-                f"is_cross_util={needs_cross_util} | "
-                f"requires_cross_util={needs_cross_util} | "
-                f"workspace={proposal.workspace_id}"
-            )
-            raise BusinessException(
-                message=(
-                    f"No approval matrix configured for proposals with amount {formatted_amount} {proposal.currency} "
-                    f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
-                ),
-                code="NO_APPROVAL_MATRIX"
-            )
-        else:
-            formatted_amount = format_currency(Decimal(str(proposal.amount)), proposal.currency or 'Lacs')
-            logger.info(
-                f"✅ APPROVAL MATRIX MATCHED | "
-                f"matrix_id={matrix.id} | "
-                f"matrix_name={matrix.name} | "
-                f"priority={matrix.priority} | "
-                f"approval_levels={len(matrix.approval_levels)} | "
-                f"amount_matched={formatted_amount}"
-            )
-
-            # Step 3: Check approval levels from JSON
-            # Validation: Matrix must have approval levels to generate workflow steps
-            if not matrix.approval_levels:
-                logger.error(f"Approval matrix '{matrix.name}' has no approval levels configured")
-                raise BusinessException(
-                    message=f"Approval matrix '{matrix.name}' has no approval levels configured. Please configure approval levels.",
-                    code="NO_APPROVAL_LEVELS"
-                )
-
-            logger.info(f"Using {len(matrix.approval_levels)} approval levels from matrix JSON")
-
-        # Step 4: Generate workflow definition (approval steps are resolved inside based on cross-util vs regular)
-        workflow_def = await self._generate_workflow_definition(
-            proposal=proposal,
-            matrix=matrix,
-            is_cross_util=needs_cross_util,
-            budget_shortfall=budget_shortfall,
-            cross_util_request_id=cross_util_request_id
-        )
-
-        logger.info(f"✅ Workflow resolved | cross_util={needs_cross_util}")
-
-        return workflow_def
 
     async def _match_approval_matrix(
         self,
@@ -620,236 +450,6 @@ class CapExWorkflowResolutionService:
             "shortfall": shortfall
         }
 
-    async def _generate_workflow_definition(
-        self,
-        proposal: CapExProposal,
-        matrix: ApprovalMatrix,
-        is_cross_util: bool = False,
-        budget_shortfall: Decimal = Decimal('0'),
-        cross_util_request_id: Optional[UUID] = None
-    ) -> Dict[str, Any]:
-        """
-        Generate complete workflow definition for Temporal execution.
-
-        For cross-util proposals, generates 5-step workflow:
-        1. Trigger step (proposal submitted)
-        2. HOD approval + budget allocation
-        3. SPG intervention (conditional)
-        4. Donor HOD approvals (parallel, conditional)
-        5. Regular proposal approval chain (GM/VP/CEO)
-
-        For regular proposals, generates 2-step workflow:
-        1. Trigger step (proposal submitted)
-        2. Regular proposal approval chain
-        3. Placeholder for dynamic donor HOD steps (external only)
-        4. Main proposal approval chain
-
-        Returns:
-            Workflow definition dict ready for Temporal
-        """
-        steps = []
-
-        # Step 0: Trigger Step (will be auto-completed by workflow)
-        # Get submitter details for trigger step
-        submitter = None
-        submitter_name = DEFAULT_SUBMITTER_NAME
-        submitter_email = None
-        initiator_id = proposal.submitted_by or proposal.created_by
-
-        # Fetch submitter with fallback
-        if proposal.submitted_by:
-            submitter = await self.user_repo.get_by_id(proposal.submitted_by)
-            if not submitter:
-                logger.warning(
-                    f"Submitter {proposal.submitted_by} not found, will try creator"
-                )
-
-        if not submitter and proposal.created_by:
-            # Fallback to creator if submitter not found or is None
-            submitter = await self.user_repo.get_by_id(proposal.created_by)
-            logger.info(f"Using creator {proposal.created_by} as initiator")
-
-        if submitter:
-            submitter_name = f"{submitter.first_name} {submitter.last_name}".strip()
-            submitter_email = submitter.email
-            if not submitter_name or submitter_name == "":
-                submitter_name = submitter.email or DEFAULT_UNKNOWN_USER
-        else:
-            logger.error(f"Could not find user {initiator_id} for trigger step")
-            submitter_name = DEFAULT_UNKNOWN_USER
-
-        # Create typed trigger step (Pydantic validates)
-        trigger_step = TriggerStep(
-            id=STEP_ID_TRIGGER,
-            name=STEP_NAME_TRIGGER,
-
-            # ✅ Polymorphic assignment (auto-set by validator from initiator_id)
-            assignment=UserAssignment(users=[initiator_id]),
-
-            # Entity context
-            entity_type=ENTITY_TYPE_CAPEX_PROPOSAL,
-            entity_id=proposal.id,
-            entity_number=proposal.proposal_no,
-            entity_name=proposal.name,
-
-            # Initiator details
-            initiator_id=initiator_id,
-            initiator_name=submitter_name,
-            initiator_email=submitter_email,
-
-            # Trigger details
-            triggered_at=proposal.submitted_at or datetime.now(timezone.utc),
-
-            # Metadata (entity-specific)
-            metadata={
-                "proposal_no": proposal.proposal_no,
-                "amount": float(proposal.amount),
-                "category": proposal.category,
-                "priority": proposal.priority
-            }
-        )
-
-        # Convert to dict and ensure JSON serializable (UUIDs → strings, exclude computed properties)
-        trigger_step_dict = trigger_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action'})
-        steps.append(_ensure_json_serializable(trigger_step_dict))
-        logger.info(f"✅ Step 1 added: TriggerStep (Proposal Submitted)")
-
-        # Create approval chain steps based on proposal type
-        logger.info(f"🏗️ BUILDING APPROVAL CHAINS...")
-        logger.info(f"   is_cross_util={is_cross_util}")
-        logger.info(f"   matrix={'✅ ' + matrix.name if matrix else '❌ None'}")
-
-        if is_cross_util and matrix:
-            # For cross-util proposals: Create cross-util approval chain (HOD/SPG/Donor HOD)
-            logger.info(f"🔧 Creating Cross-Util Approval Chain...")
-            logger.info(f"   Matrix: {matrix.name} (id={matrix.id})")
-            logger.info(f"   Approval levels: {len(matrix.approval_levels)}")
-
-            cross_util_strategy_config = {
-                "cross_util_type": proposal.cross_util_type,
-                "cross_util_request_id": str(cross_util_request_id) if cross_util_request_id else None,
-                "shortfall_amount": float(budget_shortfall),
-                "required_amount": float(proposal.amount),
-                "department_id": str(proposal.department_id) if proposal.department_id else None,
-                "fiscal_year": proposal.fiscal_year,
-                "initiator_selections": proposal.cross_util_initiator_selections if proposal.cross_util_initiator_selections else None
-            }
-
-            # Calculate next level and sequence dynamically from steps list
-            next_level = len(steps) + 1
-            next_sequence = len(steps) + 1
-
-            cross_util_chain_step = ApprovalChainStep(
-                id=STEP_ID_CROSS_UTIL_APPROVAL_CHAIN,
-                name=STEP_NAME_CROSS_UTIL_CHAIN_TEMPLATE.format(cross_util_type=proposal.cross_util_type),
-                type="approval_chain",
-                execution_type=EXECUTION_TYPE_SEQUENTIAL,
-                steps=[],  # Will be populated at runtime
-                strategy=STRATEGY_APPROVAL_MATRIX,
-                expansion_config=cross_util_strategy_config,
-                level=next_level,
-                sequence=next_sequence,
-                metadata={
-                    "matrix_id": str(matrix.id),
-                    "matrix_name": matrix.name,
-                    "expected_levels": len(matrix.approval_levels),
-                    "is_cross_util": True,
-                    "phase": PHASE_BUDGET_ASSEMBLY
-                }
-            )
-
-            cross_util_chain_dict = cross_util_chain_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action', 'is_dynamic'})
-            cross_util_chain_dict = _ensure_json_serializable(cross_util_chain_dict)
-            steps.append(cross_util_chain_dict)
-            logger.info(f"✅ Step 2 added: Cross-Util ApprovalChainStep")
-            logger.info(f"   - ID: cross_util_approval_chain")
-            logger.info(f"   - Matrix ID in metadata: {matrix.id}")
-
-        # Add regular proposal approval chain/steps
-        if matrix:
-            logger.info(f"🔧 Processing approval matrix for regular approval steps...")
-            logger.info(f"   Matrix: {matrix.name} (id={matrix.id})")
-            logger.info(f"   Approval levels: {len(matrix.approval_levels)}")
-
-            regular_steps = await self._resolve_approval_steps(
-                approval_levels=matrix.approval_levels,
-                proposal=proposal,
-                matrix=matrix,
-                is_cross_util=False
-            )
-
-            steps.extend(regular_steps)
-            logger.info(f"✅ Added {len(regular_steps)} regular approval step(s)")
-        elif is_cross_util and not matrix:
-            logger.error(f"❌ PROBLEM: is_cross_util=True but matrix is None!")
-            logger.error(f"   This means approval matrix matching failed earlier.")
-        elif not is_cross_util and not matrix:
-            logger.error(f"❌ CRITICAL: Regular proposal has no matching approval matrix!")
-
-        # Log final workflow structure
-        logger.info(f"")
-        logger.info(f"{'='*80}")
-        logger.info(f"📋 WORKFLOW DEFINITION SUMMARY")
-        logger.info(f"{'='*80}")
-        logger.info(f"Total workflow items: {len(steps)}")
-        logger.info(f"Needs cross-util: {is_cross_util}")
-        logger.info(f"")
-        for idx, step in enumerate(steps, 1):
-            step_type = step.get('type', 'unknown')
-            step_name = step.get('name', 'Unknown')
-            step_id = step.get('id', 'unknown')
-            logger.info(f"  [{idx}] {step_type.upper()}: {step_name}")
-            logger.info(f"      ID: {step_id}")
-            if 'metadata' in step and 'matrix_id' in step['metadata']:
-                logger.info(f"      Matrix ID: {step['metadata']['matrix_id']}")
-                logger.info(f"      Matrix Name: {step['metadata'].get('matrix_name', 'Unknown')}")
-                logger.info(f"      Phase: {step['metadata'].get('phase', 'N/A')}")
-        logger.info(f"")
-        logger.info(f"Matrix Usage:")
-        logger.info(f"  Approval matrix: {matrix.name if matrix else '❌ None'}")
-        logger.info(f"{'='*80}")
-
-        # NOTE:
-        # - If approval matrix has resolver="donors": ApprovalChainStep is created (expands at runtime)
-        # - Otherwise: Concrete ApprovalStep instances are created DIRECTLY in workflow definition
-        # - For ApprovalChainStep instances: Individual approval steps will be created at RUNTIME by ApprovalChainExecutor
-        #   The executor will:
-        #   1. Load the approval matrix based on metadata.matrix_id
-        #   2. Create individual ApprovalStep instances for each level in the matrix
-        #   3. Execute them according to execution_type (sequential/parallel)
-        #   4. Apply conditional logic based on level configuration (e.g., "when": "shortfall_exists")
-
-        # Generate complete workflow definition
-        # Decision based on resolver in approval levels:
-        # - resolver="donors" → ApprovalChainStep (dynamic expansion at runtime)
-        # - Other resolvers → Concrete ApprovalStep instances (created directly)
-        workflow_def = {
-            "workflow_type": WORKFLOW_TYPE_CAPEX_APPROVAL,
-            "entity_type": ENTITY_TYPE_CAPEX_PROPOSAL_LOWER,
-            "entity_id": str(proposal.id),
-            "proposal_id": str(proposal.id),
-            "proposal_no": proposal.proposal_no,
-            "proposal_name": proposal.name,
-            "proposal_amount": float(proposal.amount),
-            "proposal_category": proposal.category,
-
-            # Workflow items: list of steps in execution order
-            "items": steps,
-
-            # Matrix information
-            "is_cross_util": is_cross_util,
-            "matrix_id": str(matrix.id) if matrix else None,
-            "matrix_name": matrix.name if matrix else None,
-
-            # Approval chain expansion metadata
-            "approval_expansion_strategy": "approval_matrix",
-            "total_workflow_steps": len(steps),
-            "approval_levels": len(matrix.approval_levels) if matrix else 0,
-            "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in steps if step.get("type") == "approval") if steps else 0
-        }
-
-        return workflow_def
-
     async def create_workflow_definition_for_proposal(
         self,
         proposal: CapExProposal,
@@ -860,15 +460,13 @@ class CapExWorkflowResolutionService:
         """
         Create complete WorkflowDefinition entity for proposal.
 
-        This is the new method that wraps resolve_workflow_for_proposal()
-        and returns a WorkflowDefinition entity instead of a Dict.
-
-        Steps:
-        1. Call existing resolve_workflow_for_proposal() for business logic
-        2. Generate dynamic workflow name from metadata
-        3. Create WorkflowDefinition entity
-        4. Add to session (FastAPI handles commit)
-        5. Return WorkflowDefinition entity
+        Simplified single method that:
+        1. Creates CrossUtilizationRequest if cross-util proposal
+        2. Matches approval matrix
+        3. Creates trigger step
+        4. Reads approval steps from matrix
+        5. Creates WorkflowDefinition entity
+        6. Returns entity
 
         Args:
             proposal: CapEx proposal entity
@@ -881,70 +479,180 @@ class CapExWorkflowResolutionService:
 
         Raises:
             BusinessException: If no approval matrix matches or no approvers found
-
-        Note:
-            Does NOT update proposal status or lock - those happen in activity
-            callbacks when workflow executor starts processing.
         """
         logger.info(
             f"Creating workflow definition for proposal {proposal.id} | "
             f"amount={proposal.amount} | category={proposal.category}"
         )
 
-        # 1. Use existing business logic to resolve complete workflow
-        workflow_dict = await self.resolve_workflow_for_proposal(proposal)
+        steps = []
+        is_cross_util = proposal.is_cross_util
 
-        # Ensure entire workflow dict is JSON serializable (UUIDs → strings)
-        workflow_dict = _ensure_json_serializable(workflow_dict)
+        # Step 1: Create CrossUtilizationRequest if needed
+        cross_util_request_id = None
+        if is_cross_util:
+            cross_util_service = CrossUtilizationService(self.session)
+            budget_shortfall = proposal.budget_shortfall or Decimal('0')
 
-        # Count steps from items (can be Steps or StepGroups)
-        total_steps = _count_steps_in_items(workflow_dict.get('items', []))
+            logger.info(
+                f"📝 Creating CrossUtilizationRequest for proposal {proposal.id} | "
+                f"type={proposal.cross_util_type} | shortfall={budget_shortfall}"
+            )
 
-        logger.info(
-            f"🔧 Workflow Definition Generated | "
-            f"proposal={proposal.id} | "
-            f"workflow_type={workflow_dict.get('workflow_type')} | "
-            f"matrix={workflow_dict.get('matched_matrix_name')} | "
-            f"total_steps={total_steps} | "
-            f"is_cross_util={workflow_dict.get('is_cross_util', False)} | "
-            f"approval_levels={workflow_dict.get('total_approval_levels', 0)}"
+            requested_amount_absolute = to_absolute(proposal.amount, proposal.currency)
+            initiator_id = proposal.submitted_by or proposal.created_by
+
+            if not proposal.submitted_by:
+                logger.warning(
+                    f"⚠️ proposal.submitted_by is not set, using created_by as fallback | "
+                    f"proposal_id={proposal.id}"
+                )
+
+            cross_util_request = await cross_util_service.create_request(
+                account_id=proposal.account_id,
+                workspace_id=proposal.workspace_id,
+                playbook_id=proposal.playbook_id,
+                triggering_entity_type='CapExProposal',
+                triggering_entity_id=proposal.id,
+                requesting_entity_type='Department',
+                requesting_entity_id=proposal.department_id,
+                fiscal_year=proposal.fiscal_year,
+                request_type=proposal.cross_util_type,
+                requested_amount=requested_amount_absolute,
+                justification=proposal.justification or f"Budget shortfall for proposal {proposal.proposal_no}",
+                initiated_by=initiator_id,
+                requesting_department_id=proposal.department_id
+            )
+            cross_util_request_id = cross_util_request.id
+            logger.info(f"✅ Created CrossUtilizationRequest {cross_util_request_id}")
+
+        # Step 2: Match approval matrix
+        logger.info(f"🔍 Matching approval matrix...")
+        matrix = await self._match_approval_matrix(proposal, is_cross_util=is_cross_util)
+
+        if not matrix:
+            formatted_amount = format_currency(Decimal(str(proposal.amount)), proposal.currency or 'Lacs')
+            raise BusinessException(
+                message=(
+                    f"No approval matrix configured for proposals with amount {formatted_amount} {proposal.currency} "
+                    f"and category '{proposal.category}'. Please configure an approval matrix for this workspace."
+                ),
+                code="NO_APPROVAL_MATRIX"
+            )
+
+        logger.info(f"✅ Matched approval matrix: {matrix.name} (id={matrix.id})")
+
+        if not matrix.approval_levels:
+            raise BusinessException(
+                message=f"Approval matrix '{matrix.name}' has no approval levels configured. Please configure approval levels.",
+                code="NO_APPROVAL_LEVELS"
+            )
+
+        # Step 3: Create trigger step
+        initiator_id = proposal.submitted_by or proposal.created_by
+        submitter = None
+        submitter_name = DEFAULT_SUBMITTER_NAME
+        submitter_email = None
+
+        if proposal.submitted_by:
+            submitter = await self.user_repo.get_by_id(proposal.submitted_by)
+
+        if not submitter and proposal.created_by:
+            submitter = await self.user_repo.get_by_id(proposal.created_by)
+
+        if submitter:
+            submitter_name = f"{submitter.first_name} {submitter.last_name}".strip()
+            submitter_email = submitter.email
+            if not submitter_name:
+                submitter_name = submitter.email or DEFAULT_UNKNOWN_USER
+        else:
+            logger.warning(f"Could not find user {initiator_id} for trigger step")
+            submitter_name = DEFAULT_UNKNOWN_USER
+
+        trigger_step = TriggerStep(
+            id=STEP_ID_TRIGGER,
+            name=STEP_NAME_TRIGGER,
+            assignment=UserAssignment(users=[initiator_id]),
+            entity_type=ENTITY_TYPE_CAPEX_PROPOSAL,
+            entity_id=proposal.id,
+            entity_number=proposal.proposal_no,
+            entity_name=proposal.name,
+            initiator_id=initiator_id,
+            initiator_name=submitter_name,
+            initiator_email=submitter_email,
+            triggered_at=proposal.submitted_at or datetime.now(timezone.utc),
+            metadata={
+                "proposal_no": proposal.proposal_no,
+                "amount": float(proposal.amount),
+                "category": proposal.category,
+                "priority": proposal.priority
+            }
         )
 
-        # 2. Generate dynamic workflow name from metadata (not hardcoded)
-        matrix_name = workflow_dict.get('matched_matrix_name', 'Unknown_Matrix')
-        # Sanitize matrix name for use in workflow name
-        safe_matrix_name = matrix_name[:20].replace(' ', '_').replace('-', '_')
-        workflow_name = f"WF_{proposal.category.upper()}_{proposal.id.hex[:8]}_{safe_matrix_name}"
+        trigger_step_dict = trigger_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action'})
+        steps.append(_ensure_json_serializable(trigger_step_dict))
+        logger.info(f"✅ Added trigger step")
 
-        logger.info(f"Generated workflow name: {workflow_name}")
+        # Step 4: Read approval steps from matrix
+        logger.info(f"🔧 Reading approval steps from matrix...")
+        approval_steps = await self._resolve_approval_steps(
+            approval_levels=matrix.approval_levels,
+            proposal=proposal,
+            matrix=matrix,
+            is_cross_util=is_cross_util
+        )
 
-        # 3. Create WorkflowDefinition entity
+        steps.extend(approval_steps)
+        logger.info(f"✅ Added {len(approval_steps)} approval step(s) from matrix")
+
+        # Step 5: Create workflow definition dict
+        workflow_dict = {
+            "workflow_type": WORKFLOW_TYPE_CAPEX_APPROVAL,
+            "entity_type": ENTITY_TYPE_CAPEX_PROPOSAL_LOWER,
+            "entity_id": str(proposal.id),
+            "proposal_id": str(proposal.id),
+            "proposal_no": proposal.proposal_no,
+            "proposal_name": proposal.name,
+            "proposal_amount": float(proposal.amount),
+            "proposal_category": proposal.category,
+            "items": steps,
+            "is_cross_util": is_cross_util,
+            "matrix_id": str(matrix.id),
+            "matrix_name": matrix.name,
+            "approval_expansion_strategy": STRATEGY_APPROVAL_MATRIX,
+            "total_workflow_steps": len(steps),
+            "approval_levels": len(matrix.approval_levels),
+            "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in steps if step.get("type") == "approval") if steps else 0
+        }
+
+        workflow_dict = _ensure_json_serializable(workflow_dict)
+
+        # Step 6: Generate workflow name and create entity
+        workflow_name = _generate_workflow_name(
+            proposal_category=proposal.category,
+            proposal_id=proposal.id,
+            matrix_name=matrix.name
+        )
+
         workflow_def = WorkflowDefinition(
             id=uuid4(),
             account_id=account_id,
             workspace_id=workspace_id,
             name=workflow_name,
-            description=workflow_dict.get(
-                'description',
-                f"Auto-generated workflow for {proposal.category} proposal (Matrix: {matrix_name})"
-            ),
+            description=f"Workflow for {proposal.category} proposal (Approval Matrix: {matrix.name})",
             workflow_type=WORKFLOW_TYPE_CAPEX_APPROVAL,
-            definition=workflow_dict,  # Full workflow definition with all business logic applied
+            definition=workflow_dict,
             is_active=True,
             created_by=current_user_id,
             updated_by=current_user_id
         )
 
-        # 4. Add to session (FastAPI dependency injection handles commit)
         self.session.add(workflow_def)
 
         logger.info(
             f"✅ Created workflow definition: {workflow_def.id} | "
-            f"name={workflow_name} | "
-            f"matrix={matrix_name} | "
-            f"steps={total_steps}"
+            f"name={workflow_name} | matrix={matrix.name} | steps={len(steps)}"
         )
 
-        # 5. Return entity (ready to use)
         return workflow_def
 
