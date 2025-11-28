@@ -122,6 +122,26 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         import logging
         logger = logging.getLogger(__name__)
 
+        # STEP 1: Filter by requires_cross_util FIRST (before category)
+        # If matrix specifies requires_cross_util, it must match proposal's cross-util status
+        if "requires_cross_util" in matrix_conditions:
+            expected_requires_cross = matrix_conditions["requires_cross_util"]
+            proposal_requires_cross = proposal_conditions.get("requires_cross_util", False)
+            if proposal_requires_cross != expected_requires_cross:
+                logger.info(f"  ❌ requires_cross_util: {proposal_requires_cross} != {expected_requires_cross} [FAST FAIL - CROSS-UTIL FILTER]")
+                return False
+            logger.info(f"  ✅ requires_cross_util: {proposal_requires_cross} == {expected_requires_cross} [CROSS-UTIL FILTER PASSED]")
+        # If matrix doesn't specify requires_cross_util, it matches both cross-util and regular proposals
+
+        # STEP 2: Check category (after cross-util filter)
+        if "category" in matrix_conditions:
+            expected_category = matrix_conditions["category"]
+            proposal_category = proposal_conditions.get("category")
+            if proposal_category != expected_category:
+                logger.info(f"  ❌ category: {proposal_category} != {expected_category} [FAST FAIL - CATEGORY FILTER]")
+                return False
+            logger.info(f"  ✅ category: {proposal_category} == {expected_category} [CATEGORY FILTER PASSED]")
+
         # Legacy quick check for is_budgeted (older matrices)
         if "is_budgeted" in matrix_conditions:
             expected_is_budgeted = matrix_conditions["is_budgeted"]
@@ -131,10 +151,10 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
                 return False
             logger.info(f"  ✅ is_budgeted: {proposal_is_budgeted} == {expected_is_budgeted}")
 
-        # Then check other conditions (amount ranges, department_id, etc.)
+        # Then check other conditions (amount ranges, department_id, cross_util_type, etc.)
         for key, expected_value in matrix_conditions.items():
-            # Skip is_budgeted (already checked above)
-            if key == "is_budgeted":
+            # Skip already-checked conditions
+            if key in ["is_budgeted", "requires_cross_util", "category"]:
                 continue
             if key == "workflow_type":
                 # Backward compatibility: treat workflow_type flag as requires_cross_util
@@ -146,6 +166,7 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
                 continue
 
             # Handle range conditions (amounts in account currency unit)
+            # amount_min is inclusive (>=), amount_max is exclusive (<) to avoid boundary overlaps
             if key == "amount_min":
                 proposal_amount = proposal_conditions.get("amount", 0)
                 if proposal_amount < expected_value:
@@ -154,10 +175,10 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
                 logger.info(f"  ✅ amount {proposal_amount} >= amount_min {expected_value}")
             elif key == "amount_max":
                 proposal_amount = proposal_conditions.get("amount", 0)
-                if proposal_amount > expected_value:
-                    logger.info(f"  ❌ amount {proposal_amount} > amount_max {expected_value}")
+                if proposal_amount >= expected_value:
+                    logger.info(f"  ❌ amount {proposal_amount} >= amount_max {expected_value} (exclusive)")
                     return False
-                logger.info(f"  ✅ amount {proposal_amount} <= amount_max {expected_value}")
+                logger.info(f"  ✅ amount {proposal_amount} < amount_max {expected_value}")
             # Handle exact match conditions
             # IMPORTANT: Only check if matrix specifies this condition
             # If matrix doesn't have cross_util_type, it matches both regular AND cross-util proposals

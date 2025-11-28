@@ -29,7 +29,11 @@ from core_platform.entities.workflow.steps import (
 )
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
 from core_platform.utils.logging import get_logger
-from core_platform.utils.currency_utils import format_currency
+from core_platform.utils.currency_utils import format_currency, to_absolute
+from core_platform.services.finance.capex.budget import CrossUtilizationService
+from core_platform.repositories.core.account import AccountRepository
+from core_platform.constants import get_currency_unit
+
 
 logger = get_logger(__name__)
 
@@ -101,6 +105,7 @@ class CapExWorkflowResolutionService:
         self.business_role_repo = BusinessRoleRepository(session)
         self.user_repo = UserRepository(session)
         self.approver_service = ApproverResolutionService(session)
+        self.account_repo = AccountRepository(session)
 
     async def resolve_workflow_for_proposal(
         self,
@@ -110,10 +115,10 @@ class CapExWorkflowResolutionService:
         Complete workflow resolution for a proposal.
 
         Steps:
-        1. Match approval matrix
+        1. Match approval matrix for the requested amount
         2. Get approval chain
         3. Resolve approvers for each level
-        4. Check budget availability
+        4. If the proposal is a cross-util proposal, create a cross-utilization request
         5. Generate workflow definition
 
         Args:
@@ -135,7 +140,7 @@ class CapExWorkflowResolutionService:
         # Step 1: Use proposal's stored cross-util settings
         # The shortfall and initiator selections were already calculated and saved during proposal creation
         # Only budgeted proposals can use cross-utilization
-        needs_cross_util = proposal.category == 'budgeted' and proposal.is_cross_util
+        needs_cross_util =  proposal.is_cross_util
         budget_shortfall = Decimal('0')
 
         # Debug logging for cross-util detection
@@ -161,155 +166,101 @@ class CapExWorkflowResolutionService:
                 f"initiator_selections={'present' if proposal.cross_util_initiator_selections else 'none'}"
             )
 
-            logger.info(
-                f"💰 Using Stored Budget Values | "
-                f"proposal={proposal.id} | "
-                f"required={proposal.amount} {proposal.currency} | "
-                f"shortfall={budget_shortfall} {proposal.currency} | "
-                f"is_cross_util={needs_cross_util} | "
-                f"cross_util_type={proposal.cross_util_type}"
-            )
-
-        # Create CrossUtilizationRequest if needed and doesn't exist
+        # Create CrossUtilizationRequest if needed
         # IMPORTANT: Create cross-util request whenever cross-util is enabled,
         # even if budget_shortfall is 0 or None (the shortfall might be covered by initiator selections)
         cross_util_request_id = None
         if needs_cross_util:
-            from ..budget import CrossUtilizationService
-
             cross_util_service = CrossUtilizationService(self.session)
 
-            # Check if request already exists
-            existing_request_id = await cross_util_service.get_request_id_by_triggering_entity(
-                triggering_entity_type='CapExProposal',
-                triggering_entity_id=proposal.id
+            logger.info(
+                f"📝 Creating CrossUtilizationRequest for proposal {proposal.id} | "
+                f"needs_cross_util={needs_cross_util} | "
+                f"budget_shortfall={budget_shortfall} | "
+                f"cross_util_type={proposal.cross_util_type}"
             )
 
-            if existing_request_id:
-                cross_util_request_id = existing_request_id
-                logger.info(f"✅ Found existing CrossUtilizationRequest: {cross_util_request_id}")
-            else:
-                # Create new CrossUtilizationRequest
-                logger.info(
-                    f"📝 Creating CrossUtilizationRequest for proposal {proposal.id} | "
-                    f"needs_cross_util={needs_cross_util} | "
-                    f"budget_shortfall={budget_shortfall} | "
-                    f"cross_util_type={proposal.cross_util_type}"
+            # IMPORTANT: Use proposal.amount (requested amount) for cross-util request
+            # Approval matrices are matched based on requested amount, not budget_shortfall
+            # Cross-util is used only for filtering matrices (budgeted/unbudgeted)
+            # Convert to absolute currency using utility function (not hardcoded for India)
+            requested_amount_absolute = to_absolute(proposal.amount, proposal.currency)
+
+            logger.info(
+                f"💰 Cross-util amount conversion | "
+                f"requested_amount={proposal.amount} {proposal.currency or 'absolute'} | "
+                f"amount_absolute={requested_amount_absolute:,.2f}"
+            )
+
+            logger.info(
+                f"🔄 Creating CrossUtilizationRequest | "
+                f"proposal={proposal.id} | "
+                f"type={proposal.cross_util_type} | "
+                f"requested_amount={proposal.amount} {proposal.currency or 'absolute'} ({requested_amount_absolute:,.2f} absolute) | "
+                f"department={proposal.department_id} | "
+                f"fiscal_year={proposal.fiscal_year}"
+            )
+
+            # Use submitted_by if available, otherwise fallback to created_by
+            initiator_id = proposal.submitted_by or proposal.created_by
+
+            # Verify submitted_by is set (should be set by upper layer before workflow resolution)
+            if not proposal.submitted_by:
+                logger.warning(
+                    f"⚠️ proposal.submitted_by is not set, using created_by as fallback | "
+                    f"proposal_id={proposal.id} | created_by={proposal.created_by}"
                 )
 
-                # Validate required fields
-                if not proposal.department_id:
-                    logger.error("Cannot create CrossUtilizationRequest: proposal has no department_id")
-                    raise BusinessException(
-                        message="Proposal must be linked to a department for cross-utilization",
-                        code="MISSING_DEPARTMENT"
-                    )
+            cross_util_request = await cross_util_service.create_request(
+                account_id=proposal.account_id,
+                workspace_id=proposal.workspace_id,
+                playbook_id=proposal.playbook_id,
+                triggering_entity_type='CapExProposal',
+                triggering_entity_id=proposal.id,
+                requesting_entity_type='Department',
+                requesting_entity_id=proposal.department_id,
+                fiscal_year=proposal.fiscal_year,
+                request_type=proposal.cross_util_type,  # 'internal' or 'external'
+                requested_amount=requested_amount_absolute,  # ✅ Absolute currency
+                justification=proposal.justification or f"Budget shortfall for proposal {proposal.proposal_no}",
+                initiated_by=initiator_id,
+                requesting_department_id=proposal.department_id  # Same as requesting_entity_id for department requests
+            )
+            cross_util_request_id = cross_util_request.id
+            logger.info(
+                f"✅ Created CrossUtilizationRequest {cross_util_request_id} | "
+                f"shortfall={budget_shortfall} | type={proposal.cross_util_type}"
+            )
 
-                if not proposal.submitted_by:
-                    logger.error("Cannot create CrossUtilizationRequest: proposal has no submitted_by")
-                    raise BusinessException(
-                        message="Proposal must be submitted by a user",
-                        code="MISSING_SUBMITTER"
-                    )
-
-                # IMPORTANT: Convert budget_shortfall from display units (Lacs) to absolute rupees
-                # budget_shortfall is stored in display units (same as proposal.amount)
-                # But CrossUtilizationRequest.requested_amount must be in absolute rupees
-                # (consistent with BudgetAllocation.allocated_amount and CrossUtilizationAllocation.allocated_amount)
-                # Use budget_shortfall if > 0, otherwise use proposal.amount (for cases where shortfall not calculated yet)
-                proposal_currency = proposal.currency or 'Lacs'
-                amount_to_use = budget_shortfall if budget_shortfall and budget_shortfall > 0 else proposal.amount
-                requested_amount_rupees = self._convert_to_absolute_rupees(amount_to_use, proposal_currency)
-
-                logger.info(
-                    f"💰 Cross-util amount conversion | "
-                    f"amount_display={amount_to_use} {proposal_currency} | "
-                    f"amount_rupees={requested_amount_rupees:,.2f} | "
-                    f"shortfall_used={budget_shortfall > 0 if budget_shortfall else False}"
-                )
-
-                logger.info(
-                    f"🔄 Creating CrossUtilizationRequest | "
-                    f"proposal={proposal.id} | "
-                    f"type={proposal.cross_util_type} | "
-                    f"budget_shortfall={budget_shortfall} {proposal_currency} | "
-                    f"requested_amount={amount_to_use} {proposal_currency} ({requested_amount_rupees:,.2f} rupees) | "
-                    f"department={proposal.department_id} | "
-                    f"fiscal_year={proposal.fiscal_year}"
-                )
-
-                cross_util_request = await cross_util_service.create_request(
-                    account_id=proposal.account_id,
-                    workspace_id=proposal.workspace_id,
-                    playbook_id=proposal.playbook_id,
-                    triggering_entity_type='CapExProposal',
-                    triggering_entity_id=proposal.id,
-                    requesting_entity_type='Department',
-                    requesting_entity_id=proposal.department_id,
-                    fiscal_year=proposal.fiscal_year,
-                    request_type=proposal.cross_util_type,  # 'internal' or 'external'
-                    requested_amount=requested_amount_rupees,  # ✅ Absolute rupees
-                    justification=proposal.justification or f"Budget shortfall for proposal {proposal.proposal_no}",
-                    initiated_by=proposal.submitted_by,
-                    requesting_department_id=proposal.department_id  # Same as requesting_entity_id for department requests
-                )
-                cross_util_request_id = cross_util_request.id
-                logger.info(
-                    f"✅ Created CrossUtilizationRequest {cross_util_request_id} | "
-                    f"shortfall={budget_shortfall} | type={proposal.cross_util_type}"
-                )
-
-        # Step 2: Match approval matrices
-        # Simplified: Always match both cross-util (if needed) and regular matrices
-        cross_util_matrix = None
-        regular_matrix = None
-
+        # Step 2: Match approval matrix (single matrix for all proposals)
+        logger.info(f"🔍 Matching approval matrix...")
+        logger.info(f"   Proposal: {proposal.id} | Amount: {proposal.amount} | Category: {proposal.category}")
         if needs_cross_util:
-            logger.info(f"🔍 CROSS-UTIL DETECTED - Matching matrices...")
-            logger.info(f"   Proposal: {proposal.id} | Amount: {proposal.amount} | Category: {proposal.category}")
             logger.info(f"   Cross-util type: {proposal.cross_util_type} | Shortfall: {budget_shortfall}")
 
-            # Match cross-util approval matrix for budget assembly (HOD/SPG/Donor HOD)
-            cross_util_matrix = await self._match_approval_matrix(
-                proposal,
-                is_cross_util=True  # Match cross-util approval matrices
-            )
+        # Match approval matrix based on requested amount
+        # Cross-util flag is used only for filtering matrices (budgeted/unbudgeted)
+        matrix = await self._match_approval_matrix(proposal, is_cross_util=needs_cross_util)
 
-            if cross_util_matrix:
-                logger.info(f"✅ CROSS-UTIL matrix matched: {cross_util_matrix.name} (id={cross_util_matrix.id})")
-                logger.info(f"   Priority: {cross_util_matrix.priority} | Levels: {len(cross_util_matrix.approval_levels)}")
-            else:
-                logger.error(f"❌ NO CROSS-UTIL matrix matched! This will cause issues.")
-
-        # Always match regular proposal approval matrix (for both cross-util and regular proposals)
-        logger.info(f"🔍 Matching regular approval matrix...")
-        regular_matrix = await self._match_approval_matrix(proposal, is_cross_util=False)
-
-        if regular_matrix:
-            logger.info(f"✅ REGULAR matrix matched: {regular_matrix.name} (id={regular_matrix.id})")
+        if matrix:
+            logger.info(f"✅ APPROVAL matrix matched: {matrix.name} (id={matrix.id})")
+            logger.info(f"   Priority: {matrix.priority} | Levels: {len(matrix.approval_levels)}")
         else:
-            logger.error(f"❌ NO REGULAR matrix matched!")
+            logger.error(f"❌ NO APPROVAL matrix matched!")
 
-        logger.info(f"📊 MATRIX MATCHING SUMMARY:")
-        logger.info(f"   Cross-util matrix: {'✅ ' + cross_util_matrix.name if cross_util_matrix else '❌ None'}")
-        logger.info(f"   Regular matrix: {'✅ ' + regular_matrix.name if regular_matrix else '❌ None'}")
-
-        # Primary matrix for validation (cross-util if exists, otherwise regular)
-        matrix = cross_util_matrix if cross_util_matrix else regular_matrix
         approval_steps = []
 
         logger.info(f"🎯 Primary matrix for validation: {matrix.name if matrix else 'None'}")
 
         if not matrix:
             # For ANY proposal (external cross-util or not), approval matrix is required
-            amount_for_display = budget_shortfall if (needs_cross_util and budget_shortfall > 0) else proposal.amount
-            formatted_amount = format_currency(Decimal(str(amount_for_display)), proposal.currency or 'Lacs')
+            # Matrix matching is always based on requested amount (proposal.amount)
+            formatted_amount = format_currency(Decimal(str(proposal.amount)), proposal.currency or 'Lacs')
             logger.error(
                 f"❌ NO APPROVAL MATRIX MATCHED | "
                 f"proposal={proposal.id} | "
                 f"amount={formatted_amount} | "
                 f"category={proposal.category} | "
-                f"is_budgeted={proposal.category == 'budgeted'} | "
                 f"is_cross_util={needs_cross_util} | "
                 f"requires_cross_util={needs_cross_util} | "
                 f"workspace={proposal.workspace_id}"
@@ -322,8 +273,7 @@ class CapExWorkflowResolutionService:
                 code="NO_APPROVAL_MATRIX"
             )
         else:
-            amount_for_display = budget_shortfall if (needs_cross_util and budget_shortfall > 0) else proposal.amount
-            formatted_amount = format_currency(Decimal(str(amount_for_display)), proposal.currency or 'Lacs')
+            formatted_amount = format_currency(Decimal(str(proposal.amount)), proposal.currency or 'Lacs')
             logger.info(
                 f"✅ APPROVAL MATRIX MATCHED | "
                 f"matrix_id={matrix.id} | "
@@ -334,7 +284,8 @@ class CapExWorkflowResolutionService:
             )
 
             # Step 3: Check approval levels from JSON
-            if not matrix.approval_levels or len(matrix.approval_levels) == 0:
+            # Validation: Matrix must have approval levels to generate workflow steps
+            if not matrix.approval_levels:
                 logger.error(f"Approval matrix '{matrix.name}' has no approval levels configured")
                 raise BusinessException(
                     message=f"Approval matrix '{matrix.name}' has no approval levels configured. Please configure approval levels.",
@@ -353,96 +304,59 @@ class CapExWorkflowResolutionService:
             approval_steps=approval_steps,
             is_cross_util=needs_cross_util,
             budget_shortfall=budget_shortfall,
-            cross_util_request_id=cross_util_request_id,
-            cross_util_matrix=cross_util_matrix,
-            regular_matrix=regular_matrix
+            cross_util_request_id=cross_util_request_id
         )
 
         logger.info(f"✅ Workflow resolved | steps={len(approval_steps)} | cross_util={needs_cross_util}")
 
         return workflow_def
 
-    def _convert_to_absolute_rupees(self, amount: Decimal, currency: str) -> Decimal:
-        """
-        Convert amount to absolute rupees based on currency unit.
-
-        Proposal amounts are stored in display units (Lacs/Crores).
-        Approval matrix conditions store in absolute rupees.
-
-        Args:
-            amount: Amount in display unit
-            currency: Unit (Lacs, L, Cr, Crores, INR, etc.)
-
-        Returns:
-            Amount in absolute rupees
-        """
-        # Normalize currency (case-insensitive, strip whitespace)
-        normalized = currency.strip().upper() if currency else 'INR'
-
-        # Check for Lacs/Lakhs variants
-        if normalized in ['LACS', 'L', 'LAC', 'LAKHS', 'LAKH']:
-            return amount * Decimal('100000')  # 1 Lakh = 1,00,000
-        # Check for Crores variants
-        elif normalized in ['CR', 'CRORES', 'CRORE']:
-            return amount * Decimal('10000000')  # 1 Crore = 1,00,00,000
-        else:
-            # Default: assume already in rupees (INR, Rupees, etc.)
-            logger.warning(
-                f"Unknown currency unit: '{currency}' (normalized: '{normalized}'). "
-                f"Assuming amount is already in absolute rupees."
-            )
-            return amount
-
     async def _match_approval_matrix(
         self,
         proposal: CapExProposal,
-        override_amount: Optional[Decimal] = None,
         is_cross_util: bool = False
     ) -> Optional[ApprovalMatrix]:
         """
         Find the highest-priority matrix that matches proposal conditions.
 
-        IMPORTANT: All amounts are in account's default currency unit (NOT absolute rupees).
+        IMPORTANT: All amounts are in account's default currency unit (NOT absolute currency).
         Direct comparison without conversion.
 
         Conditions checked:
         - amount_min <= proposal.amount (in account currency unit)
         - amount_max >= proposal.amount (in account currency unit)
         - category (budgeted/unbudgeted)
-        - requires_cross_util flag
-        - Other custom conditions in matrix.conditions JSON
+        - requires_cross_util flag (for filtering cross-util matrices)
+        - cross_util_type (for filtering internal vs external cross-util)
 
         Args:
             proposal: The proposal to match
-            override_amount: Optional amount to use instead of proposal.amount
-                             (used for cross-util shortfall matching, in account currency unit)
-            is_cross_util: Indicates whether we are matching the cross-util branch
+            is_cross_util: Indicates whether this is a cross-util proposal (for filtering matrices)
 
         Returns:
             Matching ApprovalMatrix or None if no match
         """
-        # Build proposal conditions dict
-        # IMPORTANT: Approval matrices store amounts in account's default currency unit (NOT absolute rupees)
-        # Both proposal and matrix use the same currency unit - no conversion needed
-
-        # Use override amount if provided (for cross-util shortfall)
-        # Otherwise use proposal amount
-        amount_to_match = override_amount if override_amount is not None else proposal.amount
+        # Get account currency unit from account settings
+        account = await self.account_repo.get_by_id(proposal.account_id)
+        account_currency = account.currency if account else "INR"
+        currency_unit = get_currency_unit(account_currency)
 
         logger.info(
             f"🔢 Amount for Matrix Matching | "
-            f"amount={amount_to_match} {proposal.currency or 'Lacs'} | "
+            f"amount={proposal.amount} {currency_unit} | "
             f"is_cross_util={is_cross_util} | "
-            f"is_override={'Yes' if override_amount is not None else 'No'}"
+            f"account_currency={account_currency}"
         )
 
         proposal_conditions = {
-            "amount": float(amount_to_match),  # In account currency unit (same as matrix storage)
+            "amount": float(proposal.amount),  # In account currency unit (same as matrix storage)
             "category": proposal.category,
-            "is_budgeted": (proposal.category == 'budgeted'),
             "requires_cross_util": is_cross_util,
-            "cross_util_type": proposal.cross_util_type,
         }
+
+        # Add cross_util_type only if it's a cross-util proposal (for filtering)
+        if is_cross_util and proposal.cross_util_type:
+            proposal_conditions["cross_util_type"] = proposal.cross_util_type
 
         if proposal.department_id:
             proposal_conditions["department_id"] = str(proposal.department_id)
@@ -471,43 +385,47 @@ class CapExWorkflowResolutionService:
         """
         Resolve approvers for each level from JSON approval_levels.
 
+        Converts approval level configurations from matrix into ApprovalStep objects.
+        Uses BusinessRoleAssignment for runtime user resolution.
+
         Args:
-            approval_levels: JSON array of approval levels
+            approval_levels: JSON array of approval levels from ApprovalMatrix
             proposal: CapEx proposal
 
         Returns:
-            List of approval steps with resolved approvers
+            List of approval step dictionaries (JSON serializable)
+
+        Note:
+            - Does NOT resolve users at this stage (runtime resolution)
+            - Validates business_role_code exists
+            - Maps all relevant fields from ApprovalLevel to ApprovalStep
         """
         approval_steps = []
 
-        # Sort levels by level number
-        sorted_levels = sorted(approval_levels, key=lambda l: l.get('level', 0))
-
-        for level_data in sorted_levels:
+        # Preserve array order (UI uses array index for ordering, level field may not match)
+        for level_data in approval_levels:
             level_num = level_data.get('level', 0)
-            role_code = level_data.get('business_role_code')
+            role_id = level_data.get('business_role_id')  # Already validated by ApprovalMatrixService._normalize_approval_levels
+            role_code = level_data.get('business_role_code')  # Always populated by ApprovalMatrixService._normalize_approval_levels
 
             logger.info(
                 f"Resolving level {level_num} | "
-                f"role={role_code}"
+                f"role_id={role_id} | role_code={role_code}"
             )
 
-            # Lookup business role by code (but DON'T resolve users yet!)
+            # Lookup business role by ID (already validated, faster than lookup by code)
             try:
-                # First, lookup business role by code
-                business_role = await self.business_role_repo.find_by_code(
-                    account_id=proposal.account_id,
-                    code=role_code
-                )
+                from uuid import UUID
+                business_role = await self.business_role_repo.get_by_id(UUID(str(role_id)))
 
-                if not business_role:
+                if not business_role or business_role.account_id != proposal.account_id:
                     raise BusinessException(
-                        f"Business role '{role_code}' not found",
+                        f"Business role '{role_id}' not found or doesn't belong to account for level {level_num}",
                         code="BUSINESS_ROLE_NOT_FOUND"
                     )
 
                 logger.info(
-                    f"  ✅ Business role found: {business_role.name} (id={business_role.id}) | "
+                    f"  ✅ Business role found: {business_role.name} (id={business_role.id}, code={business_role.code}) | "
                     f"scope={business_role.scope}"
                 )
 
@@ -517,28 +435,46 @@ class CapExWorkflowResolutionService:
                 # 2. Dynamic resolution (if users change after submission)
                 # 3. Graceful error handling (step waits instead of workflow failing)
 
+                # Use generic step name (don't include role name - it can be renamed)
+                # Name will be resolved at runtime from role_id/role_code
+                step_name = level_data.get('name') or f"Approval Level {level_num}"
+
+                # Extract strategy info for metadata
+                strategy = level_data.get('strategy', {})
+                is_parallel = strategy.get('mode') == 'parallel' if strategy else False
+                resolver = level_data.get('resolver')  # For dynamic resolution (e.g., "donors", "source")
+
                 # Create approval step with polymorphic BusinessRoleAssignment
+                # Store only identifiers (role_id, role_code) - names resolved at runtime
+                # This ensures workflow definitions don't become stale if roles are renamed
                 approval_step = ApprovalStep(
                     id=f"approval_level_{level_num}",
-                    name=f"Level {level_num}: {business_role.name}",
+                    name=step_name,
 
-                    # ✅ Polymorphic assignment (clean!)
+                    # ✅ Polymorphic assignment - only store identifiers, not names
                     assignment=BusinessRoleAssignment(
                         role_code=role_code,
                         role_id=business_role.id,
-                        role_name=business_role.name
+                        role_name=None,  # Don't store name - resolve at runtime to avoid stale data
+                        resolver=resolver  # For dynamic resolution (cross-util, etc.)
                     ),
 
                     # Approval-specific fields
                     level=level_num,
-                    level_order=level_data.get('level_order', 1),
-                    decision_type=level_data.get('decision_type', 'any'),
+                    # level_order: Omitted - uses default=1 from ApprovalStep (for parallel steps at same level, not needed here)
+                    # decision_type: How multiple approvers make decisions ("any" = one approval suffices, "all" = all must approve)
+                    decision_type=level_data.get('approval_requirement', 'any'),
                     sla_hours=level_data.get('sla_hours', 72),
                     allows_delegation=level_data.get('can_delegate', True),
 
-                    # Optional metadata
+                    # Optional metadata (preserve all level_data fields for runtime use)
                     metadata={
-                        'is_parallel': level_data.get('is_parallel', False)
+                        'is_parallel': is_parallel,
+                        'resolver': level_data.get('resolver'),  # For dynamic resolution
+                        'when': level_data.get('when'),  # Conditional execution
+                        'strategy': strategy,  # Parallel execution config
+                        'description': level_data.get('description'),  # Step description
+                        'applies_to': level_data.get('applies_to'),  # Which approvals this applies to
                     }
                 )
 
@@ -630,9 +566,7 @@ class CapExWorkflowResolutionService:
         approval_steps: List[Dict[str, Any]],
         is_cross_util: bool = False,
         budget_shortfall: Decimal = Decimal('0'),
-        cross_util_request_id: Optional[UUID] = None,
-        cross_util_matrix: Optional[ApprovalMatrix] = None,
-        regular_matrix: Optional[ApprovalMatrix] = None
+        cross_util_request_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
         """
         Generate complete workflow definition for Temporal execution.
@@ -722,14 +656,13 @@ class CapExWorkflowResolutionService:
         # Create approval chain steps based on proposal type
         logger.info(f"🏗️ BUILDING APPROVAL CHAINS...")
         logger.info(f"   is_cross_util={is_cross_util}")
-        logger.info(f"   cross_util_matrix={'✅ ' + cross_util_matrix.name if cross_util_matrix else '❌ None'}")
-        logger.info(f"   regular_matrix={'✅ ' + regular_matrix.name if regular_matrix else '❌ None'}")
+        logger.info(f"   matrix={'✅ ' + matrix.name if matrix else '❌ None'}")
 
-        if is_cross_util and cross_util_matrix:
+        if is_cross_util and matrix:
             # For cross-util proposals: Create cross-util approval chain (HOD/SPG/Donor HOD)
             logger.info(f"🔧 Creating Cross-Util Approval Chain...")
-            logger.info(f"   Matrix: {cross_util_matrix.name} (id={cross_util_matrix.id})")
-            logger.info(f"   Approval levels: {len(cross_util_matrix.approval_levels)}")
+            logger.info(f"   Matrix: {matrix.name} (id={matrix.id})")
+            logger.info(f"   Approval levels: {len(matrix.approval_levels)}")
 
             cross_util_strategy_config = {
                 "cross_util_type": proposal.cross_util_type,
@@ -752,9 +685,9 @@ class CapExWorkflowResolutionService:
                 level=2,
                 sequence=2,
                 metadata={
-                    "matrix_id": str(cross_util_matrix.id),
-                    "matrix_name": cross_util_matrix.name,
-                    "expected_levels": len(cross_util_matrix.approval_levels),
+                    "matrix_id": str(matrix.id),
+                    "matrix_name": matrix.name,
+                    "expected_levels": len(matrix.approval_levels),
                     "is_cross_util": True,
                     "phase": "budget_assembly"
                 }
@@ -765,83 +698,143 @@ class CapExWorkflowResolutionService:
             steps.append(cross_util_chain_dict)
             logger.info(f"✅ Step 2 added: Cross-Util ApprovalChainStep")
             logger.info(f"   - ID: cross_util_approval_chain")
-            logger.info(f"   - Matrix ID in metadata: {cross_util_matrix.id}")
-        elif is_cross_util and not cross_util_matrix:
-            logger.error(f"❌ PROBLEM: is_cross_util=True but cross_util_matrix is None!")
-            logger.error(f"   This means cross-util matrix matching failed earlier.")
+            logger.info(f"   - Matrix ID in metadata: {matrix.id}")
 
-        # Add regular proposal approval chain/steps
-        # Decision based on resolver: if any level has resolver="donors", use ApprovalChainStep (dynamic)
-        # Otherwise, create concrete ApprovalStep instances directly
-        if regular_matrix:
-            logger.info(f"🔧 Processing regular approval matrix...")
-            logger.info(f"   Matrix: {regular_matrix.name} (id={regular_matrix.id})")
-            logger.info(f"   Approval levels: {len(regular_matrix.approval_levels)}")
+            # Add regular proposal approval chain/steps after cross-util chain
+            if matrix:
+                logger.info(f"🔧 Processing approval matrix...")
+                logger.info(f"   Matrix: {matrix.name} (id={matrix.id})")
+                logger.info(f"   Approval levels: {len(matrix.approval_levels)}")
 
-            # Check if any approval level has resolver="donors" (needs dynamic expansion)
-            has_donor_resolver = any(
-                level.get('resolver') == 'donors'
-                for level in (regular_matrix.approval_levels or [])
-            )
-
-            if has_donor_resolver:
-                # Use ApprovalChainStep for dynamic expansion (donor HODs determined at runtime)
-                logger.info(f"   Detected 'donors' resolver - using ApprovalChainStep (dynamic expansion)")
-
-                regular_chain_step = ApprovalChainStep(
-                    id="regular_approval_chain",
-                    name="Proposal Approval Chain",
-                    type="approval_chain",
-                    execution_type="sequential",
-                    steps=[],  # Will be populated at runtime
-                    strategy="approval_matrix",
-                    expansion_config={
-                        "is_cross_util": is_cross_util,
-                        "deferred_resolution": False
-                    },
-                    level=3 if is_cross_util else 2,  # Level 3 if after cross-util, Level 2 if standalone
-                    sequence=3 if is_cross_util else 2,
-                    metadata={
-                        "matrix_id": str(regular_matrix.id),
-                        "matrix_name": regular_matrix.name,
-                        "expected_levels": len(regular_matrix.approval_levels),
-                        "is_cross_util": False,
-                        "phase": "proposal_approval",
-                        "deferred_resolution": False
-                    }
+                # Check if any approval level has resolver="donors" (needs dynamic expansion)
+                has_donor_resolver = any(
+                    level.get('resolver') == 'donors'
+                    for level in (matrix.approval_levels or [])
                 )
 
-                regular_chain_dict = regular_chain_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action', 'is_dynamic'})
-                regular_chain_dict = _ensure_json_serializable(regular_chain_dict)
-                steps.append(regular_chain_dict)
-                step_num = 3 if is_cross_util else 2
-                logger.info(f"✅ Step {step_num} added: Regular ApprovalChainStep (dynamic)")
-                logger.info(f"   - ID: regular_approval_chain")
-                logger.info(f"   - Matrix ID: {regular_matrix.id}")
-            else:
-                # Create concrete ApprovalStep instances directly (no dynamic resolvers)
-                logger.info(f"   No 'donors' resolver - creating concrete ApprovalStep instances directly")
+                if has_donor_resolver:
+                    # Use ApprovalChainStep for dynamic expansion (donor HODs determined at runtime)
+                    logger.info(f"   Detected 'donors' resolver - using ApprovalChainStep (dynamic expansion)")
 
-                regular_approval_steps = await self._resolve_approval_steps(
-                    regular_matrix.approval_levels,
-                    proposal
+                    regular_chain_step = ApprovalChainStep(
+                        id="regular_approval_chain",
+                        name="Proposal Approval Chain",
+                        type="approval_chain",
+                        execution_type="sequential",
+                        steps=[],  # Will be populated at runtime
+                        strategy="approval_matrix",
+                        expansion_config={
+                            "is_cross_util": is_cross_util,
+                            "deferred_resolution": False
+                        },
+                        level=3,  # After cross-util chain
+                        sequence=3,
+                        metadata={
+                            "matrix_id": str(matrix.id),
+                            "matrix_name": matrix.name,
+                            "expected_levels": len(matrix.approval_levels),
+                            "is_cross_util": False,
+                            "phase": "proposal_approval",
+                            "deferred_resolution": False
+                        }
+                    )
+
+                    regular_chain_dict = regular_chain_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action', 'is_dynamic'})
+                    regular_chain_dict = _ensure_json_serializable(regular_chain_dict)
+                    steps.append(regular_chain_dict)
+                    logger.info(f"✅ Step 3 added: Regular ApprovalChainStep (dynamic)")
+                    logger.info(f"   - ID: regular_approval_chain")
+                    logger.info(f"   - Matrix ID: {matrix.id}")
+                else:
+                    # Create concrete ApprovalStep instances directly (no dynamic resolvers)
+                    logger.info(f"   No 'donors' resolver - creating concrete ApprovalStep instances directly")
+
+                    regular_approval_steps = await self._resolve_approval_steps(
+                        matrix.approval_levels,
+                        proposal
+                    )
+
+                    # Adjust level/sequence to come after cross-util chain
+                    base_level = 3
+                    base_sequence = 3
+                    for idx, step_dict in enumerate(regular_approval_steps):
+                        step_dict['level'] = base_level + idx
+                        step_dict['sequence'] = base_sequence + idx
+                        # Note: step_dict is already JSON serializable from _resolve_approval_steps()
+
+                    steps.extend(regular_approval_steps)
+                    logger.info(f"✅ Added {len(regular_approval_steps)} direct approval steps")
+                    logger.info(f"   - Steps start at level {base_level}, sequence {base_sequence}")
+        elif is_cross_util and not matrix:
+            logger.error(f"❌ PROBLEM: is_cross_util=True but matrix is None!")
+            logger.error(f"   This means approval matrix matching failed earlier.")
+
+        else:
+            # Regular proposal (non-cross-util): Add approval chain/steps only
+            if matrix:
+                logger.info(f"🔧 Processing approval matrix...")
+                logger.info(f"   Matrix: {matrix.name} (id={matrix.id})")
+                logger.info(f"   Approval levels: {len(matrix.approval_levels)}")
+
+                # Check if any approval level has resolver="donors" (needs dynamic expansion)
+                has_donor_resolver = any(
+                    level.get('resolver') == 'donors'
+                    for level in (matrix.approval_levels or [])
                 )
 
-                # Adjust level/sequence based on whether cross-util chain exists
-                base_level = 3 if is_cross_util else 2
-                base_sequence = 3 if is_cross_util else 2
-                for idx, step_dict in enumerate(regular_approval_steps):
-                    step_dict['level'] = base_level + idx
-                    step_dict['sequence'] = base_sequence + idx
-                    # Note: step_dict is already JSON serializable from _resolve_approval_steps()
+                if has_donor_resolver:
+                    # Use ApprovalChainStep for dynamic expansion (donor HODs determined at runtime)
+                    logger.info(f"   Detected 'donors' resolver - using ApprovalChainStep (dynamic expansion)")
 
-                steps.extend(regular_approval_steps)
-                logger.info(f"✅ Added {len(regular_approval_steps)} direct approval steps")
-                logger.info(f"   - Steps start at level {base_level}, sequence {base_sequence}")
-        elif not regular_matrix:
-            # No regular matrix matched
-            if is_cross_util:
-                logger.warning(f"⚠️ No regular matrix matched for cross-util proposal - workflow may be incomplete")
+                    regular_chain_step = ApprovalChainStep(
+                        id="regular_approval_chain",
+                        name="Proposal Approval Chain",
+                        type="approval_chain",
+                        execution_type="sequential",
+                        steps=[],  # Will be populated at runtime
+                        strategy="approval_matrix",
+                        expansion_config={
+                            "is_cross_util": is_cross_util,
+                            "deferred_resolution": False
+                        },
+                        level=2,  # Standalone (no cross-util chain before it)
+                        sequence=2,
+                        metadata={
+                            "matrix_id": str(matrix.id),
+                            "matrix_name": matrix.name,
+                            "expected_levels": len(matrix.approval_levels),
+                            "is_cross_util": False,
+                            "phase": "proposal_approval",
+                            "deferred_resolution": False
+                        }
+                    )
+
+                    regular_chain_dict = regular_chain_step.model_dump(exclude={'description', 'display_name', 'assignment_type', 'is_assigned_to_user', 'is_runtime_resolution', 'is_auto_complete', 'requires_human_action', 'is_dynamic'})
+                    regular_chain_dict = _ensure_json_serializable(regular_chain_dict)
+                    steps.append(regular_chain_dict)
+                    logger.info(f"✅ Step 2 added: Regular ApprovalChainStep (dynamic)")
+                    logger.info(f"   - ID: regular_approval_chain")
+                    logger.info(f"   - Matrix ID: {matrix.id}")
+                else:
+                    # Create concrete ApprovalStep instances directly (no dynamic resolvers)
+                    logger.info(f"   No 'donors' resolver - creating concrete ApprovalStep instances directly")
+
+                    regular_approval_steps = await self._resolve_approval_steps(
+                        matrix.approval_levels,
+                        proposal
+                    )
+
+                    # Adjust level/sequence for standalone proposal
+                    base_level = 2
+                    base_sequence = 2
+                    for idx, step_dict in enumerate(regular_approval_steps):
+                        step_dict['level'] = base_level + idx
+                        step_dict['sequence'] = base_sequence + idx
+                        # Note: step_dict is already JSON serializable from _resolve_approval_steps()
+
+                    steps.extend(regular_approval_steps)
+                    logger.info(f"✅ Added {len(regular_approval_steps)} direct approval steps")
+                    logger.info(f"   - Steps start at level {base_level}, sequence {base_sequence}")
             else:
                 logger.error(f"❌ CRITICAL: Regular proposal has no matching approval matrix!")
 
@@ -865,8 +858,7 @@ class CapExWorkflowResolutionService:
                 logger.info(f"      Phase: {step['metadata'].get('phase', 'N/A')}")
         logger.info(f"")
         logger.info(f"Matrix Usage:")
-        logger.info(f"  Cross-util matrix: {cross_util_matrix.name if cross_util_matrix else '❌ None'}")
-        logger.info(f"  Regular matrix: {regular_matrix.name if regular_matrix else '❌ None'}")
+        logger.info(f"  Approval matrix: {matrix.name if matrix else '❌ None'}")
         logger.info(f"{'='*80}")
 
         # NOTE:
@@ -898,20 +890,13 @@ class CapExWorkflowResolutionService:
 
             # Matrix information
             "is_cross_util": is_cross_util,
-            "cross_util_matrix_id": str(cross_util_matrix.id) if cross_util_matrix else None,
-            "cross_util_matrix_name": cross_util_matrix.name if cross_util_matrix else None,
-            "regular_matrix_id": str(regular_matrix.id) if regular_matrix else None,
-            "regular_matrix_name": regular_matrix.name if regular_matrix else None,
-
-            # Legacy fields (for backward compatibility)
-            "matched_matrix_id": str(cross_util_matrix.id) if cross_util_matrix else (str(regular_matrix.id) if regular_matrix else None),
-            "matched_matrix_name": cross_util_matrix.name if cross_util_matrix else (regular_matrix.name if regular_matrix else None),
+            "matrix_id": str(matrix.id) if matrix else None,
+            "matrix_name": matrix.name if matrix else None,
 
             # Approval chain expansion metadata
             "approval_expansion_strategy": "approval_matrix",
             "total_workflow_steps": len(steps),
-            "cross_util_levels": len(cross_util_matrix.approval_levels) if cross_util_matrix else 0,
-            "regular_approval_levels": len(regular_matrix.approval_levels) if regular_matrix else 0,
+            "approval_levels": len(matrix.approval_levels) if matrix else 0,
             "estimated_duration_hours": sum(step.get("sla_hours", 24) for step in approval_steps) if approval_steps else 0
         }
 
@@ -1014,52 +999,4 @@ class CapExWorkflowResolutionService:
 
         # 5. Return entity (ready to use)
         return workflow_def
-
-    async def get_cross_util_senior_approval_levels(
-        self,
-        proposal: CapExProposal,
-        shortfall_amount: Decimal
-    ) -> List[Dict[str, Any]]:
-        """
-        Get senior approval levels needed for cross-utilization based on shortfall amount.
-
-        This is called AFTER SPG allocates to inject senior approval steps.
-        Uses the same approval matrix but checks against shortfall amount.
-
-        Args:
-            proposal: CapEx proposal
-            shortfall_amount: Cross-util shortfall amount
-
-        Returns:
-            List of approval levels needed for cross-util senior approvals
-        """
-
-        logger.info(
-            f"Getting cross-util senior approvals for shortfall: ₹{shortfall_amount:,.2f}"
-        )
-
-        # Get the approval matrix for this proposal
-        matrix = await self._match_approval_matrix(proposal)
-
-        if not matrix or not matrix.approval_levels:
-            logger.warning("No approval matrix found for cross-util senior approvals")
-            return []
-
-        # Filter approval levels based on amount thresholds
-        cross_util_levels = []
-
-        for level in matrix.approval_levels:
-            # Check amount_min threshold
-            min_amount = level.get('amount_min', 0)
-
-            # Check if shortfall amount meets threshold
-            if shortfall_amount >= Decimal(str(min_amount)):
-                cross_util_levels.append(level)
-
-        logger.info(
-            f"  Found {len(cross_util_levels)} cross-util senior approval levels:\n"
-            f"    {[l.get('business_role_code') for l in cross_util_levels]}"
-        )
-
-        return cross_util_levels
 
