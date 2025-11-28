@@ -34,6 +34,7 @@ from core_platform.entities.core.business_role import BusinessRole
 
 from .cross_util_metadata_enricher import enrich_steps_with_cross_util_metadata
 from core_platform.utils.currency_utils import normalize_unit, to_display
+from core_platform.constants.finance.capex_workflow import STEP_ID_CROSS_UTIL_APPROVAL_CHAIN
 
 
 def _ensure_json_serializable(obj: Any) -> Any:
@@ -1103,7 +1104,7 @@ class WorkflowSubmissionService(BaseService):
         # Store resolved users in metadata only (for tracking/debugging)
         # Permission checks happen at runtime based on assignment type
         step_id = f"{chain_id}_level_{level_idx + 1}"
-        
+
         # Auto-generate step name based on business role + resolver
         step_name = self._generate_step_name(
             business_role=business_role,
@@ -1465,6 +1466,41 @@ class WorkflowSubmissionService(BaseService):
                 message=f"Workflow definition {workflow_def.id} has no steps. This should never happen with CapExWorkflowResolutionService.",
                 code="NO_WORKFLOW_STEPS"
             )
+
+        # Enrich direct ApprovalStep instances with cross-util metadata (if applicable)
+        # Note: ApprovalChainStep instances are enriched in _expand_approval_chain_step
+        if proposal.is_cross_util and isinstance(workflow_def.definition, dict):
+            workflow_dict = workflow_def.definition
+            matrix_id = workflow_dict.get('matrix_id')
+
+            if matrix_id:
+                try:
+                    from core_platform.repositories.finance.capex.approval.approval_matrix_repository import ApprovalMatrixRepository
+                    matrix_repo = ApprovalMatrixRepository(self.session)
+                    matrix = await matrix_repo.get_by_id(UUID(matrix_id))
+
+                    if matrix and matrix.approval_levels:
+                        # Get cross_util_request_id if available
+                        cross_util_request_id = None
+                        if proposal.cross_util_request:
+                            cross_util_request_id = str(proposal.cross_util_request.id)
+
+                        # Enrich only direct ApprovalStep instances (not ApprovalChainStep)
+                        direct_approval_steps = [
+                            step for step in workflow_steps
+                            if step.get('type') == 'approval' and step.get('id') != STEP_ID_CROSS_UTIL_APPROVAL_CHAIN
+                        ]
+
+                        if direct_approval_steps:
+                            enrich_steps_with_cross_util_metadata(
+                                direct_approval_steps,
+                                proposal,
+                                matrix.approval_levels,
+                                cross_util_request_id
+                            )
+                            logger.info(f"  ✓ Enriched {len(direct_approval_steps)} direct approval step(s) with cross-util metadata")
+                except Exception as e:
+                    logger.warning(f"  ⚠️ Failed to enrich steps with cross-util metadata: {e}")
 
         logger.info(f"  Creating {len(workflow_steps)} StepRun entities...")
 

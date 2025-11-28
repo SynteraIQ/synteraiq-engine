@@ -60,13 +60,38 @@ def enrich_step_with_cross_util_metadata(
     if 'metadata' not in step:
         step['metadata'] = {}
 
-    # Auto-determine can_edit_allocations based on resolver and level
-    # Only Source HOD (source resolver, first level) can edit allocations
+    # Determine can_edit_allocations: check explicit config first, then resolver-based defaults
     resolver = level_config.get('resolver')
-    can_edit_allocations = (resolver == 'source' and level_idx == 0)
-    if can_edit_allocations:
-        step['metadata']['can_edit_allocations'] = True
-        logger.info(f"  ✓ Auto-set can_edit_allocations=true (source resolver, level 0)")
+
+    # Priority 1: Check explicit can_edit_allocations from approval matrix
+    if 'can_edit_allocations' in level_config:
+        can_edit_allocations = bool(level_config.get('can_edit_allocations'))
+        logger.info(f"  ✓ Using explicit can_edit_allocations={can_edit_allocations} from approval matrix")
+    else:
+        # Priority 2: Resolver-based defaults
+        if resolver == 'source':
+            # Source HOD can edit (for internal cross-util, adjusts initiator selections)
+            can_edit_allocations = True
+            logger.info(f"  ✓ Auto-set can_edit_allocations=true (source resolver)")
+        elif resolver == 'strategic':
+            # Strategic resolver can edit (SPG, VP, CEO - account-level approvers)
+            can_edit_allocations = True
+            logger.info(f"  ✓ Auto-set can_edit_allocations=true (strategic resolver)")
+        elif resolver == 'donors':
+            # Donor HODs can only approve, not edit
+            can_edit_allocations = False
+            logger.info(f"  ✓ Auto-set can_edit_allocations=false (donors resolver)")
+        elif resolver == 'role':
+            # Role-based resolver cannot edit (simple role assignment)
+            can_edit_allocations = False
+            logger.info(f"  ✓ Auto-set can_edit_allocations=false (role resolver)")
+        else:
+            # Default: cannot edit
+            can_edit_allocations = False
+            logger.info(f"  ✓ Auto-set can_edit_allocations=false (resolver={resolver}, default)")
+
+    # Set the flag in metadata (always set, even if False, for UI clarity)
+    step['metadata']['can_edit_allocations'] = can_edit_allocations
 
     # Add cross-util identifiers
     step['metadata']['is_cross_util_step'] = True
@@ -177,21 +202,31 @@ def enrich_step_with_cross_util_metadata(
         if proposal.department:
             step['metadata']['department_name'] = proposal.department.name
 
-    # Determine cross-util action based on level and resolver
-    resolver = level_config.get('resolver')
-    if resolver == 'source' and level_idx == 0:
-        # First level with source resolver = Source HOD
+    # Determine cross-util action and step_role based on resolver
+    # (resolver already retrieved above)
+    if resolver == 'source':
+        # Source HOD
         step['metadata']['cross_util_action'] = 'allocate'
         step['metadata']['step_role'] = 'source_hod'
     elif resolver == 'donors':
         # Donor HOD steps
         step['metadata']['cross_util_action'] = 'approve_allocation'
         step['metadata']['step_role'] = 'donor_hod'
-    elif resolver == 'account' and proposal.cross_util_type:
-        # SPG/account-level step
-        if 'shortfall' in (level_config.get('name', '').lower() or ''):
+    elif resolver == 'strategic':
+        # Strategic resolver (SPG, VP, CEO - account-level approvers)
+        business_role_code = level_config.get('business_role_code', '').upper()
+        if business_role_code == 'SPG' and proposal.cross_util_type == 'external':
+            # SPG for external cross-util allocates shortfall
             step['metadata']['cross_util_action'] = 'allocate_shortfall'
             step['metadata']['step_role'] = 'spg'
+        else:
+            # VP/CEO or SPG for internal cross-util
+            step['metadata']['cross_util_action'] = 'allocate'
+            step['metadata']['step_role'] = 'senior_approver'
+    elif resolver == 'role':
+        # Role-based resolver (simple role assignment)
+        step['metadata']['cross_util_action'] = 'approve'
+        step['metadata']['step_role'] = 'role_approver'
 
 
 def enrich_steps_with_cross_util_metadata(

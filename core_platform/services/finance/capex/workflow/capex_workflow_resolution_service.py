@@ -33,6 +33,22 @@ from core_platform.utils.currency_utils import format_currency, to_absolute
 from core_platform.services.finance.capex.budget import CrossUtilizationService
 from core_platform.repositories.core.account import AccountRepository
 from core_platform.constants import get_currency_unit
+from core_platform.constants.finance.capex_workflow import (
+    STEP_ID_TRIGGER,
+    STEP_ID_CROSS_UTIL_APPROVAL_CHAIN,
+    STEP_ID_PATTERN_APPROVAL_CHAIN_LEVEL,
+    STEP_ID_PATTERN_APPROVAL_LEVEL,
+    STEP_NAME_TRIGGER,
+    STEP_NAME_CROSS_UTIL_CHAIN_TEMPLATE,
+    ENTITY_TYPE_CAPEX_PROPOSAL,
+    ENTITY_TYPE_CAPEX_PROPOSAL_LOWER,
+    EXECUTION_TYPE_SEQUENTIAL,
+    STRATEGY_APPROVAL_MATRIX,
+    PHASE_BUDGET_ASSEMBLY,
+    WORKFLOW_TYPE_CAPEX_APPROVAL,
+    DEFAULT_SUBMITTER_NAME,
+    DEFAULT_UNKNOWN_USER,
+)
 
 
 logger = get_logger(__name__)
@@ -416,12 +432,12 @@ class CapExWorkflowResolutionService:
                 logger.info(f"   Level {idx + 1} (level {level_num}): Creating ApprovalChainStep with resolver '{resolver}'")
 
                 chain_step = ApprovalChainStep(
-                    id=f"approval_chain_level_{level_num}",
+                    id=STEP_ID_PATTERN_APPROVAL_CHAIN_LEVEL.format(level_num=level_num),
                     name=level_data.get('name') or f"Approval Chain Level {level_num}",
                     type="approval_chain",
-                    execution_type="sequential",
+                    execution_type=EXECUTION_TYPE_SEQUENTIAL,
                     steps=[],  # Will be populated at runtime
-                    strategy="approval_matrix",
+                    strategy=STRATEGY_APPROVAL_MATRIX,
                     expansion_config={
                         "is_cross_util": is_cross_util,
                         "resolver": resolver
@@ -490,7 +506,7 @@ class CapExWorkflowResolutionService:
                     # Store only identifiers (role_id, role_code) - names resolved at runtime
                     # This ensures workflow definitions don't become stale if roles are renamed
                     approval_step = ApprovalStep(
-                        id=f"approval_level_{level_num}",
+                        id=STEP_ID_PATTERN_APPROVAL_LEVEL.format(level_num=level_num),
                         name=step_name,
 
                         # ✅ Polymorphic assignment - only store identifiers, not names
@@ -636,7 +652,7 @@ class CapExWorkflowResolutionService:
         # Step 0: Trigger Step (will be auto-completed by workflow)
         # Get submitter details for trigger step
         submitter = None
-        submitter_name = "System"
+        submitter_name = DEFAULT_SUBMITTER_NAME
         submitter_email = None
         initiator_id = proposal.submitted_by or proposal.created_by
 
@@ -657,20 +673,21 @@ class CapExWorkflowResolutionService:
             submitter_name = f"{submitter.first_name} {submitter.last_name}".strip()
             submitter_email = submitter.email
             if not submitter_name or submitter_name == "":
-                submitter_name = submitter.email or "Unknown User"
+                submitter_name = submitter.email or DEFAULT_UNKNOWN_USER
         else:
             logger.error(f"Could not find user {initiator_id} for trigger step")
+            submitter_name = DEFAULT_UNKNOWN_USER
 
         # Create typed trigger step (Pydantic validates)
         trigger_step = TriggerStep(
-            id="trigger_submit",
-            name="Proposal Submitted",
+            id=STEP_ID_TRIGGER,
+            name=STEP_NAME_TRIGGER,
 
             # ✅ Polymorphic assignment (auto-set by validator from initiator_id)
             assignment=UserAssignment(users=[initiator_id]),
 
             # Entity context
-            entity_type="CapExProposal",
+            entity_type=ENTITY_TYPE_CAPEX_PROPOSAL,
             entity_id=proposal.id,
             entity_number=proposal.proposal_no,
             entity_name=proposal.name,
@@ -718,22 +735,26 @@ class CapExWorkflowResolutionService:
                 "initiator_selections": proposal.cross_util_initiator_selections if proposal.cross_util_initiator_selections else None
             }
 
+            # Calculate next level and sequence dynamically from steps list
+            next_level = len(steps) + 1
+            next_sequence = len(steps) + 1
+
             cross_util_chain_step = ApprovalChainStep(
-                id="cross_util_approval_chain",
-                name=f"Cross-Util Budget Assembly ({proposal.cross_util_type})",
+                id=STEP_ID_CROSS_UTIL_APPROVAL_CHAIN,
+                name=STEP_NAME_CROSS_UTIL_CHAIN_TEMPLATE.format(cross_util_type=proposal.cross_util_type),
                 type="approval_chain",
-                execution_type="sequential",  # Execute HOD → SPG → Donor HODs sequentially
+                execution_type=EXECUTION_TYPE_SEQUENTIAL,
                 steps=[],  # Will be populated at runtime
-                strategy="approval_matrix",
+                strategy=STRATEGY_APPROVAL_MATRIX,
                 expansion_config=cross_util_strategy_config,
-                level=2,
-                sequence=2,
+                level=next_level,
+                sequence=next_sequence,
                 metadata={
                     "matrix_id": str(matrix.id),
                     "matrix_name": matrix.name,
                     "expected_levels": len(matrix.approval_levels),
                     "is_cross_util": True,
-                    "phase": "budget_assembly"
+                    "phase": PHASE_BUDGET_ASSEMBLY
                 }
             )
 
@@ -803,8 +824,8 @@ class CapExWorkflowResolutionService:
         # - resolver="donors" → ApprovalChainStep (dynamic expansion at runtime)
         # - Other resolvers → Concrete ApprovalStep instances (created directly)
         workflow_def = {
-            "workflow_type": "capex_approval",
-            "entity_type": "capex_proposal",
+            "workflow_type": WORKFLOW_TYPE_CAPEX_APPROVAL,
+            "entity_type": ENTITY_TYPE_CAPEX_PROPOSAL_LOWER,
             "entity_id": str(proposal.id),
             "proposal_id": str(proposal.id),
             "proposal_no": proposal.proposal_no,
@@ -907,7 +928,7 @@ class CapExWorkflowResolutionService:
                 'description',
                 f"Auto-generated workflow for {proposal.category} proposal (Matrix: {matrix_name})"
             ),
-            workflow_type="capex_approval",
+            workflow_type=WORKFLOW_TYPE_CAPEX_APPROVAL,
             definition=workflow_dict,  # Full workflow definition with all business logic applied
             is_active=True,
             created_by=current_user_id,
