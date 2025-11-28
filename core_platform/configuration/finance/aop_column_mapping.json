@@ -26,6 +26,18 @@
       "db_field": "department",
       "description": "Department or business unit"
     },
+    "department_code": {
+      "aliases": [
+        "dept_code", "Dept Code", "DEPT_CODE", "department_code",
+        "Department Code", "Dept.", "Code",
+        "Department/Code", "BU Code", "Unit Code",
+        "Cost Center Code", "CC Code", "Division Code"
+      ],
+      "required": false,
+      "type": "string",
+      "db_field": "department_code",
+      "description": "Department code (used for project number prefix and department matching)"
+    },
     "project_no": {
       "aliases": [
         "Project No", "Project Number", "PROJECT_NO", "project_no",

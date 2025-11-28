@@ -904,11 +904,9 @@ class DepartmentService(BaseService):
             # Look for exact name match
             for dept in departments:
                 if dept.name.lower() == department_name.lower():
-                    logger.info(f"Found existing department: {dept.name} (ID: {dept.id})")
                     return dept
 
             # Department not found, create new one
-            logger.info(f"Creating new department: {department_name}")
 
             # Generate a unique code from the name
             base_code = department_name.strip().upper().replace(" ", "_")[:10]
@@ -938,11 +936,84 @@ class DepartmentService(BaseService):
             if not result.success or not result.data:
                 raise Exception(f"Failed to create department: {result.message}")
 
-            logger.info(f"Successfully created department: {department_name} (ID: {result.data.id})")
             return result.data
 
         except Exception as e:
             logger.error(f"Error in get_or_create_by_name for '{department_name}': {e}", exc_info=True)
+            raise
+
+    async def get_or_create_by_code(
+        self,
+        account_id: UUID,
+        department_code: str,
+        department_name: str,
+        user_id: UUID,
+        currency: str = "USD"
+    ) -> Department:
+        """
+        Get department by code or create it if it doesn't exist.
+        When creating, uses the provided department_code as the authoritative identifier.
+
+        Args:
+            account_id: Account ID
+            department_code: Department code to find or create (authoritative identifier)
+            department_name: Department name (used for display and as fallback)
+            user_id: User ID for creation audit
+            currency: Currency code (default: USD)
+
+        Returns:
+            Department entity (existing or newly created)
+
+        Raises:
+            Exception: If creation fails
+        """
+        try:
+            # Normalize code (uppercase, strip spaces)
+            normalized_code = department_code.strip().upper().replace(" ", "_")
+
+            if not normalized_code:
+                # If code is empty, fall back to name-based lookup
+                logger.warning(f"Empty department code provided, falling back to name-based lookup")
+                return await self.get_or_create_by_name(
+                    account_id=account_id,
+                    department_name=department_name,
+                    user_id=user_id,
+                    currency=currency
+                )
+
+            # First, try to find existing department by code
+            existing_dept = await self._repo.get_by_code(account_id, normalized_code)
+            if existing_dept:
+                return existing_dept
+
+            # Department not found by code, create new one with the provided code
+
+            # Create the department with the provided code
+            result = await self.create_department(
+                account_id=account_id,
+                code=normalized_code,
+                name=department_name.strip() if department_name else normalized_code,
+                description=f"Auto-created department for {department_name or normalized_code}",
+                currency=currency,
+                created_by=user_id
+            )
+
+            if not result.success or not result.data:
+                raise Exception(f"Failed to create department: {result.message}")
+
+            return result.data
+
+        except IntegrityError as e:
+            # If code already exists (race condition), try to fetch it again
+            error_msg = str(e.orig) if hasattr(e, "orig") else str(e)
+            if "unique constraint" in error_msg.lower() or "duplicate key" in error_msg.lower():
+                logger.warning(f"Department code {normalized_code} already exists (race condition), fetching...")
+                existing_dept = await self._repo.get_by_code(account_id, normalized_code)
+                if existing_dept:
+                    return existing_dept
+            raise
+        except Exception as e:
+            logger.error(f"Error in get_or_create_by_code for code '{department_code}': {e}", exc_info=True)
             raise
 
     # ========================================================================
@@ -986,7 +1057,7 @@ class DepartmentService(BaseService):
                 return result
 
             items = result.data.get("items", [])
-            
+
             # Serialize departments
             departments_data = []
             for dept_dict in items:
@@ -1067,19 +1138,19 @@ class DepartmentService(BaseService):
             # Get members
             from core_platform.repositories.core.department_membership import DepartmentMembershipRepository
             from core_platform.repositories.core.user import UserRepository
-            
+
             membership_repo = DepartmentMembershipRepository(self.session)
             user_repo = UserRepository(self.session)
-            
+
             # Get member count
             member_count = await membership_repo.count_users(department.id, active_only=True)
-            
+
             # Get members with user details
             memberships = await membership_repo.list_users_in_department(
                 department_id=department.id,
                 active_only=True
             )
-            
+
             members_data = []
             for membership in memberships[:10]:  # Limit to first 10 for performance
                 if membership.user_id:
@@ -1099,7 +1170,7 @@ class DepartmentService(BaseService):
                 page_size=100,
                 parent_id=department.id
             )
-            
+
             sub_departments_data = []
             if sub_depts_result.success and sub_depts_result.data:
                 for sub_dept_dict in sub_depts_result.data.get("items", []):
@@ -1161,16 +1232,16 @@ class DepartmentService(BaseService):
         try:
             from core_platform.repositories.core.department_membership import DepartmentMembershipRepository
             from core_platform.repositories.core.user import UserRepository
-            
+
             membership_repo = DepartmentMembershipRepository(self.session)
             user_repo = UserRepository(self.session)
-            
+
             # Get memberships
             memberships = await membership_repo.list_users_in_department(
                 department_id=department_id,
                 active_only=True
             )
-            
+
             members_data = []
             for membership in memberships:
                 if membership.user_id:

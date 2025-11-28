@@ -176,7 +176,6 @@ class AOPUploadService(BaseService):
         # Store currency_unit and update_mode for this upload session
         self.currency_unit = currency_unit
         self.update_mode = update_mode
-        logger.info(f"Upload currency unit: {currency_unit}, update mode: {update_mode}")
 
         # Create upload session for tracking
         upload_session = UploadSession(
@@ -193,10 +192,6 @@ class AOPUploadService(BaseService):
 
         try:
             # Phase 1: Parse and validate
-            logger.info(f"=== AOP Upload Started (Session: {upload_session.session_id}) ===")
-            if fiscal_year:
-                logger.info(f"Upload includes fiscal_year: {fiscal_year}")
-
             # Log audit trail for upload start
             log_audit_trail(
                 action="UPLOAD_START",
@@ -255,13 +250,6 @@ class AOPUploadService(BaseService):
             # Process each project - create_or_update handles create/update decision
             upload_result = UploadResult()
 
-            logger.info(
-                f"Processing {len(validated_projects)} projects",
-                extra={
-                    'session_id': upload_session.session_id,
-                    'total_projects': len(validated_projects)
-                }
-            )
 
             for project_data in validated_projects:
                 project_name = project_data.get('name', 'Unknown')
@@ -298,10 +286,8 @@ class AOPUploadService(BaseService):
                         if action == 'created':
                             upload_result.created += 1
                             upload_session.project_ids_created.append(result.data.id)
-                            logger.info(f"✅ Created project '{project_name}' with budget allocation")
                         elif action == 'updated':
                             upload_result.updated += 1
-                            logger.info(f"✅ Updated project '{project_name}' with budget allocation")
 
                 except Exception as e:
                     # Savepoint auto-rollbacks on exception
@@ -488,7 +474,6 @@ class AOPUploadService(BaseService):
                 # Add fiscal_year if provided
                 if fiscal_year:
                     project_data['fiscal_year'] = fiscal_year
-                    self.logger.info(f"Added fiscal_year {fiscal_year} to project '{project_name}'")
 
                 # Clean data ready for project service
                 # Project service will handle: department creation, matching, create/update decision
@@ -552,7 +537,6 @@ class AOPUploadService(BaseService):
             await self.session.flush()
             upload_session.upload_history_id = upload_history.id
 
-            logger.info(f"Saved upload history: {upload_history.id}")
 
         except Exception as e:
             logger.error(f"Failed to save upload history: {str(e)}", exc_info=True)
@@ -914,6 +898,7 @@ class AOPUploadService(BaseService):
         # project_no will be generated in _validate_and_prepare_data after department lookup
         final_data['name'] = extracted_data.get('project_name', '')
         final_data['department'] = extracted_data.get('department', '')
+        final_data['department_code'] = extracted_data.get('department_code', '')  # NEW: Department code from Excel
         final_data['project_cost'] = extracted_data.get('cost')  # Store as project_cost (optional, for reference)
         final_data['type'] = extracted_data.get('type', 'capex')
         final_data['nature'] = extracted_data.get('nature', 'NEW')
@@ -926,12 +911,6 @@ class AOPUploadService(BaseService):
         final_data['io_wbs_issued'] = extracted_data.get('io_wbs_issued', False)
         final_data['covered_in_mytp'] = extracted_data.get('covered_in_mytp', False)
 
-        # Log project cost extraction (if provided)
-        if final_data.get('project_cost'):
-            logger.info(
-                f"Project cost extracted for row {row_num}: "
-                f"cost=₹{final_data['project_cost']:,.2f} ({self.currency_unit})"
-            )
 
         # Extract year allocations (use project_cost as fallback if available, else 0)
         # Pass fiscal_year to filter out previous years
@@ -956,10 +935,12 @@ class AOPUploadService(BaseService):
         if 'year_allocations' in final_data:
             filtered_data['year_allocations'] = final_data['year_allocations']
 
-        # Keep 'department' (name) for matching - it's not a database column, so won't be updated
-        # but is needed by create_or_update to find/create the department
+        # Keep 'department' (name) and 'department_code' for matching - they're not database columns
+        # but are needed by create_or_update to find/create the department
         if 'department' in final_data:
             filtered_data['department'] = final_data['department']
+        if 'department_code' in final_data and final_data['department_code']:
+            filtered_data['department_code'] = final_data['department_code']
 
         result['data'] = filtered_data
         return result
@@ -1137,15 +1118,12 @@ class AOPUploadService(BaseService):
             if currency_unit == 'lakhs':
                 # 1 Lakh = 100,000
                 absolute_value = parsed_value * Decimal('100000')
-                logger.info(f"Amount conversion (Lakhs): {parsed_value}L → {absolute_value:,.2f}")
             elif currency_unit == 'crores':
                 # 1 Crore = 10,000,000
                 absolute_value = parsed_value * Decimal('10000000')
-                logger.info(f"Amount conversion (Crores): {parsed_value}Cr → {absolute_value:,.2f}")
             else:  # absolute (USD, EUR, GBP)
                 # No conversion needed
                 absolute_value = parsed_value
-                logger.info(f"Amount conversion (Absolute): {parsed_value} → {absolute_value:,.2f}")
 
             return absolute_value
         except (ValueError, InvalidOperation) as e:
@@ -1236,10 +1214,8 @@ class AOPUploadService(BaseService):
         # Use user-selected fiscal year or current fiscal year utility
         if user_selected_fiscal_year:
             base_fiscal_year = user_selected_fiscal_year
-            logger.info(f"Using user-selected fiscal year: FY{base_fiscal_year}")
         else:
             base_fiscal_year = get_current_fiscal_year()
-            logger.info(f"No fiscal year selected, using current fiscal year: FY{base_fiscal_year}")
 
         # Year range for pattern matching (wider range for extraction, but we'll filter later)
         current_year = datetime.now().year
@@ -1258,14 +1234,12 @@ class AOPUploadService(BaseService):
         reserved_keywords = ['RESERVED', 'PENDING', 'LOCKED']
 
         # First pass: Use regex patterns from config to extract years
-        logger.info(f"Starting year extraction from row with {len(row)} columns")
         for key, value in row.items():
             if not key or value is None or value == '':
                 continue
 
             key_str = str(key).strip()
             key_upper = key_str.upper()
-            logger.info(f"Processing column: '{key}' = {value}")
 
             # Check if this is a total/balance column (skip for year extraction)
             # But don't skip "Project Cost" as it's the main cost field, not a year allocation
@@ -1316,44 +1290,32 @@ class AOPUploadService(BaseService):
 
             # Filter: Only extract fiscal years >= user-selected fiscal year (ignore previous years)
             if fiscal_year < base_fiscal_year:
-                logger.info(
-                    f"Skipping column '{key}' - fiscal year {fiscal_year} is before "
-                    f"user-selected fiscal year {base_fiscal_year}"
-                )
                 continue
 
             # Determine field type based on column name
             # Phase 2: Check allocated/reserved first (source of truth from Excel)
             if any(kw in key_upper for kw in allocated_keywords):
                 field_type = 'allocated_amount'
-                logger.info(f"Column '{key}' matched allocated keywords (source of truth from Excel)")
             elif any(kw in key_upper for kw in reserved_keywords):
                 field_type = 'reserved_amount'
-                logger.info(f"Column '{key}' matched reserved keywords (source of truth from Excel)")
             # Check approved (since "Previously Approved Value for FY2024" contains both approved and "Value for")
             elif any(kw in key_upper for kw in approved_keywords):
                 field_type = 'approved'
-                logger.info(f"Column '{key}' matched approved keywords")
             elif any(kw in key_upper for kw in actuals_keywords):
                 # Check if both actuals and likely keywords present
                 if any(kw in key_upper for kw in likely_keywords):
                     field_type = 'actuals'  # Prioritize actuals
                 else:
                     field_type = 'actuals_till_date'
-                logger.info(f"Column '{key}' matched actuals keywords")
             elif any(kw in key_upper for kw in estimate_keywords):
                 field_type = 'estimate'
-                logger.info(f"Column '{key}' matched estimate keywords")
             elif any(kw in key_upper for kw in likely_keywords):
                 field_type = 'likely'
-                logger.info(f"Column '{key}' matched likely keywords")
             elif any(kw in key_upper for kw in planned_keywords):
                 field_type = 'planned'
-                logger.info(f"Column '{key}' matched planned keywords: {[kw for kw in planned_keywords if kw in key_upper]}")
             else:
                 # Default to planned if no field type detected (most common case)
                 field_type = 'planned'
-                logger.info(f"Column '{key}' defaulted to planned (no keyword match)")
 
             # Initialize year record if not exists
             if fiscal_year not in years:
@@ -1380,10 +1342,8 @@ class AOPUploadService(BaseService):
                     # Also set approved if not already set (for backward compatibility)
                     if years[fiscal_year]['approved'] == 0:
                         years[fiscal_year]['approved'] = amount
-                    logger.info(f"  → Set allocated_amount (source of truth from Excel): ₹{amount:,.2f}")
                 elif field_type == 'reserved_amount':
                     years[fiscal_year]['reserved_amount'] = amount
-                    logger.info(f"  → Set reserved_amount (source of truth from Excel): ₹{amount:,.2f}")
                 elif field_type == 'approved':
                     years[fiscal_year]['approved'] = amount
                     # If allocated_amount not set, use approved as allocated (for historical years)

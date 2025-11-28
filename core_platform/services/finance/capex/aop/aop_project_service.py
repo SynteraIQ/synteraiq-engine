@@ -83,7 +83,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             BusinessException: If project already exists
         """
         try:
-            logger.info(f"Creating AOP project for account {account_id}")
 
             # NOTE:
             # - Project existence check is done in upload service BEFORE calling create_project
@@ -127,7 +126,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 fiscal_year=project_data.get('fiscal_year')
             )
             project_data['project_no'] = project_no
-            logger.info(f"Auto-generated project_no: {project_no}")
 
             # Get playbook_id (from parameter or project_data)
             final_playbook_id = playbook_id or project_data.get('playbook_id')
@@ -330,38 +328,47 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     metadata={"validation_error": True}
                 )
 
-            # Get or create department
+            # Get or create department - prefer code if provided, otherwise use name
             from core_platform.services.core import DepartmentService
             dept_service = DepartmentService(self.session)
-            department = await dept_service.get_or_create_by_name(
-                account_id=account_id,
-                department_name=dept_name,
-                user_id=user_id
-            )
+
+            dept_code = project_data.get('department_code', '').strip()
+            if dept_code:
+                # Use department code (authoritative identifier)
+                department = await dept_service.get_or_create_by_code(
+                    account_id=account_id,
+                    department_code=dept_code,
+                    department_name=dept_name,
+                    user_id=user_id
+                )
+            else:
+                # Fall back to name-based lookup (backwards compatibility)
+                department = await dept_service.get_or_create_by_name(
+                    account_id=account_id,
+                    department_name=dept_name,
+                    user_id=user_id
+                )
+
             project_data['department_id'] = department.id
 
-            # Find existing project by name + department_id
-            # Use list_by_account with filters
-            projects = await self._project_repo.list_by_account(
-                account_id=account_id,
-                dept_id=department.id,
-                search=project_name,
-                limit=100
-            )
+            # Find existing project by exact name + department_id match
+            # Use direct query for exact match (not partial search)
+            from sqlalchemy import select, and_, func
+            from core_platform.entities.finance.capex import AOPProject
 
-            # Filter for exact name match (search does partial match)
-            existing_project = None
-            for project in projects:
-                if project.name.strip().lower() == project_name.lower():
-                    existing_project = project
-                    break
+            stmt = select(AOPProject).where(
+                and_(
+                    AOPProject.account_id == account_id,
+                    AOPProject.department_id == department.id,
+                    func.lower(func.trim(AOPProject.name)) == project_name.lower().strip()
+                )
+            ).limit(1)
+
+            result = await self.session.execute(stmt)
+            existing_project = result.scalar_one_or_none()
 
             if existing_project:
                 # Project exists - update it
-                logger.info(
-                    f"Found existing project '{project_name}' in department '{dept_name}' (ID: {existing_project.id}). "
-                    f"Updating with strategy: {update_strategy}"
-                )
 
                 update_result = await self.update_project(
                     project_id=existing_project.id,
@@ -381,9 +388,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     return update_result
             else:
                 # Project doesn't exist - create it
-                logger.info(
-                    f"Project '{project_name}' in department '{dept_name}' not found. Creating new project."
-                )
 
                 create_result = await self.create_project(
                     account_id=account_id,
