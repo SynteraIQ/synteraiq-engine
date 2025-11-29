@@ -63,15 +63,16 @@ class BudgetQueryService(BaseService):
         sort_order: str = "asc",
     ) -> ServiceResult:
         try:
-            # Default to current fiscal year if not specified
-            effective_fiscal_year = fiscal_year if fiscal_year is not None else get_current_fiscal_year()
+            # If fiscal_year is None, fetch ALL years and aggregate by project
+            # If fiscal_year is provided, filter to that specific year (legacy behavior)
+            fetch_all_years = fiscal_year is None
 
             logger.info(
                 "Fetching budget allocations",
                 extra={
                     "account_id": str(account_id),
                     "fiscal_year": fiscal_year,
-                    "effective_fiscal_year": effective_fiscal_year,
+                    "fetch_all_years": fetch_all_years,
                     "department_id": str(department_id) if department_id else None,
                     "budget_type": budget_type,
                     "search": search,
@@ -80,107 +81,34 @@ class BudgetQueryService(BaseService):
                 },
             )
 
-            # Fetch ALL allocations matching filters for summary calculation
-            # (Don't apply pagination here - we need totals across all matching records)
-            all_allocations_for_summary, _ = await self._budget_repo.list_by_filters(
+            # Fetch ALL allocations matching filters (without fiscal_year filter if fetching all years)
+            all_allocations, _ = await self._budget_repo.list_by_filters(
                 account_id=account_id,
-                fiscal_year=effective_fiscal_year,  # Use effective fiscal year (defaults to current)
+                fiscal_year=fiscal_year,  # None = all years, specific year = filter
                 budget_type=budget_type,
                 is_active=True,
                 entity_id=department_id,
                 search=search,
                 limit=10000,  # High limit to get all matching records
                 offset=0,
-                # Don't need sorting for summary calculation
             )
 
-            # Calculate summary from ALL matching allocations
-            total_budget = Decimal("0")
-            total_allocated = Decimal("0")
-            total_reserved = Decimal("0")
-            total_available = Decimal("0")
-
-            for allocation in all_allocations_for_summary:
-                total_budget += allocation.total_budget
-                total_allocated += allocation.allocated_amount
-                total_reserved += allocation.reserved
-                total_available += allocation.available_budget
-
-            # Now fetch the paginated subset for display
-            offset = (page - 1) * page_size
-            allocations, total_count = await self._budget_repo.list_by_filters(
-                account_id=account_id,
-                fiscal_year=effective_fiscal_year,  # Use effective fiscal year (defaults to current)
-                budget_type=budget_type,
-                is_active=True,
-                entity_id=department_id,
-                search=search,
-                sort_by=sort_by,
-                sort_order=sort_order,
-                limit=page_size,
-                offset=offset,
-            )
-
-            allocations_data: List[Dict[str, Any]] = []
-
-            for allocation in allocations:
-                project = allocation.aop_project
-                department = allocation.department or (project.department_entity if project else None)
-
-                allocations_data.append(
-                    {
-                        "id": str(allocation.id),
-                        "department_id": str(allocation.department_id) if allocation.department_id else None,
-                        "department_name": department.name if department else "N/A",
-                        "aop_project_id": str(allocation.aop_project_id) if allocation.aop_project_id else None,
-                        "aop_project_name": project.name if project else "N/A",
-                        "aop_project_no": project.project_no if project else None,
-                        "fiscal_year": allocation.fiscal_year,
-                        "budget_type": allocation.budget_type,
-                        "total": float(allocation.total_budget),
-                        "allocated_amount": float(allocation.allocated_amount),
-                        "reserved": float(allocation.reserved),
-                        "available_budget": float(allocation.available_budget),
-                        "currency": allocation.currency or "INR",
-                        "total_display": format_number(allocation.total_budget, "indian"),
-                        "allocated_display": format_number(allocation.allocated_amount, "indian"),
-                        "reserved_display": format_number(allocation.reserved, "indian"),
-                        "available_display": format_number(allocation.available_budget, "indian"),
-                        "allocated_percent": (
-                            float(allocation.allocated_amount) / float(allocation.total_budget) * 100
-                            if allocation.total_budget > 0
-                            else 0
-                        ),
-                        "reserved_percent": (
-                            float(allocation.reserved) / float(allocation.total_budget) * 100
-                            if allocation.total_budget > 0
-                            else 0
-                        ),
-                        "available_percent": (
-                            float(allocation.available_budget) / float(allocation.total_budget) * 100
-                            if allocation.total_budget > 0
-                            else 0
-                        ),
-                    }
+            if fetch_all_years:
+                # Group allocations by project and aggregate across all fiscal years
+                return await self._aggregate_allocations_by_project(
+                    allocations=all_allocations,
+                    page=page,
+                    page_size=page_size,
+                    sort_by=sort_by,
+                    sort_order=sort_order,
                 )
-
-            return ServiceResult.success_result(
-                message=f"Retrieved {len(allocations_data)} budget allocations",
-                data={
-                    "allocations": allocations_data,
-                    "total_count": total_count,
-                    "summary": {
-                        "total_budget": float(total_budget),
-                        "total_allocated": float(total_allocated),
-                        "total_reserved": float(total_reserved),
-                        "total_available": float(total_available),
-                        "total_budget_display": format_number(total_budget, "indian"),
-                        "total_allocated_display": format_number(total_allocated, "indian"),
-                        "total_reserved_display": format_number(total_reserved, "indian"),
-                        "total_available_display": format_number(total_available, "indian"),
-                    },
-                },
-            )
+            else:
+                # Legacy behavior: return allocations for single fiscal year
+                return self._build_single_year_response(
+                    allocations=all_allocations,
+                    page=page,
+                    page_size=page_size,
+                )
 
         except Exception as exc:  # pragma: no cover - defensive logging
             logger.error("Failed to fetch budget allocations", exc_info=True)
@@ -188,6 +116,225 @@ class BudgetQueryService(BaseService):
                 message=f"Failed to fetch budget allocations: {exc}",
                 errors=["FETCH_ERROR"],
             )
+
+    async def _aggregate_allocations_by_project(
+        self,
+        allocations: List,
+        page: int,
+        page_size: int,
+        sort_by: str,
+        sort_order: str,
+    ) -> ServiceResult:
+        """
+        Aggregate allocations by project across all fiscal years.
+        Returns total budget + per-year breakdown for each project.
+        """
+        from collections import defaultdict
+
+        # Group by project
+        project_data: Dict[str, Dict[str, Any]] = {}
+        all_fiscal_years: set = set()
+
+        for allocation in allocations:
+            project = allocation.aop_project
+            department = allocation.department or (project.department_entity if project else None)
+            project_id = str(allocation.aop_project_id) if allocation.aop_project_id else str(allocation.id)
+            fy = allocation.fiscal_year
+
+            all_fiscal_years.add(fy)
+
+            if project_id not in project_data:
+                project_data[project_id] = {
+                    "id": project_id,
+                    "department_id": str(allocation.department_id) if allocation.department_id else None,
+                    "department_name": department.name if department else "N/A",
+                    "project_no": project.project_no if project else None,
+                    "project_name": project.name if project else "N/A",
+                    "budget_type": allocation.budget_type,
+                    "currency": allocation.currency or "INR",
+                    # Aggregated totals across all years
+                    "total_budget": Decimal("0"),
+                    "total_allocated": Decimal("0"),
+                    "total_reserved": Decimal("0"),
+                    "total_available": Decimal("0"),
+                    # Per-year breakdown
+                    "years": {},
+                }
+
+            # Add to aggregated totals
+            project_data[project_id]["total_budget"] += allocation.total_budget
+            project_data[project_id]["total_allocated"] += allocation.allocated_amount
+            project_data[project_id]["total_reserved"] += allocation.reserved
+            project_data[project_id]["total_available"] += allocation.available_budget
+
+            # Add year-specific data
+            project_data[project_id]["years"][fy] = {
+                "budget": float(allocation.total_budget),
+                "allocated": float(allocation.allocated_amount),
+                "reserved": float(allocation.reserved),
+                "available": float(allocation.available_budget),
+                "budget_display": format_number(allocation.total_budget, "indian"),
+                "allocated_display": format_number(allocation.allocated_amount, "indian"),
+                "reserved_display": format_number(allocation.reserved, "indian"),
+                "available_display": format_number(allocation.available_budget, "indian"),
+            }
+
+        # Calculate grand totals for summary
+        grand_total_budget = Decimal("0")
+        grand_total_allocated = Decimal("0")
+        grand_total_reserved = Decimal("0")
+        grand_total_available = Decimal("0")
+
+        # Convert to list and add display fields
+        allocations_list: List[Dict[str, Any]] = []
+        for proj_id, data in project_data.items():
+            grand_total_budget += data["total_budget"]
+            grand_total_allocated += data["total_allocated"]
+            grand_total_reserved += data["total_reserved"]
+            grand_total_available += data["total_available"]
+
+            allocations_list.append({
+                "id": data["id"],
+                "department_id": data["department_id"],
+                "department_name": data["department_name"],
+                "project_no": data["project_no"],
+                "project_name": data["project_name"],
+                "budget_type": data["budget_type"],
+                "currency": data["currency"],
+                # Aggregated totals
+                "total_budget": float(data["total_budget"]),
+                "total_allocated": float(data["total_allocated"]),
+                "total_reserved": float(data["total_reserved"]),
+                "total_available": float(data["total_available"]),
+                "total_budget_display": format_number(data["total_budget"], "indian"),
+                "total_allocated_display": format_number(data["total_allocated"], "indian"),
+                "total_reserved_display": format_number(data["total_reserved"], "indian"),
+                "total_available_display": format_number(data["total_available"], "indian"),
+                # Per-year breakdown
+                "years": data["years"],
+            })
+
+        # Sort
+        if sort_by in ("project_no", "project_name", "department_name"):
+            allocations_list.sort(
+                key=lambda x: x.get(sort_by) or "",
+                reverse=(sort_order == "desc")
+            )
+        elif sort_by in ("total_budget", "total_allocated", "total_available"):
+            allocations_list.sort(
+                key=lambda x: x.get(sort_by, 0),
+                reverse=(sort_order == "desc")
+            )
+
+        # Paginate
+        total_count = len(allocations_list)
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        paginated = allocations_list[start_idx:end_idx]
+
+        return ServiceResult.success_result(
+            message=f"Retrieved {len(paginated)} budget allocations (aggregated across all years)",
+            data={
+                "allocations": paginated,
+                "total_count": total_count,
+                "fiscal_years": sorted(all_fiscal_years),
+                "summary": {
+                    "total_budget": float(grand_total_budget),
+                    "total_allocated": float(grand_total_allocated),
+                    "total_reserved": float(grand_total_reserved),
+                    "total_available": float(grand_total_available),
+                    "total_budget_display": format_number(grand_total_budget, "indian"),
+                    "total_allocated_display": format_number(grand_total_allocated, "indian"),
+                    "total_reserved_display": format_number(grand_total_reserved, "indian"),
+                    "total_available_display": format_number(grand_total_available, "indian"),
+                },
+            },
+        )
+
+    def _build_single_year_response(
+        self,
+        allocations: List,
+        page: int,
+        page_size: int,
+    ) -> ServiceResult:
+        """Build response for single fiscal year (legacy behavior)."""
+        # Calculate summary from ALL matching allocations
+        total_budget = Decimal("0")
+        total_allocated = Decimal("0")
+        total_reserved = Decimal("0")
+        total_available = Decimal("0")
+
+        for allocation in allocations:
+            total_budget += allocation.total_budget
+            total_allocated += allocation.allocated_amount
+            total_reserved += allocation.reserved
+            total_available += allocation.available_budget
+
+        # Paginate
+        total_count = len(allocations)
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        paginated = allocations[start_idx:end_idx]
+
+        allocations_data: List[Dict[str, Any]] = []
+        for allocation in paginated:
+            project = allocation.aop_project
+            department = allocation.department or (project.department_entity if project else None)
+
+            allocations_data.append(
+                {
+                    "id": str(allocation.id),
+                    "department_id": str(allocation.department_id) if allocation.department_id else None,
+                    "department_name": department.name if department else "N/A",
+                    "aop_project_id": str(allocation.aop_project_id) if allocation.aop_project_id else None,
+                    "aop_project_name": project.name if project else "N/A",
+                    "aop_project_no": project.project_no if project else None,
+                    "fiscal_year": allocation.fiscal_year,
+                    "budget_type": allocation.budget_type,
+                    "total": float(allocation.total_budget),
+                    "allocated_amount": float(allocation.allocated_amount),
+                    "reserved": float(allocation.reserved),
+                    "available_budget": float(allocation.available_budget),
+                    "currency": allocation.currency or "INR",
+                    "total_display": format_number(allocation.total_budget, "indian"),
+                    "allocated_display": format_number(allocation.allocated_amount, "indian"),
+                    "reserved_display": format_number(allocation.reserved, "indian"),
+                    "available_display": format_number(allocation.available_budget, "indian"),
+                    "allocated_percent": (
+                        float(allocation.allocated_amount) / float(allocation.total_budget) * 100
+                        if allocation.total_budget > 0
+                        else 0
+                    ),
+                    "reserved_percent": (
+                        float(allocation.reserved) / float(allocation.total_budget) * 100
+                        if allocation.total_budget > 0
+                        else 0
+                    ),
+                    "available_percent": (
+                        float(allocation.available_budget) / float(allocation.total_budget) * 100
+                        if allocation.total_budget > 0
+                        else 0
+                    ),
+                }
+            )
+
+        return ServiceResult.success_result(
+            message=f"Retrieved {len(allocations_data)} budget allocations",
+            data={
+                "allocations": allocations_data,
+                "total_count": total_count,
+                "summary": {
+                    "total_budget": float(total_budget),
+                    "total_allocated": float(total_allocated),
+                    "total_reserved": float(total_reserved),
+                    "total_available": float(total_available),
+                    "total_budget_display": format_number(total_budget, "indian"),
+                    "total_allocated_display": format_number(total_allocated, "indian"),
+                    "total_reserved_display": format_number(total_reserved, "indian"),
+                    "total_available_display": format_number(total_available, "indian"),
+                },
+            },
+        )
 
     async def get_budget_allocation(
         self,

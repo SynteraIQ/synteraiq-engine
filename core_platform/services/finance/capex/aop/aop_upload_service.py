@@ -87,6 +87,7 @@ class UploadSession:
     total_rows: int = 0
     project_ids_created: List[UUID] = None
     upload_history_id: Optional[UUID] = None
+    fiscal_year: Optional[int] = None  # Fiscal year used for this upload
 
     def __post_init__(self):
         if self.project_ids_created is None:
@@ -177,6 +178,10 @@ class AOPUploadService(BaseService):
         self.currency_unit = currency_unit
         self.update_mode = update_mode
 
+        # Determine effective fiscal year (use provided or current from utility)
+        from core_platform.utils.fiscal_year import get_current_fiscal_year
+        effective_fiscal_year = fiscal_year if fiscal_year else get_current_fiscal_year()
+
         # Create upload session for tracking
         upload_session = UploadSession(
             session_id=f"upload_{uuid4().hex[:8]}",
@@ -187,7 +192,8 @@ class AOPUploadService(BaseService):
             playbook_id=playbook_id,  # NEW: Pass playbook_id to session
             stage=ProcessingStage.PARSING,
             start_time=time.time(),
-            update_mode=update_mode  # Pass update mode to session
+            update_mode=update_mode,  # Pass update mode to session
+            fiscal_year=effective_fiscal_year  # Store effective fiscal year
         )
 
         try:
@@ -221,7 +227,7 @@ class AOPUploadService(BaseService):
             # Validate and prepare data
             upload_session.stage = ProcessingStage.VALIDATION
             validated_projects, validation_errors = await self._validate_and_prepare_data(
-                rows, account_id, upload_session, fiscal_year
+                rows, account_id, upload_session, upload_session.fiscal_year
             )
 
             # If all projects failed validation, still create upload history for audit trail
@@ -522,7 +528,7 @@ class AOPUploadService(BaseService):
                 success_rate=success_rate,
                 error_details=result.errors[:100],  # Store first 100 errors
                 error_count=len(result.errors),
-                processing_notes=f"Session: {upload_session.session_id}",
+                processing_notes=f"Session: {upload_session.session_id}. FY:{upload_session.fiscal_year}.",
                 message=self._get_status_message(status, result.success_count, len(result.errors)),
                 processing_time=int(processing_time * 1000),
                 uploaded_by=upload_session.user_id,

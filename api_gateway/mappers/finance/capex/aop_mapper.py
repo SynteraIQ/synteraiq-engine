@@ -590,8 +590,9 @@ class AOPMapper(BaseDisplayMapper):
             successful = entity.projects_created + entity.projects_updated
             success_rate = (successful / total_projects) * 100
 
-        # Extract fiscal year (default to current if not specified)
-        fiscal_year = "2025"  # Default
+        # Extract fiscal year (default to current fiscal year from utility)
+        from core_platform.utils.fiscal_year import get_current_fiscal_year
+        fiscal_year = str(get_current_fiscal_year())  # Use backend utility for current FY
         if entity.processing_notes and "FY:" in entity.processing_notes:
             try:
                 fy_start = entity.processing_notes.index("FY:") + 3
