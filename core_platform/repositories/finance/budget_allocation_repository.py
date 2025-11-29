@@ -746,6 +746,8 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         fiscal_year: Optional[int] = None,
         budget_type: Optional[str] = None,
         is_active: Optional[bool] = None,
+        aop_project_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None,
         search: Optional[str] = None,
         sort_by: str = "created_at",
         sort_order: str = "desc",
@@ -760,10 +762,12 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             workspace_id: Filter by workspace
             playbook_id: Filter by playbook
             entity_type: Filter by entity type
-            entity_id: Filter by specific entity
+            entity_id: Filter by specific entity (polymorphic)
             fiscal_year: Filter by fiscal year
             budget_type: Filter by budget type
             is_active: Filter by active status
+            aop_project_id: Filter by AOP project
+            department_id: Filter by department
             search: Search by project_no, project_name, or department_name
             sort_by: Field to sort by
             sort_order: Sort direction ('asc' or 'desc')
@@ -792,6 +796,10 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             filters.append(BudgetAllocation.budget_type == budget_type)
         if is_active is not None:
             filters.append(BudgetAllocation.is_active == is_active)
+        if aop_project_id:
+            filters.append(BudgetAllocation.aop_project_id == aop_project_id)
+        if department_id:
+            filters.append(BudgetAllocation.department_id == department_id)
 
         # Build base query with outer joins for search
         stmt = select(BudgetAllocation).outerjoin(
