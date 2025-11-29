@@ -23,7 +23,7 @@ def format_number(value: Optional[float], notation: str = "indian", currency: st
         Formatted number with appropriate units (e.g., "₹50.00 L", "₹5.00 Cr")
     """
     if value is None:
-        return "₹0"
+        return "0"
 
     try:
         num = float(value)
