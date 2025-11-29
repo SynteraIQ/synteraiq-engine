@@ -445,6 +445,69 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def find_by_proposal_context(
+        self,
+        account_id: UUID,
+        fiscal_year: int,
+        department_id: Optional[UUID] = None,
+        aop_project_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None,
+        playbook_id: Optional[UUID] = None
+    ) -> Optional[BudgetAllocation]:
+        """
+        Find budget allocation matching proposal context with proper NULL handling.
+
+        This method correctly handles NULL values in SQL (uses IS NULL instead of = NULL).
+        Used when looking up allocations for budget operations on proposals.
+
+        Args:
+            account_id: Account ID (required)
+            fiscal_year: Fiscal year (required)
+            department_id: Department ID (can be None)
+            aop_project_id: AOP project ID (can be None for unbudgeted proposals)
+            workspace_id: Workspace ID (can be None)
+            playbook_id: Playbook ID (accepted but not used in filter - BudgetAllocation
+                        doesn't have playbook_id field. For playbook budgets, use entity_type/entity_id)
+
+        Returns:
+            BudgetAllocation if found, None otherwise
+        """
+        filters = [
+            BudgetAllocation.account_id == account_id,
+            BudgetAllocation.fiscal_year == fiscal_year,
+            BudgetAllocation.is_active == True,
+        ]
+
+        # Handle department_id with proper NULL check
+        if department_id:
+            filters.append(BudgetAllocation.department_id == department_id)
+        else:
+            filters.append(BudgetAllocation.department_id.is_(None))
+
+        # Handle aop_project_id with proper NULL check
+        if aop_project_id:
+            filters.append(BudgetAllocation.aop_project_id == aop_project_id)
+        else:
+            filters.append(BudgetAllocation.aop_project_id.is_(None))
+
+        # Handle workspace_id with proper NULL check
+        if workspace_id:
+            filters.append(BudgetAllocation.workspace_id == workspace_id)
+        else:
+            filters.append(BudgetAllocation.workspace_id.is_(None))
+
+        # Note: BudgetAllocation doesn't have playbook_id field
+        # For playbook-based budgets, use entity_type='Playbook' and entity_id=playbook_id
+        # But for proposal context lookup, we match by aop_project_id/department_id/workspace_id
+        # playbook_id parameter is accepted but not used in the filter
+
+        # Apply soft delete filter
+        stmt = select(BudgetAllocation).where(and_(*filters))
+        stmt = self._apply_soft_delete_filter(stmt)
+
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def find_all_by_aop_project(
         self,
         aop_project_id: UUID
@@ -784,8 +847,9 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
 
         if workspace_id:
             filters.append(BudgetAllocation.workspace_id == workspace_id)
-        if playbook_id:
-            filters.append(BudgetAllocation.playbook_id == playbook_id)
+        # Note: BudgetAllocation doesn't have playbook_id field
+        # For playbook-based budgets, use entity_type='Playbook' and entity_id=playbook_id
+        # playbook_id parameter is accepted but not used in the filter
         if entity_type:
             filters.append(BudgetAllocation.entity_type == entity_type)
         if entity_id:

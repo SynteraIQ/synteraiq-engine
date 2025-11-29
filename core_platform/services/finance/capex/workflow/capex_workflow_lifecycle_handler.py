@@ -18,6 +18,7 @@ from uuid import UUID
 from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
 from core_platform.repositories.finance.capex import CapExProposalRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
@@ -468,31 +469,57 @@ class CapExProposalWorkflowLifecycleHandler:
         # ✅ Capture proposal.id early to avoid lazy-loading in exception handler
         proposal_id_str = str(proposal.id)
 
-        if not proposal.department_id:
+        # Use current fiscal year (proposal.fiscal_year is not reliable)
+        from core_platform.utils.fiscal_year import get_current_fiscal_year
+        fiscal_year_int = get_current_fiscal_year()
+
+        logger.info(
+            f"🔍 [BUDGET-FINALIZE] Looking for allocation | "
+            f"proposal_id={proposal_id_str}, fiscal_year={fiscal_year_int}, "
+            f"aop_project_id={proposal.aop_project_id}, department_id={proposal.department_id}, "
+            f"playbook_id={proposal.playbook_id}"
+        )
+
+        # Use repository method that properly handles NULL values
+        # Repository uses IS NULL checks instead of = NULL (which never matches in SQL)
+        logger.info(
+            f"🔍 [BUDGET-FINALIZE] Allocation search: "
+            f"account_id={proposal.account_id}, fiscal_year={fiscal_year_int}, "
+            f"department_id={proposal.department_id}, aop_project_id={proposal.aop_project_id}, "
+            f"workspace_id={proposal.workspace_id}, playbook_id={proposal.playbook_id}"
+        )
+
+        try:
+            allocation = await self.budget_repo.find_by_proposal_context(
+                account_id=proposal.account_id,
+                fiscal_year=fiscal_year_int,
+                department_id=proposal.department_id,
+                aop_project_id=proposal.aop_project_id,
+                workspace_id=proposal.workspace_id,
+                playbook_id=proposal.playbook_id
+            )
+        except Exception as e:
+            logger.error(
+                f"❌ Error finding allocation: {e}",
+                exc_info=True
+            )
             return None
 
-        fiscal_year_value = proposal.fiscal_year
-
-        if isinstance(fiscal_year_value, int):
-            fiscal_year_int = fiscal_year_value
+        if allocation:
+            logger.info(
+                f"🔍 [BUDGET-FINALIZE] ✅ Found allocation | "
+                f"allocation_id={allocation.id}, reserved={allocation.reserved}, "
+                f"allocated={allocation.allocated_amount}"
+            )
         else:
-            try:
-                fiscal_year_int = int(str(fiscal_year_value).split('-')[0])
-            except ValueError:
-                logger.warning(
-                    "⚠️ Unable to parse fiscal year for proposal",
-                    extra={"proposal_id": proposal_id_str, "fiscal_year": fiscal_year_value},
-                )
-                return None
+            logger.error(
+                f"❌ No allocation found | "
+                f"account_id={proposal.account_id}, fiscal_year={fiscal_year_int}, "
+                f"department_id={proposal.department_id}, aop_project_id={proposal.aop_project_id}, "
+                f"workspace_id={proposal.workspace_id}, playbook_id={proposal.playbook_id}"
+            )
 
-        return await self.budget_repo.find_one(
-            account_id=proposal.account_id,
-            workspace_id=proposal.workspace_id,
-            department_id=proposal.department_id,
-            fiscal_year=fiscal_year_int,
-            aop_project_id=proposal.aop_project_id,
-            is_active=True,
-        )
+        return allocation
 
     async def _finalize_budget_on_approval(self, proposal) -> None:
         """
@@ -505,12 +532,14 @@ class CapExProposalWorkflowLifecycleHandler:
         # ✅ Capture proposal.id BEFORE try block to avoid lazy-loading in exception handler
         proposal_id_str = str(proposal.id)
 
-        # Only for budgeted proposals with AOP project
-        if proposal.category != 'budgeted' or not proposal.aop_project_id:
-            logger.info(
-                f"Proposal {proposal_id_str} is not budgeted or has no AOP project | "
+        # Process both budgeted and unbudgeted proposals
+        # Budgeted proposals: use AOPProjectYear (source of truth)
+        # Unbudgeted proposals: use BudgetAllocation (department/playbook budget)
+        if not proposal.department_id and not proposal.playbook_id:
+            logger.warning(
+                f"⚠️ Proposal {proposal_id_str} has no department_id or playbook_id | "
                 f"category: {proposal.category}, aop_project_id: {proposal.aop_project_id} | "
-                f"Skipping budget finalization"
+                f"Cannot find budget allocation, skipping budget finalization"
             )
             return
 
@@ -520,12 +549,20 @@ class CapExProposalWorkflowLifecycleHandler:
         logger.info(f"  Amount (proposal): ₹{proposal.amount:,.2f} {proposal.currency}")
 
         try:
+            # Use current fiscal year (proposal.fiscal_year is not reliable)
+            from core_platform.utils.fiscal_year import get_current_fiscal_year
+            fiscal_year_int = get_current_fiscal_year()
+            logger.info(f"  Using current fiscal year: {fiscal_year_int}")
+
             allocation = await self._get_primary_budget_allocation(proposal)
 
             if not allocation:
-                logger.warning(
-                    "⚠️ No budget allocation available for approval finalization",
-                    extra={"proposal_id": proposal_id_str},
+                logger.error(
+                    f"❌ No budget allocation found for proposal {proposal_id_str} | "
+                    f"account_id={proposal.account_id}, workspace_id={proposal.workspace_id}, "
+                    f"department_id={proposal.department_id}, fiscal_year={fiscal_year_int}, "
+                    f"aop_project_id={proposal.aop_project_id} | "
+                    f"This will prevent budget from being moved from reserved to allocated!"
                 )
                 return
 
@@ -552,7 +589,7 @@ class CapExProposalWorkflowLifecycleHandler:
                 allocation_id=allocation.id,
                 allocated_by=performer,
                 aop_project_id=proposal.aop_project_id,
-                fiscal_year=proposal.fiscal_year,
+                fiscal_year=fiscal_year_int,  # Use current fiscal year
                 notes=f"Proposal {proposal.proposal_no or proposal_id_str} approved",
             )
 
@@ -571,15 +608,18 @@ class CapExProposalWorkflowLifecycleHandler:
                 },
             )
 
-        except Exception:  # pragma: no cover - defensive logging
+        except Exception as e:  # pragma: no cover - defensive logging
             # ✅ Use captured string to avoid lazy-loading after potential session error
             logger.error(
-                "❌ Budget finalization failed",
+                f"❌ Budget finalization failed for proposal {proposal_id_str} | "
+                f"Error: {type(e).__name__}: {str(e)} | "
+                f"This will prevent budget from being moved from reserved to allocated!",
                 extra={"proposal_id": proposal_id_str},
                 exc_info=True,
             )
             # Don't re-raise - budget finalization failure shouldn't fail the workflow
             # The proposal is still approved, just the budget state might be inconsistent
+            # BUT: Log this as an error so it can be investigated
 
         # If this is a cross-util proposal, also release the original reservation and finalize transfers
         if proposal.cross_util_request:

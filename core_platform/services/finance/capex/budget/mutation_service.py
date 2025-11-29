@@ -86,10 +86,9 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
 
         if not aop_year:
-            self.log_info(
-                "AOPProjectYear not found - skipping update",
-                aop_project_id=str(aop_project_id),
-                fiscal_year=fiscal_year,
+            self.logger.error(
+                f"❌ AOPProjectYear not found for project {aop_project_id}, fiscal_year {fiscal_year} | "
+                f"Cannot update reserved_amount. This will cause budget inconsistency!"
             )
             return
 
@@ -139,10 +138,9 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
 
         if not aop_year:
-            self.log_info(
-                "AOPProjectYear not found - skipping allocated update",
-                aop_project_id=str(aop_project_id),
-                fiscal_year=fiscal_year,
+            self.logger.error(
+                f"❌ AOPProjectYear not found for project {aop_project_id}, fiscal_year {fiscal_year} | "
+                f"Cannot update allocated_amount. This will cause budget inconsistency!"
             )
             return
 
@@ -421,12 +419,42 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         fiscal_year: Optional[int] = None,
         notes: Optional[str] = None,
     ) -> None:
+        self.logger.info(
+            f"🔍 [BUDGET-ALLOCATE] METHOD ENTRY: allocate_proposal_budget | "
+            f"proposal_id={proposal_id}, allocation_id={allocation_id}, "
+            f"aop_project_id={aop_project_id}, fiscal_year={fiscal_year}"
+        )
+
         reservation = await self.reservation_repo.find_active_by_entity(
             entity_type="CapExProposal",
             entity_id=proposal_id,
         )
         if not reservation:
+            # Check if there are any reservations (even inactive ones) for debugging
+            from core_platform.entities.finance.budget_reservation import BudgetReservation
+            from sqlalchemy import select, and_
+            stmt = select(BudgetReservation).where(
+                and_(
+                    BudgetReservation.entity_type == "CapExProposal",
+                    BudgetReservation.entity_id == proposal_id
+                )
+            )
+            all_reservations = await self.session.execute(stmt)
+            all_reservations_list = list(all_reservations.scalars().all())
+
+            self.logger.error(
+                f"❌ [BUDGET-ALLOCATE] No active reservation found for proposal {proposal_id}, "
+                f"cannot allocate budget. "
+                f"Found {len(all_reservations_list)} total reservation(s): "
+                f"{[(str(r.id), r.status) for r in all_reservations_list]}"
+            )
             return
+
+        self.logger.info(
+            f"🔍 [BUDGET-ALLOCATE] Found active reservation | "
+            f"reservation_id={reservation.id}, amount={reservation.amount}, "
+            f"allocation_id={reservation.budget_allocation_id}"
+        )
 
         allocation = await self.allocation_repo.get_by_id(allocation_id)
         if not allocation:
@@ -436,8 +464,49 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         before_allocated = allocation.allocated_amount
         before_available = allocation.available_budget
 
+        # allocated_amount is in account currency units (from reservation.amount)
         allocated_amount = reservation.amount
 
+        # STEP 1: Update AOPProjectYear FIRST (source of truth for budgeted proposals)
+        # - Decrease reserved_amount
+        # - Increase allocated_amount
+        # AOPProjectYear stores in absolute rupees, so convert allocated_amount
+        if aop_project_id and fiscal_year:
+            # Determine currency unit for conversion
+            currency = allocation.currency or "INR"
+
+            # Convert allocated_amount to absolute rupees for AOPProjectYear
+            allocated_amount_abs = self.to_absolute(allocated_amount, currency)
+
+            self.logger.info(
+                f"🔍 [BUDGET-ALLOCATE] Updating AOPProjectYear | "
+                f"aop_project_id={aop_project_id}, fiscal_year={fiscal_year}, "
+                f"allocated_amount={allocated_amount} {currency} = {allocated_amount_abs} absolute"
+            )
+
+            await self._update_aop_year_reserved(
+                aop_project_id=aop_project_id,
+                fiscal_year=fiscal_year,
+                delta=-allocated_amount_abs,  # Converted to absolute rupees
+            )
+            await self._update_aop_year_allocated(
+                aop_project_id=aop_project_id,
+                fiscal_year=fiscal_year,
+                delta=allocated_amount_abs,  # Converted to absolute rupees
+            )
+
+            self.logger.info(
+                f"🔍 [BUDGET-ALLOCATE] ✅ AOPProjectYear updated successfully"
+            )
+        else:
+            self.logger.info(
+                f"🔍 [BUDGET-ALLOCATE] Skipping AOPProjectYear update | "
+                f"aop_project_id={aop_project_id}, fiscal_year={fiscal_year} "
+                f"(unbudgeted proposal or missing fiscal year)"
+            )
+
+        # STEP 2: Update BudgetAllocation SECOND (for tracking/audit)
+        # Update BudgetAllocation (in account currency units)
         allocation.reserved -= allocated_amount
         if allocation.reserved < 0:
             allocation.reserved = Decimal("0")
@@ -469,20 +538,6 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
             extra={"reservation_id": str(reservation.id)},
         )
         self.session.add(movement)
-
-        # Update AOPProjectYear (source of truth):
-        # - Decrease reserved_amount
-        # - Increase allocated_amount
-        await self._update_aop_year_reserved(
-            aop_project_id=aop_project_id,
-            fiscal_year=fiscal_year,
-            delta=-allocated_amount,
-        )
-        await self._update_aop_year_allocated(
-            aop_project_id=aop_project_id,
-            fiscal_year=fiscal_year,
-            delta=allocated_amount,
-        )
 
         self.log_info(
             "Budget allocation confirmed",
