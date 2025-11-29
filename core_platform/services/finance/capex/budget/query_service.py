@@ -536,8 +536,12 @@ class BudgetQueryService(BaseService):
         department_id: UUID,
         fiscal_year: int,
     ) -> Decimal:
-        total_budget = await self._aop_year_repo.sum_planned_budget(
+        """
+        Calculate available budget for a department from AOPProjectYear (source of truth).
+        Available = planned - allocated - reserved (excludes actuals).
+        """
+        available_budget = await self._aop_year_repo.sum_available_budget(
             department_id=department_id,
             fiscal_year=fiscal_year,
         )
-        return Decimal(str(total_budget))
+        return Decimal(str(available_budget))

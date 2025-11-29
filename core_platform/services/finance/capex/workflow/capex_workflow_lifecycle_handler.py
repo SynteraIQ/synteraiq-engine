@@ -551,6 +551,8 @@ class CapExProposalWorkflowLifecycleHandler:
                 proposal_id=proposal.id,
                 allocation_id=allocation.id,
                 allocated_by=performer,
+                aop_project_id=proposal.aop_project_id,
+                fiscal_year=proposal.fiscal_year,
                 notes=f"Proposal {proposal.proposal_no or proposal_id_str} approved",
             )
 
@@ -625,6 +627,8 @@ class CapExProposalWorkflowLifecycleHandler:
                 allocation_id=allocation.id,
                 released_by=performer,
                 reason=reason,
+                aop_project_id=proposal.aop_project_id,
+                fiscal_year=proposal.fiscal_year,
             )
 
             logger.info(

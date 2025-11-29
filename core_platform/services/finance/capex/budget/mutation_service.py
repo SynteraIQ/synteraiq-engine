@@ -19,6 +19,9 @@ from core_platform.repositories.finance import (
 from core_platform.repositories.finance.capex import (
     CapExBudgetMovementRepository,
 )
+from core_platform.repositories.finance.capex.aop import (
+    AOPProjectYearRepository,
+)
 from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
 from core_platform.entities.finance.budget_reservation import BudgetReservation
 from core_platform.exceptions import ValidationException, ResourceNotFoundException
@@ -28,11 +31,10 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
     """
     Handles all CapEx budget mutations (reserve, release, allocate, transfer).
 
-    **ARCHITECTURE (Phase 2 - Single Source of Truth)**:
-    - This service ONLY updates BudgetAllocation (for unbudgeted proposals, playbook-level budgets)
-    - Does NOT update AOPProjectYear.allocated_amount/reserved_amount (those come from Excel/manual)
-    - AOPProjectYear is the source of truth for budgeted projects
-    - BudgetAllocation is for operational tracking of unbudgeted proposals and playbook-level budgets
+    **ARCHITECTURE - AOPProjectYear as Source of Truth**:
+    - AOPProjectYear.allocated_amount and reserved_amount are updated directly
+    - BudgetAllocation tables are kept for historical tracking and audit trail
+    - Both tables are updated in each mutation for consistency
     """
 
     def __init__(
@@ -42,6 +44,7 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         allocation_repo: Optional[BudgetAllocationRepository] = None,
         reservation_repo: Optional[BudgetReservationRepository] = None,
         movement_repo: Optional[CapExBudgetMovementRepository] = None,
+        aop_year_repo: Optional[AOPProjectYearRepository] = None,
         project_service: Optional[AOPProjectPort] = None,
         logger: Optional[logging.Logger] = None,
     ) -> None:
@@ -49,10 +52,117 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         self.allocation_repo = allocation_repo or BudgetAllocationRepository(session)
         self.reservation_repo = reservation_repo or BudgetReservationRepository(session)
         self.movement_repo = movement_repo or CapExBudgetMovementRepository(session)
+        self.aop_year_repo = aop_year_repo or AOPProjectYearRepository(session)
         if project_service is None:
             raise ValueError("AOP project service must be provided")
         self.project_service = project_service
         self.logger = logger or logging.getLogger(__name__)
+
+    async def _update_aop_year_reserved(
+        self,
+        aop_project_id: Optional[UUID],
+        fiscal_year: Optional[int],
+        delta: Decimal,
+    ) -> None:
+        """
+        Update reserved_amount on AOPProjectYear.
+
+        Args:
+            aop_project_id: AOP project ID (skip if None - unbudgeted proposal)
+            fiscal_year: Fiscal year to update
+            delta: Amount to add (positive) or subtract (negative)
+        """
+        if not aop_project_id or not fiscal_year:
+            self.log_info(
+                "Skipping AOPProjectYear update - unbudgeted proposal",
+                aop_project_id=str(aop_project_id) if aop_project_id else None,
+                fiscal_year=fiscal_year,
+            )
+            return
+
+        aop_year = await self.aop_year_repo.find_by_project_and_year(
+            project_id=aop_project_id,
+            fiscal_year=fiscal_year,
+        )
+
+        if not aop_year:
+            self.log_info(
+                "AOPProjectYear not found - skipping update",
+                aop_project_id=str(aop_project_id),
+                fiscal_year=fiscal_year,
+            )
+            return
+
+        before_reserved = aop_year.reserved_amount or Decimal("0")
+        new_reserved = before_reserved + delta
+
+        # Prevent negative reserved
+        if new_reserved < 0:
+            new_reserved = Decimal("0")
+
+        aop_year.reserved_amount = new_reserved
+
+        self.log_info(
+            "AOPProjectYear reserved_amount updated",
+            aop_project_id=str(aop_project_id),
+            fiscal_year=fiscal_year,
+            before=str(before_reserved),
+            after=str(new_reserved),
+            delta=str(delta),
+        )
+
+    async def _update_aop_year_allocated(
+        self,
+        aop_project_id: Optional[UUID],
+        fiscal_year: Optional[int],
+        delta: Decimal,
+    ) -> None:
+        """
+        Update allocated_amount on AOPProjectYear.
+
+        Args:
+            aop_project_id: AOP project ID (skip if None - unbudgeted proposal)
+            fiscal_year: Fiscal year to update
+            delta: Amount to add (positive) or subtract (negative)
+        """
+        if not aop_project_id or not fiscal_year:
+            self.log_info(
+                "Skipping AOPProjectYear allocated update - unbudgeted proposal",
+                aop_project_id=str(aop_project_id) if aop_project_id else None,
+                fiscal_year=fiscal_year,
+            )
+            return
+
+        aop_year = await self.aop_year_repo.find_by_project_and_year(
+            project_id=aop_project_id,
+            fiscal_year=fiscal_year,
+        )
+
+        if not aop_year:
+            self.log_info(
+                "AOPProjectYear not found - skipping allocated update",
+                aop_project_id=str(aop_project_id),
+                fiscal_year=fiscal_year,
+            )
+            return
+
+        before_allocated = aop_year.allocated_amount or Decimal("0")
+        new_allocated = before_allocated + delta
+
+        # Prevent negative allocated
+        if new_allocated < 0:
+            new_allocated = Decimal("0")
+
+        aop_year.allocated_amount = new_allocated
+
+        self.log_info(
+            "AOPProjectYear allocated_amount updated",
+            aop_project_id=str(aop_project_id),
+            fiscal_year=fiscal_year,
+            before=str(before_allocated),
+            after=str(new_allocated),
+            delta=str(delta),
+        )
 
     async def reserve_proposal_budget(
         self,
@@ -60,6 +170,8 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         allocation_id: UUID,
         amount: Decimal,
         reserved_by: UUID,
+        aop_project_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
         notes: Optional[str] = None,
         check_availability: bool = True,
     ) -> None:
@@ -71,11 +183,18 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         if not allocation:
             raise ResourceNotFoundException(f"Budget allocation {allocation_id} not found")
 
-        # Only check availability if requested (skip for cross-util over-reservation)
-        if check_availability:
-            if allocation.available_budget < amount:
+        # Check availability if requested (skip for cross-util over-reservation)
+        # Only budgeted proposals (with aop_project_id) have budget checks
+        # Unbudgeted proposals skip budget availability check entirely
+        if check_availability and aop_project_id and fiscal_year:
+            aop_year = await self.aop_year_repo.find_by_project_and_year(
+                project_id=aop_project_id,
+                fiscal_year=fiscal_year,
+            )
+            if aop_year and aop_year.available_amount < amount:
                 raise ValidationException(
-                    f"Insufficient budget. Available: {allocation.available_budget}, required: {amount}"
+                    f"Insufficient budget in AOP year {fiscal_year}. "
+                    f"Available: {aop_year.available_amount}, required: {amount}"
                 )
 
         reservation = BudgetReservation(
@@ -116,10 +235,12 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        # ✅ REFACTORING COMPLETE: Removed dual update to aop_project_years
-        # See docs/architecture/BUDGET_TRACKING_REFACTORING.md
-        # aop_project_years.reserved_amount is now computed from budget_allocations via view
-        # Migration: 983538b9bdbf (created aop_project_years_with_budget view)
+        # Update AOPProjectYear.reserved_amount (source of truth)
+        await self._update_aop_year_reserved(
+            aop_project_id=aop_project_id,
+            fiscal_year=fiscal_year,
+            delta=amount,
+        )
 
         self.log_info(
             "Budget reserved",
@@ -135,6 +256,8 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         old_amount: Decimal,
         new_amount: Decimal,
         adjusted_by: UUID,
+        aop_project_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
         notes: Optional[str] = None,
         check_availability: bool = True,
     ) -> None:
@@ -150,11 +273,18 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         if updated_reserved < 0:
             raise ValidationException("Reserved amount would become negative after adjustment")
 
-        # Only check availability if requested (skip for cross-util over-reservation)
-        if check_availability:
-            if delta > 0 and allocation.available_budget < delta:
+        # Check availability if requested (skip for cross-util over-reservation)
+        # Only budgeted proposals (with aop_project_id) have budget checks
+        # Unbudgeted proposals skip budget availability check entirely
+        if check_availability and delta > 0 and aop_project_id and fiscal_year:
+            aop_year = await self.aop_year_repo.find_by_project_and_year(
+                project_id=aop_project_id,
+                fiscal_year=fiscal_year,
+            )
+            if aop_year and aop_year.available_amount < delta:
                 raise ValidationException(
-                    f"Insufficient budget. Available: {allocation.available_budget}, required: {delta}"
+                    f"Insufficient budget in AOP year {fiscal_year}. "
+                    f"Available: {aop_year.available_amount}, required: {delta}"
                 )
 
         before_reserved = allocation.reserved
@@ -184,8 +314,12 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        # ✅ REFACTORING COMPLETE: Removed dual update to aop_project_years
-        # aop_project_years.reserved_amount is now computed from budget_allocations
+        # Update AOPProjectYear.reserved_amount (source of truth)
+        await self._update_aop_year_reserved(
+            aop_project_id=aop_project_id,
+            fiscal_year=fiscal_year,
+            delta=delta,
+        )
 
         self.log_info(
             "Budget reservation adjusted",
@@ -200,6 +334,8 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         allocation_id: UUID,
         released_by: UUID,
         reason: str,
+        aop_project_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
     ) -> None:
         reservation = await self.reservation_repo.find_active_by_entity(
             entity_type="CapExProposal",
@@ -216,7 +352,9 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         before_reserved = allocation.reserved
         before_available = allocation.available_budget
 
-        allocation.reserved -= reservation.amount
+        released_amount = reservation.amount
+
+        allocation.reserved -= released_amount
         if allocation.reserved < 0:
             allocation.reserved = Decimal("0")
 
@@ -229,7 +367,7 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
             budget_allocation_id=allocation_id,
             account_id=allocation.account_id,
             performed_by=released_by,
-            amount=reservation.amount,
+            amount=released_amount,
             currency=allocation.currency,
             fiscal_year=allocation.fiscal_year,
             context=MovementContext(
@@ -246,14 +384,18 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        # ✅ REFACTORING COMPLETE: Removed dual update to aop_project_years
-        # aop_project_years.reserved_amount is now computed from budget_allocations
+        # Update AOPProjectYear.reserved_amount (source of truth) - decrease
+        await self._update_aop_year_reserved(
+            aop_project_id=aop_project_id,
+            fiscal_year=fiscal_year,
+            delta=-released_amount,
+        )
 
         self.log_info(
             "Budget reservation released",
             proposal_id=str(proposal_id),
             allocation_id=str(allocation_id),
-            amount=str(reservation.amount),
+            amount=str(released_amount),
         )
 
     async def allocate_proposal_budget(
@@ -261,6 +403,8 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         proposal_id: UUID,
         allocation_id: UUID,
         allocated_by: UUID,
+        aop_project_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
         notes: Optional[str] = None,
     ) -> None:
         reservation = await self.reservation_repo.find_active_by_entity(
@@ -278,11 +422,13 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         before_allocated = allocation.allocated_amount
         before_available = allocation.available_budget
 
-        allocation.reserved -= reservation.amount
+        allocated_amount = reservation.amount
+
+        allocation.reserved -= allocated_amount
         if allocation.reserved < 0:
             allocation.reserved = Decimal("0")
 
-        allocation.allocated_amount += reservation.amount
+        allocation.allocated_amount += allocated_amount
 
         reservation.status = "converted"
         reservation.released_at = datetime.now()
@@ -293,7 +439,7 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
             budget_allocation_id=allocation_id,
             account_id=allocation.account_id,
             performed_by=allocated_by,
-            amount=reservation.amount,
+            amount=allocated_amount,
             currency=allocation.currency,
             fiscal_year=allocation.fiscal_year,
             context=MovementContext(
@@ -310,14 +456,25 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        # ✅ REFACTORING COMPLETE: Removed dual updates to aop_project_years
-        # aop_project_years.reserved_amount and allocated_amount are now computed from budget_allocations
+        # Update AOPProjectYear (source of truth):
+        # - Decrease reserved_amount
+        # - Increase allocated_amount
+        await self._update_aop_year_reserved(
+            aop_project_id=aop_project_id,
+            fiscal_year=fiscal_year,
+            delta=-allocated_amount,
+        )
+        await self._update_aop_year_allocated(
+            aop_project_id=aop_project_id,
+            fiscal_year=fiscal_year,
+            delta=allocated_amount,
+        )
 
         self.log_info(
             "Budget allocation confirmed",
             proposal_id=str(proposal_id),
             allocation_id=str(allocation_id),
-            amount=str(reservation.amount),
+            amount=str(allocated_amount),
         )
 
     async def record_transfer(

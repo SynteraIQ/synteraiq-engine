@@ -396,6 +396,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 allocation_id=allocation_id,
                 amount=proposal_amount,  # In account currency unit
                 reserved_by=reserved_by,
+                aop_project_id=proposal.aop_project_id,
+                fiscal_year=proposal.fiscal_year,
                 notes=f"Proposal {proposal.proposal_no or proposal.id} created as draft"
                     + (" (cross-util: includes shortfall to be covered by donors)" if is_cross_util else ""),
                 check_availability=not is_cross_util,  # Skip availability check for cross-util to allow over-reservation
@@ -565,6 +567,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 released_by=released_by,
                 reason=reason
                 or f"Proposal {proposal.proposal_no or proposal.id} deleted/cancelled",
+                aop_project_id=proposal.aop_project_id,
+                fiscal_year=proposal.fiscal_year,
             )
 
             logger.info(

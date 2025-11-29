@@ -263,12 +263,12 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin):
     likely = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Likely total (absolute value in ₹)")
     approved = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Approved amount for HISTORICAL YEARS ONLY (FY ≤ 2025). For current/future years, use 'planned'. (absolute value in ₹)")
 
-    # Budget Tracking Fields (from Excel/manual entry - SOURCE OF TRUTH)
-    # These values come from Excel columns or manual entry, NOT computed from budget_allocations
-    # For historical years: "Previously Approved Value for FY..." maps to allocated_amount
-    # For current/future years: allocated_amount can be set manually or defaults to 0
-    allocated_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Amount allocated to approved proposals (from Excel 'Previously Approved' or manual entry). This is the SOURCE OF TRUTH for budgeted projects - NOT computed from budget_allocations.")
-    reserved_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Amount reserved by pending proposals (from Excel if column exists, or manual entry). This is the SOURCE OF TRUTH for budgeted projects - NOT computed from budget_allocations.")
+    # Budget Tracking Fields - SOURCE OF TRUTH
+    # These values are updated directly by BudgetMutationService when proposals are submitted/approved/rejected
+    # Initial values may come from Excel upload (e.g., "Previously Approved Value for FY...")
+    # Workflow updates: reserved_amount increases on submit, converts to allocated_amount on approval
+    allocated_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Amount allocated to approved proposals. SOURCE OF TRUTH - updated by workflow when proposals are approved.")
+    reserved_amount = Column(DECIMAL(15, 2), nullable=False, default=0, comment="Amount reserved by pending proposals. SOURCE OF TRUTH - updated by workflow when proposals are submitted/rejected.")
 
     # Upload metadata
     upload_unit = Column(String(10), nullable=False, default='L', comment="Unit used during upload: lakhs/crores (INR) or absolute (USD/EUR/GBP) - derived from account currency")
@@ -283,12 +283,15 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin):
 
     @property
     def available_amount(self) -> Decimal:
-        """Calculate available budget for new proposals: planned - allocated - reserved - actuals"""
+        """Calculate available budget for new proposals: planned - allocated - reserved.
+
+        Note: actuals_till_date is excluded - actual spending does not block new allocations.
+        Actuals are tracked separately for reporting purposes.
+        """
         return (
             Decimal(str(self.planned or 0))
             - Decimal(str(self.allocated_amount or 0))
             - Decimal(str(self.reserved_amount or 0))
-            - Decimal(str(self.actuals_till_date or 0))
         )
 
     # ========== Validations ==========

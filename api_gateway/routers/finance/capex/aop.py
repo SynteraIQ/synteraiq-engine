@@ -25,6 +25,7 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
 from core_platform.repositories.playbook_repository import PlaybookRepository
 from core_platform.utils.logging import get_logger
+from core_platform.utils.fiscal_year import get_current_fiscal_year
 from api_gateway.utils.pagination_helper import build_paginated_response
 
 logger = get_logger(__name__)
@@ -43,6 +44,7 @@ async def list_projects(
     ctx: ResolvedContext = Depends(resolve_context),
     # Filters
     fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
+    default_to_current_fy: bool = Query(False, description="Auto-filter to current fiscal year if fiscal_year not provided (for proposal form dropdown)"),
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     status: Optional[str] = Query(None, description="Filter by status"),
     type: Optional[str] = Query(None, description="Filter by project type"),
@@ -63,14 +65,25 @@ async def list_projects(
     List AOP projects with filters, search, and pagination.
 
     Combines list and search functionality in one endpoint.
+
+    When default_to_current_fy=true:
+    - Auto-applies current fiscal year filter (Indian FY: April-March)
+    - Response includes year-specific budget fields (fiscal_year_planned, fiscal_year_available)
+    - Use this for proposal form dropdown to show only current FY projects with year-specific budget
     """
     handler = ServiceHandler(session, current_user)
 
     try:
+        # Calculate effective fiscal year
+        # When default_to_current_fy=True, use current FY if not explicitly provided
+        effective_fiscal_year = fiscal_year
+        if default_to_current_fy and fiscal_year is None:
+            effective_fiscal_year = get_current_fiscal_year()
+
         logger.info(
             f"Listing AOP projects\n"
             f"  Playbook: {playbook_slug}\n"
-            f"  Filters: fiscal_year={fiscal_year}, dept={department_id}, status={status}\n"
+            f"  Filters: fiscal_year={effective_fiscal_year} (default_to_current={default_to_current_fy}), dept={department_id}, status={status}\n"
             f"  Search: '{search_term}'\n"
             f"  Page: {page}/{page_size}"
         )
@@ -88,7 +101,7 @@ async def list_projects(
             status=status,
             project_type=type,
             priority=priority,
-            fiscal_year=fiscal_year,
+            fiscal_year=effective_fiscal_year,
             limit=page_size,
             offset=offset,
             sort_by=sort_by,
@@ -109,7 +122,8 @@ async def list_projects(
         transformed_items = []
 
         for project in projects:
-            response_obj = AOPMapper.to_project_response(project)
+            # Pass fiscal_year_filter to mapper to populate year-specific budget fields
+            response_obj = AOPMapper.to_project_response(project, fiscal_year_filter=effective_fiscal_year)
             project_dict = response_obj.model_dump()
 
             # Remove base response fields
@@ -131,7 +145,8 @@ async def list_projects(
             page_size=page_size,
             total=total,
             filters_applied={
-                "fiscal_year": fiscal_year,
+                "fiscal_year": effective_fiscal_year,
+                "default_to_current_fy": default_to_current_fy,
                 "department_id": str(department_id) if department_id else None,
                 "status": status,
                 "search_term": search_term
@@ -269,8 +284,8 @@ async def export_projects(
         if not projects:
             return JSONResponse(status_code=400, content={"success": False, "message": "No projects to export"})
 
-        # Transform entities via mapper
-        transformed = [AOPMapper.to_project_response(p).model_dump() for p in projects]
+        # Transform entities via mapper (pass fiscal_year for year-specific budget fields)
+        transformed = [AOPMapper.to_project_response(p, fiscal_year_filter=fiscal_year).model_dump() for p in projects]
 
         # Generate Excel via service
         output = AOPExportService.generate_excel(transformed)
