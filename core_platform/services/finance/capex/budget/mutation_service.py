@@ -173,9 +173,25 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         aop_project_id: Optional[UUID] = None,
         fiscal_year: Optional[int] = None,
         notes: Optional[str] = None,
-        check_availability: bool = True,
+        currency_unit: Optional[str] = None,
     ) -> None:
-        """Reserve budget for a draft/pending proposal."""
+        """
+        Reserve budget for a draft/pending proposal.
+
+        Always reserves the requested amount, even if it causes negative available budget.
+        No availability checks - allows over-reservation.
+
+        Args:
+            proposal_id: Proposal ID
+            allocation_id: Budget allocation ID
+            amount: Amount in account currency unit (e.g., Lacs)
+            reserved_by: User ID reserving the budget
+            aop_project_id: Optional AOP project ID (for budgeted proposals)
+            fiscal_year: Optional fiscal year
+            notes: Optional notes
+            currency_unit: Currency unit of the amount (e.g., "Lacs", "L", "Crores", "Cr")
+                          If None, will try to infer from allocation.currency
+        """
         if amount <= 0:
             raise ValidationException("Reservation amount must be positive")
 
@@ -183,32 +199,37 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         if not allocation:
             raise ResourceNotFoundException(f"Budget allocation {allocation_id} not found")
 
-        # Check availability if requested (skip for cross-util over-reservation)
-        # Only budgeted proposals (with aop_project_id) have budget checks
-        # Unbudgeted proposals skip budget availability check entirely
-        if check_availability and aop_project_id and fiscal_year:
-            aop_year = await self.aop_year_repo.find_by_project_and_year(
-                project_id=aop_project_id,
-                fiscal_year=fiscal_year,
-            )
-            if aop_year and aop_year.available_amount < amount:
-                raise ValidationException(
-                    f"Insufficient budget in AOP year {fiscal_year}. "
-                    f"Available: {aop_year.available_amount}, required: {amount}"
-                )
+        # Determine currency unit for conversion
+        # AOPProjectYear stores amounts in absolute rupees, so we need to convert
+        currency = currency_unit or allocation.currency or "INR"
+
+        # Convert amount to absolute rupees for AOPProjectYear update
+        # BudgetAllocation stores in account currency unit, so keep original amount for that
+        amount_abs = self.to_absolute(amount, currency)
 
         reservation = BudgetReservation(
             budget_allocation_id=allocation_id,
             reservation_type="proposal",
             entity_type="CapExProposal",
             entity_id=proposal_id,
-            amount=amount,
+            amount=amount,  # Store in account currency unit
             account_id=allocation.account_id,
             reserved_by=reserved_by,
             notes=notes,
         )
         self.session.add(reservation)
 
+        # STEP 1: Update AOPProjectYear.reserved_amount FIRST (source of truth)
+        # This must happen before BudgetAllocation update
+        # AOPProjectYear stores in absolute rupees, so use converted amount
+        if aop_project_id and fiscal_year:
+            await self._update_aop_year_reserved(
+                aop_project_id=aop_project_id,
+                fiscal_year=fiscal_year,
+                delta=amount_abs,  # Converted to absolute rupees
+            )
+
+        # STEP 2: Update BudgetAllocation.reserved (for tracking/audit)
         before_reserved = allocation.reserved
         before_available = allocation.available_budget
         allocation.reserved += amount
@@ -234,13 +255,6 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
             extra={"reservation_id": "pending"},
         )
         self.session.add(movement)
-
-        # Update AOPProjectYear.reserved_amount (source of truth)
-        await self._update_aop_year_reserved(
-            aop_project_id=aop_project_id,
-            fiscal_year=fiscal_year,
-            delta=amount,
-        )
 
         self.log_info(
             "Budget reserved",

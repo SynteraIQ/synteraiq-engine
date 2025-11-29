@@ -282,6 +282,15 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         """
         Reserve budget when a proposal is created as draft.
 
+        Flow:
+        1. For budgeted proposals (has aop_project_id):
+           - Look up AOPProjectYear (source of truth)
+           - Update AOPProjectYear.reserved_amount
+           - Find or create BudgetAllocation for tracking
+        2. For unbudgeted proposals (no aop_project_id):
+           - If department_id: Find/create BudgetAllocation with entity_type='Department'
+           - If no department_id: Find/create BudgetAllocation with entity_type='Playbook'
+
         Delegates the actual mutation to BudgetMutationService so that
         repositories stay encapsulated and the same logic is reused by
         workflow + cross-util flows.
@@ -292,132 +301,454 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         logger.info(f"  Proposal ID: {proposal.id}")
         logger.info(f"  Proposal No: {proposal.proposal_no}")
         logger.info(f"  Amount (proposal): ₹{proposal.amount:,.2f} {proposal.currency}")
+        logger.info(f"  AOP Project ID: {proposal.aop_project_id}")
+        logger.info(f"  Department ID: {proposal.department_id}")
+        logger.info(f"  Playbook ID: {proposal.playbook_id}")
 
         try:
-            fiscal_year_value = proposal.fiscal_year
-            fiscal_year_int: Optional[int] = None
+            # Use current fiscal year (proposal.fiscal_year is not reliable)
+            from core_platform.utils.fiscal_year import get_current_fiscal_year
+            fiscal_year_int = get_current_fiscal_year()
 
-            if isinstance(fiscal_year_value, int):
-                fiscal_year_int = fiscal_year_value
-            elif isinstance(fiscal_year_value, str) and fiscal_year_value:
-                try:
-                    fiscal_year_int = int(fiscal_year_value.split("-")[0])
-                except ValueError:
-                    try:
-                        fiscal_year_int = int(fiscal_year_value)
-                    except ValueError:
-                        fiscal_year_int = None
-
-            if not fiscal_year_int:
-                logger.warning(
-                    "⚠️ Invalid or missing fiscal year while reserving budget",
-                    extra={
-                        "proposal_id": str(proposal.id),
-                        "fiscal_year": fiscal_year_value,
-                    },
-                )
-                return
+            logger.info(f"  Using current fiscal year: {fiscal_year_int}")
 
             # NO conversion to absolute rupees - work directly in account currency unit
             proposal_amount = proposal.amount  # Already in account currency unit
-
-            # Check if this is a cross-util proposal
             is_cross_util = proposal.is_cross_util
+            allocation_id: Optional[UUID] = None
 
-            # Use BudgetService to get budget allocation (clean architecture)
-            allocation_result = await self.budget_service.find_budget_allocation_by_filters(
-                account_id=proposal.account_id,
-                workspace_id=proposal.workspace_id,
-                department_id=proposal.department_id,
-                fiscal_year=fiscal_year_int,
-                aop_project_id=proposal.aop_project_id,
-            )
+            # ========================================================================
+            # FLOW 1: Budgeted Proposals (has aop_project_id)
+            # ========================================================================
+            if proposal.aop_project_id:
+                logger.info("📊 Budgeted proposal - using AOPProjectYear as source of truth")
 
-            if not allocation_result.success:
-                # For cross-util proposals, try to get allocation without amount check
-                if is_cross_util:
-                    logger.info(
-                        "🔄 Cross-util proposal: Attempting to reserve available budget (partial reservation allowed)",
+                # Step 1: Look up AOPProjectYear (source of truth)
+                aop_year_result = await self.budget_service.find_aop_project_year(
+                    aop_project_id=proposal.aop_project_id,
+                    fiscal_year=fiscal_year_int,
+                )
+
+                if not aop_year_result.success:
+                    logger.warning(
+                        "⚠️ AOPProjectYear not found for budgeted proposal",
                         extra={
                             "proposal_id": str(proposal.id),
-                            "full_amount_needed": str(proposal_amount),
-                            "currency": proposal.currency or "Lacs",
+                            "aop_project_id": str(proposal.aop_project_id),
+                            "fiscal_year": fiscal_year_int,
+                            "error": aop_year_result.message,
                         },
                     )
-                    # Try to get allocation without sufficient budget check
-                    allocation_result = await self.budget_service.find_budget_allocation_by_filters(
-                        account_id=proposal.account_id,
-                        workspace_id=proposal.workspace_id,
-                        department_id=proposal.department_id,
-                        fiscal_year=fiscal_year_int,
-                        aop_project_id=proposal.aop_project_id,
-                        check_availability=False,  # Don't fail on insufficient budget
-                    )
+                    return
+
+                aop_year_data = aop_year_result.data
+                available_amount_abs = Decimal(str(aop_year_data.get("available_amount", 0)))
+
+                # Convert proposal amount to absolute rupees for shortfall calculation
+                # AOPProjectYear stores amounts in absolute rupees
+                proposal_amount_abs = self._convert_to_absolute_rupees(
+                    proposal_amount,
+                    proposal.currency or "Lacs"
+                )
+
+                # Step 2: Find or create BudgetAllocation for tracking
+                # BudgetAllocation should exist (created during AOP upload), but create if missing
+                allocation_result = await self.budget_service.find_budget_allocation_by_filters(
+                    account_id=proposal.account_id,
+                    workspace_id=proposal.workspace_id,
+                    department_id=proposal.department_id,
+                    fiscal_year=fiscal_year_int,
+                    aop_project_id=proposal.aop_project_id,
+                )
 
                 if not allocation_result.success:
-                    logger.warning(
-                        "⚠️ No budget allocation found for proposal draft reservation",
+                    logger.info(
+                        "📝 BudgetAllocation not found for budgeted proposal - creating it",
                         extra={
                             "proposal_id": str(proposal.id),
-                            "is_cross_util": is_cross_util,
+                            "aop_project_id": str(proposal.aop_project_id),
+                        },
+                    )
+                    # Create BudgetAllocation for this AOP project year
+                    allocation_result = await self._create_budget_allocation_for_aop_project(
+                        account_id=proposal.account_id,
+                        workspace_id=proposal.workspace_id,
+                        aop_project_id=proposal.aop_project_id,
+                        department_id=proposal.department_id,
+                        fiscal_year=fiscal_year_int,
+                        planned_amount=Decimal(str(aop_year_data.get("planned", 0))),
+                        allocated_amount=Decimal(str(aop_year_data.get("allocated_amount", 0))),
+                        created_by=reserved_by,
+                    )
+
+                if allocation_result.success:
+                    allocation_id = UUID(allocation_result.data["id"])
+                else:
+                    logger.error(
+                        "❌ Failed to find or create BudgetAllocation for budgeted proposal",
+                        extra={
+                            "proposal_id": str(proposal.id),
+                            "aop_project_id": str(proposal.aop_project_id),
                             "error": allocation_result.message,
                         },
                     )
                     return
 
-            allocation_data = allocation_result.data
-            allocation_id = UUID(allocation_data["id"])
-
-            # For cross-util, calculate shortfall directly in account currency unit
-            if is_cross_util:
-                available_budget = Decimal(str(allocation_data.get("available_budget", 0)))
-                if available_budget < proposal_amount:
-                    # Calculate shortfall directly in account currency unit (NO conversion)
-                    shortfall = proposal_amount - available_budget
-
-                    # Save shortfall to proposal
+                # For cross-util, calculate shortfall (informational only, don't block reservation)
+                if is_cross_util and available_amount_abs < proposal_amount_abs:
+                    shortfall_abs = proposal_amount_abs - available_amount_abs
+                    # Convert shortfall back to account currency unit for storage
+                    shortfall = self._convert_from_absolute_rupees(
+                        shortfall_abs,
+                        proposal.currency or "Lacs"
+                    )
                     proposal.budget_shortfall = shortfall
-
                     logger.info(
-                        "💰 Cross-util FULL amount reservation (shortfall will be covered by donors)",
+                        "💰 Cross-util: Shortfall calculated (will be covered by donors)",
                         extra={
                             "proposal_id": str(proposal.id),
                             "full_amount": str(proposal_amount),
-                            "available_in_dept": str(available_budget),
+                            "available_in_aop_abs": str(available_amount_abs),
                             "shortfall": str(shortfall),
                             "currency": proposal.currency or "Lacs",
-                            "shortfall_note": "Shortfall will be covered via donor projects in cross-utilization workflow"
                         },
                     )
 
-            # Reserve FULL amount for cross-util (to track complete commitment)
-            await self.budget_mutation_service.reserve_proposal_budget(
-                proposal_id=proposal.id,
-                allocation_id=allocation_id,
-                amount=proposal_amount,  # In account currency unit
-                reserved_by=reserved_by,
-                aop_project_id=proposal.aop_project_id,
-                fiscal_year=proposal.fiscal_year,
-                notes=f"Proposal {proposal.proposal_no or proposal.id} created as draft"
-                    + (" (cross-util: includes shortfall to be covered by donors)" if is_cross_util else ""),
-                check_availability=not is_cross_util,  # Skip availability check for cross-util to allow over-reservation
-            )
+            # ========================================================================
+            # FLOW 2: Unbudgeted Proposals (no aop_project_id)
+            # ========================================================================
+            else:
+                logger.info("📋 Unbudgeted proposal - using BudgetAllocation")
 
-            logger.info(
-                "✅ Budget reserved via BudgetMutationService",
-                extra={
-                    "proposal_id": str(proposal.id),
-                    "allocation_id": str(allocation_id),
-                    "amount": str(proposal_amount),
-                    "currency": proposal.currency or "Lacs",
-                },
-            )
+                # Determine entity type and entity_id
+                if proposal.department_id:
+                    entity_type = "Department"
+                    entity_id = proposal.department_id
+                    logger.info(f"  → Reserving from Department budget: {proposal.department_id}")
+                elif proposal.playbook_id:
+                    entity_type = "Playbook"
+                    entity_id = proposal.playbook_id
+                    logger.info(f"  → Reserving from Playbook budget: {proposal.playbook_id}")
+                else:
+                    logger.warning(
+                        "⚠️ Unbudgeted proposal has no department_id or playbook_id - cannot reserve budget",
+                        extra={"proposal_id": str(proposal.id)},
+                    )
+                    return
+
+                # Find or create BudgetAllocation
+                allocation_result = await self._find_or_create_budget_allocation(
+                    account_id=proposal.account_id,
+                    workspace_id=proposal.workspace_id,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    department_id=proposal.department_id if entity_type == "Department" else None,
+                    fiscal_year=fiscal_year_int,
+                    created_by=reserved_by,
+                )
+
+                if not allocation_result.success:
+                    logger.warning(
+                        "⚠️ Failed to find or create BudgetAllocation for unbudgeted proposal",
+                        extra={
+                            "proposal_id": str(proposal.id),
+                            "entity_type": entity_type,
+                            "entity_id": str(entity_id),
+                            "error": allocation_result.message,
+                        },
+                    )
+                    return
+
+                allocation_id = UUID(allocation_result.data["id"])
+
+            # ========================================================================
+            # Reserve budget via BudgetMutationService
+            # ========================================================================
+            if allocation_id:
+                await self.budget_mutation_service.reserve_proposal_budget(
+                    proposal_id=proposal.id,
+                    allocation_id=allocation_id,
+                    amount=proposal_amount,  # In account currency unit
+                    reserved_by=reserved_by,
+                    aop_project_id=proposal.aop_project_id,
+                    fiscal_year=fiscal_year_int,
+                    notes=f"Proposal {proposal.proposal_no or proposal.id} created as draft"
+                        + (" (cross-util: includes shortfall to be covered by donors)" if is_cross_util else ""),
+                    currency_unit=proposal.currency or "Lacs",  # Pass currency unit for conversion
+                )
+
+                logger.info(
+                    "✅ Budget reserved via BudgetMutationService",
+                    extra={
+                        "proposal_id": str(proposal.id),
+                        "allocation_id": str(allocation_id),
+                        "amount": str(proposal_amount),
+                        "currency": proposal.currency or "Lacs",
+                    },
+                )
+            else:
+                logger.error(
+                    "❌ No allocation_id available for budget reservation",
+                    extra={"proposal_id": str(proposal.id)},
+                )
 
         except Exception as exc:  # pragma: no cover - defensive logging
             logger.error(
                 "❌ Failed to reserve budget for proposal",
                 extra={"proposal_id": str(proposal.id)},
                 exc_info=True,
+            )
+
+    async def _find_or_create_budget_allocation(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        entity_type: str,
+        entity_id: UUID,
+        department_id: Optional[UUID],
+        fiscal_year: int,
+        created_by: UUID,
+    ) -> ServiceResult:
+        """
+        Find or create BudgetAllocation for Department or Playbook.
+
+        Args:
+            account_id: Account ID
+            workspace_id: Workspace ID (optional)
+            entity_type: 'Department' or 'Playbook'
+            entity_id: Department ID or Playbook ID
+            department_id: Department ID (for Department entity_type)
+            fiscal_year: Fiscal year
+            created_by: User ID creating the allocation
+
+        Returns:
+            ServiceResult with BudgetAllocation data
+        """
+        from core_platform.entities.finance.budget_allocation import BudgetAllocation
+
+        try:
+            # Try to find existing allocation
+            allocations, _ = await self._budget_repo.list_by_filters(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                department_id=department_id,
+                fiscal_year=fiscal_year,
+                budget_type="capex",
+                is_active=True,
+                limit=1,
+                offset=0,
+            )
+
+            if allocations:
+                allocation = allocations[0]
+                logger.info(
+                    f"✓ Found existing BudgetAllocation for {entity_type}",
+                    extra={
+                        "allocation_id": str(allocation.id),
+                        "entity_type": entity_type,
+                        "entity_id": str(entity_id),
+                    },
+                )
+                return ServiceResult.success_result(
+                    message="BudgetAllocation found",
+                    data={
+                        "id": str(allocation.id),
+                        "account_id": str(allocation.account_id),
+                        "workspace_id": str(allocation.workspace_id) if allocation.workspace_id else None,
+                        "department_id": str(allocation.department_id) if allocation.department_id else None,
+                        "fiscal_year": allocation.fiscal_year,
+                        "budget_type": allocation.budget_type,
+                        "total_budget": float(allocation.total_budget),
+                        "allocated_amount": float(allocation.allocated_amount or 0),
+                        "reserved": float(allocation.reserved or 0),
+                        "available_budget": float(allocation.available_budget),
+                        "currency": allocation.currency or "INR",
+                        "entity_type": allocation.entity_type,
+                        "entity_id": str(allocation.entity_id) if allocation.entity_id else None,
+                    }
+                )
+
+            # Create new allocation
+            logger.info(
+                f"Creating new BudgetAllocation for {entity_type}",
+                extra={
+                    "entity_type": entity_type,
+                    "entity_id": str(entity_id),
+                    "fiscal_year": fiscal_year,
+                },
+            )
+
+            allocation = BudgetAllocation(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                department_id=department_id,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                fiscal_year=fiscal_year,
+                budget_type="capex",
+                total_budget=Decimal("0"),  # Start with 0 - can be updated later
+                allocated_amount=Decimal("0"),
+                reserved=Decimal("0"),
+                committed_amount=Decimal("0"),
+                spent_amount=Decimal("0"),
+                currency="INR",
+                is_active=True,
+                created_by=created_by,
+                updated_by=created_by,
+            )
+
+            self.session.add(allocation)
+            await self.session.flush()  # Flush to get the ID
+
+            logger.info(
+                f"✓ Created new BudgetAllocation for {entity_type}",
+                extra={
+                    "allocation_id": str(allocation.id),
+                    "entity_type": entity_type,
+                    "entity_id": str(entity_id),
+                },
+            )
+
+            return ServiceResult.success_result(
+                message="BudgetAllocation created",
+                data={
+                    "id": str(allocation.id),
+                    "account_id": str(allocation.account_id),
+                    "workspace_id": str(allocation.workspace_id) if allocation.workspace_id else None,
+                    "department_id": str(allocation.department_id) if allocation.department_id else None,
+                    "fiscal_year": allocation.fiscal_year,
+                    "budget_type": allocation.budget_type,
+                    "total_budget": float(allocation.total_budget),
+                    "allocated_amount": float(allocation.allocated_amount or 0),
+                    "reserved": float(allocation.reserved or 0),
+                    "available_budget": float(allocation.available_budget),
+                    "currency": allocation.currency or "INR",
+                    "entity_type": allocation.entity_type,
+                    "entity_id": str(allocation.entity_id) if allocation.entity_id else None,
+                }
+            )
+
+        except Exception as exc:
+            logger.error(
+                f"Failed to find or create BudgetAllocation for {entity_type}",
+                extra={
+                    "entity_type": entity_type,
+                    "entity_id": str(entity_id),
+                    "fiscal_year": fiscal_year,
+                },
+                exc_info=True,
+            )
+            return ServiceResult.error_result(
+                message=f"Failed to find or create BudgetAllocation: {exc}",
+                errors=["UNEXPECTED_ERROR", str(exc)]
+            )
+
+    async def _create_budget_allocation_for_aop_project(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        aop_project_id: UUID,
+        department_id: Optional[UUID],
+        fiscal_year: int,
+        planned_amount: Decimal,
+        allocated_amount: Decimal,
+        created_by: UUID,
+    ) -> ServiceResult:
+        """
+        Create BudgetAllocation for an AOP project year.
+
+        This is used when BudgetAllocation doesn't exist (should be created during AOP upload,
+        but we create it here as a fallback).
+
+        Args:
+            account_id: Account ID
+            workspace_id: Workspace ID (optional)
+            aop_project_id: AOP Project ID
+            department_id: Department ID (optional)
+            fiscal_year: Fiscal year
+            planned_amount: Planned budget from AOPProjectYear
+            allocated_amount: Allocated amount from AOPProjectYear
+            created_by: User ID creating the allocation
+
+        Returns:
+            ServiceResult with BudgetAllocation data
+        """
+        from core_platform.entities.finance.budget_allocation import BudgetAllocation
+
+        try:
+            logger.info(
+                "Creating BudgetAllocation for AOP project",
+                extra={
+                    "aop_project_id": str(aop_project_id),
+                    "fiscal_year": fiscal_year,
+                    "planned_amount": str(planned_amount),
+                },
+            )
+
+            allocation = BudgetAllocation(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                department_id=department_id,
+                entity_type="AOPProject",
+                entity_id=aop_project_id,
+                aop_project_id=aop_project_id,
+                fiscal_year=fiscal_year,
+                budget_type="capex",
+                category="project_budget",
+                total_budget=planned_amount,
+                allocated_amount=allocated_amount,
+                reserved=Decimal("0"),
+                committed_amount=Decimal("0"),
+                spent_amount=Decimal("0"),
+                currency="INR",
+                is_active=True,
+                created_by=created_by,
+                updated_by=created_by,
+            )
+
+            self.session.add(allocation)
+            await self.session.flush()  # Flush to get the ID
+
+            logger.info(
+                "✓ Created BudgetAllocation for AOP project",
+                extra={
+                    "allocation_id": str(allocation.id),
+                    "aop_project_id": str(aop_project_id),
+                },
+            )
+
+            return ServiceResult.success_result(
+                message="BudgetAllocation created",
+                data={
+                    "id": str(allocation.id),
+                    "account_id": str(allocation.account_id),
+                    "workspace_id": str(allocation.workspace_id) if allocation.workspace_id else None,
+                    "department_id": str(allocation.department_id) if allocation.department_id else None,
+                    "fiscal_year": allocation.fiscal_year,
+                    "budget_type": allocation.budget_type,
+                    "total_budget": float(allocation.total_budget),
+                    "allocated_amount": float(allocation.allocated_amount or 0),
+                    "reserved": float(allocation.reserved or 0),
+                    "available_budget": float(allocation.available_budget),
+                    "currency": allocation.currency or "INR",
+                    "aop_project_id": str(allocation.aop_project_id) if allocation.aop_project_id else None,
+                }
+            )
+
+        except Exception as exc:
+            logger.error(
+                "Failed to create BudgetAllocation for AOP project",
+                extra={
+                    "aop_project_id": str(aop_project_id),
+                    "fiscal_year": fiscal_year,
+                },
+                exc_info=True,
+            )
+            return ServiceResult.error_result(
+                message=f"Failed to create BudgetAllocation: {exc}",
+                errors=["UNEXPECTED_ERROR", str(exc)]
             )
 
     async def _update_budget_on_proposal_update(
@@ -2727,12 +3058,50 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
                 # TAT display
                 'tat_display': tat_display,
-
-                # Budget allocation data (Available, Allocated, Reserved)
-                'budget_available': float(budget_allocation.available_budget) if budget_allocation else None,
-                'budget_allocated': float(budget_allocation.allocated_amount) if budget_allocation else None,
-                'budget_reserved': float(budget_allocation.reserved) if budget_allocation else None,
             }
+
+            # Budget allocation data (Available, Allocated, Reserved)
+            # Note: BudgetAllocation stores amounts in account currency units (e.g., L, Lacs)
+            # But _build_absolute_amount_fields expects absolute rupees, so we need to convert
+            # Use budget_allocation.currency if it's a unit (L, Lacs), otherwise use proposal.currency
+            if budget_allocation and budget_allocation.currency:
+                # Check if it's a currency code (INR) or a unit (L, Lacs, Cr)
+                currency_str = budget_allocation.currency.strip().upper()
+                if currency_str in ['L', 'LACS', 'LAC', 'LAKHS', 'LAKH', 'CR', 'CRORES', 'CRORE']:
+                    currency_unit = budget_allocation.currency
+                else:
+                    # It's a currency code (INR), use proposal currency unit
+                    currency_unit = proposal.currency if hasattr(proposal, 'currency') and proposal.currency else 'Lacs'
+            else:
+                # Fallback to proposal currency or default
+                currency_unit = proposal.currency if hasattr(proposal, 'currency') and proposal.currency else 'Lacs'
+
+            # Convert from account currency units to absolute rupees for mapper
+            budget_available_abs = None
+            budget_allocated_abs = None
+            budget_reserved_abs = None
+
+            if budget_allocation:
+                if budget_allocation.available_budget is not None:
+                    budget_available_abs = float(self._convert_to_absolute_rupees(
+                        Decimal(str(budget_allocation.available_budget)),
+                        currency_unit
+                    ))
+                if budget_allocation.allocated_amount is not None:
+                    budget_allocated_abs = float(self._convert_to_absolute_rupees(
+                        Decimal(str(budget_allocation.allocated_amount)),
+                        currency_unit
+                    ))
+                if budget_allocation.reserved is not None:
+                    budget_reserved_abs = float(self._convert_to_absolute_rupees(
+                        Decimal(str(budget_allocation.reserved)),
+                        currency_unit
+                    ))
+
+            # Add budget fields to enriched dict
+            enriched['budget_available'] = budget_available_abs
+            enriched['budget_allocated'] = budget_allocated_abs
+            enriched['budget_reserved'] = budget_reserved_abs
 
             enriched_proposals.append(enriched)
 

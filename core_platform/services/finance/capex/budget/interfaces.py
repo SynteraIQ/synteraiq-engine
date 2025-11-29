@@ -25,15 +25,17 @@ class BudgetMutationPort(ABC):
         aop_project_id: Optional[UUID] = None,
         fiscal_year: Optional[int] = None,
         notes: Optional[str] = None,
-        check_availability: bool = True,
+        currency_unit: Optional[str] = None,
     ) -> None:
         """Reserve budget for a draft/pending proposal.
+
+        Always reserves the requested amount, even if it causes negative available budget.
+        No availability checks - allows over-reservation.
 
         Args:
             aop_project_id: AOP project ID (for updating AOPProjectYear source of truth)
             fiscal_year: Fiscal year (for updating AOPProjectYear source of truth)
-            check_availability: If True, validates sufficient budget before reserving.
-                              If False, allows over-reservation (for cross-util proposals).
+            currency_unit: Currency unit of the amount (e.g., "Lacs", "L", "Crores", "Cr")
         """
 
     @abstractmethod

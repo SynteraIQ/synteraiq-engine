@@ -657,7 +657,7 @@ class BudgetQueryService(BaseService):
             if workspace_id is not None:
                 filter_kwargs["workspace_id"] = workspace_id
             if department_id is not None:
-                filter_kwargs["entity_id"] = department_id
+                filter_kwargs["department_id"] = department_id
             if fiscal_year is not None:
                 filter_kwargs["fiscal_year"] = fiscal_year
             if aop_project_id is not None:
@@ -705,6 +705,60 @@ class BudgetQueryService(BaseService):
             logger.error(f"Failed to find budget allocation: {exc}", exc_info=True)
             return ServiceResult.error_result(
                 message=f"Failed to find budget allocation: {exc}",
+                errors=["UNEXPECTED_ERROR", str(exc)]
+            )
+
+    async def find_aop_project_year(
+        self,
+        aop_project_id: UUID,
+        fiscal_year: int,
+    ) -> ServiceResult:
+        """
+        Find AOPProjectYear by project ID and fiscal year.
+        
+        This is the source of truth for budgeted proposals.
+        
+        Args:
+            aop_project_id: AOP Project ID
+            fiscal_year: Fiscal year
+            
+        Returns:
+            ServiceResult with AOPProjectYear data or error
+        """
+        try:
+            aop_year = await self._aop_year_repo.find_by_project_and_year(
+                project_id=aop_project_id,
+                fiscal_year=fiscal_year,
+            )
+            
+            if not aop_year:
+                return ServiceResult.not_found_result(
+                    message=f"AOPProjectYear not found for project {aop_project_id} and fiscal year {fiscal_year}",
+                    data={
+                        "aop_project_id": str(aop_project_id),
+                        "fiscal_year": fiscal_year,
+                    }
+                )
+            
+            return ServiceResult.success_result(
+                message="AOPProjectYear retrieved successfully",
+                data={
+                    "id": str(aop_year.id),
+                    "project_id": str(aop_year.project_id),
+                    "fiscal_year": aop_year.fiscal_year,
+                    "planned": float(aop_year.planned or 0),
+                    "allocated_amount": float(aop_year.allocated_amount or 0),
+                    "reserved_amount": float(aop_year.reserved_amount or 0),
+                    "available_amount": float(aop_year.available_amount),
+                    "actuals_till_date": float(aop_year.actuals_till_date or 0),
+                    "estimate": float(aop_year.estimate or 0),
+                }
+            )
+            
+        except Exception as exc:
+            logger.error(f"Failed to find AOPProjectYear: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to find AOPProjectYear: {exc}",
                 errors=["UNEXPECTED_ERROR", str(exc)]
             )
 
