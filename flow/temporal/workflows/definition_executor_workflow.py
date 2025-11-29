@@ -268,14 +268,14 @@ class DefinitionExecutorWorkflow:
                 # Execute step_run - load full step_run from database and convert to Step object
                 workflow.logger.info(f"  ➡️  Executing step: {step_name}")
                 await self._execute_step_run(step_run_data, input)
-                
+
                 # After execution, check if this was an approval_chain step that expanded
                 # If so, reload StepRuns to pick up newly created child StepRuns
                 if step_type == "approval_chain":
                     workflow.logger.info(
                         f"  🔄 Approval chain step executed - reloading StepRuns to check for expanded children"
                     )
-                    
+
                     # Reload StepRuns from database to get newly created child StepRuns
                     step_runs_result = await workflow.execute_activity(
                         "get_step_runs_for_workflow_run",
@@ -291,20 +291,20 @@ class DefinitionExecutorWorkflow:
                             maximum_attempts=5
                         )
                     )
-                    
+
                     updated_step_runs = step_runs_result.get("step_runs", [])
-                    
+
                     # Find child StepRuns that were just created (by parent_group_id)
                     child_step_runs = [
                         sr for sr in updated_step_runs
                         if sr.get("parent_group_id") == step_definition_id
                         and sr.get("step_definition_id") not in [s.get("step_definition_id") for s in step_runs]
                     ]
-                    
+
                     if child_step_runs:
                         # Sort child StepRuns by sequence
                         child_step_runs.sort(key=lambda x: x.get("sequence", 0))
-                        
+
                         workflow.logger.info(
                             f"  ✅ Found {len(child_step_runs)} child StepRun(s) created by expansion",
                             extra={
@@ -313,16 +313,16 @@ class DefinitionExecutorWorkflow:
                                 "child_step_ids": [sr.get("step_definition_id") for sr in child_step_runs]
                             }
                         )
-                        
+
                         # Insert child StepRuns into the current execution queue right after parent
                         # Insert them in reverse order so they execute in sequence order
                         for child_step_run in reversed(child_step_runs):
                             step_runs.insert(index + 1, child_step_run)
-                        
+
                         workflow.logger.info(
                             f"  ✅ Inserted {len(child_step_runs)} child StepRun(s) into execution queue at position {index + 1}"
                         )
-                    
+
                     # Update step_runs list to include all StepRuns (for sequence tracking)
                     step_runs = updated_step_runs
                     # Re-index to continue from current position
@@ -332,7 +332,7 @@ class DefinitionExecutorWorkflow:
                         index
                     )
                     index = current_index + 1
-                
+
                 else:
                     # Normal step - just move to next
                     index += 1
@@ -587,6 +587,71 @@ class DefinitionExecutorWorkflow:
                 "agent_type": step.agent_type
             }
         )
+
+        # CRITICAL: Check if this is an approval_chain step BEFORE executing
+        # Approval_chain steps should be expanded, not executed directly
+        if step.type.value == "approval_chain":
+            workflow.logger.info(
+                f"🔗 Approval chain step detected - expanding instead of executing: {step.name}",
+                extra={
+                    "step_id": step.id,
+                    "step_type": step.type.value
+                }
+            )
+
+            # Expand approval_chain via activity (same as execute_approval_chain_expansion does)
+            expansion_result: Dict[str, Any] = await workflow.execute_activity(
+                "expand_approval_chain",
+                args=[{
+                    "workflow_run_id": str(self.workflow_run_id),
+                    "step_id": step.id,
+                    "workflow_context": self.state.context,
+                    "entity_type": workflow_input.entity_type,
+                    "entity_id": str(workflow_input.entity_id),
+                    "workspace_id": str(workflow_input.workspace_id),
+                    "account_id": str(workflow_input.account_id)
+                }],
+                task_queue=ACTIVITY_TASK_QUEUE,
+                start_to_close_timeout=timedelta(seconds=30)
+            )
+
+            expanded_step_ids = expansion_result.get("expanded_step_ids", [])
+
+            workflow.logger.info(
+                f"  ✅ Approval chain expanded into {len(expanded_step_ids)} steps",
+                extra={
+                    "step_id": step.id,
+                    "expanded_count": len(expanded_step_ids),
+                    "expanded_step_ids": expanded_step_ids
+                }
+            )
+
+            # Mark approval_chain step as completed (it's a logical container)
+            # The child steps will be executed by the main workflow loop after reload
+            await self._update_step_status(
+                step_id=step.id,
+                status="completed",
+                completed_at=workflow.now().replace(tzinfo=None)
+            )
+            self.state.completed_steps.append(step.id)
+
+            # Track expansion event
+            await self._track_event(
+                event_type="step_completed",
+                step_id=step.id,
+                step_name=step.name,
+                metadata={
+                    "step_type": step.type.value,
+                    "expanded_count": len(expanded_step_ids),
+                    "expanded_step_ids": expanded_step_ids,
+                    "note": "Approval chain expanded - child steps created in database"
+                }
+            )
+
+            # NOTE: Return early - don't execute as regular step
+            # The main workflow loop will detect step_type == "approval_chain" and reload StepRuns
+            # to pick up the newly created child StepRuns
+            return
 
         step_start_time = workflow.now()
 

@@ -103,6 +103,15 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         adapter = adapter_registry.get_adapter(context.entity_type)
         entity = await adapter.load_entity(context.entity_id, context.session)
 
+        # Extract entity attributes (needed for step generation regardless of matrix selection method)
+        attributes = adapter.extract_attributes(entity)
+
+        # Add workflow_type from entity or workflow context
+        if "workflow_type" in context.workflow_context:
+            attributes["workflow_type"] = context.workflow_context["workflow_type"]
+        else:
+            attributes["workflow_type"] = adapter.extract_workflow_type(entity)
+
         # Check if matrix was pre-selected during workflow definition creation
         matrix_id = context.approval_chain_step.metadata.get("matrix_id") if context.approval_chain_step and context.approval_chain_step.metadata else None
 
@@ -110,7 +119,10 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
             # Use pre-selected matrix (already determined during workflow definition)
             logger.info(f"🎯 Using pre-selected approval matrix from workflow definition: matrix_id={matrix_id}")
 
-            approval_matrix = await self.matrix_repo.get_by_id(UUID(matrix_id))
+            from core_platform.repositories.finance.capex.approval.approval_matrix_repository import ApprovalMatrixRepository
+
+            matrix_repo = ApprovalMatrixRepository(context.session)
+            approval_matrix = await matrix_repo.get_by_id(UUID(matrix_id))
 
             if not approval_matrix:
                 raise ValueError(f"Pre-selected approval matrix {matrix_id} not found")
@@ -119,14 +131,6 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         else:
             # Fall back to dynamic matching (matrix_id not provided in metadata)
             logger.info(f"🔍 No pre-selected matrix_id - falling back to dynamic matching")
-
-            attributes = adapter.extract_attributes(entity)
-
-            # Add workflow_type from entity or workflow context
-            if "workflow_type" in context.workflow_context:
-                attributes["workflow_type"] = context.workflow_context["workflow_type"]
-            else:
-                attributes["workflow_type"] = adapter.extract_workflow_type(entity)
 
             # Query approval matrix
             approval_matrix = await self._fetch_approval_matrix(
@@ -546,13 +550,13 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                     donor_dept_ids.add(allocation.donor_department_id)
                 else:
                     allocations_without_dept.append(allocation.id)
-            
+
             if allocations_without_dept:
                 logger.error(
                     f"Found {len(allocations_without_dept)} allocation(s) without donor_department_id: "
                     f"{allocations_without_dept}. This should not happen - allocations must have donor_department_id set."
                 )
-            
+
             if not donor_dept_ids:
                 logger.warning(
                     f"Allocations found but no donor_department_id set - cannot get departments. "

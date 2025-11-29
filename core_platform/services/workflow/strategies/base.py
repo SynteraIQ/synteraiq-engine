@@ -63,12 +63,14 @@ class StrategyContext:
     # Approval chain step configuration
     step_config: Dict[str, Any]
 
-    # Entity information
+    # Entity information (required - no defaults)
     entity_id: UUID
     entity_type: str
-
-    # Workspace/tenant/account context
     workspace_id: UUID
+
+    # Approval chain step definition (for accessing metadata like matrix_id)
+    # Optional fields with defaults must come after required fields
+    approval_chain_step: Optional[Any] = None  # ApprovalChainStep object
     tenant_id: Optional[UUID] = None
     account_id: Optional[UUID] = None
 

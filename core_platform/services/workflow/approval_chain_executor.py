@@ -98,6 +98,7 @@ class ApprovalChainExecutor:
                 'config': approval_chain_step_definition.expansion_config,
                 'level_offset': approval_chain_step_definition.level - 1 if approval_chain_step_definition.level else 0
             },
+            approval_chain_step=approval_chain_step_definition,  # Pass the full step definition for metadata access
             entity_id=entity_id,
             entity_type=entity_type,
             workspace_id=workspace_id,

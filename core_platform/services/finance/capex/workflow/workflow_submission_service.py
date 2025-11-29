@@ -1128,6 +1128,19 @@ class WorkflowSubmissionService(BaseService):
                 'resolved_assignees': resolved_assignees or []
             }
 
+            # For approval_chain steps, ensure expansion_config is preserved in context
+            # This is needed for runtime expansion by the Temporal workflow executor
+            if step_type == 'approval_chain':
+                if 'expansion_config' not in step_context and 'expansion_config' in step:
+                    step_context['expansion_config'] = step.get('expansion_config')
+                if 'strategy' not in step_context and 'strategy' in step:
+                    step_context['strategy'] = step.get('strategy')
+                logger.debug(
+                    f"  📋 Approval chain step context includes: "
+                    f"strategy={step_context.get('strategy')}, "
+                    f"expansion_config={step_context.get('expansion_config')}"
+                )
+
             # CRITICAL: For approval steps, ensure 'level' and 'level_order' are set (optional fields but provide defaults for better UX)
             if step_type == 'approval':
                 # Use existing values if present, otherwise derive from sequence or use defaults

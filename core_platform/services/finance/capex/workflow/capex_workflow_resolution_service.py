@@ -266,10 +266,52 @@ class CapExWorkflowResolutionService:
                 logger.info(f"   Level {idx + 1} (level {level_num}): Creating ApprovalChainStep with resolver '{resolver}'")
 
                 # Generate name for ApprovalChainStep (typically for "donors" resolver)
+                # Use same naming logic as ApprovalStep: explicit name > generated from role + resolver > fallback
                 chain_name = level_data.get('name')
                 if not chain_name:
-                    # Default name for dynamic approval chain
-                    chain_name = f"Approval Chain Level {level_num}"
+                    # Generate descriptive name from business role + resolver (same as ApprovalStep)
+                    role_id = level_data.get('business_role_id')
+                    role_code = level_data.get('business_role_code')
+
+                    if role_id:
+                        try:
+                            from uuid import UUID
+                            business_role = await self.business_role_repo.get_by_id(UUID(str(role_id)))
+
+                            if business_role and business_role.account_id == proposal.account_id:
+                                role_name = business_role.name or business_role.code or "Approver"
+
+                                # Generate name based on resolver (same pattern as ApprovalStep)
+                                if resolver == 'source':
+                                    chain_name = f"{role_name} (Requesting Department)"
+                                elif resolver == 'donors':
+                                    chain_name = f"{role_name} (Contributing Departments)"
+                                elif resolver == 'strategic':
+                                    chain_name = f"{role_name} (Strategic)"
+                                else:
+                                    chain_name = f"{role_name} Approval"
+                            else:
+                                # Fallback if role not found
+                                chain_name = f"Approval Chain Level {level_num}"
+                        except Exception as e:
+                            logger.warning(
+                                f"  ⚠️ Failed to lookup business role {role_id} for ApprovalChainStep name: {e} | "
+                                f"Using fallback name"
+                            )
+                            chain_name = f"Approval Chain Level {level_num}"
+                    elif role_code:
+                        # Use role code if available but role_id lookup failed
+                        if resolver == 'source':
+                            chain_name = f"{role_code} (Requesting Department)"
+                        elif resolver == 'donors':
+                            chain_name = f"{role_code} (Contributing Departments)"
+                        elif resolver == 'strategic':
+                            chain_name = f"{role_code} (Strategic)"
+                        else:
+                            chain_name = f"{role_code} Approval"
+                    else:
+                        # Final fallback if no role information available
+                        chain_name = f"Approval Chain Level {level_num}"
 
                 chain_step = ApprovalChainStep(
                     id=STEP_ID_PATTERN_APPROVAL_CHAIN_LEVEL.format(level_num=level_num),
