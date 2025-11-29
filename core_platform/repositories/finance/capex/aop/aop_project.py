@@ -382,6 +382,20 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         fiscal_year_result = await self.session.execute(fiscal_year_stmt)
         fiscal_years = sorted([row.fiscal_year for row in fiscal_year_result.all() if row.fiscal_year])
 
+        # Determine current fiscal year from database (single source of truth)
+        # Use the backend's fiscal year calculation, but only if it exists in database
+        # Otherwise fall back to the max fiscal year in database
+        from core_platform.utils.fiscal_year import get_current_fiscal_year
+        calculated_current_fy = get_current_fiscal_year()
+        if fiscal_years:
+            if calculated_current_fy in fiscal_years:
+                current_fiscal_year = calculated_current_fy
+            else:
+                # Fall back to max fiscal year in database
+                current_fiscal_year = max(fiscal_years)
+        else:
+            current_fiscal_year = calculated_current_fy
+
         # Get summary statistics
         total_projects_stmt = select(func.count(AOPProject.id)).where(and_(*base_filter))
         total_result = await self.session.execute(total_projects_stmt)
@@ -408,6 +422,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 "max": float(budget_row.max_budget) if budget_row and budget_row.max_budget else 0.0
             },
             "fiscal_years": fiscal_years,
+            "current_fiscal_year": current_fiscal_year,
             "time_ranges": [],  # Empty for now - can be added later
             "summary": {
                 "total_projects": total_projects,
