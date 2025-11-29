@@ -179,11 +179,17 @@ class BudgetQueryService(BaseService):
                 "available_display": format_number(allocation.available_budget, "indian"),
             }
 
-        # Calculate grand totals for summary
+        # Calculate grand totals for summary (all years combined)
         grand_total_budget = Decimal("0")
         grand_total_allocated = Decimal("0")
         grand_total_reserved = Decimal("0")
         grand_total_available = Decimal("0")
+
+        # Calculate per-FY totals for summary.by_fiscal_year
+        fy_totals: Dict[int, Dict[str, Decimal]] = {
+            fy: {"budget": Decimal("0"), "allocated": Decimal("0"), "reserved": Decimal("0"), "available": Decimal("0")}
+            for fy in all_fiscal_years
+        }
 
         # Convert to list and add display fields
         allocations_list: List[Dict[str, Any]] = []
@@ -192,6 +198,14 @@ class BudgetQueryService(BaseService):
             grand_total_allocated += data["total_allocated"]
             grand_total_reserved += data["total_reserved"]
             grand_total_available += data["total_available"]
+
+            # Accumulate per-FY totals from each project's years
+            for fy, year_data in data["years"].items():
+                if fy in fy_totals:
+                    fy_totals[fy]["budget"] += Decimal(str(year_data["budget"]))
+                    fy_totals[fy]["allocated"] += Decimal(str(year_data["allocated"]))
+                    fy_totals[fy]["reserved"] += Decimal(str(year_data["reserved"]))
+                    fy_totals[fy]["available"] += Decimal(str(year_data["available"]))
 
             allocations_list.append({
                 "id": data["id"],
@@ -213,6 +227,20 @@ class BudgetQueryService(BaseService):
                 # Per-year breakdown
                 "years": data["years"],
             })
+
+        # Build per-FY summary with display values
+        summary_by_fiscal_year: Dict[int, Dict[str, Any]] = {}
+        for fy, totals in fy_totals.items():
+            summary_by_fiscal_year[fy] = {
+                "total_budget": float(totals["budget"]),
+                "total_allocated": float(totals["allocated"]),
+                "total_reserved": float(totals["reserved"]),
+                "total_available": float(totals["available"]),
+                "total_budget_display": format_number(totals["budget"], "indian"),
+                "total_allocated_display": format_number(totals["allocated"], "indian"),
+                "total_reserved_display": format_number(totals["reserved"], "indian"),
+                "total_available_display": format_number(totals["available"], "indian"),
+            }
 
         # Sort
         if sort_by in ("project_no", "project_name", "department_name"):
@@ -239,6 +267,7 @@ class BudgetQueryService(BaseService):
                 "total_count": total_count,
                 "fiscal_years": sorted(all_fiscal_years),
                 "summary": {
+                    # All years aggregated
                     "total_budget": float(grand_total_budget),
                     "total_allocated": float(grand_total_allocated),
                     "total_reserved": float(grand_total_reserved),
@@ -247,6 +276,8 @@ class BudgetQueryService(BaseService):
                     "total_allocated_display": format_number(grand_total_allocated, "indian"),
                     "total_reserved_display": format_number(grand_total_reserved, "indian"),
                     "total_available_display": format_number(grand_total_available, "indian"),
+                    # Per-FY breakdown for summary cards
+                    "by_fiscal_year": summary_by_fiscal_year,
                 },
             },
         )
