@@ -9,12 +9,15 @@ Supports advanced ApprovalLevel features: resolver, strategy, when, approval_req
 from typing import List, Optional, Dict, Any
 from decimal import Decimal
 from uuid import UUID
+import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.workflow.steps import ApprovalStep, BusinessRoleAssignment, DynamicAssignment
 from core_platform.services.workflow.adapters import get_adapter_registry
 from .base import ApprovalChainStrategy, StrategyContext
+
+logger = logging.getLogger(__name__)
 
 
 class ApprovalMatrixStrategy(ApprovalChainStrategy):
@@ -363,7 +366,7 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
 
         elif resolver == 'donors':
             # Multiple steps (one per donor department)
-            donor_departments = self._get_donor_departments(context)
+            donor_departments = await self._get_donor_departments(context)
 
             if not donor_departments:
                 return []
@@ -492,20 +495,99 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
             metadata=step_metadata
         )
 
-    def _get_donor_departments(self, context: StrategyContext) -> List[Dict[str, Any]]:
+    async def _get_donor_departments(self, context: StrategyContext) -> List[Dict[str, Any]]:
         """
-        Get donor departments from workflow context.
+        Get donor departments from CrossUtilizationAllocation records.
+
+        Queries allocations from database using cross_util_request_id from workflow context,
+        then extracts unique donor departments.
 
         Args:
             context: Strategy context
 
         Returns:
-            List of donor department dicts
+            List of donor department dicts with 'id', 'code', 'name' keys
         """
-        # Navigate workflow context to find donor departments
-        cross_util = context.workflow_context.get('cross_util', {})
-        donor_departments = cross_util.get('donor_departments', [])
-        return donor_departments
+        # Get cross_util_request_id from workflow context
+        cross_util_request_id = context.workflow_context.get('cross_util_request_id')
+
+        if not cross_util_request_id:
+            # Fallback: try to get from cross_util nested dict
+            cross_util = context.workflow_context.get('cross_util', {})
+            cross_util_request_id = cross_util.get('cross_util_request_id')
+
+        if not cross_util_request_id:
+            logger.warning("No cross_util_request_id in workflow context - cannot get donor departments")
+            return []
+
+        try:
+            from uuid import UUID
+            from sqlalchemy import select
+            from core_platform.repositories.finance.capex.budget.cross_utilization_allocation_repository import (
+                CrossUtilizationAllocationRepository
+            )
+            from core_platform.entities.core.department import Department
+
+            request_id = UUID(str(cross_util_request_id))
+
+            # Query allocations for this request
+            allocation_repo = CrossUtilizationAllocationRepository(context.session)
+            allocations = await allocation_repo.find_by_request(request_id)
+
+            if not allocations:
+                logger.info(f"No allocations found for request {request_id} - no donor departments")
+                return []
+
+            # Extract unique donor department IDs
+            donor_dept_ids = set()
+            allocations_without_dept = []
+            for allocation in allocations:
+                if allocation.donor_department_id:
+                    donor_dept_ids.add(allocation.donor_department_id)
+                else:
+                    allocations_without_dept.append(allocation.id)
+            
+            if allocations_without_dept:
+                logger.error(
+                    f"Found {len(allocations_without_dept)} allocation(s) without donor_department_id: "
+                    f"{allocations_without_dept}. This should not happen - allocations must have donor_department_id set."
+                )
+            
+            if not donor_dept_ids:
+                logger.warning(
+                    f"Allocations found but no donor_department_id set - cannot get departments. "
+                    f"Allocation IDs: {[str(a.id) for a in allocations]}"
+                )
+                return []
+
+            # Query departments to get full details
+
+            dept_ids_list = list(donor_dept_ids)
+            stmt = select(Department).where(
+                Department.id.in_(dept_ids_list),
+                Department.deleted_at.is_(None)
+            )
+            result = await context.session.execute(stmt)
+            departments = list(result.scalars().all())
+
+            # Convert to list of dicts with id, code, name
+            donor_departments = []
+            for dept in departments:
+                donor_departments.append({
+                    'id': str(dept.id),
+                    'code': dept.code or 'DEPT',
+                    'name': dept.name or 'Department'
+                })
+
+            logger.info(
+                f"Found {len(donor_departments)} unique donor departments from {len(allocations)} allocations"
+            )
+
+            return donor_departments
+
+        except Exception as e:
+            logger.error(f"Error getting donor departments: {e}", exc_info=True)
+            return []
 
     async def _fetch_business_roles(
         self,

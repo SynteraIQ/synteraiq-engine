@@ -372,38 +372,47 @@ async def execute_approval_chain_expansion(
                 extra={"step_id": step.id}
             )
             # NOTE: No record_step_completed call - approval_chain has no step_run
+            end_time = workflow.now()
+            duration_ms = int((end_time - start_time).total_seconds() * 1000)
             return StepExecutionResult(
                 step_id=step.id,
                 status="skipped",
                 outputs={"skipped": True, "reason": "No approvals required (below threshold)"},
-                duration_ms=0
+                duration_ms=duration_ms
             )
 
-        # Calculate total duration
-        end_time = workflow.now()
-        duration_ms = int((end_time - start_time).total_seconds() * 1000)
-
-        # Return "in_progress" status immediately after expansion
-        # The main workflow executor will handle executing each expanded step sequentially
-        # Each approval step will be executed through the normal workflow step execution flow
+        # Child StepRuns have been created in database by expansion activity
+        # They will be picked up by the main workflow executor which will:
+        # 1. Send notifications
+        # 2. Wait for approval decisions
+        #
+        # We just need to signal that expansion is complete and return.
+        # The main workflow loop should reload StepRuns after expansion to pick up children.
         workflow.logger.info(
-            f"Approval chain expanded - {len(expanded_step_ids)} steps created (not executed yet)",
+            f"Approval chain expanded - {len(expanded_step_ids)} child StepRuns created in database",
             extra={
                 "step_id": step.id,
                 "total_expanded": len(expanded_step_ids),
                 "expanded_step_ids": expanded_step_ids,
-                "note": "Steps will be executed by main workflow executor"
+                "note": "Child StepRuns will be executed by main workflow executor after reload"
             }
         )
-        # NOTE: No record_step_completed call - approval_chain has no step_run
 
+        # Calculate expansion duration
+        end_time = workflow.now()
+        duration_ms = int((end_time - start_time).total_seconds() * 1000)
+
+        # Return "expanded" status - the main workflow executor should reload StepRuns
+        # and execute the newly created child StepRuns
+        # NOTE: No record_step_completed call - approval_chain has no step_run
         return StepExecutionResult(
             step_id=step.id,
-            status="in_progress",
+            status="expanded",  # Special status to indicate expansion completed, children need execution
             outputs={
                 "expanded_step_ids": expanded_step_ids,
                 "total_expanded": len(expanded_step_ids),
-                "note": "Expanded steps created, awaiting execution by workflow"
+                "note": "Child StepRuns created, awaiting execution by main workflow executor",
+                "reload_step_runs": True  # Flag to signal main executor to reload StepRuns
             },
             duration_ms=duration_ms
         )

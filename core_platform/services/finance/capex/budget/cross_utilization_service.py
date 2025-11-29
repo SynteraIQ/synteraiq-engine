@@ -607,6 +607,13 @@ class CrossUtilizationService:
             if not aop_project:
                 raise ResourceNotFoundException(f"AOP Project not found: {aop_project_id}")
 
+            # Validate department_id is set (required for donor_department_id)
+            if not aop_project.department_id:
+                raise ValidationException(
+                    f"AOP Project {aop_project.name} (ID: {aop_project_id}) does not have a department_id set. "
+                    f"This is required for cross-utilization allocations. Please update the project with a valid department."
+                )
+
             logger.info(f"    - AOP Project: {aop_project.name} (Dept: {aop_project.department_id})")
 
             # Get budget allocation for this AOP project
@@ -935,6 +942,13 @@ class CrossUtilizationService:
 
             if not aop_project:
                 raise ResourceNotFoundException(f"AOP Project not found: {aop_project_id}")
+
+            # Validate department_id is set (required for donor_department_id)
+            if not aop_project.department_id:
+                raise ValidationException(
+                    f"AOP Project {aop_project.name} (ID: {aop_project_id}) does not have a department_id set. "
+                    f"This is required for cross-utilization allocations. Please update the project with a valid department."
+                )
 
             logger.info(
                 f"    - AOP Project: {aop_project.name}\n"

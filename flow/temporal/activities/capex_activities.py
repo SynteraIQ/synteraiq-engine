@@ -180,6 +180,14 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
                     continue
 
                 department_id = project.department_id
+                
+                # Validate department_id is set (required for donor_department_id)
+                if not department_id:
+                    logger.error(
+                        f"Project {project.name} (ID: {project_id}) does not have a department_id set. "
+                        f"Cannot create cross-utilization allocation. Skipping this allocation."
+                    )
+                    continue
 
                 # Create allocation with absolute rupees
                 allocation = CrossUtilizationAllocation(

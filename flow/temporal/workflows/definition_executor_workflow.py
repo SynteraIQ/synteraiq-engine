@@ -219,7 +219,10 @@ class DefinitionExecutorWorkflow:
                 )
 
             # Execute step_runs in sequence (already ordered by sequence from database)
-            for index, step_run_data in enumerate(step_runs):
+            # Use while loop instead of for loop to handle dynamic StepRun insertion after expansion
+            index = 0
+            while index < len(step_runs):
+                step_run_data = step_runs[index]
                 step_definition_id = step_run_data.get("step_definition_id")
                 step_name = step_run_data.get("step_name")
                 step_type = step_run_data.get("step_type")
@@ -259,11 +262,80 @@ class DefinitionExecutorWorkflow:
                         self.state.completed_steps.append(step_definition_id)
                     elif step_status == "failed":
                         self.state.failed_steps.append(step_definition_id)
+                    index += 1
                     continue
 
                 # Execute step_run - load full step_run from database and convert to Step object
                 workflow.logger.info(f"  ➡️  Executing step: {step_name}")
                 await self._execute_step_run(step_run_data, input)
+                
+                # After execution, check if this was an approval_chain step that expanded
+                # If so, reload StepRuns to pick up newly created child StepRuns
+                if step_type == "approval_chain":
+                    workflow.logger.info(
+                        f"  🔄 Approval chain step executed - reloading StepRuns to check for expanded children"
+                    )
+                    
+                    # Reload StepRuns from database to get newly created child StepRuns
+                    step_runs_result = await workflow.execute_activity(
+                        "get_step_runs_for_workflow_run",
+                        args=[{
+                            "workflow_run_id": str(self.workflow_run_id)
+                        }],
+                        task_queue=ACTIVITY_TASK_QUEUE,
+                        start_to_close_timeout=timedelta(seconds=30),
+                        retry_policy=RetryPolicy(
+                            initial_interval=timedelta(seconds=2),
+                            maximum_interval=timedelta(seconds=10),
+                            backoff_coefficient=2.0,
+                            maximum_attempts=5
+                        )
+                    )
+                    
+                    updated_step_runs = step_runs_result.get("step_runs", [])
+                    
+                    # Find child StepRuns that were just created (by parent_group_id)
+                    child_step_runs = [
+                        sr for sr in updated_step_runs
+                        if sr.get("parent_group_id") == step_definition_id
+                        and sr.get("step_definition_id") not in [s.get("step_definition_id") for s in step_runs]
+                    ]
+                    
+                    if child_step_runs:
+                        # Sort child StepRuns by sequence
+                        child_step_runs.sort(key=lambda x: x.get("sequence", 0))
+                        
+                        workflow.logger.info(
+                            f"  ✅ Found {len(child_step_runs)} child StepRun(s) created by expansion",
+                            extra={
+                                "parent_step_id": step_definition_id,
+                                "child_count": len(child_step_runs),
+                                "child_step_ids": [sr.get("step_definition_id") for sr in child_step_runs]
+                            }
+                        )
+                        
+                        # Insert child StepRuns into the current execution queue right after parent
+                        # Insert them in reverse order so they execute in sequence order
+                        for child_step_run in reversed(child_step_runs):
+                            step_runs.insert(index + 1, child_step_run)
+                        
+                        workflow.logger.info(
+                            f"  ✅ Inserted {len(child_step_runs)} child StepRun(s) into execution queue at position {index + 1}"
+                        )
+                    
+                    # Update step_runs list to include all StepRuns (for sequence tracking)
+                    step_runs = updated_step_runs
+                    # Re-index to continue from current position
+                    # Find current step_run in updated list
+                    current_index = next(
+                        (i for i, sr in enumerate(step_runs) if sr.get("step_definition_id") == step_definition_id),
+                        index
+                    )
+                    index = current_index + 1
+                
+                else:
+                    # Normal step - just move to next
+                    index += 1
 
             # Mark as completed (if not cancelled)
             if not self._is_cancelled:
