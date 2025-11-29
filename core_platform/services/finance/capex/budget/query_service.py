@@ -13,6 +13,7 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.utils.number_formatting import format_number
 from core_platform.utils.fiscal_year import get_current_fiscal_year
+from core_platform.utils.currency_utils import to_absolute
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.repositories.finance.capex import (
     CapExProposalRepository,
@@ -23,6 +24,13 @@ from core_platform.repositories.finance.capex import (
 from core_platform.exceptions import ResourceNotFoundException
 
 logger = logging.getLogger(__name__)
+
+
+def _format_budget_amount(value: Decimal) -> str:
+    """Convert budget amount from Lakhs to absolute and format for display."""
+    # Budget values are stored in Lakhs, convert to absolute for formatting
+    absolute_value = to_absolute(value, "LACS")
+    return format_number(absolute_value, "indian")
 
 
 @dataclass
@@ -173,10 +181,10 @@ class BudgetQueryService(BaseService):
                 "allocated": float(allocation.allocated_amount),
                 "reserved": float(allocation.reserved),
                 "available": float(allocation.available_budget),
-                "budget_display": format_number(allocation.total_budget, "indian"),
-                "allocated_display": format_number(allocation.allocated_amount, "indian"),
-                "reserved_display": format_number(allocation.reserved, "indian"),
-                "available_display": format_number(allocation.available_budget, "indian"),
+                "budget_display": _format_budget_amount(allocation.total_budget),
+                "allocated_display": _format_budget_amount(allocation.allocated_amount),
+                "reserved_display": _format_budget_amount(allocation.reserved),
+                "available_display": _format_budget_amount(allocation.available_budget),
             }
 
         # Calculate grand totals for summary (all years combined)
@@ -220,10 +228,10 @@ class BudgetQueryService(BaseService):
                 "total_allocated": float(data["total_allocated"]),
                 "total_reserved": float(data["total_reserved"]),
                 "total_available": float(data["total_available"]),
-                "total_budget_display": format_number(data["total_budget"], "indian"),
-                "total_allocated_display": format_number(data["total_allocated"], "indian"),
-                "total_reserved_display": format_number(data["total_reserved"], "indian"),
-                "total_available_display": format_number(data["total_available"], "indian"),
+                "total_budget_display": _format_budget_amount(data["total_budget"]),
+                "total_allocated_display": _format_budget_amount(data["total_allocated"]),
+                "total_reserved_display": _format_budget_amount(data["total_reserved"]),
+                "total_available_display": _format_budget_amount(data["total_available"]),
                 # Per-year breakdown
                 "years": data["years"],
             })
@@ -236,10 +244,10 @@ class BudgetQueryService(BaseService):
                 "total_allocated": float(totals["allocated"]),
                 "total_reserved": float(totals["reserved"]),
                 "total_available": float(totals["available"]),
-                "total_budget_display": format_number(totals["budget"], "indian"),
-                "total_allocated_display": format_number(totals["allocated"], "indian"),
-                "total_reserved_display": format_number(totals["reserved"], "indian"),
-                "total_available_display": format_number(totals["available"], "indian"),
+                "total_budget_display": _format_budget_amount(totals["budget"]),
+                "total_allocated_display": _format_budget_amount(totals["allocated"]),
+                "total_reserved_display": _format_budget_amount(totals["reserved"]),
+                "total_available_display": _format_budget_amount(totals["available"]),
             }
 
         # Sort
@@ -272,10 +280,10 @@ class BudgetQueryService(BaseService):
                     "total_allocated": float(grand_total_allocated),
                     "total_reserved": float(grand_total_reserved),
                     "total_available": float(grand_total_available),
-                    "total_budget_display": format_number(grand_total_budget, "indian"),
-                    "total_allocated_display": format_number(grand_total_allocated, "indian"),
-                    "total_reserved_display": format_number(grand_total_reserved, "indian"),
-                    "total_available_display": format_number(grand_total_available, "indian"),
+                    "total_budget_display": _format_budget_amount(grand_total_budget),
+                    "total_allocated_display": _format_budget_amount(grand_total_allocated),
+                    "total_reserved_display": _format_budget_amount(grand_total_reserved),
+                    "total_available_display": _format_budget_amount(grand_total_available),
                     # Per-FY breakdown for summary cards
                     "by_fiscal_year": summary_by_fiscal_year,
                 },
@@ -327,10 +335,10 @@ class BudgetQueryService(BaseService):
                     "reserved": float(allocation.reserved),
                     "available_budget": float(allocation.available_budget),
                     "currency": allocation.currency or "INR",
-                    "total_display": format_number(allocation.total_budget, "indian"),
-                    "allocated_display": format_number(allocation.allocated_amount, "indian"),
-                    "reserved_display": format_number(allocation.reserved, "indian"),
-                    "available_display": format_number(allocation.available_budget, "indian"),
+                    "total_display": _format_budget_amount(allocation.total_budget),
+                    "allocated_display": _format_budget_amount(allocation.allocated_amount),
+                    "reserved_display": _format_budget_amount(allocation.reserved),
+                    "available_display": _format_budget_amount(allocation.available_budget),
                     "allocated_percent": (
                         float(allocation.allocated_amount) / float(allocation.total_budget) * 100
                         if allocation.total_budget > 0
@@ -359,10 +367,10 @@ class BudgetQueryService(BaseService):
                     "total_allocated": float(total_allocated),
                     "total_reserved": float(total_reserved),
                     "total_available": float(total_available),
-                    "total_budget_display": format_number(total_budget, "indian"),
-                    "total_allocated_display": format_number(total_allocated, "indian"),
-                    "total_reserved_display": format_number(total_reserved, "indian"),
-                    "total_available_display": format_number(total_available, "indian"),
+                    "total_budget_display": _format_budget_amount(total_budget),
+                    "total_allocated_display": _format_budget_amount(total_allocated),
+                    "total_reserved_display": _format_budget_amount(total_reserved),
+                    "total_available_display": _format_budget_amount(total_available),
                 },
             },
         )
