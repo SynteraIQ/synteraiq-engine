@@ -231,6 +231,9 @@ class CapExWorkflowResolutionService:
         ApprovalChainStep based on whether the level has a dynamic resolver (e.g., "donors").
         This allows mixing both step types in the same workflow definition.
 
+        IMPORTANT: This is the ONLY place where approval steps are created from the matrix.
+        Steps should NOT be duplicated or added from other sources.
+
         Args:
             approval_levels: JSON array of approval levels from ApprovalMatrix
             proposal: CapEx proposal
@@ -247,6 +250,7 @@ class CapExWorkflowResolutionService:
             - Validates business_role_code exists for ApprovalStep instances
             - Maps all relevant fields from ApprovalLevel to step instances
             - Level and sequence are set based on approval level number from matrix
+            - Each approval level produces exactly ONE step (either ApprovalStep or ApprovalChainStep)
         """
         result_steps = []
 
@@ -261,9 +265,15 @@ class CapExWorkflowResolutionService:
                 # Create ApprovalChainStep for this level (dynamic expansion at runtime)
                 logger.info(f"   Level {idx + 1} (level {level_num}): Creating ApprovalChainStep with resolver '{resolver}'")
 
+                # Generate name for ApprovalChainStep (typically for "donors" resolver)
+                chain_name = level_data.get('name')
+                if not chain_name:
+                    # Default name for dynamic approval chain
+                    chain_name = f"Approval Chain Level {level_num}"
+
                 chain_step = ApprovalChainStep(
                     id=STEP_ID_PATTERN_APPROVAL_CHAIN_LEVEL.format(level_num=level_num),
-                    name=level_data.get('name') or f"Approval Chain Level {level_num}",
+                    name=chain_name,
                     type="approval_chain",
                     execution_type=EXECUTION_TYPE_SEQUENTIAL,
                     steps=[],  # Will be populated at runtime
@@ -323,14 +333,28 @@ class CapExWorkflowResolutionService:
                     # 2. Dynamic resolution (if users change after submission)
                     # 3. Graceful error handling (step waits instead of workflow failing)
 
-                    # Use generic step name (don't include role name - it can be renamed)
-                    # Name will be resolved at runtime from role_id/role_code
-                    step_name = level_data.get('name') or f"Approval Level {level_num}"
-
                     # Extract strategy info for metadata
                     strategy = level_data.get('strategy', {})
                     is_parallel = strategy.get('mode') == 'parallel' if strategy else False
                     resolver = level_data.get('resolver')  # For dynamic resolution (e.g., "donors", "source")
+
+                    # Generate step name from business role + resolver context
+                    # Priority: explicit name > generated from role + resolver > fallback
+                    if level_data.get('name'):
+                        step_name = level_data.get('name')
+                    else:
+                        # Generate descriptive name from business role + resolver
+                        role_name = business_role.name or business_role.code or "Approver"
+
+                        if resolver == 'source':
+                            step_name = f"{role_name} (Requesting Department)"
+                        elif resolver == 'donors':
+                            step_name = f"{role_name} (Contributing Departments)"
+                        elif resolver == 'strategic':
+                            step_name = f"{role_name} (Strategic)"
+                        else:
+                            # Default: role-based approval
+                            step_name = f"{role_name} Approval"
 
                     # Create approval step with polymorphic BusinessRoleAssignment
                     # Store only identifiers (role_id, role_code) - names resolved at runtime
@@ -352,8 +376,8 @@ class CapExWorkflowResolutionService:
                         sequence=idx + 1,  # Use index for sequence
                         # level_order: Omitted - uses default=1 from ApprovalStep (for parallel steps at same level, not needed here)
                         # decision_type: How multiple approvers make decisions ("any" = one approval suffices, "all" = all must approve)
-                        decision_type=level_data.get('approval_requirement', 'any'),
-                        sla_hours=level_data.get('sla_hours', 72),
+                        decision_type=level_data.get('approval_requirement') or 'any',  # Default to 'any' if None or missing
+                        sla_hours=level_data.get('sla_hours') or 72,  # Default to 72 if None or missing
                         allows_delegation=level_data.get('can_delegate', True),
 
                         # Optional metadata (preserve all level_data fields for runtime use)
@@ -593,7 +617,9 @@ class CapExWorkflowResolutionService:
         steps.append(_ensure_json_serializable(trigger_step_dict))
         logger.info(f"✅ Added trigger step")
 
-        # Step 4: Read approval steps from matrix
+        # Step 4: Read approval steps from matrix ONLY
+        # IMPORTANT: All approval steps must come from the approval matrix.
+        # No additional steps should be added here - the matrix is the single source of truth.
         logger.info(f"🔧 Reading approval steps from matrix...")
         approval_steps = await self._resolve_approval_steps(
             approval_levels=matrix.approval_levels,
@@ -603,7 +629,7 @@ class CapExWorkflowResolutionService:
         )
 
         steps.extend(approval_steps)
-        logger.info(f"✅ Added {len(approval_steps)} approval step(s) from matrix")
+        logger.info(f"✅ Added {len(approval_steps)} approval step(s) from matrix (total steps: {len(steps)})")
 
         # Step 5: Create workflow definition dict
         workflow_dict = {

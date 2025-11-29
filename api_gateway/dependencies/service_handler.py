@@ -19,6 +19,7 @@ from core_platform.exceptions.business import (
     ValidationException,
     DuplicateResourceException,
     DatabaseException,
+    BusinessException,
 )
 
 logger = get_logger(__name__)
@@ -106,6 +107,21 @@ class ServiceHandler:
         except DatabaseException:
             # Bubble database-layer wrapped business errors
             raise
+        except BusinessException as e:
+            # Convert BusinessException to 400 Bad Request
+            logger.warning(
+                f"Business error: {e.message}",
+                extra={**self.context, "error_code": e.code, "error": str(e)}
+            )
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "message": e.message,
+                    "code": e.code,
+                    "details": e.details,
+                    "timestamp": datetime.now().isoformat()
+                }
+            )
         except HTTPException:
             # Re-raise HTTP exceptions as-is
             raise

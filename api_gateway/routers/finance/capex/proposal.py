@@ -697,7 +697,8 @@ async def submit_proposal(
 
     if not service_result.success:
         # Use 400 for business/validation errors, 500 for system errors
-        is_business_error = service_result.metadata.get("business_error") or service_result.metadata.get("validation_error")
+        metadata = service_result.metadata or {}
+        is_business_error = metadata.get("business_error") or metadata.get("validation_error")
         status_code = 400 if is_business_error else 500
         handler.error_response(
             message=service_result.message,
