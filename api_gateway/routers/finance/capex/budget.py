@@ -74,7 +74,7 @@ async def check_budget_availability(
 @router.get("/allocations/search")  # Alias for backward compatibility
 async def search_budget_allocations(
     playbook_slug: str,
-    fiscal_year: Optional[int] = Query(None, description="Fiscal year (optional - if not provided, defaults to current fiscal year)"),
+    fiscal_year: Optional[int] = Query(None, description="Fiscal year (optional - if not provided, returns ALL years aggregated by project)"),
     # Filters
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     budget_type: Optional[str] = Query("capex", description="Budget type: capex, opex"),
@@ -93,21 +93,17 @@ async def search_budget_allocations(
     Get list of budget allocations for CapEx with pagination.
     Returns allocations as array with summary and pagination in meta.
 
-    If fiscal_year is not provided, defaults to current fiscal year.
+    If fiscal_year is not provided, returns ALL fiscal years aggregated by project,
+    with total_budget across all years + per-year breakdown in 'years' object.
+    If fiscal_year is provided, filters to that specific year only.
     """
-    from api_gateway.utils.pagination_helper import build_paginated_response
-    from core_platform.utils.fiscal_year import get_current_fiscal_year
-
     handler = ServiceHandler(session, current_user)
-
-    # Default to current fiscal year if not specified
-    effective_fiscal_year = fiscal_year if fiscal_year is not None else get_current_fiscal_year()
 
     service_result = await handler.execute_service(
         service_class=BudgetQueryService,
         method_name="list_budget_allocations",
         account_id=current_user.account_id,
-        fiscal_year=fiscal_year,
+        fiscal_year=fiscal_year,  # None = all years aggregated, specific year = filter
         department_id=department_id,
         budget_type=budget_type or "capex",
         search=search,
@@ -123,15 +119,11 @@ async def search_budget_allocations(
             code=service_result.errors[0] if service_result.errors else "FETCH_ERROR"
         )
 
-    # Extract allocations and summary from service result
+    # Extract data from service result (already paginated by service)
     allocations = service_result.data.get("allocations", [])
     summary = service_result.data.get("summary", {})
     total_count = service_result.data.get("total_count", len(allocations))
-
-    # Apply pagination
-    start_idx = (page - 1) * page_size
-    end_idx = start_idx + page_size
-    paginated_allocations = allocations[start_idx:end_idx]
+    fiscal_years = service_result.data.get("fiscal_years", [])  # Available fiscal years (when aggregating)
 
     # Calculate pagination metadata
     total_pages = (total_count + page_size - 1) // page_size
@@ -141,8 +133,8 @@ async def search_budget_allocations(
     # Return structured response with allocations as direct array
     return {
         "success": True,
-        "data": paginated_allocations,  # Direct array
-        "message": f"Retrieved {len(paginated_allocations)} budget allocations",
+        "data": allocations,  # Direct array (already paginated by service)
+        "message": f"Retrieved {len(allocations)} budget allocations",
         "meta": {
             "pagination": {
                 "page": page,
@@ -152,10 +144,10 @@ async def search_budget_allocations(
                 "has_next": has_next,
                 "has_prev": has_prev
             },
-            "summary": summary,  # Summary in meta
+            "summary": summary,  # Summary in meta (totals across all years when aggregating)
+            "fiscal_years": fiscal_years,  # Available fiscal years
             "filters_applied": {
-                "fiscal_year": effective_fiscal_year,  # Show effective fiscal year (defaults to current)
-                "fiscal_year_requested": fiscal_year,  # Original request (may be None)
+                "fiscal_year": fiscal_year,  # None means "all years aggregated"
                 "budget_type": budget_type,
                 "department_id": str(department_id) if department_id else None
             }
