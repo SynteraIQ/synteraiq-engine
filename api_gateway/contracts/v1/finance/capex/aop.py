@@ -444,6 +444,16 @@ class AOPProjectResponse(BaseResponse):
         description="Detailed year-wise allocations (optional)"
     )
 
+    # Year-specific budget fields (populated when fiscal_year filter is applied)
+    # These show budget from the matched AOPProjectYear, not project totals
+    fiscal_year_filter: Optional[int] = Field(None, description="The fiscal year filter that was applied")
+    fiscal_year_planned: Optional[float] = Field(None, description="Planned budget for the filtered fiscal year")
+    fiscal_year_available: Optional[float] = Field(None, description="Available budget for the filtered fiscal year (planned - allocated - reserved)")
+    fiscal_year_allocated: Optional[float] = Field(None, description="Budget allocated to approved proposals for the filtered fiscal year")
+    fiscal_year_reserved: Optional[float] = Field(None, description="Budget reserved by draft proposals for the filtered fiscal year")
+    fiscal_year_planned_display: Optional[str] = Field(None, description="Formatted planned budget for the filtered fiscal year")
+    fiscal_year_available_display: Optional[str] = Field(None, description="Formatted available budget for the filtered fiscal year")
+
     class Config:
         title = "AOP Project Response"
         description = "Streamlined AOP project response with UI-focused fields"

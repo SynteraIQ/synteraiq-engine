@@ -22,12 +22,16 @@ class BudgetMutationPort(ABC):
         allocation_id: UUID,
         amount: Decimal,
         reserved_by: UUID,
+        aop_project_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
         notes: Optional[str] = None,
         check_availability: bool = True,
     ) -> None:
         """Reserve budget for a draft/pending proposal.
 
         Args:
+            aop_project_id: AOP project ID (for updating AOPProjectYear source of truth)
+            fiscal_year: Fiscal year (for updating AOPProjectYear source of truth)
             check_availability: If True, validates sufficient budget before reserving.
                               If False, allows over-reservation (for cross-util proposals).
         """
@@ -40,12 +44,16 @@ class BudgetMutationPort(ABC):
         old_amount: Decimal,
         new_amount: Decimal,
         adjusted_by: UUID,
+        aop_project_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
         notes: Optional[str] = None,
         check_availability: bool = True,
     ) -> None:
         """Adjust reservation when proposal amount changes.
 
         Args:
+            aop_project_id: AOP project ID (for updating AOPProjectYear source of truth)
+            fiscal_year: Fiscal year (for updating AOPProjectYear source of truth)
             check_availability: If True, validates sufficient budget before adjusting.
                               If False, allows over-reservation (for cross-util proposals).
         """
@@ -57,8 +65,15 @@ class BudgetMutationPort(ABC):
         allocation_id: UUID,
         released_by: UUID,
         reason: str,
+        aop_project_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
     ) -> None:
-        """Release reserved budget when proposal is cancelled/rejected."""
+        """Release reserved budget when proposal is cancelled/rejected.
+
+        Args:
+            aop_project_id: AOP project ID (for updating AOPProjectYear source of truth)
+            fiscal_year: Fiscal year (for updating AOPProjectYear source of truth)
+        """
 
     @abstractmethod
     async def allocate_proposal_budget(
@@ -66,9 +81,16 @@ class BudgetMutationPort(ABC):
         proposal_id: UUID,
         allocation_id: UUID,
         allocated_by: UUID,
+        aop_project_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
         notes: Optional[str] = None,
     ) -> None:
-        """Convert reserved amount to allocation on approval."""
+        """Convert reserved amount to allocation on approval.
+
+        Args:
+            aop_project_id: AOP project ID (for updating AOPProjectYear source of truth)
+            fiscal_year: Fiscal year (for updating AOPProjectYear source of truth)
+        """
 
     @abstractmethod
     async def record_transfer(
@@ -144,9 +166,10 @@ class BudgetQueryPort(ABC):
 class AOPProjectPort(ABC):
     """Operations that adjust AOP project year balances.
 
-    Note: After budget tracking refactoring (migration 983538b9bdbf),
-    reserved_amount and allocated_amount are computed from budget_allocations
-    via database view. Direct adjustment methods have been removed.
+    Architecture: AOPProjectYear is the source of truth for allocated_amount
+    and reserved_amount. These are updated directly by BudgetMutationService
+    when proposals are submitted/approved/rejected. BudgetAllocation tables
+    are kept for historical tracking and audit trail.
     """
 
     @abstractmethod

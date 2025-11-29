@@ -157,7 +157,11 @@ class AOPMapper(BaseDisplayMapper):
             return 'info', status.title()
 
     @classmethod
-    def to_project_response(cls, project: AOPProject) -> AOPProjectResponse:
+    def to_project_response(
+        cls,
+        project: AOPProject,
+        fiscal_year_filter: Optional[int] = None
+    ) -> AOPProjectResponse:
         """
         Convert AOPProject entity to AOPProjectResponse.
 
@@ -169,8 +173,13 @@ class AOPMapper(BaseDisplayMapper):
         - total_actuals (sum of actuals)
         - utilization_percentage (actuals/budget ratio)
 
+        When fiscal_year_filter is provided, also populates year-specific fields:
+        - fiscal_year_planned, fiscal_year_available, fiscal_year_allocated, fiscal_year_reserved
+        These show budget from the matched AOPProjectYear (source of truth) instead of project totals.
+
         Args:
             project: AOPProject entity with optional years relationship
+            fiscal_year_filter: Optional fiscal year to extract year-specific budget from
 
         Returns:
             AOPProjectResponse instance with all computed properties
@@ -377,20 +386,73 @@ class AOPMapper(BaseDisplayMapper):
             f"likely={project_dict['total_likely_display']}"
         )
 
+        # Populate year-specific budget fields when fiscal_year_filter is provided
+        # These fields show budget from the matched AOPProjectYear (source of truth)
+        if fiscal_year_filter and hasattr(project, 'years') and project.years:
+            year_record = next(
+                (y for y in project.years if y.fiscal_year == fiscal_year_filter),
+                None
+            )
+            if year_record:
+                # Use AOPProjectYear.available_amount property (planned - allocated - reserved)
+                fy_planned = float(year_record.planned or 0)
+                fy_available = float(year_record.available_amount)  # Property on entity
+                fy_allocated = float(year_record.allocated_amount or 0)
+                fy_reserved = float(year_record.reserved_amount or 0)
+
+                project_dict['fiscal_year_filter'] = fiscal_year_filter
+                project_dict['fiscal_year_planned'] = fy_planned
+                project_dict['fiscal_year_available'] = fy_available
+                project_dict['fiscal_year_allocated'] = fy_allocated
+                project_dict['fiscal_year_reserved'] = fy_reserved
+
+                # Add display fields
+                fy_planned_fields = cls.build_amount_fields(
+                    'fiscal_year_planned',
+                    amount_abs=Decimal(str(fy_planned)),
+                    currency_unit=display_unit,
+                )
+                fy_available_fields = cls.build_amount_fields(
+                    'fiscal_year_available',
+                    amount_abs=Decimal(str(fy_available)),
+                    currency_unit=display_unit,
+                )
+
+                project_dict['fiscal_year_planned_display'] = cls.format_currency(
+                    float(fy_planned_fields.get('fiscal_year_planned_display_value', 0.0)),
+                    currency=currency,
+                    value_is_display_unit=True
+                )
+                project_dict['fiscal_year_available_display'] = cls.format_currency(
+                    float(fy_available_fields.get('fiscal_year_available_display_value', 0.0)),
+                    currency=currency,
+                    value_is_display_unit=True
+                )
+
+                logger.info(
+                    f"  FY{fiscal_year_filter} SPECIFIC: planned={fy_planned:,.0f}, "
+                    f"available={fy_available:,.0f}, allocated={fy_allocated:,.0f}, "
+                    f"reserved={fy_reserved:,.0f}"
+                )
+
         return AOPProjectResponse.model_validate(project_dict)
 
     @staticmethod
-    def to_project_list_response(projects: List[AOPProject]) -> List[AOPProjectResponse]:
+    def to_project_list_response(
+        projects: List[AOPProject],
+        fiscal_year_filter: Optional[int] = None
+    ) -> List[AOPProjectResponse]:
         """
         Convert list of AOPProject entities to response models.
 
         Args:
             projects: List of AOPProject entities
+            fiscal_year_filter: Optional fiscal year to extract year-specific budget from
 
         Returns:
             List of AOPProjectResponse instances
         """
-        return [AOPMapper.to_project_response(project) for project in projects]
+        return [AOPMapper.to_project_response(project, fiscal_year_filter) for project in projects]
 
     @staticmethod
     def format_file_size(size_bytes: int) -> str:

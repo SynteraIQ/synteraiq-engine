@@ -267,13 +267,64 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
             Total planned budget amount
         """
         from sqlalchemy import func
+        from core_platform.entities.finance.capex import AOPProject
 
         stmt = (
             select(func.coalesce(func.sum(AOPProjectYear.planned), 0))
+            .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
             .where(
                 and_(
                     AOPProjectYear.fiscal_year == fiscal_year,
-                    AOPProjectYear.department_id == department_id
+                    AOPProject.department_id == department_id,
+                    AOPProject.deleted_at.is_(None)
+                )
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        total = result.scalar()
+
+        return float(total) if total else 0.0
+
+    async def sum_available_budget(
+        self,
+        department_id: UUID,
+        fiscal_year: int
+    ) -> float:
+        """
+        Calculate total available budget for a department in a fiscal year.
+        Available = planned - allocated_amount - reserved_amount
+
+        This is the source of truth for budget availability checks.
+        Note: actuals_till_date is excluded - actual spending does not block new allocations.
+
+        Args:
+            department_id: Department ID
+            fiscal_year: Fiscal year
+
+        Returns:
+            Total available budget amount
+        """
+        from sqlalchemy import func
+        from core_platform.entities.finance.capex import AOPProject
+
+        stmt = (
+            select(
+                func.coalesce(
+                    func.sum(
+                        AOPProjectYear.planned
+                        - func.coalesce(AOPProjectYear.allocated_amount, 0)
+                        - func.coalesce(AOPProjectYear.reserved_amount, 0)
+                    ),
+                    0
+                )
+            )
+            .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
+            .where(
+                and_(
+                    AOPProjectYear.fiscal_year == fiscal_year,
+                    AOPProject.department_id == department_id,
+                    AOPProject.deleted_at.is_(None)
                 )
             )
         )
