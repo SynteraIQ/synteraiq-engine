@@ -3,6 +3,7 @@ SynteraIQ API Gateway - Production Main
 """
 
 import logging
+import logging.handlers
 import os
 import subprocess
 import sys
@@ -39,7 +40,15 @@ log_file_path = LOG_DIR / "synteraiq-engine.log"
 
 handlers = [logging.StreamHandler(sys.stdout)]
 try:
-    handlers.append(logging.FileHandler(log_file_path, encoding="utf-8"))
+    # Use RotatingFileHandler to keep only 5 backup files
+    # maxBytes=10MB per file, backupCount=5 means we keep synteraiq-engine.log + 5 backups
+    file_handler = logging.handlers.RotatingFileHandler(
+        log_file_path,
+        maxBytes=10 * 1024 * 1024,  # 10 MB per file
+        backupCount=5,  # Keep 5 backup files (.log.1, .log.2, ... .log.5)
+        encoding="utf-8"
+    )
+    handlers.append(file_handler)
 except OSError as file_error:
     # Fallback to console only if file handler cannot be created
     sys.stderr.write(

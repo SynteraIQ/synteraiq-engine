@@ -11,6 +11,7 @@ Worker Types:
 
 import asyncio
 import logging
+import logging.handlers
 import signal
 from typing import Optional
 from datetime import timedelta
@@ -314,7 +315,14 @@ if __name__ == "__main__":
 
     handlers = [logging.StreamHandler(sys.stdout)]
     try:
-        handlers.append(logging.FileHandler(log_file_path, encoding="utf-8"))
+        # Use RotatingFileHandler to keep only 5 backup files
+        file_handler = logging.handlers.RotatingFileHandler(
+            log_file_path,
+            maxBytes=10 * 1024 * 1024,  # 10 MB per file
+            backupCount=5,  # Keep 5 backup files
+            encoding="utf-8"
+        )
+        handlers.append(file_handler)
     except OSError as file_error:
         sys.stderr.write(
             f"⚠️  Failed to create log file handler at {log_file_path}: {file_error}\n"
