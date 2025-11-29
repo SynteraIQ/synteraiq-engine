@@ -388,6 +388,8 @@ class CapExWorkflowResolutionService:
                             'strategy': strategy,  # Parallel execution config
                             'description': level_data.get('description'),  # Step description
                             'applies_to': level_data.get('applies_to'),  # Which approvals this applies to
+                            # CRITICAL: Add department_id for permission resolution (used for "source" and "donors" resolvers)
+                            'department_id': str(proposal.department_id) if proposal.department_id else None,
                         }
                     )
 

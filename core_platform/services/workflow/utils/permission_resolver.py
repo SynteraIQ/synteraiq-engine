@@ -240,6 +240,7 @@ class WorkflowPermissionResolver:
         # Check 2: Business Role Assignment
         if isinstance(assignment, BusinessRoleAssignment):
             # CRITICAL: Extract department_id from step context for proper scope filtering
+            # NOTE: department_id is only used for "source" and "donors" resolvers
             department_id = self._get_department_id_from_context(step_run)
 
             # Extract resolver type from step metadata for resolver-type-based logic
@@ -248,6 +249,15 @@ class WorkflowPermissionResolver:
                 metadata = step_run.context.get('metadata', {})
                 if isinstance(metadata, dict):
                     resolver_type = metadata.get('resolver')
+
+            logger.debug(
+                f"  🔍 Business Role Assignment Resolution:\n"
+                f"    Role ID: {assignment.role_id}\n"
+                f"    Role Code: {assignment.role_code}\n"
+                f"    Resolver Type: {resolver_type}\n"
+                f"    Department ID: {department_id}\n"
+                f"    Will use department filter: {resolver_type in {'source', 'donors'}}"
+            )
 
             # CRITICAL: Use role_id (UUID) if available for accurate matching, otherwise fallback to role_code
             if assignment.role_id:
@@ -258,7 +268,7 @@ class WorkflowPermissionResolver:
                 user_ids = await self._resolve_business_role_members_by_id(
                     assignment.role_id,
                     step_run.account_id,
-                    department_id,  # From step context (CRITICAL for proper scope filtering)
+                    department_id,  # From step context (only used for source/donors resolvers)
                     step_run.workspace_id,  # From WorkspaceScopedMixin
                     resolver_type=resolver_type  # For resolver-type-based logic
                 )
@@ -350,7 +360,8 @@ class WorkflowPermissionResolver:
                 except Exception as debug_e:
                     logger.error(f"  Debug query failed: {debug_e}")
 
-            return user_ids
+            # Ensure all user_ids are UUID objects
+            return [UUID(str(uid)) if not isinstance(uid, UUID) else uid for uid in user_ids]
 
         except Exception as e:
             logger.error(f"  ✗ Failed to resolve business role '{role_code}': {e}", exc_debug=True)
@@ -368,21 +379,22 @@ class WorkflowPermissionResolver:
         Get all users with a specific business role by role ID (UUID).
 
         Resolution logic is based on resolver type:
-        - Department-scoped (source, donors, role): User must be member of department AND have role
-        - Account-level (strategic, account): User must have role with global assignment (department_id=NULL)
+        - Department-scoped (source, donors): User must be member of department AND have role
+        - Account-level (role, strategic, account): User must have role with global assignment (department_id=NULL)
 
         Args:
             role_id: Business role UUID
             account_id: Account context (required)
-            department_id: Optional department filter (for department-scoped roles)
+            department_id: Optional department filter (for department-scoped roles only)
             workspace_id: Optional workspace filter (for workspace-scoped roles)
             resolver_type: Resolver type from step metadata (source, donors, role, strategic, account)
 
         Returns:
             List of user UUIDs with this business role
         """
-        # Resolver types that require department membership inference
-        department_scoped_resolvers = {'source', 'donors', 'role'}
+        # CRITICAL: Only "source" and "donors" resolvers require department filtering
+        # "role" and "strategic" are account-level and should NOT filter by department
+        department_scoped_resolvers = {'source', 'donors'}
 
         try:
             logger.debug(
@@ -396,7 +408,7 @@ class WorkflowPermissionResolver:
 
             # Determine resolution strategy based on resolver type
             if resolver_type in department_scoped_resolvers:
-                # Department-scoped: User must be member of department AND have the business role
+                # Department-scoped (source, donors): User must be member of department AND have the business role
                 if department_id:
                     logger.info(
                         f"  🏢 Department-scoped resolver '{resolver_type}': "
@@ -417,7 +429,8 @@ class WorkflowPermissionResolver:
                             f"  ⚠️ No users found with business role ID '{role_id}' "
                             f"who are members of department {department_id}"
                         )
-                    return user_ids
+                    # Ensure all user_ids are UUID objects
+                    return [UUID(str(uid)) if not isinstance(uid, UUID) else uid for uid in user_ids]
                 else:
                     logger.warning(
                         f"  ⚠️ Department-scoped resolver '{resolver_type}' but no department_id provided"
@@ -425,11 +438,12 @@ class WorkflowPermissionResolver:
                     return []
 
             else:
-                # Account-level (strategic, account, or unknown): Direct RoleMap matching
+                # Account-level (role, strategic, account, or unknown): Direct RoleMap matching
                 # Global roles should have department_id = NULL in role_maps
+                # NOTE: "role" resolver is account-level, NOT department-scoped
                 logger.info(
                     f"  🌐 Account-level resolver '{resolver_type}': "
-                    f"Using direct RoleMap matching (global role)"
+                    f"Using direct RoleMap matching (global role, no department filter)"
                 )
                 user_ids = await self.role_map_repo.get_user_ids_by_business_role_id(
                     business_role_id=role_id,
@@ -445,7 +459,8 @@ class WorkflowPermissionResolver:
                     logger.warning(
                         f"  ⚠️ No users found with global business role ID '{role_id}'"
                     )
-                return user_ids
+                # Ensure all user_ids are UUID objects
+                return [UUID(str(uid)) if not isinstance(uid, UUID) else uid for uid in user_ids]
 
         except Exception as e:
             logger.error(
@@ -479,7 +494,8 @@ class WorkflowPermissionResolver:
             # Get user IDs from role members
             user_ids = [member.user_id for member in role.members if member.is_active]
             logger.debug(f"  ✓ Found {len(user_ids)} users with role '{role.name}'")
-            return user_ids
+            # Ensure all user_ids are UUID objects
+            return [UUID(str(uid)) if not isinstance(uid, UUID) else uid for uid in user_ids]
 
         except Exception as e:
             logger.error(f"  ✗ Failed to resolve role {role_id}: {e}")
