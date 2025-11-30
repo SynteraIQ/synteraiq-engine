@@ -3,7 +3,7 @@ Notification Dispatcher Service
 
 Central coordinator for sending notifications across all channels:
 - Email (Azure/Outlook, SMTP, SendGrid)
-- In-App (WebSocket + Database)
+- In-App (Database + Polling)
 - Microsoft Teams
 
 Respects user preferences and provides unified notification API.

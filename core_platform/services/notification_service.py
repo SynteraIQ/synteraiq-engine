@@ -1,8 +1,8 @@
 """
 Notification service for managing in-app notifications.
 
-Handles CRUD operations for notifications and integrates with WebSocket manager
-for real-time delivery.
+Handles CRUD operations for notifications. Real-time delivery is handled
+via polling on the client side.
 """
 import logging
 from typing import List, Optional, Dict, Any
@@ -23,7 +23,7 @@ class NotificationService(BaseService):
     Service for managing notifications.
 
     Provides methods for creating, reading, updating, and deleting notifications.
-    Integrates with WebSocket manager for real-time delivery.
+    Real-time delivery is handled via polling on the client side.
     """
 
     def __init__(
