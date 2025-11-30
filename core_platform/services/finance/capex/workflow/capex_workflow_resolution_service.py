@@ -30,7 +30,6 @@ from core_platform.entities.workflow.steps import (
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
 from core_platform.utils.logging import get_logger
 from core_platform.utils.currency_utils import format_currency, to_absolute
-from core_platform.services.finance.capex.budget import CrossUtilizationService
 from core_platform.repositories.core.account import AccountRepository
 from core_platform.constants import get_currency_unit
 from core_platform.constants.finance.capex_workflow import (
@@ -518,85 +517,6 @@ class CapExWorkflowResolutionService:
             "shortfall": shortfall
         }
 
-    async def _enrich_initiator_selections(
-        self,
-        initiator_selections: List[Dict[str, Any]],
-        currency_unit: str
-    ) -> List[Dict[str, Any]]:
-        """
-        Enrich initiator selections with department and project metadata.
-
-        Args:
-            initiator_selections: Raw selections from proposal
-            currency_unit: Currency unit for the selections
-
-        Returns:
-            Enriched selections with full metadata
-        """
-        from core_platform.repositories.finance.capex.aop.aop_project import AOPProjectRepository
-        from core_platform.repositories.core.department import DepartmentRepository
-
-        enriched = []
-        aop_repo = AOPProjectRepository(self.session)
-        dept_repo = DepartmentRepository(self.session)
-
-        for selection in initiator_selections:
-            # Handle both dict and object formats
-            if isinstance(selection, dict):
-                project_id = selection.get('project_id')
-                aop_project_id = selection.get('aop_project_id')
-                department_id = selection.get('department_id')
-                project_name = selection.get('project_name', '')
-                department_name = selection.get('department_name', '')
-                department_code = selection.get('department_code', '')
-                project_no = selection.get('project_no', '')
-            else:
-                project_id = getattr(selection, 'project_id', None)
-                aop_project_id = getattr(selection, 'aop_project_id', None)
-                department_id = getattr(selection, 'department_id', None)
-                project_name = getattr(selection, 'project_name', '')
-                department_name = getattr(selection, 'department_name', '')
-                department_code = getattr(selection, 'department_code', '')
-                project_no = getattr(selection, 'project_no', '')
-
-            # Enrich with AOP project metadata if aop_project_id exists
-            if aop_project_id:
-                try:
-                    aop_project = await aop_repo.get_by_id(UUID(str(aop_project_id)))
-                    if aop_project:
-                        project_name = aop_project.name or project_name
-                        project_no = aop_project.project_no or project_no
-                        if not department_id and aop_project.department_id:
-                            department_id = aop_project.department_id
-                except Exception as e:
-                    logger.warning(f"Failed to load AOP project {aop_project_id}: {e}")
-
-            # Enrich with department metadata if department_id exists
-            if department_id:
-                try:
-                    department = await dept_repo.get_by_id(UUID(str(department_id)))
-                    if department:
-                        department_name = department.name or department_name
-                        department_code = department.code or department_code
-                except Exception as e:
-                    logger.warning(f"Failed to load department {department_id}: {e}")
-
-            # Create enriched selection
-            enriched_selection = {
-                'project_id': str(project_id) if project_id else None,
-                'aop_project_id': str(aop_project_id) if aop_project_id else None,
-                'project_name': project_name,
-                'project_no': project_no,
-                'department_id': str(department_id) if department_id else None,
-                'department_name': department_name,
-                'department_code': department_code,
-                'amount': selection.get('amount') if isinstance(selection, dict) else getattr(selection, 'amount', 0),
-                'amount_display': selection.get('amount_display') or selection.get('amount') if isinstance(selection, dict) else getattr(selection, 'amount_display', None) or getattr(selection, 'amount', 0),
-            }
-            enriched.append(enriched_selection)
-
-        return enriched
-
     async def create_workflow_definition_for_proposal(
         self,
         proposal: CapExProposal,
@@ -608,7 +528,7 @@ class CapExWorkflowResolutionService:
         Create complete WorkflowDefinition entity for proposal.
 
         Simplified single method that:
-        1. Creates CrossUtilizationRequest if cross-util proposal
+        1. Loads existing CrossUtilizationRequest for cross-util proposal
         2. Matches approval matrix
         3. Creates trigger step
         4. Reads approval steps from matrix
@@ -635,53 +555,17 @@ class CapExWorkflowResolutionService:
         steps = []
         is_cross_util = proposal.is_cross_util
 
-        # Step 1: Create CrossUtilizationRequest if needed
+        # Step 1: Load existing CrossUtilizationRequest
         cross_util_request_id = None
         if is_cross_util:
-            cross_util_service = CrossUtilizationService(self.session)
-            budget_shortfall = proposal.budget_shortfall or Decimal('0')
-
-            logger.info(
-                f"📝 Creating CrossUtilizationRequest for proposal {proposal.id} | "
-                f"type={proposal.cross_util_type} | shortfall={budget_shortfall}"
-            )
-
-            requested_amount_absolute = to_absolute(proposal.amount, proposal.currency)
-            initiator_id = proposal.submitted_by or proposal.created_by
-
-            if not proposal.submitted_by:
-                logger.warning(
-                    f"⚠️ proposal.submitted_by is not set, using created_by as fallback | "
-                    f"proposal_id={proposal.id}"
+            if proposal.cross_util_request:
+                cross_util_request_id = proposal.cross_util_request.id
+                logger.info(f"✅ Loading existing CrossUtilizationRequest {cross_util_request_id} for proposal {proposal.id}")
+            else:
+                raise BusinessException(
+                    message=f"CrossUtilizationRequest not found for cross-util proposal {proposal.id}. "
+                            f"CrossUtilizationRequest must be created during proposal creation."
                 )
-
-            # Prepare initiator selections for request (if available)
-            enriched_selections = None
-            if proposal.cross_util_initiator_selections:
-                enriched_selections = await self._enrich_initiator_selections(
-                    proposal.cross_util_initiator_selections,
-                    proposal.currency or "Lacs"
-                )
-
-            cross_util_request = await cross_util_service.create_request(
-                account_id=proposal.account_id,
-                workspace_id=proposal.workspace_id,
-                playbook_id=proposal.playbook_id,
-                triggering_entity_type='CapExProposal',
-                triggering_entity_id=proposal.id,
-                requesting_entity_type='Department',
-                requesting_entity_id=proposal.department_id,
-                fiscal_year=proposal.fiscal_year,
-                request_type=proposal.cross_util_type,
-                requested_amount=requested_amount_absolute,
-                justification=proposal.justification or f"Budget shortfall for proposal {proposal.proposal_no}",
-                initiated_by=initiator_id,
-                requesting_department_id=proposal.department_id,
-                initiator_selections=enriched_selections,
-                currency_unit=proposal.currency or "Lacs"
-            )
-            cross_util_request_id = cross_util_request.id
-            logger.info(f"✅ Created CrossUtilizationRequest {cross_util_request_id}")
 
         # Step 2: Match approval matrix
         logger.info(f"🔍 Matching approval matrix...")

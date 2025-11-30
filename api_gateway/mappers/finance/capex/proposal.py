@@ -195,7 +195,14 @@ class CapExProposalMapper(BaseDisplayMapper):
 
             # Computed flags
             'is_approved': proposal.status == 'approved' if hasattr(proposal, 'status') else False,
-            'is_editable': proposal.status in ['draft', 'pending'] if hasattr(proposal, 'status') else True
+            'is_editable': proposal.status in ['draft', 'pending'] if hasattr(proposal, 'status') else True,
+
+            # Cross-Utilization
+            'cross_util_type': proposal.cross_util_type if hasattr(proposal, 'cross_util_type') else None,
+            'cross_util_initiator_selections': CapExProposalMapper._enrich_cross_util_selections(
+                proposal.cross_util_request.current_selections.get('selections') if hasattr(proposal, 'cross_util_request') and proposal.cross_util_request and proposal.cross_util_request.current_selections and isinstance(proposal.cross_util_request.current_selections, dict) else None,
+                currency_unit
+            ),
         }
 
         proposal_dict.update(
@@ -369,7 +376,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             # Cross-Utilization
             cross_util_type=proposal.cross_util_type if hasattr(proposal, 'cross_util_type') else None,
             cross_util_initiator_selections=CapExProposalMapper._enrich_cross_util_selections(
-                proposal.cross_util_initiator_selections if hasattr(proposal, 'cross_util_initiator_selections') else None,
+                proposal.cross_util_request.current_selections.get('selections') if hasattr(proposal, 'cross_util_request') and proposal.cross_util_request and proposal.cross_util_request.current_selections and isinstance(proposal.cross_util_request.current_selections, dict) else None,
                 currency_unit
             ),
 

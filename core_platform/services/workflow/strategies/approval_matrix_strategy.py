@@ -564,6 +564,9 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                 # Try to get donor departments from current_selections
                 if request.current_selections and request.current_selections.get('selections'):
                     selections = request.current_selections.get('selections', [])
+                    logger.info(
+                        f"📋 Found {len(selections)} selections in current_selections for request {request_id}"
+                    )
                     donor_dept_ids = set()
 
                     for selection in selections:
@@ -573,6 +576,10 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                                 donor_dept_ids.add(UUID(str(dept_id)))
                             except (ValueError, TypeError):
                                 logger.warning(f"Invalid department_id in selection: {dept_id}")
+                        else:
+                            logger.warning(
+                                f"Selection missing department_id: {selection.get('project_name', 'Unknown')}"
+                            )
 
                     if donor_dept_ids:
                         # Query departments to get full details
@@ -595,11 +602,21 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
 
                         logger.info(
                             f"✅ Using current_selections as source of truth: "
-                            f"Found {len(donor_departments)} unique donor departments from selections "
+                            f"Found {len(donor_departments)} unique donor departments from {len(selections)} selections "
                             f"(no active allocations exist yet)"
                         )
 
                         return donor_departments
+                    else:
+                        logger.warning(
+                            f"⚠️ current_selections has {len(selections)} selections but no valid department_id found. "
+                            f"Selections: {[s.get('project_name', 'Unknown') for s in selections]}"
+                        )
+                else:
+                    logger.warning(
+                        f"⚠️ No current_selections found in CrossUtilizationRequest {request_id}. "
+                        f"current_selections={request.current_selections}"
+                    )
 
                 logger.info(
                     f"No active allocations or selections found in CrossUtilizationRequest {request_id} - "

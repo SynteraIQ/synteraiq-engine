@@ -34,7 +34,7 @@ from core_platform.services.core.department_service import DepartmentService
 from core_platform.utils.transaction import transactional
 from core_platform.utils.display_utils import get_user_display_name, count_attachments
 from core_platform.utils.time_utils import calculate_tat
-from core_platform.utils.currency_utils import format_currency
+from core_platform.utils.currency_utils import format_currency, to_absolute, normalize_unit
 # Removed deprecated audit_financial import - now using @audit_event below
 from core_platform.utils.logging import (
     get_logger,
@@ -57,6 +57,9 @@ from core_platform.exceptions.enhanced import (
     with_retry
 )
 from core_platform.services.audit.decorators import audit_event
+from core_platform.services.finance.capex.budget.cross_utilization_service import CrossUtilizationService
+from core_platform.repositories.finance.capex.aop.aop_project import AOPProjectRepository
+from core_platform.repositories.core.department import DepartmentRepository
 
 logger = get_logger(__name__)
 
@@ -867,27 +870,26 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             return
 
         try:
-            fiscal_year_value = proposal.fiscal_year
-            fiscal_year_int = (
-                fiscal_year_value
-                if isinstance(fiscal_year_value, int)
-                else int(str(fiscal_year_value).split("-")[0])
+            # Use find_by_proposal_context which properly handles None values
+            from core_platform.utils.fiscal_year import get_current_fiscal_year
+
+            fiscal_year_int = get_current_fiscal_year()
+
+            allocation = await self._budget_repo.find_by_proposal_context(
+                account_id=proposal.account_id,
+                workspace_id=proposal.workspace_id,
+                department_id=proposal.department_id,
+                aop_project_id=proposal.aop_project_id,
+                fiscal_year=fiscal_year_int,
+                playbook_id=proposal.playbook_id
             )
-
-            filter_kwargs = {
-                "account_id": proposal.account_id,
-                "workspace_id": proposal.workspace_id,
-                "department_id": proposal.department_id,
-                "fiscal_year": fiscal_year_int,
-                "aop_project_id": proposal.aop_project_id,
-                "is_active": True,
-            }
-
-            allocation = await self._budget_repo.find_one(**filter_kwargs)
 
             if not allocation:
                 logger.warning(
-                    "⚠️ No budget allocation found while releasing proposal",
+                    f"⚠️ No budget allocation found while releasing proposal | "
+                    f"account_id={proposal.account_id}, fiscal_year={fiscal_year_int}, "
+                    f"department_id={proposal.department_id}, aop_project_id={proposal.aop_project_id}, "
+                    f"workspace_id={proposal.workspace_id}",
                     extra={"proposal_id": str(proposal.id)},
                 )
                 return
@@ -899,7 +901,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 reason=reason
                 or f"Proposal {proposal.proposal_no or proposal.id} deleted/cancelled",
                 aop_project_id=proposal.aop_project_id,
-                fiscal_year=proposal.fiscal_year,
+                fiscal_year=fiscal_year_int,  # Use current fiscal year, not proposal.fiscal_year
             )
 
             logger.info(
@@ -1349,6 +1351,84 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         self.logger.info("No department resolved, allowing None for maximum flexibility")
         return None
 
+    async def _enrich_initiator_selections(
+        self,
+        initiator_selections: List[Dict[str, Any]],
+        currency_unit: str
+    ) -> List[Dict[str, Any]]:
+        """
+        Enrich initiator selections with department and project metadata.
+
+        Args:
+            initiator_selections: Raw selections from proposal
+            currency_unit: Currency unit for the selections
+
+        Returns:
+            Enriched selections with full metadata
+        """
+        enriched = []
+        aop_repo = AOPProjectRepository(self.session)
+        dept_repo = DepartmentRepository(self.session)
+
+        for selection in initiator_selections:
+            if isinstance(selection, dict):
+                project_id = selection.get('project_id')
+                aop_project_id = selection.get('aop_project_id') or selection.get('project_id')
+                department_id = selection.get('department_id')
+                project_name = selection.get('project_name', '')
+                department_name = selection.get('department_name', '')
+                department_code = selection.get('department_code', '')
+                project_no = selection.get('project_no', '')
+            else:
+                project_id = getattr(selection, 'project_id', None)
+                aop_project_id = getattr(selection, 'aop_project_id', None) or getattr(selection, 'project_id', None)
+                department_id = getattr(selection, 'department_id', None)
+                project_name = getattr(selection, 'project_name', '')
+                department_name = getattr(selection, 'department_name', '')
+                department_code = getattr(selection, 'department_code', '')
+                project_no = getattr(selection, 'project_no', '')
+
+            if aop_project_id:
+                try:
+                    aop_project = await aop_repo.get_by_id(UUID(str(aop_project_id)))
+                    if aop_project:
+                        project_name = aop_project.name or project_name
+                        project_no = aop_project.project_no or project_no
+                        if aop_project.department_id:
+                            department_id = aop_project.department_id
+                except Exception as e:
+                    self.logger.warning(f"Failed to load AOP project {aop_project_id}: {e}")
+
+            if department_id:
+                try:
+                    department = await dept_repo.get_by_id(UUID(str(department_id)))
+                    if department:
+                        department_name = department.name or department_name
+                        department_code = department.code or department_code
+                except Exception as e:
+                    self.logger.warning(f"Failed to load department {department_id}: {e}")
+
+            enriched_selection = {
+                'project_id': str(project_id) if project_id else None,
+                'aop_project_id': str(aop_project_id) if aop_project_id else None,
+                'project_name': project_name,
+                'project_no': project_no,
+                'department_id': str(department_id) if department_id else None,
+                'department_name': department_name,
+                'department_code': department_code,
+                'amount': selection.get('amount') if isinstance(selection, dict) else getattr(selection, 'amount', 0),
+                'amount_display': selection.get('amount_display') or selection.get('amount') if isinstance(selection, dict) else getattr(selection, 'amount_display', None) or getattr(selection, 'amount', 0),
+            }
+            enriched.append(enriched_selection)
+
+        selections_with_dept = sum(1 for s in enriched if s.get('department_id'))
+        self.logger.info(
+            f"✅ Enriched {len(enriched)} selections: {selections_with_dept} with department_id, "
+            f"{len(enriched) - selections_with_dept} without department_id"
+        )
+
+        return enriched
+
     @audit_event(
         event_type="proposal.created",
         entity_type="proposal",
@@ -1427,28 +1507,27 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             'budget_available_abs', 'budget_available_display_value', 'budget_available_currency_unit',
             'budget_reserved_abs', 'budget_reserved_display_value', 'budget_reserved_currency_unit',
             'budget_allocated_abs', 'budget_allocated_display_value', 'budget_allocated_currency_unit',
+            # Cross-util selections stored in CrossUtilizationRequest, not Proposal
+            'cross_util_initiator_selections',
         }
         filtered_additional = {
             k: v for k, v in additional_data.items()
             if k not in explicit_fields
         }
 
-        # Store cross_util_initiator_selections directly (frontend already sends in account currency unit)
-        # All monetary values (amount, budget_shortfall, initiator_selections.amount) are in same unit
-        cross_util_selections = None
-        if 'cross_util_initiator_selections' in filtered_additional:
-            # Frontend sends amounts in account's default currency unit (e.g., Lacs)
-            # Store directly without conversion
-            raw_selections = filtered_additional['cross_util_initiator_selections']
-            cross_util_selections = raw_selections
+        # Extract cross-util data for creating CrossUtilizationRequest
+        # Note: cross_util_initiator_selections is in explicit_fields, so it's excluded from filtered_additional
+        # We need to extract it directly from additional_data before filtering
+        cross_util_type = filtered_additional.get('cross_util_type')
+        cross_util_initiator_selections = additional_data.get('cross_util_initiator_selections')
 
-            count = len(cross_util_selections) if cross_util_selections else 0
-            self.logger.info(
-                f"🔍 [PROPOSAL-CREATE] cross_util_initiator_selections received in {currency}: "
-                f"{count} selections - {cross_util_selections}"
-            )
-        else:
-            self.logger.info(f"🔍 [PROPOSAL-CREATE] filtered_additional keys: {list(filtered_additional.keys())}")
+        # Log for debugging
+        self.logger.info(
+            f"🔍 Cross-util check: type={cross_util_type}, "
+            f"has_selections={bool(cross_util_initiator_selections)}, "
+            f"selections_count={len(cross_util_initiator_selections) if cross_util_initiator_selections else 0}, "
+            f"selections_data={cross_util_initiator_selections}"
+        )
 
         # account_id is now passed as a parameter (required)
         # workspace_id is optional (None for account-level operations)
@@ -1505,33 +1584,75 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             )
 
         proposal = CapExProposal(
-            name=name,  # Correct field name
+            name=name,
             description=description,
-            amount=requested_amount,  # Entity field is 'amount'
-            currency=currency,  # Add currency field
+            amount=requested_amount,
+            currency=currency,
             category=category,
             priority=priority,
             justification=justification,
-            account_id=account_id,  # Add account_id
+            account_id=account_id,
             workspace_id=workspace_id,
             aop_project_id=aop_project_id,
-            department_id=resolved_department_id,  # Use smart-resolved department_id
+            department_id=resolved_department_id,
             status="draft",
             proposal_no=proposal_no,
-            fiscal_year=datetime.now().year,  # Current year for MVP
+            fiscal_year=datetime.now().year,
             created_by=created_by,
-            playbook_id=playbook_id,  # Explicitly set playbook_id
+            playbook_id=playbook_id,
             **filtered_additional
         )
 
-        # Explicitly set cross_util_initiator_selections if present
-        # (SQLAlchemy sometimes doesn't pick it up from **kwargs)
-        if cross_util_selections is not None:
-            proposal.cross_util_initiator_selections = cross_util_selections
-            self.logger.info(f"✅ [PROPOSAL-CREATE] Explicitly set cross_util_initiator_selections on proposal entity")
-
         session.add(proposal)
-        # FastAPI will commit at end of request - no manual flush needed
+        await session.flush()  # Flush to get proposal.id
+
+        # Create CrossUtilizationRequest immediately if cross-util proposal
+        # Create even for drafts without selections (selections can be added later)
+        # Skip if cross_util_type is None, empty string, or 'none'
+        if cross_util_type and cross_util_type not in (None, '', 'none'):
+            cross_util_service = CrossUtilizationService(session)
+            requested_amount_absolute = to_absolute(requested_amount, currency)
+
+            # Enrich selections if provided, otherwise use empty list
+            enriched_selections = []
+            if cross_util_initiator_selections:
+                self.logger.info(
+                    f"🔍 Enriching {len(cross_util_initiator_selections)} selections before creating CrossUtilRequest"
+                )
+                enriched_selections = await self._enrich_initiator_selections(
+                    cross_util_initiator_selections,
+                    currency
+                )
+                self.logger.info(
+                    f"🔍 After enrichment: {len(enriched_selections)} selections ready for storage"
+                )
+            else:
+                self.logger.info("⚠️ No selections provided - creating CrossUtilRequest without selections")
+
+            self.logger.info(
+                f"🔍 Creating CrossUtilRequest with initiator_selections={bool(enriched_selections)}, "
+                f"count={len(enriched_selections) if enriched_selections else 0}"
+            )
+            cross_util_request = await cross_util_service.create_request(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                playbook_id=playbook_id,
+                triggering_entity_type='CapExProposal',
+                triggering_entity_id=proposal.id,
+                requesting_entity_type='Department',
+                requesting_entity_id=resolved_department_id,
+                fiscal_year=proposal.fiscal_year,
+                request_type=cross_util_type,
+                requested_amount=requested_amount_absolute,
+                justification=justification or f"Budget shortfall for proposal {proposal_no}",
+                initiated_by=created_by,
+                requesting_department_id=resolved_department_id,
+                initiator_selections=enriched_selections if enriched_selections else (cross_util_initiator_selections if cross_util_initiator_selections else None),
+                currency_unit=currency
+            )
+            await session.flush()  # Flush to ensure CrossUtilizationRequest is persisted
+            await session.refresh(proposal)  # Refresh to load cross_util_request relationship
+            self.logger.info(f"✅ Created CrossUtilizationRequest {cross_util_request.id} for proposal {proposal.id} (draft: {proposal.status == 'draft'})")
 
         # Reserve budget for draft - increase reserved_amount
         await self._reserve_budget_on_proposal_creation(
@@ -1995,6 +2116,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         old_amount = proposal.amount if hasattr(proposal, 'amount') else None
         amount_changed = False
 
+        # Extract cross_util_initiator_selections for separate handling
+        cross_util_selections = updates.pop('cross_util_initiator_selections', None)
+
         # Update fields
         logger.info("[UPDATING FIELDS]")
         for key, value in updates.items():
@@ -2017,6 +2141,28 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
 
         proposal.updated_by = updated_by
         logger.info(f"  updated_by: {updated_by}")
+
+        # Update CrossUtilizationRequest selections if provided
+        if cross_util_selections is not None and proposal.cross_util_request:
+            from core_platform.services.finance.capex.budget.selection_update_service import SelectionUpdateService
+            selection_service = SelectionUpdateService(self.session)
+
+            enriched_selections = await self._enrich_initiator_selections(
+                cross_util_selections,
+                proposal.currency or "Lacs"
+            )
+
+            await selection_service.update_selections(
+                request_id=proposal.cross_util_request.id,
+                new_selections=enriched_selections,
+                currency_unit=proposal.currency or "Lacs",
+                updated_by=updated_by,
+                resolver='initiator',
+                action='updated'
+            )
+            self.logger.info(f"✅ Updated CrossUtilizationRequest selections for proposal {proposal.id}")
+        elif cross_util_selections is not None and not proposal.cross_util_request:
+            self.logger.warning(f"⚠️ Cannot update selections: CrossUtilizationRequest not found for proposal {proposal.id}")
 
         # Update budget allocation if amount changed
         if amount_changed and old_amount is not None:
@@ -2597,6 +2743,15 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 released_by=deleted_by,
                 reason="Proposal deleted"
             )
+
+            # Delete CrossUtilizationRequest if exists
+            if proposal.cross_util_request:
+                from core_platform.repositories.finance.capex.budget.cross_utilization_request import (
+                    CrossUtilizationRequestRepository
+                )
+                cross_util_repo = CrossUtilizationRequestRepository(self.session)
+                await cross_util_repo.delete_by_id(proposal.cross_util_request.id, soft=True)
+                self.logger.info(f"✅ Deleted CrossUtilizationRequest {proposal.cross_util_request.id} for proposal {proposal_id}")
 
             # Create audit trail for deletion (non-blocking)
             try:
