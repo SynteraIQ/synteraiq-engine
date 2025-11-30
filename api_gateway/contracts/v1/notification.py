@@ -103,11 +103,39 @@ class NotificationStatsResponse(BaseModel):
 
 class WebSocketMessage(BaseModel):
     """WebSocket message format."""
-    
+
     type: str = Field(..., description="Message type: notification, connection, heartbeat, etc.")
     notification: Optional[Dict[str, Any]] = Field(None, description="Notification payload")
     timestamp: str = Field(..., description="Timestamp")
     user_id: Optional[str] = Field(None, description="User ID")
     status: Optional[str] = Field(None, description="Status for connection messages")
     extra_data: Optional[Dict[str, Any]] = Field(None, description="Additional metadata")
+
+
+# ============================================================================
+# User Notification Preferences
+# ============================================================================
+
+class NotificationPreferencesResponse(BaseModel):
+    """Response model for user notification preferences."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID = Field(..., description="Preferences ID")
+    user_id: UUID = Field(..., description="User ID")
+    notifications_enabled: bool = Field(..., description="Master toggle for all notifications")
+    email_enabled: bool = Field(..., description="Email notifications enabled")
+    in_app_enabled: bool = Field(..., description="In-app notifications enabled")
+    teams_enabled: bool = Field(..., description="Teams notifications enabled")
+    created_at: datetime = Field(..., description="Creation timestamp")
+    updated_at: datetime = Field(..., description="Last update timestamp")
+
+
+class NotificationPreferencesUpdate(BaseModel):
+    """Request model for updating notification preferences."""
+
+    notifications_enabled: Optional[bool] = Field(None, description="Master toggle for all notifications")
+    email_enabled: Optional[bool] = Field(None, description="Email notifications enabled")
+    in_app_enabled: Optional[bool] = Field(None, description="In-app notifications enabled")
+    teams_enabled: Optional[bool] = Field(None, description="Teams notifications enabled")
 

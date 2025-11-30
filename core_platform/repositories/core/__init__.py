@@ -7,6 +7,7 @@ from .account import AccountRepository
 from .workspace import WorkspaceRepository
 from .business_role import BusinessRoleRepository
 from .notification import NotificationRepository
+from .user_notification_preferences import UserNotificationPreferencesRepository
 
 __all__ = [
     "UserRepository",
@@ -15,5 +16,6 @@ __all__ = [
     "AccountRepository",
     "WorkspaceRepository",
     "BusinessRoleRepository",
-    "NotificationRepository"
+    "NotificationRepository",
+    "UserNotificationPreferencesRepository",
 ]

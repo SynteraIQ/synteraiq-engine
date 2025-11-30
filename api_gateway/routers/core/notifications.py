@@ -18,11 +18,14 @@ from api_gateway.contracts.v1.notification import (
     NotificationMarkReadResponse,
     NotificationDeleteRequest,
     NotificationDeleteResponse,
-    NotificationStatsResponse
+    NotificationStatsResponse,
+    NotificationPreferencesResponse,
+    NotificationPreferencesUpdate,
 )
 from api_gateway.dependencies.auth import get_current_user
 from core_platform.entities.core.user import User
 from core_platform.services.notification_service import NotificationService
+from core_platform.repositories.core.user_notification_preferences import UserNotificationPreferencesRepository
 from core_platform.db.async_session import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
@@ -247,4 +250,81 @@ async def get_notification_stats(
             by_category=by_category,
             by_priority=by_priority
         )
+
+
+# ============================================================================
+# User Notification Preferences Endpoints
+# ============================================================================
+
+@router.get("/preferences", response_model=NotificationPreferencesResponse)
+async def get_notification_preferences(
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Get notification preferences for current user.
+
+    Returns default preferences (all enabled) if not explicitly set.
+    """
+    async with AsyncSessionLocal() as session:
+        repo = UserNotificationPreferencesRepository(session)
+
+        # Get or create preferences
+        prefs = await repo.get_or_create_for_user(current_user.id)
+        await session.commit()
+
+        return NotificationPreferencesResponse.model_validate(prefs)
+
+
+@router.put("/preferences", response_model=NotificationPreferencesResponse)
+async def update_notification_preferences(
+    request: NotificationPreferencesUpdate,
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Update notification preferences for current user.
+
+    Only provided fields will be updated.
+    """
+    async with AsyncSessionLocal() as session:
+        repo = UserNotificationPreferencesRepository(session)
+
+        # Update preferences
+        prefs = await repo.update_preferences(
+            user_id=current_user.id,
+            notifications_enabled=request.notifications_enabled,
+            email_enabled=request.email_enabled,
+            in_app_enabled=request.in_app_enabled,
+            teams_enabled=request.teams_enabled,
+        )
+        await session.commit()
+
+        return NotificationPreferencesResponse.model_validate(prefs)
+
+
+@router.post("/preferences/disable-all", response_model=NotificationPreferencesResponse)
+async def disable_all_notifications(
+    current_user: User = Depends(get_current_user)
+):
+    """Disable all notifications for current user."""
+    async with AsyncSessionLocal() as session:
+        repo = UserNotificationPreferencesRepository(session)
+
+        prefs = await repo.disable_all(current_user.id)
+        await session.commit()
+
+        return NotificationPreferencesResponse.model_validate(prefs)
+
+
+@router.post("/preferences/enable-all", response_model=NotificationPreferencesResponse)
+async def enable_all_notifications(
+    current_user: User = Depends(get_current_user)
+):
+    """Enable all notifications for current user."""
+    async with AsyncSessionLocal() as session:
+        repo = UserNotificationPreferencesRepository(session)
+
+        prefs = await repo.enable_all(current_user.id)
+        await session.commit()
+
+        return NotificationPreferencesResponse.model_validate(prefs)
 
