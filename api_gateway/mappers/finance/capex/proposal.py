@@ -11,6 +11,7 @@ from datetime import datetime
 
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.utils.currency_utils import normalize_unit
+from core_platform.utils.number_formatting import to_display_unit
 from api_gateway.contracts.v1.finance.capex.proposal import ProposalResponse, ProposalListItemResponse
 from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
 
@@ -103,6 +104,25 @@ class CapExProposalMapper(BaseDisplayMapper):
             else None
         )
         return amount_dict, display_text
+
+    @staticmethod
+    def _format_budget_display(value: Optional[float], currency_unit: str) -> Optional[str]:
+        """
+        Format budget value (in rupees) for display.
+
+        Args:
+            value: Budget value in absolute rupees
+            currency_unit: Currency unit (e.g., 'LACS')
+
+        Returns:
+            Formatted display string (e.g., '₹9,999.0L') or None if no value
+        """
+        if value is None:
+            return None
+
+        # Convert absolute rupees to display units (Lacs)
+        display_value = to_display_unit(Decimal(str(value)), currency_unit)
+        return CapExProposalMapper.format_currency(float(display_value), currency=currency_unit)
 
     @staticmethod
     def to_response(proposal: CapExProposal) -> ProposalResponse:
@@ -251,32 +271,18 @@ class CapExProposalMapper(BaseDisplayMapper):
 
         currency_unit = normalize_unit(proposal.currency or 'Lacs')
 
-        # Extract amounts for formatting
+        # Extract amount for formatting
         amount = float(proposal.amount) if proposal.amount else 0.0
-        capex_amount = float(enriched_data.get('capex_amount', amount))
-        opex_amount = float(enriched_data.get('opex_amount', 0))
-        amount_field_overrides = CapExProposalMapper.build_amount_fields(
-            "amount",
-            amount_display=Decimal(str(amount)),
-            currency_unit=currency_unit,
+
+        # Format budget display values (values come from DB in rupees)
+        budget_available_display = CapExProposalMapper._format_budget_display(
+            enriched_data.get('budget_available'), currency_unit
         )
-        capex_fields = CapExProposalMapper._build_display_amount_fields("total_capex", capex_amount, currency_unit)
-        opex_fields = CapExProposalMapper._build_display_amount_fields("total_opex", opex_amount, currency_unit)
-        total_cost_fields = CapExProposalMapper._build_display_amount_fields("total_cost", amount, currency_unit)
-        budget_available_fields, budget_available_display = CapExProposalMapper._build_absolute_amount_fields(
-            "budget_available",
-            enriched_data.get('budget_available'),
-            currency_unit,
+        budget_allocated_display = CapExProposalMapper._format_budget_display(
+            enriched_data.get('budget_allocated'), currency_unit
         )
-        budget_allocated_fields, budget_allocated_display = CapExProposalMapper._build_absolute_amount_fields(
-            "budget_allocated",
-            enriched_data.get('budget_allocated'),
-            currency_unit,
-        )
-        budget_reserved_fields, budget_reserved_display = CapExProposalMapper._build_absolute_amount_fields(
-            "budget_reserved",
-            enriched_data.get('budget_reserved'),
-            currency_unit,
+        budget_reserved_display = CapExProposalMapper._format_budget_display(
+            enriched_data.get('budget_reserved'), currency_unit
         )
 
         # Determine status semantics
@@ -316,19 +322,11 @@ class CapExProposalMapper(BaseDisplayMapper):
             aop_project_id=str(proposal.aop_project_id) if hasattr(proposal, 'aop_project_id') and proposal.aop_project_id else None,
             aop_project_name=enriched_data.get('aop_project_name'),
 
-            # Financial Data - Raw values for calculations
+            # Financial Data
             amount=amount,
-            total_capex=capex_amount,
-            total_opex=opex_amount,
+            amount_display=CapExProposalMapper.format_currency(amount),
             currency=currency_unit,
             cost_breakdown=CapExProposalMapper._safe_cost_breakdown(proposal.cost_breakdown if hasattr(proposal, 'cost_breakdown') else None),
-
-            # Financial Display - Formatted values
-            amount_display=CapExProposalMapper.format_currency(amount),
-            amount_display_full=CapExProposalMapper.format_currency_full(amount),
-            capex_display=CapExProposalMapper.format_currency(capex_amount),
-            opex_display=CapExProposalMapper.format_currency(opex_amount),
-            total_cost_display=CapExProposalMapper.format_currency(amount),  # Total cost same as amount for now
 
             # Budget Allocation (from AOP Project)
             # Note: Budget values come from DB in rupees, need to convert to Lakhs for display
@@ -385,13 +383,6 @@ class CapExProposalMapper(BaseDisplayMapper):
             can_edit=proposal.status in ['draft', 'rejected'] if hasattr(proposal, 'status') else False,
             can_submit=proposal.status == 'draft' if hasattr(proposal, 'status') else False,
             can_approve=False,  # Will be determined by user permissions
-            **amount_field_overrides,
-            **capex_fields,
-            **opex_fields,
-            **total_cost_fields,
-            **budget_available_fields,
-            **budget_allocated_fields,
-            **budget_reserved_fields,
         )
 
     @staticmethod

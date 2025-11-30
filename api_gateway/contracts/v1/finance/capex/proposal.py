@@ -1206,96 +1206,21 @@ class ProposalListItemResponse(BaseResponse):
     aop_project_name: Optional[str] = None
 
     # ========== Financial Data ==========
-    # Raw values for calculations/sorting
     amount: float = Field(
         ...,
-        description="Raw amount value"
+        description="Amount value in display units (Lacs)"
     )
-    amount_abs: Optional[Decimal] = Field(
-        None,
-        description="Amount converted to absolute rupees"
-    )
-    amount_display_value: Optional[Decimal] = Field(
-        None,
-        description="Amount value in the display unit (e.g., Lacs)"
-    )
-    amount_currency_unit: Optional[str] = Field(
-        None,
-        description="Display unit used for the amount (e.g., LACS, CR)"
-    )
-    total_capex: float = Field(
+    amount_display: str = Field(
         ...,
-        description="Raw CapEx value"
-    )
-    total_capex_abs: Optional[Decimal] = Field(
-        None,
-        description="CapEx amount converted to absolute rupees"
-    )
-    total_capex_display_value: Optional[Decimal] = Field(
-        None,
-        description="CapEx amount in display units"
-    )
-    total_capex_currency_unit: Optional[str] = Field(
-        None,
-        description="Display unit used for CapEx"
-    )
-    total_opex: float = Field(
-        ...,
-        description="Raw OpEx value"
-    )
-    total_opex_abs: Optional[Decimal] = Field(
-        None,
-        description="OpEx amount converted to absolute rupees"
-    )
-    total_opex_display_value: Optional[Decimal] = Field(
-        None,
-        description="OpEx amount in display units"
-    )
-    total_opex_currency_unit: Optional[str] = Field(
-        None,
-        description="Display unit used for OpEx"
+        description="Formatted amount with currency (e.g., '₹30.0L')"
     )
     currency: str = Field(
-        "Lacs",
-        description="Currency code for the budget amount"
+        "LACS",
+        description="Currency unit for the amount"
     )
     cost_breakdown: Optional[Dict[str, Any]] = Field(
         None,
         description="Cost breakdown by type and fiscal year"
-    )
-
-    # Formatted display values
-    amount_display: str = Field(
-        ...,
-        description="Formatted amount with currency (e.g., '₹30.0 L')"
-    )
-    amount_display_full: str = Field(
-        ...,
-        description="Full formatted amount (e.g., '₹30,00,000')"
-    )
-    total_cost_abs: Optional[Decimal] = Field(
-        None,
-        description="Total cost converted to absolute rupees"
-    )
-    total_cost_display_value: Optional[Decimal] = Field(
-        None,
-        description="Total cost in display units"
-    )
-    total_cost_currency_unit: Optional[str] = Field(
-        None,
-        description="Display unit used for total cost"
-    )
-    capex_display: str = Field(
-        ...,
-        description="Formatted CapEx amount"
-    )
-    opex_display: str = Field(
-        ...,
-        description="Formatted OpEx amount"
-    )
-    total_cost_display: str = Field(
-        ...,
-        description="Formatted total cost"
     )
 
     # ========== Budget Allocation (from AOP Project) ==========
@@ -1322,78 +1247,6 @@ class ProposalListItemResponse(BaseResponse):
     budget_reserved_display: Optional[str] = Field(
         None,
         description="Formatted reserved budget"
-    )
-    budget_available_abs: Optional[Decimal] = Field(
-        None,
-        description="Budget available converted to absolute rupees"
-    )
-    budget_available_display_value: Optional[Decimal] = Field(
-        None,
-        description="Budget available in display units"
-    )
-    budget_available_currency_unit: Optional[str] = Field(
-        None,
-        description="Display unit used for budget available"
-    )
-    budget_allocated_abs: Optional[Decimal] = Field(
-        None,
-        description="Budget allocated converted to absolute rupees"
-    )
-    budget_allocated_display_value: Optional[Decimal] = Field(
-        None,
-        description="Budget allocated in display units"
-    )
-    budget_allocated_currency_unit: Optional[str] = Field(
-        None,
-        description="Display unit used for budget allocated"
-    )
-    budget_reserved_abs: Optional[Decimal] = Field(
-        None,
-        description="Budget reserved converted to absolute rupees"
-    )
-    budget_reserved_display_value: Optional[Decimal] = Field(
-        None,
-        description="Budget reserved in display units"
-    )
-    budget_reserved_currency_unit: Optional[str] = Field(
-        None,
-        description="Display unit used for budget reserved"
-    )
-    budget_available_abs: Optional[Decimal] = Field(
-        None,
-        description="Budget available converted to absolute rupees"
-    )
-    budget_available_display_value: Optional[Decimal] = Field(
-        None,
-        description="Budget available in display units"
-    )
-    budget_available_currency_unit: Optional[str] = Field(
-        None,
-        description="Display unit used for budget available"
-    )
-    budget_allocated_abs: Optional[Decimal] = Field(
-        None,
-        description="Budget allocated converted to absolute rupees"
-    )
-    budget_allocated_display_value: Optional[Decimal] = Field(
-        None,
-        description="Budget allocated in display units"
-    )
-    budget_allocated_currency_unit: Optional[str] = Field(
-        None,
-        description="Display unit used for budget allocated"
-    )
-    budget_reserved_abs: Optional[Decimal] = Field(
-        None,
-        description="Budget reserved converted to absolute rupees"
-    )
-    budget_reserved_display_value: Optional[Decimal] = Field(
-        None,
-        description="Budget reserved in display units"
-    )
-    budget_reserved_currency_unit: Optional[str] = Field(
-        None,
-        description="Display unit used for budget reserved"
     )
 
     # ========== People ==========
