@@ -501,10 +501,11 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
 
     async def _get_donor_departments(self, context: StrategyContext) -> List[Dict[str, Any]]:
         """
-        Get donor departments from CrossUtilizationAllocation records.
+        Get donor departments from CrossUtilizationRequest allocations.
 
-        Queries allocations from database using cross_util_request_id from workflow context,
-        then extracts unique donor departments.
+        Uses CrossUtilizationRequest as the single source of truth, reading from
+        request.allocations relationship. This ensures we get the current state
+        that was updated by previous steps (Source HOD, SPG) via save_cross_util_allocations.
 
         Args:
             context: Strategy context
@@ -527,25 +528,89 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         try:
             from uuid import UUID
             from sqlalchemy import select
-            from core_platform.repositories.finance.capex.budget.cross_utilization_allocation_repository import (
-                CrossUtilizationAllocationRepository
+            from core_platform.repositories.finance.capex.budget import (
+                CrossUtilizationRequestRepository
             )
             from core_platform.entities.core.department import Department
 
             request_id = UUID(str(cross_util_request_id))
 
-            # Query allocations for this request
-            allocation_repo = CrossUtilizationAllocationRepository(context.session)
-            allocations = await allocation_repo.find_by_request(request_id)
+            # Load CrossUtilizationRequest as single source of truth
+            # The allocations relationship is loaded via lazy="selectin"
+            request_repo = CrossUtilizationRequestRepository(context.session)
+            request = await request_repo.get_by_id(request_id)
 
-            if not allocations:
-                logger.info(f"No allocations found for request {request_id} - no donor departments")
+            if not request:
+                logger.warning(f"CrossUtilizationRequest {request_id} not found - cannot get donor departments")
                 return []
 
-            # Extract unique donor department IDs
+            # Access allocations from request relationship (single source of truth)
+            allocations = request.allocations or []
+
+            # Filter out superseded allocations (only consider current active allocations)
+            # Use is_current flag to identify active allocations (not superseded)
+            active_allocations = [
+                alloc for alloc in allocations
+                if alloc.is_current and alloc.donor_department_id
+            ] if allocations else []
+
+            # If no active allocations exist, fall back to current_selections (before Source HOD/SPG approval)
+            if not active_allocations:
+                logger.info(
+                    f"No active allocations found in CrossUtilizationRequest {request_id} - "
+                    f"falling back to current_selections for donor departments"
+                )
+
+                # Try to get donor departments from current_selections
+                if request.current_selections and request.current_selections.get('selections'):
+                    selections = request.current_selections.get('selections', [])
+                    donor_dept_ids = set()
+
+                    for selection in selections:
+                        dept_id = selection.get('department_id')
+                        if dept_id:
+                            try:
+                                donor_dept_ids.add(UUID(str(dept_id)))
+                            except (ValueError, TypeError):
+                                logger.warning(f"Invalid department_id in selection: {dept_id}")
+
+                    if donor_dept_ids:
+                        # Query departments to get full details
+                        dept_ids_list = list(donor_dept_ids)
+                        stmt = select(Department).where(
+                            Department.id.in_(dept_ids_list),
+                            Department.deleted_at.is_(None)
+                        )
+                        result = await context.session.execute(stmt)
+                        departments = list(result.scalars().all())
+
+                        # Convert to list of dicts
+                        donor_departments = []
+                        for dept in departments:
+                            donor_departments.append({
+                                'id': str(dept.id),
+                                'code': dept.code or 'DEPT',
+                                'name': dept.name or 'Department'
+                            })
+
+                        logger.info(
+                            f"✅ Using current_selections as source of truth: "
+                            f"Found {len(donor_departments)} unique donor departments from selections "
+                            f"(no active allocations exist yet)"
+                        )
+
+                        return donor_departments
+
+                logger.info(
+                    f"No active allocations or selections found in CrossUtilizationRequest {request_id} - "
+                    f"no donor departments available"
+                )
+                return []
+
+            # Extract unique donor department IDs from active allocations
             donor_dept_ids = set()
             allocations_without_dept = []
-            for allocation in allocations:
+            for allocation in active_allocations:
                 if allocation.donor_department_id:
                     donor_dept_ids.add(allocation.donor_department_id)
                 else:
@@ -553,19 +618,18 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
 
             if allocations_without_dept:
                 logger.error(
-                    f"Found {len(allocations_without_dept)} allocation(s) without donor_department_id: "
+                    f"Found {len(allocations_without_dept)} active allocation(s) without donor_department_id: "
                     f"{allocations_without_dept}. This should not happen - allocations must have donor_department_id set."
                 )
 
             if not donor_dept_ids:
                 logger.warning(
-                    f"Allocations found but no donor_department_id set - cannot get departments. "
-                    f"Allocation IDs: {[str(a.id) for a in allocations]}"
+                    f"Active allocations found but no donor_department_id set - cannot get departments. "
+                    f"Allocation IDs: {[str(a.id) for a in active_allocations]}"
                 )
                 return []
 
             # Query departments to get full details
-
             dept_ids_list = list(donor_dept_ids)
             stmt = select(Department).where(
                 Department.id.in_(dept_ids_list),
@@ -584,7 +648,9 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                 })
 
             logger.info(
-                f"Found {len(donor_departments)} unique donor departments from {len(allocations)} allocations"
+                f"✅ Using CrossUtilizationRequest {request_id} as single source of truth: "
+                f"Found {len(donor_departments)} unique donor departments from {len(active_allocations)} active allocations "
+                f"(total allocations: {len(allocations)})"
             )
 
             return donor_departments

@@ -9,7 +9,7 @@ from typing import Optional
 from uuid import UUID
 from decimal import Decimal
 from datetime import datetime
-from sqlalchemy import String, Numeric, ForeignKey, Text, Index
+from sqlalchemy import String, Numeric, ForeignKey, Text, Index, Integer
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -174,6 +174,37 @@ class CrossUtilizationRequest(BaseEntity, StandardEntityMixin):
         JSONB,
         nullable=True,
         doc="Additional approval context (delegation, conditions, metadata)"
+    )
+
+    # Selection Tracking (Single Source of Truth)
+    current_selections: Mapped[Optional[dict]] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="Current project selections state (updated by each step - single source of truth)"
+    )
+
+    selection_history: Mapped[Optional[list]] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="History of selection changes with timestamps, actors, and resolver types"
+    )
+
+    selections_updated_by: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        doc="Last user who updated selections"
+    )
+
+    selections_updated_at: Mapped[Optional[datetime]] = mapped_column(
+        nullable=True,
+        doc="Last update timestamp for selections"
+    )
+
+    selections_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        doc="Version number for selection changes (increments on each update)"
     )
 
     # Relationships

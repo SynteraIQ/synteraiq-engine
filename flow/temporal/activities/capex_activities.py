@@ -120,8 +120,8 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
 
             # FIX 3: Supersede existing allocations before creating new ones
             # This handles the hold/release flow where HOD may re-approve with different selections
-            existing_allocations = await allocation_repo.find_by_filters(
-                cross_utilization_request_id=cross_util_request_id
+            existing_allocations = await allocation_repo.find_by_request(
+                request_id=cross_util_request_id
             )
 
             superseded_count = 0
@@ -129,9 +129,9 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
                 if existing.status in ['pending', 'approved']:
                     # Release budget reservation before superseding
                     try:
-                        if existing.aop_project_id:
+                        if existing.donor_project_id:  # ✅ Correct field name
                             await budget_mutation_service.release_budget_reservation(
-                                project_id=existing.aop_project_id,
+                                project_id=existing.donor_project_id,
                                 amount=existing.allocated_amount,
                                 fiscal_year=fiscal_year,
                                 reference_type="cross_utilization",
@@ -140,7 +140,7 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
                             )
                             logger.info(
                                 f"  🔄 Released reservation: {existing.allocated_amount:,.2f} rupees "
-                                f"from project {existing.aop_project_id}"
+                                f"from project {existing.donor_project_id}"
                             )
                     except Exception as e:
                         logger.warning(f"  ⚠️ Failed to release reservation for allocation {existing.id}: {e}")
@@ -155,6 +155,12 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
             # Save allocations and reserve budget
             allocations_created = []
             total_allocated_rupees = Decimal("0")
+
+            # Create repositories (used in loop)
+            from core_platform.repositories.finance.capex import AOPProjectRepository
+            from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+            project_repo = AOPProjectRepository(session)
+            budget_repo = BudgetAllocationRepository(session)
 
             for selection in project_selections:
                 project_id = UUID(selection["project_id"])
@@ -171,8 +177,6 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
                 )
 
                 # Get department from project
-                from core_platform.repositories.finance.capex import AOPProjectRepository
-                project_repo = AOPProjectRepository(session)
                 project = await project_repo.get_by_id(project_id)
 
                 if not project:
@@ -180,7 +184,7 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
                     continue
 
                 department_id = project.department_id
-                
+
                 # Validate department_id is set (required for donor_department_id)
                 if not department_id:
                     logger.error(
@@ -189,14 +193,39 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
                     )
                     continue
 
-                # Create allocation with absolute rupees
+                # Find BudgetAllocation for this AOP project (required for donor_budget_id)
+                budget_allocations, _ = await budget_repo.list_by_filters(
+                    account_id=cross_util_request.account_id,
+                    entity_type='AOPProject',
+                    entity_id=project_id,
+                    fiscal_year=fiscal_year,
+                    budget_type='capex',
+                    is_active=True,
+                    limit=1,
+                    offset=0
+                )
+
+                budget_alloc = budget_allocations[0] if budget_allocations else None
+
+                if not budget_alloc:
+                    logger.error(
+                        f"BudgetAllocation not found for project {project.name} (ID: {project_id}) "
+                        f"for fiscal year {fiscal_year}. Cannot create cross-utilization allocation. Skipping."
+                    )
+                    continue
+
+                # Create allocation with absolute rupees (using correct field names)
                 allocation = CrossUtilizationAllocation(
-                    cross_utilization_request_id=cross_util_request_id,
-                    aop_project_id=project_id,
+                    account_id=cross_util_request.account_id,
+                    request_id=cross_util_request_id,  # ✅ Correct field name
+                    donor_budget_id=budget_alloc.id,  # ✅ Required field
                     donor_department_id=department_id,
+                    donor_project_id=project_id,  # ✅ Correct field name
                     allocated_amount=amount_rupees,  # ✅ Absolute rupees
                     status="pending",
-                    allocated_by=allocated_by
+                    allocated_by=allocated_by,
+                    donor_name=project.name,
+                    donor_code=project.project_no or ""
                 )
 
                 created = await allocation_repo.create(allocation)
@@ -229,6 +258,75 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
                 f"total_allocated={total_allocated_rupees:,.2f} rupees | "
                 f"remaining_shortfall={remaining_shortfall:,.2f} rupees"
             )
+
+            # Update request.current_selections to reflect new allocations (single source of truth)
+            # Determine resolver type from step_run metadata
+            resolver = 'source'  # Default resolver
+            step_id = params.get("step_id")
+            if step_id:
+                try:
+                    from core_platform.repositories.workflow import StepRunRepository
+                    step_run_repo = StepRunRepository(session)
+                    workflow_run_id = UUID(params.get("workflow_run_id"))
+                    step_run = await step_run_repo.find_by_workflow_run_and_step_id(
+                        workflow_run_id=workflow_run_id,
+                        step_id=step_id
+                    )
+                    if step_run and step_run.context:
+                        step_metadata = step_run.context.get('metadata', {})
+                        resolver = step_metadata.get('resolver', 'source')
+                        logger.info(f"  📝 Resolver type from step metadata: {resolver}")
+                except Exception as e:
+                    logger.warning(f"  ⚠️ Could not determine resolver type from step_run: {e}, using default 'source'")
+
+            # Build enriched selections from created allocations for request.current_selections
+            enriched_selections = []
+            from core_platform.repositories.core.department import DepartmentRepository
+            dept_repo = DepartmentRepository(session)
+
+            for allocation in allocations_created:
+                project = await project_repo.get_by_id(allocation.donor_project_id)  # ✅ Correct field name
+                department = None
+                if allocation.donor_department_id:
+                    department = await dept_repo.get_by_id(allocation.donor_department_id)
+
+                # Convert allocation amount back to display units
+                amount_display = to_display(allocation.allocated_amount, proposal_currency)
+
+                selection = {
+                    'project_id': str(allocation.donor_project_id),  # ✅ Correct field name
+                    'aop_project_id': str(allocation.donor_project_id),  # ✅ Correct field name
+                    'project_name': project.name if project else '',
+                    'project_no': project.project_no if project else '',
+                    'department_id': str(allocation.donor_department_id) if allocation.donor_department_id else None,
+                    'department_name': department.name if department else '',
+                    'department_code': department.code if department else '',
+                    'amount': float(amount_display),
+                    'amount_display': float(amount_display),
+                    'amount_abs': float(allocation.allocated_amount),
+                    'currency_unit': proposal_currency,
+                    'allocation_status': allocation.status,
+                    'allocated_by': str(allocation.allocated_by) if allocation.allocated_by else None,
+                    'allocated_at': allocation.created_at.isoformat() if allocation.created_at else None
+                }
+                enriched_selections.append(selection)
+
+            # Update request selections using SelectionUpdateService
+            if enriched_selections:
+                from core_platform.services.finance.capex.budget.selection_update_service import SelectionUpdateService
+                selection_service = SelectionUpdateService(session)
+                await selection_service.update_selections(
+                    request_id=cross_util_request_id,
+                    new_selections=enriched_selections,
+                    currency_unit=proposal_currency,
+                    updated_by=allocated_by,
+                    resolver=resolver,
+                    action='updated'
+                )
+                logger.info(
+                    f"✅ Updated request.current_selections with {len(enriched_selections)} selections "
+                    f"(resolver={resolver}, version incremented)"
+                )
 
             await session.commit()
 

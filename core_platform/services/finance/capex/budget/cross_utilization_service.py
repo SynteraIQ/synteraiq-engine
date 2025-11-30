@@ -161,7 +161,9 @@ class CrossUtilizationService:
         requested_amount: Decimal,
         justification: str,
         initiated_by: UUID,
-        requesting_department_id: Optional[UUID] = None
+        requesting_department_id: Optional[UUID] = None,
+        initiator_selections: Optional[List[Dict[str, Any]]] = None,
+        currency_unit: Optional[str] = None
     ) -> CrossUtilizationRequest:
         """
         Create a new cross-utilization request.
@@ -214,6 +216,20 @@ class CrossUtilizationService:
             f"✅ Created cross-utilization request {request.id}: "
             f"{requesting_entity_type} needs ₹{requested_amount:,.0f}"
         )
+
+        # Initialize selections if provided
+        if initiator_selections and currency_unit:
+            from core_platform.services.finance.capex.budget.selection_update_service import SelectionUpdateService
+            selection_service = SelectionUpdateService(self.session)
+            await selection_service.initialize_selections(
+                request_id=request.id,
+                initiator_selections=initiator_selections,
+                currency_unit=currency_unit,
+                initiated_by=initiated_by
+            )
+            logger.info(
+                f"✅ Initialized {len(initiator_selections)} selections for request {request.id}"
+            )
 
         return request
 
