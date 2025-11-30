@@ -1,31 +1,10 @@
 """
-Core AI Module
-Provides a clean interface for AI capabilities using LangChain
+core_ai has been removed.
+
+All former implementations have been retired; rebuild any needed pieces under
+`ai_platform/core`. Importing this module is not supported.
 """
 
-from .llm import BaseLLM, LLMRequest, LLMResponse, OpenAILLM, BedrockLLM, LiteLLM
-from .prompt_manager import (
-    BasePromptManager,
-    PromptTemplate,
-    PromptStatus,
-    LocalStoragePromptManager,
-    get_prompt_manager,
-    create_prompt,
-    format_prompt
+raise ImportError(
+    "core_ai has been removed. Use ai_platform/core equivalents or reimplement as needed."
 )
-
-__all__ = [
-    "BaseLLM",
-    "LLMRequest",
-    "LLMResponse", 
-    "OpenAILLM",
-    "BedrockLLM",
-    "LiteLLM",
-    "BasePromptManager",
-    "PromptTemplate",
-    "PromptStatus", 
-    "LocalStoragePromptManager",
-    "get_prompt_manager",
-    "create_prompt",
-    "format_prompt"
-]
