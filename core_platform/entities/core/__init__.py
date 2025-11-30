@@ -10,6 +10,15 @@ from .memberships import AccountMembership
 from .rbac import Role, Permission, UserRole, RolePermission
 from .notification import Notification
 from .business_role import BusinessRole
+from .notification_types import (
+    NotificationType,
+    NotificationChannel,
+    NotificationPriority,
+    NotificationCategory,
+    NOTIFICATION_TYPE_CATEGORY,
+    NOTIFICATION_TYPE_PRIORITY,
+)
+from .user_notification_preferences import UserNotificationPreferences
 
 __all__ = [
     "Account",
@@ -22,5 +31,12 @@ __all__ = [
     "UserRole",
     "RolePermission",
     "Notification",
-    "BusinessRole"
+    "BusinessRole",
+    "NotificationType",
+    "NotificationChannel",
+    "NotificationPriority",
+    "NotificationCategory",
+    "NOTIFICATION_TYPE_CATEGORY",
+    "NOTIFICATION_TYPE_PRIORITY",
+    "UserNotificationPreferences",
 ]

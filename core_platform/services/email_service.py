@@ -1,13 +1,22 @@
 """
-Professional Email Service with SendGrid Integration
+Professional Email Service with SendGrid, Azure, and SMTP Integration
 
-Provides secure, reliable email delivery for OTP verification, 
-password resets, and other transactional emails.
+Provides secure, reliable email delivery for OTP verification,
+password resets, notifications, and other transactional emails.
+
+Supports multiple providers:
+1. Azure/Outlook (Microsoft Graph API) - Primary
+2. SMTP - Fallback
+3. SendGrid - Secondary fallback
 """
 
 from __future__ import annotations
 from typing import Optional, Dict, Any, List
 import logging
+import smtplib
+import ssl
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timezone
 from uuid import UUID
 import os
@@ -48,36 +57,41 @@ class EmailService(BaseService):
     
     def __init__(self, session=None):
         super().__init__(session=session)
-        
+
+        # Common settings
+        self.from_email = getattr(settings, 'FROM_EMAIL', 'no-reply@synteraiq.com')
+        self.from_name = getattr(settings, 'FROM_NAME', 'SynteraIQ')
+
         # Check if Azure email is enabled
         self.azure_email_enabled = getattr(settings, 'AZURE_EMAIL_ENABLED', False)
-        
-        # Azure email settings
         if self.azure_email_enabled:
-            self.from_email = getattr(settings, 'AZURE_EMAIL_FROM_ADDRESS', 'no-reply@synteraiq.com')
-            self.from_name = getattr(settings, 'FROM_NAME', 'SynteraIQ')
+            self.from_email = getattr(settings, 'AZURE_EMAIL_FROM_ADDRESS', self.from_email)
             logger.info("Azure email service enabled (via Microsoft Graph API)")
-            self.enabled = True
-        else:
-            # Initialize SendGrid client
-            self.api_key = getattr(settings, 'SENDGRID_API_KEY', None)
-            self.from_email = getattr(settings, 'FROM_EMAIL', 'no-reply@synteraiq.com')
-            self.from_name = getattr(settings, 'FROM_NAME', 'SynteraIQ')
-            
-            if self.api_key:
-                try:
-                    self.sg = sendgrid.SendGridAPIClient(api_key=self.api_key)
-                    self.enabled = True
-                    logger.info("SendGrid email service initialized successfully")
-                except Exception as e:
-                    logger.error(f"Failed to initialize SendGrid: {str(e)}")
-                    self.sg = None
-                    self.enabled = False
-                    logger.warning("Falling back to development mode (email logging)")
-            else:
-                self.sg = None
-                self.enabled = False
-                logger.warning("SendGrid API key not configured - email service disabled")
+
+        # SMTP configuration
+        self.smtp_host = getattr(settings, 'SMTP_HOST', None)
+        self.smtp_port = int(getattr(settings, 'SMTP_PORT', 587))
+        self.smtp_user = getattr(settings, 'SMTP_USER', None)
+        self.smtp_password = getattr(settings, 'SMTP_PASSWORD', None)
+        self.smtp_use_tls = getattr(settings, 'SMTP_USE_TLS', True)
+        self.smtp_enabled = bool(self.smtp_host and self.smtp_user)
+        if self.smtp_enabled:
+            logger.info(f"SMTP email service configured: {self.smtp_host}:{self.smtp_port}")
+
+        # Initialize SendGrid client
+        self.api_key = getattr(settings, 'SENDGRID_API_KEY', None)
+        self.sg = None
+        if self.api_key:
+            try:
+                self.sg = sendgrid.SendGridAPIClient(api_key=self.api_key)
+                logger.info("SendGrid email service initialized successfully")
+            except Exception as e:
+                logger.error(f"Failed to initialize SendGrid: {str(e)}")
+
+        # Determine if any email provider is available
+        self.enabled = self.azure_email_enabled or self.smtp_enabled or bool(self.sg)
+        if not self.enabled:
+            logger.warning("No email provider configured - email service disabled")
     
     def get_service_name(self) -> str:
         return "EmailService"
@@ -307,17 +321,35 @@ class EmailService(BaseService):
         """
         # Use Azure email if enabled
         if self.azure_email_enabled:
-            return await self._send_via_azure(
-                to_email=to_email,
-                subject=subject,
-                html_content=html_content,
-                text_content=text_content,
-                template_type=template_type,
-                from_user_id=from_user_id
-            )
-        
+            try:
+                return await self._send_via_azure(
+                    to_email=to_email,
+                    subject=subject,
+                    html_content=html_content,
+                    text_content=text_content,
+                    template_type=template_type,
+                    from_user_id=from_user_id
+                )
+            except Exception as e:
+                logger.warning(f"Azure email failed, trying fallback: {e}")
+                # Fall through to SMTP/SendGrid
+
+        # Try SMTP if configured
+        if self.smtp_enabled:
+            try:
+                return await self._send_via_smtp(
+                    to_email=to_email,
+                    subject=subject,
+                    html_content=html_content,
+                    text_content=text_content,
+                    template_type=template_type
+                )
+            except Exception as e:
+                logger.warning(f"SMTP email failed, trying SendGrid fallback: {e}")
+                # Fall through to SendGrid
+
         # Otherwise use SendGrid
-        if not self.enabled:
+        if not self.sg:
             if settings.DEBUG:
                 # Development mode - log email instead of sending
                 logger.info(f"[DEVELOPMENT MODE] Email would be sent to: {to_email}")
@@ -651,9 +683,100 @@ class EmailService(BaseService):
                 }
             
             raise ExternalServiceException(f"Azure email delivery failed: {str(e)}")
-    
+
+    async def _send_via_smtp(
+        self,
+        to_email: str,
+        subject: str,
+        html_content: str,
+        text_content: str,
+        template_type: str,
+    ) -> Dict[str, Any]:
+        """
+        Send email via SMTP.
+
+        Args:
+            to_email: Recipient email address
+            subject: Email subject
+            html_content: HTML email content
+            text_content: Plain text email content (fallback)
+            template_type: Email template type for tracking
+
+        Returns:
+            Dictionary with send result
+        """
+        try:
+            # Validate inputs
+            if not to_email or not subject:
+                raise ValidationException("Email address and subject are required")
+
+            if not html_content and not text_content:
+                raise ValidationException("Either HTML or text content is required")
+
+            # Create multipart message
+            message = MIMEMultipart("alternative")
+            message["Subject"] = subject
+            message["From"] = f"{self.from_name} <{self.from_email}>"
+            message["To"] = to_email
+
+            # Attach text and HTML parts
+            if text_content:
+                part_text = MIMEText(text_content, "plain")
+                message.attach(part_text)
+
+            if html_content:
+                part_html = MIMEText(html_content, "html")
+                message.attach(part_html)
+
+            # Send via SMTP
+            if self.smtp_use_tls:
+                # Use STARTTLS
+                context = ssl.create_default_context()
+                with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
+                    server.starttls(context=context)
+                    if self.smtp_user and self.smtp_password:
+                        server.login(self.smtp_user, self.smtp_password)
+                    server.sendmail(self.from_email, to_email, message.as_string())
+            else:
+                # Use SSL directly (port 465 typically)
+                context = ssl.create_default_context()
+                with smtplib.SMTP_SSL(self.smtp_host, self.smtp_port, context=context) as server:
+                    if self.smtp_user and self.smtp_password:
+                        server.login(self.smtp_user, self.smtp_password)
+                    server.sendmail(self.from_email, to_email, message.as_string())
+
+            logger.info(
+                f"Email sent via SMTP | to={to_email} | template={template_type}",
+                extra={
+                    "recipient": to_email,
+                    "template_type": template_type,
+                    "provider": "smtp"
+                }
+            )
+
+            return {
+                "success": True,
+                "message": "Email sent successfully via SMTP",
+                "message_id": f"smtp-{template_type}-{hash(to_email + subject)}",
+                "provider": "smtp"
+            }
+
+        except ValidationException:
+            raise
+        except smtplib.SMTPAuthenticationError as e:
+            logger.error(f"SMTP authentication failed: {e}")
+            raise ExternalServiceException(f"SMTP authentication failed: {str(e)}")
+        except smtplib.SMTPException as e:
+            logger.error(f"SMTP error: {e}")
+            raise ExternalServiceException(f"SMTP delivery failed: {str(e)}")
+        except Exception as e:
+            logger.error(f"Failed to send email via SMTP: {e}")
+            raise ExternalServiceException(f"SMTP email delivery failed: {str(e)}")
+
     def is_configured(self) -> bool:
         """Check if email service is properly configured."""
         if self.azure_email_enabled:
             return True  # Azure email configuration validated at runtime
+        if self.smtp_enabled:
+            return True
         return self.enabled and bool(self.api_key)
