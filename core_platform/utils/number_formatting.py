@@ -46,3 +46,10 @@ def format_number(value: Optional[float], notation: str = "indian", currency: st
     except (ValueError, TypeError):
         return str(value)
 
+
+# Backward-compatible alias expected by some mappers
+def to_display_unit(value: Optional[float], currency: str = "INR", notation: str = "indian") -> str:
+    """
+    Alias for format_number to preserve legacy imports.
+    """
+    return format_number(value=value, notation=notation, currency=currency)

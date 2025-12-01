@@ -1,0 +1,14 @@
+{
+    "all": [
+        "pdf", "docx", "doc", "txt", "rtf", "odt",
+        "xlsx", "xls", "csv", "ppt", "pptx", "odp",
+        "html", "htm", "xml", "json", "yaml", "yml",
+        "md", "rst", "log", "ini", "cfg", "conf"
+    ],
+    "pdf_extractor": [
+        "pdf"
+    ],
+    "docx_extractor": [
+        "docx", "doc"
+    ]
+}

@@ -502,6 +502,15 @@ class ToolRegistry:
             raise ToolExecutionError(f"Unknown tool '{name}'", code="TOOL_NOT_FOUND")
         return descriptor.instance
 
+    def list_all(self) -> List[ToolDescriptor]:
+        """Return all registered tool descriptors (no auth applied)."""
+        return list(self._tools.values())
+
+    def get(self, name: str) -> Optional[BaseTool]:
+        """Return tool instance by name or None."""
+        descriptor = self._tools.get(name)
+        return descriptor.instance if descriptor else None
+
     async def _authorize(self, descriptor: ToolDescriptor, context: ToolContext) -> None:
         """Ensure the caller has the required permissions for the tool."""
         if not descriptor.required_permissions:

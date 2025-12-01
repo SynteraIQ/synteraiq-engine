@@ -1,10 +1,19 @@
-"""
-Deprecated shim: core_ai has been removed.
-
-Extraction implementations must live under ai_platform/core; this shim now
-blocks import to avoid silent breakage.
-"""
-
-raise ImportError(
-    "core_ai extraction was removed. Reintroduce extraction implementations under ai_platform/core before importing."
+from ai_platform.core.extraction.base_extractor import BaseExtractor
+from ai_platform.core.extraction.pdf_extractor.pdf_extractor import PdfExtractor
+from ai_platform.core.extraction.metadata_extractor.metadata_extractor import MetadataExtractor
+from ai_platform.core.model.metadata import (
+    PDFMetadata,
+    DocumentMetadata,
+    BaseFileMetadata,
+    ContentAnalysis,
 )
+
+__all__ = [
+    "BaseExtractor",
+    "PdfExtractor",
+    "MetadataExtractor",
+    "PDFMetadata",
+    "DocumentMetadata",
+    "BaseFileMetadata",
+    "ContentAnalysis",
+]
