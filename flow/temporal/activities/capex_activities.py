@@ -10,7 +10,7 @@ from uuid import UUID
 from decimal import Decimal
 from temporalio import activity
 
-from core_platform.db import get_async_session
+from core_platform.db.async_session import get_async_session
 from core_platform.utils.currency_utils import normalize_unit, to_absolute, to_display
 from core_platform.utils.logging import get_logger
 
