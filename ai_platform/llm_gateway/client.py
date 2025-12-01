@@ -8,7 +8,6 @@ import logging
 import time
 from typing import Dict, Any, Optional, List, Union, Tuple
 from dataclasses import dataclass
-from enum import Enum
 
 from .provider_base import BaseLLMProvider
 from .types import LLMRequest, LLMResponse, LLMMessage, ModelSize
@@ -24,17 +23,8 @@ from .parser import OutputParser, OutputFormat
 
 logger = logging.getLogger(__name__)
 
-
-class TaskType(Enum):
-    """Types of tasks for automatic model selection"""
-    EXTRACTION = "extraction"      # Extract specific data
-    GENERATION = "generation"      # Generate new content
-    ANALYSIS = "analysis"          # Analyze and reason
-    CLASSIFICATION = "classification"  # Classify/categorize
-    SUMMARIZATION = "summarization"    # Summarize content
-    VALIDATION = "validation"      # Validate data
-    REASONING = "reasoning"        # Multi-step reasoning
-    CONVERSATION = "conversation"  # Interactive conversation
+# Expose a single TaskType to avoid drift between layers
+TaskType = RouterTaskType
 
 
 @dataclass
@@ -425,6 +415,8 @@ class LLMClient:
     
     def _to_router_task(self, task_type: str) -> RouterTaskType:
         """Convert task type to router task type"""
+        if isinstance(task_type, RouterTaskType):
+            return task_type
         mapping = {
             "extraction": RouterTaskType.EXTRACTION,
             "analysis": RouterTaskType.ANALYSIS,
@@ -447,10 +439,26 @@ class LLMClient:
             "output_format": request.output_format.value if request.output_format else None,
             "stream": request.stream,
             "compliance_hint": request.compliance_hint,
+            "conversation_id": request.conversation_id,
+            "user_id": request.user_id,
+            "functions": self._canonical_functions(request.functions),
+            "temperature": (request.context or {}).get("temperature", self._get_temperature(request.task_type)),
+            "max_tokens": (request.context or {}).get("max_tokens", self._get_max_tokens(request.task_type)),
+            "context": request.context or {},
         }
         # Use SHA256 for better security
         payload_str = json.dumps(payload, sort_keys=True, default=str)
         return hashlib.sha256(payload_str.encode()).hexdigest()
+
+    @staticmethod
+    def _canonical_functions(functions: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
+        """Return deterministic ordering of functions for hashing/caching."""
+        if not functions:
+            return None
+        try:
+            return sorted((dict(func) for func in functions), key=lambda f: f.get("name", ""))
+        except Exception:
+            return functions
     
     def _build_from_template(self, template_name: str, variables: Dict[str, Any]) -> str:
         """Build prompt from the configured prompt registry."""

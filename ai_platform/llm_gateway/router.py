@@ -24,6 +24,17 @@ from .config import ModelConfig
 logger = logging.getLogger(__name__)
 
 
+def _canonical_functions(functions: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
+    """Return a deterministic copy of functions for hashing/caching."""
+    if not functions:
+        return None
+    try:
+        return sorted((dict(func) for func in functions), key=lambda f: f.get("name", ""))
+    except Exception:
+        # Fallback to original to avoid breaking execution
+        return functions
+
+
 # ------------------------------ Task Taxonomy -------------------------------
 
 class TaskType(Enum):
@@ -103,6 +114,9 @@ class TTLCache:
     
     async def get(self, key: str) -> Optional[LLMResponse]:
         """Get cached response if valid"""
+        # When cache is disabled, short-circuit to miss
+        if self.maxsize <= 0:
+            return None
         async with self._lock:
             item = self._data.get(key)
             if not item:
@@ -135,6 +149,8 @@ class TTLCache:
     
     async def set(self, key: str, value: LLMResponse):
         """Cache a response"""
+        if self.maxsize <= 0:
+            return
         async with self._lock:
             if len(self._data) >= self.maxsize:
                 # Evict oldest
@@ -519,7 +535,7 @@ class IntelligentRouter:
             "top_p": request.top_p,
             "stop": request.stop,
             "json_mode": bool(request.response_format),
-            "functions": request.functions,
+            "functions": _canonical_functions(request.functions),
         }
         
         # Use SHA256 for consistent hashing
@@ -696,7 +712,7 @@ class IntelligentRouter:
         self.logger.warning("Invalid JSON response, attempting self-heal")
         
         # Create follow-up request
-        heal_messages = request.messages or []
+        heal_messages = list(request.messages) if request.messages else []
         if request.prompt:
             heal_messages.append(LLMMessage(role="user", content=request.prompt))
         
