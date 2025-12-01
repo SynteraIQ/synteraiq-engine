@@ -140,7 +140,9 @@ class DefinitionExecutorWorkflow:
             "account_id": str(input.account_id),
             "workflow_run_id": str(self.workflow_run_id),  # Added for agent access
             "variables": {},
-            "outputs": {}
+            "outputs": {},
+            # Merge input.context (contains cross_util_request_id, cross_util_type, etc.)
+            **input.context
         }
 
         start_time = workflow.now()
@@ -682,6 +684,54 @@ class DefinitionExecutorWorkflow:
             # Don't import agents in workflow - keep workflow deterministic
             approval_decision = None
             if step.type.value == "approval":
+                # NEW: Check if approval step is conditional and should be skipped
+                if step.metadata.get("conditional") and step.metadata.get("when"):
+                    condition = step.metadata["when"]
+                    from flow.temporal.workflows.helpers.step_executor import _evaluate_condition
+
+                    should_execute = _evaluate_condition(
+                        condition,
+                        self.state.context,
+                        entity_type=workflow_input.entity_type
+                    )
+
+                    if not should_execute:
+                        workflow.logger.info(
+                            f"⏭️  Skipping approval step '{step.name}' | "
+                            f"condition='{condition}' evaluated to False | "
+                            f"resolver={step.metadata.get('resolver')} | "
+                            f"step_id={step.id}"
+                        )
+                        # Mark step as skipped
+                        await self._update_step_status(
+                            step_id=step.id,
+                            status="skipped",
+                            completed_at=workflow.now().replace(tzinfo=None)
+                        )
+                        self.state.completed_steps.append(step.id)
+
+                        # Track skip event
+                        await self._track_event(
+                            event_type="step_skipped",
+                            step_id=step.id,
+                            step_name=step.name,
+                            metadata={
+                                "reason": f"Condition not met: {condition}",
+                                "resolver": step.metadata.get('resolver'),
+                                "condition": condition
+                            }
+                        )
+
+                        # Skip approval waiting - return early
+                        return
+
+                    workflow.logger.info(
+                        f"✅ Condition met for approval step '{step.name}' | "
+                        f"condition='{condition}' | "
+                        f"resolver={step.metadata.get('resolver')} | "
+                        f"step_id={step.id}"
+                    )
+
                 workflow.logger.info(f"🔍 [APPROVAL-FLOW] Step {step.id} is approval type - waiting for decision")
 
                 # Approval steps need to wait for signals

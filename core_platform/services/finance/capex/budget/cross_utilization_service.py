@@ -496,7 +496,9 @@ class CrossUtilizationService:
         request_id: UUID
     ) -> tuple[bool, Optional[str]]:
         """
-        Validate that allocations are correct.
+        Validate that selections/allocations are correct.
+
+        Uses CrossUtilizationRequest.current_selections as the PRIMARY source of truth.
 
         Args:
             request_id: CrossUtilizationRequest ID
@@ -504,12 +506,29 @@ class CrossUtilizationService:
         Returns:
             Tuple of (is_valid, error_message)
         """
-        request, allocations = await self.get_request_with_allocations(request_id)
+        # Load request directly
+        request = await self.request_repo.get_by_id(request_id)
+        if not request:
+            from core_platform.exceptions import ResourceNotFoundException
+            raise ResourceNotFoundException(f"Request not found: {request_id}")
 
-        if not allocations:
-            return False, "No allocations found"
+        # Validate based on current_selections (PRIMARY source)
+        selections = request.current_selections.get('selections', []) if request.current_selections else []
 
-        total = sum(alloc.allocated_amount for alloc in allocations)
+        if not selections:
+            return False, "No selections found in current_selections"
+
+        # Calculate total from selections (use amount_abs if available, else amount)
+        from decimal import Decimal
+        total = Decimal("0")
+        for sel in selections:
+            amount_abs = sel.get('amount_abs')
+            if amount_abs:
+                total += Decimal(str(amount_abs))
+            else:
+                # Fallback to amount (should be in currency units, but we'll use as-is for validation)
+                amount = sel.get('amount', 0)
+                total += Decimal(str(amount))
 
         if total < request.requested_amount:
             shortfall = request.requested_amount - total
@@ -592,9 +611,19 @@ class CrossUtilizationService:
 
         logger.info(f"  Processing {len(project_allocations)} project allocation(s)...")
 
-        # Create allocation records
-        total_allocated = Decimal("0.00")
-        created_allocations = []
+        # STEP 1: Build enriched selections from project_allocations (BEFORE creating allocations)
+        # This is the PRIMARY update point - current_selections is updated FIRST
+        enriched_selections = []
+        from core_platform.repositories.finance.capex import AOPProjectRepository
+        from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+        from core_platform.repositories.core.department import DepartmentRepository
+        aop_repo = AOPProjectRepository(self.session)
+        budget_repo = BudgetAllocationRepository(self.session)
+        dept_repo = DepartmentRepository(self.session)
+
+        # Get proposal currency (default to Lacs if not available)
+        from core_platform.utils.currency_utils import normalize_unit
+        proposal_currency = normalize_unit(getattr(request, 'currency_unit', 'Lacs'))
 
         for idx, alloc_data in enumerate(project_allocations, 1):
             logger.info(f"  [{idx}/{len(project_allocations)}] Processing allocation: {alloc_data}")
@@ -616,8 +645,6 @@ class CrossUtilizationService:
 
             # Get AOP project to get its details
             logger.info(f"    - Fetching AOP project: {aop_project_id}")
-            from core_platform.repositories.finance.capex import AOPProjectRepository
-            aop_repo = AOPProjectRepository(self.session)
             aop_project = await aop_repo.get_by_id(aop_project_id)
 
             if not aop_project:
@@ -632,15 +659,88 @@ class CrossUtilizationService:
 
             logger.info(f"    - AOP Project: {aop_project.name} (Dept: {aop_project.department_id})")
 
-            # Get budget allocation for this AOP project
-            # Budget allocations are now auto-created when AOP is uploaded!
-            from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+            # Get department info
+            department = await dept_repo.get_by_id(aop_project.department_id) if aop_project.department_id else None
 
-            budget_repo = BudgetAllocationRepository(self.session)
+            # Convert amount to display units for selection
+            from core_platform.utils.currency_utils import to_display
+            amount_display = to_display(allocated_amount, proposal_currency)
+
+            # Build enriched selection (single source of truth format)
+            enriched_selection = {
+                'project_id': str(aop_project_id),
+                'aop_project_id': str(aop_project_id),
+                'project_name': aop_project.name,
+                'project_no': aop_project.project_no or '',
+                'department_id': str(aop_project.department_id) if aop_project.department_id else None,
+                'department_name': department.name if department else '',
+                'department_code': department.code if department else '',
+                'amount': float(amount_display),
+                'amount_display': float(amount_display),
+                'amount_abs': float(allocated_amount),
+                'currency_unit': proposal_currency,
+                'allocation_status': 'pending',  # Will be updated when allocation is created
+                'allocated_by': str(allocated_by) if allocated_by else None,
+                'allocated_at': None  # Will be set when allocation is created
+            }
+            enriched_selections.append(enriched_selection)
+
+        # STEP 2: Update current_selections FIRST (via SelectionUpdateService)
+        # This is the PRIMARY update point - current_selections is updated BEFORE allocations are created
+        if enriched_selections:
+            from core_platform.services.finance.capex.budget.selection_update_service import SelectionUpdateService
+            selection_service = SelectionUpdateService(self.session)
+            await selection_service.update_selections(
+                request_id=request_id,
+                new_selections=enriched_selections,
+                currency_unit=proposal_currency,
+                updated_by=allocated_by,
+                resolver='source',  # HOD allocation uses 'source' resolver
+                action='updated'
+            )
+            logger.info(
+                f"✅ Updated request.current_selections FIRST with {len(enriched_selections)} selections "
+                f"(resolver='source', version incremented) - This is the PRIMARY update point"
+            )
+
+            # Reload request to get updated current_selections
+            await self.session.refresh(request)
+
+        # STEP 3: Create allocations based on updated current_selections (derived from selections)
+        # Allocations are now derived from current_selections, not created independently
+        total_allocated = Decimal("0.00")
+        created_allocations = []
+
+        # Read from updated current_selections
+        selections = request.current_selections.get('selections', []) if request.current_selections else []
+
+        for selection in selections:
+            project_id = UUID(selection.get('project_id') or selection.get('aop_project_id'))
+            if not project_id:
+                logger.warning(f"Selection missing project_id, skipping allocation creation")
+                continue
+
+            amount_rupees = Decimal(str(selection.get('amount_abs', 0)))
+            if amount_rupees <= 0:
+                logger.warning(f"Selection has invalid amount_abs: {amount_rupees}, skipping")
+                continue
+
+            # Get AOP project to verify it exists
+            aop_project = await aop_repo.get_by_id(project_id)
+            if not aop_project:
+                logger.warning(f"Project {project_id} not found, skipping allocation")
+                continue
+
+            department_id = UUID(selection.get('department_id')) if selection.get('department_id') else None
+            if not department_id:
+                logger.error(f"Selection missing department_id for project {aop_project.name}, skipping allocation")
+                continue
+
+            # Get budget allocation for this AOP project
             allocations, _ = await budget_repo.list_by_filters(
                 account_id=account_id,
                 entity_type='AOPProject',
-                entity_id=aop_project_id,
+                entity_id=project_id,
                 fiscal_year=fiscal_year,
                 budget_type='capex',
                 is_active=True,
@@ -649,31 +749,23 @@ class CrossUtilizationService:
             )
 
             budget_alloc = allocations[0] if allocations else None
-
             if not budget_alloc:
-                raise ResourceNotFoundException(
-                    f"Budget allocation not found for project {aop_project.name}.\n"
-                    f"Budget allocations should be created automatically during AOP upload.\n"
-                    f"Please re-upload the AOP or contact support."
+                logger.error(
+                    f"Budget allocation not found for project {aop_project.name} (ID: {project_id}) "
+                    f"for fiscal year {fiscal_year}. Cannot create cross-utilization allocation. Skipping."
                 )
+                continue
 
-            logger.info(
-                f"    ✓ Found budget allocation:\n"
-                f"      ID: {budget_alloc.id}\n"
-                f"      Total: ₹{budget_alloc.total_budget:,.2f}\n"
-                f"      Available: ₹{budget_alloc.available_budget:,.2f}"
-            )
-
-            # Create allocation
-            logger.info(f"    - Creating CrossUtilizationAllocation...")
+            # Create allocation based on selection from current_selections
+            logger.info(f"    - Creating CrossUtilizationAllocation from current_selections...")
             allocation = CrossUtilizationAllocation(
                 id=uuid4(),
                 account_id=account_id,
                 request_id=request_id,
-                donor_budget_id=budget_alloc.id,  # Use the budget allocation ID
-                donor_department_id=aop_project.department_id,
-                donor_project_id=aop_project.id,
-                allocated_amount=allocated_amount,
+                donor_budget_id=budget_alloc.id,
+                donor_department_id=department_id,
+                donor_project_id=project_id,
+                allocated_amount=amount_rupees,  # From current_selections
                 status='pending',
                 allocated_by=allocated_by,
                 donor_name=aop_project.name,
@@ -682,13 +774,13 @@ class CrossUtilizationService:
 
             self.session.add(allocation)
             created_allocations.append(allocation)
-            total_allocated += allocated_amount
+            total_allocated += amount_rupees
 
             logger.info(
-                f"    ✓ Allocation created:\n"
+                f"    ✓ Allocation created from current_selections:\n"
                 f"      ID: {allocation.id}\n"
                 f"      From: {aop_project.name}\n"
-                f"      Amount: ₹{allocated_amount:,.2f}\n"
+                f"      Amount: ₹{amount_rupees:,.2f}\n"
                 f"      Running Total: ₹{total_allocated:,.2f}"
             )
 
@@ -698,7 +790,7 @@ class CrossUtilizationService:
                 await self.budget_mutation_service.reserve_cross_util_allocation(
                     allocation_id=allocation.id,
                     donor_allocation_id=budget_alloc.id,
-                    amount=allocated_amount,
+                    amount=amount_rupees,
                     reserved_by=allocated_by,
                     notes=f"Cross-util allocation for request {request_id}",
                     cross_util_request_id=request_id,
@@ -764,50 +856,11 @@ class CrossUtilizationService:
             f"    - Subsequent Steps Will Be: Renumbered"
         )
 
-        # ========== PHASE 2: Generate Donor HOD Approval Steps ==========
+        # NOTE: Donor HOD steps are generated dynamically at runtime by ApprovalMatrixStrategy.expand()
+        # when the approval_chain step with resolver='donors' is expanded. No hardcoded generation needed.
         logger.info(
-            f"\n┌─────────────────────────────────────────────────────────┐\n"
-            f"│ 🔧 GENERATING DONOR HOD APPROVAL STEPS                  │\n"
-            f"└─────────────────────────────────────────────────────────┘"
+            f"  ✅ Donor HOD steps will be generated dynamically by ApprovalMatrixStrategy at runtime"
         )
-
-        try:
-            from core_platform.services.finance.capex.workflow.cross_util_workflow_generator import CrossUtilWorkflowGenerator
-
-            workflow_generator = CrossUtilWorkflowGenerator(self.session)
-
-            # Generate donor HOD approval steps based on allocations
-            donor_hod_steps = await workflow_generator.generate_donor_hod_steps(
-                request_id=request_id,
-                account_id=account_id
-            )
-
-            logger.info(
-                f"  ✅ Generated {len(donor_hod_steps)} donor HOD approval steps:\n"
-                + "\n".join([
-                    f"    - {step.get('approver_name', 'TBD')} ({step.get('department_id', 'N/A')}): ₹{step.get('amount', 0):,.2f}"
-                    for step in donor_hod_steps
-                ])
-            )
-
-            # Store donor HOD steps in request context for workflow execution
-            # The Temporal workflow will read these steps and create approval tasks
-            if not request.initiator_hod_context:
-                request.initiator_hod_context = {}
-
-            request.initiator_hod_context['donor_hod_steps'] = donor_hod_steps
-            request.initiator_hod_context['donor_departments_count'] = len(donor_depts)
-            request.initiator_hod_context['total_allocated'] = float(total_allocated)
-
-            logger.info(
-                f"  ✅ Donor HOD steps stored in request context for workflow execution"
-            )
-
-        except Exception as e:
-            logger.error(f"  ❌ Failed to generate donor HOD steps: {e}")
-            # Don't fail the entire allocation if workflow generation fails
-            # The workflow can still continue with default behavior
-            logger.warning(f"  ⚠️  Continuing with allocation despite workflow generation error")
 
         # Calculate allocation completion
         shortfall = max(Decimal("0"), request.requested_amount - total_allocated)
@@ -1089,41 +1142,11 @@ class CrossUtilizationService:
             f"    - Total Allocations: {len(created_allocations)}"
         )
 
-        try:
-            from core_platform.services.finance.capex.workflow.cross_util_workflow_generator import CrossUtilWorkflowGenerator
-
-            workflow_generator = CrossUtilWorkflowGenerator(self.session)
-
-            # Generate donor HOD approval steps based on allocations
-            donor_hod_steps = await workflow_generator.generate_donor_hod_steps(
-                request_id=request_id,
-                account_id=account_id
-            )
-
-            logger.info(
-                f"  ✅ Generated {len(donor_hod_steps)} donor HOD approval steps:\n"
-                + "\n".join([
-                    f"    - {step.get('approver_name', 'TBD')} ({step.get('department_id', 'N/A')}): ₹{step.get('amount', 0):,.2f}"
-                    for step in donor_hod_steps
-                ])
-            )
-
-            # Store donor HOD steps in request context
-            if not request.spg_context:
-                request.spg_context = {}
-
-            request.spg_context['donor_hod_steps'] = donor_hod_steps
-            request.spg_context['donor_departments_count'] = len(donor_depts)
-            request.spg_context['total_allocated'] = float(total_allocated)
-            request.spg_context['allocated_by_role'] = allocated_by_role
-
-            logger.info(
-                f"  ✅ Donor HOD steps stored in SPG context for workflow execution"
-            )
-
-        except Exception as e:
-            logger.error(f"  ❌ Failed to generate donor HOD steps: {e}")
-            logger.warning(f"  ⚠️  Continuing with allocation despite workflow generation error")
+        # NOTE: Donor HOD steps are generated dynamically at runtime by ApprovalMatrixStrategy.expand()
+        # when the approval_chain step with resolver='donors' is expanded. No hardcoded generation needed.
+        logger.info(
+            f"  ✅ Donor HOD steps will be generated dynamically by ApprovalMatrixStrategy at runtime"
+        )
 
         # Calculate allocation completion
         shortfall = max(Decimal("0"), request.requested_amount - request.total_allocated)

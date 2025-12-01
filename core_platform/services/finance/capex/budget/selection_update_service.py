@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 class SelectionUpdateService:
     """
     Service for managing selection state in CrossUtilizationRequest.
-    
+
     Provides methods to:
     - Update current selections
     - Record selection changes in history
@@ -47,7 +47,7 @@ class SelectionUpdateService:
     ) -> None:
         """
         Initialize selections from initiator's proposal selections.
-        
+
         Args:
             request_id: CrossUtilizationRequest ID
             initiator_selections: List of selection dicts from proposal
@@ -60,7 +60,7 @@ class SelectionUpdateService:
 
         # Normalize currency unit
         currency_unit = normalize_unit(currency_unit)
-        
+
         # Convert initiator selections to standardized format
         selections = []
         total_amount = Decimal('0')
@@ -155,7 +155,9 @@ class SelectionUpdateService:
     ) -> None:
         """
         Update current selections and record change in history.
-        
+
+        IDEMPOTENT: If called multiple times with same selections, only updates once.
+
         Args:
             request_id: CrossUtilizationRequest ID
             new_selections: List of updated selection dicts
@@ -200,6 +202,23 @@ class SelectionUpdateService:
             total_amount += amount_display
             total_amount_abs += amount_abs
 
+        # IDEMPOTENCY CHECK: Compare with current_selections
+        # Only update if selections actually changed
+        current_selections_data = request.current_selections or {}
+        current_selections_list = current_selections_data.get('selections', [])
+
+        # Check if selections are identical (comparing project_id and amount_abs)
+        selections_changed = self._are_selections_different(
+            current_selections_list,
+            selections
+        )
+
+        if not selections_changed:
+            logger.info(
+                f"⏭️  Selections unchanged for request {request_id} - skipping update (idempotent)"
+            )
+            return
+
         # Update current_selections
         new_version = request.selections_version + 1
         current_selections = {
@@ -239,35 +258,59 @@ class SelectionUpdateService:
             f"{len(selections)} selections, resolver={resolver}, action={action}"
         )
 
+    def _are_selections_different(
+        self,
+        current: List[Dict[str, Any]],
+        new: List[Dict[str, Any]]
+    ) -> bool:
+        """
+        Compare two selection lists to check if they're different.
+
+        Returns True if different, False if identical.
+        """
+        if len(current) != len(new):
+            return True
+
+        # Create sorted lists of (project_id, amount_abs) tuples for comparison
+        def selection_key(sel):
+            project_id = sel.get('project_id') or sel.get('aop_project_id') or ''
+            amount = float(sel.get('amount_abs', 0))
+            return (str(project_id), amount)
+
+        current_sorted = sorted([selection_key(s) for s in current])
+        new_sorted = sorted([selection_key(s) for s in new])
+
+        return current_sorted != new_sorted
+
     async def get_current_selections(self, request_id: UUID) -> Optional[Dict[str, Any]]:
         """
         Get current selections for a request.
-        
+
         Args:
             request_id: CrossUtilizationRequest ID
-            
+
         Returns:
             Current selections dict or None if not found
         """
         request = await self.request_repo.get_by_id(request_id)
         if not request:
             return None
-        
+
         return request.current_selections
 
     async def get_selection_history(self, request_id: UUID) -> List[Dict[str, Any]]:
         """
         Get selection history for a request.
-        
+
         Args:
             request_id: CrossUtilizationRequest ID
-            
+
         Returns:
             List of history entries
         """
         request = await self.request_repo.get_by_id(request_id)
         if not request:
             return []
-        
+
         return request.selection_history or []
 

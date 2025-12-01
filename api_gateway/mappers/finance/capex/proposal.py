@@ -10,8 +10,7 @@ from decimal import Decimal
 from datetime import datetime
 
 from core_platform.entities.finance.capex import CapExProposal
-from core_platform.utils.currency_utils import normalize_unit
-from core_platform.utils.number_formatting import to_display_unit
+from core_platform.utils.currency_utils import normalize_unit, to_display
 from api_gateway.contracts.v1.finance.capex.proposal import ProposalResponse, ProposalListItemResponse
 from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
 
@@ -121,7 +120,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             return None
 
         # Convert absolute rupees to display units (Lacs)
-        display_value = to_display_unit(Decimal(str(value)), currency_unit)
+        display_value = to_display(Decimal(str(value)), currency_unit)
         return CapExProposalMapper.format_currency(float(display_value), currency=currency_unit)
 
     @staticmethod

@@ -1,54 +1,56 @@
 """
-Approval Chain Step - Dynamic Step Group for Approval Chains
+Approval Chain Step - Approval Step Template for Dynamic Expansion
 
-A dynamic step group that expands into multiple approval steps at runtime
-based on a strategy (e.g., approval matrix, multi-department approvals).
+An approval step template that expands into N identical approval steps at runtime
+based on a resolver (e.g., one step per donor department).
 
-This step group is a CONTAINER at design time and EXPANDS at runtime.
+This is an APPROVAL STEP TEMPLATE, not a step group.
 """
 
 from pydantic import Field
 from typing import Literal, Dict, Any, List
 
 from core_platform.entities.base import BaseStepGroup
+from .assignment_types import Assignment
 
 
 class ApprovalChainStep(BaseStepGroup):
     """
-    Approval chain dynamic step group - expands into multiple approval steps at runtime.
+    Approval chain step - approval step template that expands at runtime.
 
-    This is a DYNAMIC STEP GROUP that acts as a container for approval steps.
+    This is an APPROVAL STEP TEMPLATE that gets cloned N times based on resolver:
+    - 'donors': One approval step per donor department
+    - 'source': One approval step for requesting department
+    - 'strategic': One approval step (account-level)
 
     Key characteristics:
-    - Design-time: Empty step group in workflow definition (steps=[])
-    - Runtime: Expands into 1-N approval steps based on strategy and context
-    - Strategy-based: Pluggable expansion logic (approval_matrix, multi_hod, etc.)
-    - Entity-aware: Strategies load triggering entity directly, no path configuration needed
-    - Logical container: No step_run created for the group itself, only for child approvals
-
-    Supported strategies:
-    - approval_matrix: Query approval matrix based on entity attributes (amount, category, etc.)
-    - multi_hod: Multiple HoD approvals for departments (from workflow context)
+    - Has assignment field (like ApprovalStep) - the template with role UUID
+    - Has resolver field - determines how many clones to create
+    - All approval step properties - cloned to each expanded step
+    - No expansion_config needed - all info in assignment + resolver
 
     Usage:
-        # In workflow definition (design-time):
+        # In workflow definition:
         approval_chain = ApprovalChainStep(
-            id="main_approvals",
-            name="Senior Management Approval",
+            id="donor_hod_approvals",
+            name="Donor HOD Approvals",
             type="approval_chain",
-            execution_type="sequential",
-            steps=[],  # Empty - populated at runtime
-            strategy="approval_matrix",
-            level=2
+            assignment=BusinessRoleAssignment(
+                type="business_role",
+                role_id=uuid("..."),  # HOD role UUID
+                role_code="HOD",
+                role_name="Head of Department"
+            ),
+            resolver="donors",  # Create one step per donor department
+            level=3,
+            sla_hours=72
         )
 
         # At runtime:
-        # - Executor detects approval_chain group in workflow definition
-        # - Calls ApprovalMatrixStrategy.expand(entity)
-        # - Strategy queries approval matrix, returns: [GM, VP, CEO]
-        # - Creates step_runs for GM, VP, CEO (with parent_group_id pointing to approval_chain)
-        # - Executes steps sequentially
-        # - NO step_run created for approval_chain itself (logical container only)
+        # - Strategy reads assignment (has role UUID)
+        # - Strategy reads resolver ('donors')
+        # - Strategy gets donor departments from current_selections
+        # - Strategy creates N ApprovalStep clones (one per department)
     """
 
     # ========== Group Type (Fixed) ==========
@@ -68,10 +70,36 @@ class ApprovalChainStep(BaseStepGroup):
         description="Strategy name for expansion: 'approval_matrix', 'multi_hod', etc."
     )
 
-    # ========== Strategy Configuration ==========
-    expansion_config: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Strategy-specific configuration (e.g., cross_util_type, departments_source)"
+    # ========== ASSIGNMENT TEMPLATE (Like ApprovalStep) ==========
+    assignment: Assignment = Field(
+        discriminator='type',
+        description="Approval assignment template (cloned to each expanded step)"
+    )
+
+    # ========== RESOLVER (Determines Expansion) ==========
+    resolver: Literal["donors", "source", "strategic", "account"] = Field(
+        description="How to expand: 'donors' (N steps per dept), 'source' (1 step), 'strategic' (1 step)"
+    )
+
+    # ========== Approval Properties (Template) ==========
+    sla_hours: int = Field(
+        default=72,
+        description="SLA in hours (cloned to each expanded step)"
+    )
+
+    allows_delegation: bool = Field(
+        default=True,
+        description="Whether approval can be delegated (cloned to each expanded step)"
+    )
+
+    requires_comments: bool = Field(
+        default=False,
+        description="Whether comments are mandatory (cloned to each expanded step)"
+    )
+
+    decision_type: Literal["any", "all", "majority"] = Field(
+        default="any",
+        description="How decision is made with multiple approvers (cloned to each expanded step)"
     )
 
     # ========== Group Level ==========
@@ -91,14 +119,16 @@ class ApprovalChainStep(BaseStepGroup):
 
     @property
     def description(self) -> str:
-        """Generate description based on strategy."""
-        strategy_descriptions = {
-            "approval_matrix": "Approval chain based on approval matrix configuration",
-            "multi_hod": "Multiple Head of Department approvals",
+        """Generate description based on resolver."""
+        resolver_descriptions = {
+            "donors": "Approval from donor department HODs",
+            "source": "Approval from requesting department",
+            "strategic": "Strategic approval",
+            "account": "Account-level approval"
         }
-        return strategy_descriptions.get(
-            self.strategy,
-            f"Approval chain using {self.strategy} strategy"
+        return resolver_descriptions.get(
+            self.resolver,
+            f"Approval chain ({self.resolver})"
         )
 
     class Config:
@@ -108,39 +138,22 @@ class ApprovalChainStep(BaseStepGroup):
             "description": "Dynamic step group that expands into multiple approval steps at runtime",
             "examples": [
                 {
-                    # Approval Matrix Strategy
-                    "id": "main_approvals",
-                    "name": "Senior Management Approval",
-                    "type": "approval_chain",
-                    "execution_type": "sequential",
-                    "steps": [],  # Empty - populated at runtime
-                    "strategy": "approval_matrix",
-                    "expansion_config": {},
-                    "level": 2,
-                    "sequence": 2,
-                    "icon": "🔗",
-                    "color": "purple",
-                    "metadata": {
-                        "matrix_id": "default_matrix",
-                        "expected_levels": 3
-                    }
-                },
-                {
-                    # Multi-HoD Strategy (Cross-Util)
+                    # Donor HOD Approvals
                     "id": "donor_hod_approvals",
                     "name": "Donor Department HoD Approvals",
                     "type": "approval_chain",
                     "execution_type": "sequential",
                     "steps": [],  # Empty - populated at runtime
-                    "strategy": "multi_hod",
-                    "expansion_config": {
-                        "departments_source": "cross_util.donor_departments",
-                        "cross_util_type": "internal"
+                    "strategy": "approval_matrix",
+                    "assignment": {
+                        "type": "business_role",
+                        "role_code": "HOD",
+                        "role_name": "Head of Department"
                     },
+                    "resolver": "donors",
                     "level": 3,
-                    "sequence": 3,
-                    "icon": "🔗",
-                    "color": "purple",
+                    "sla_hours": 72,
+                    "decision_type": "any",
                     "metadata": {
                         "is_cross_util": True
                     }

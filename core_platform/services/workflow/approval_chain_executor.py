@@ -91,11 +91,12 @@ class ApprovalChainExecutor:
             )
 
         # Build strategy context (simplified - entity-aware)
+        # ApprovalChainStep now stores all config in its fields directly (assignment, resolver, sla_hours, etc.)
         strategy_context = StrategyContext(
             workflow_context=workflow_context,
             step_config={
                 'strategy': approval_chain_step_definition.strategy,
-                'config': approval_chain_step_definition.expansion_config,
+                'resolver': approval_chain_step_definition.resolver,
                 'level_offset': approval_chain_step_definition.level - 1 if approval_chain_step_definition.level else 0
             },
             approval_chain_step=approval_chain_step_definition,  # Pass the full step definition for metadata access

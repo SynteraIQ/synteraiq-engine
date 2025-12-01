@@ -312,6 +312,29 @@ class CapExWorkflowResolutionService:
                         # Final fallback if no role information available
                         chain_name = f"Approval Chain Level {level_num}"
 
+                # Create assignment for the template
+                role_id = level_data.get('business_role_id')
+                role_code = level_data.get('business_role_code')
+                role_name = None
+
+                # Fetch role name from business role entity
+                if role_id:
+                    try:
+                        from uuid import UUID
+                        business_role = await self.business_role_repo.get_by_id(UUID(str(role_id)))
+                        if business_role and business_role.account_id == proposal.account_id:
+                            role_name = business_role.name
+                    except Exception as e:
+                        logger.warning(f"Failed to lookup business role {role_id}: {e}")
+
+                # Create BusinessRoleAssignment for the template
+                template_assignment = BusinessRoleAssignment(
+                    type="business_role",
+                    role_id=role_id,
+                    role_code=role_code or "APPROVER",
+                    role_name=role_name or role_code or "Approver"
+                )
+
                 chain_step = ApprovalChainStep(
                     id=STEP_ID_PATTERN_APPROVAL_CHAIN_LEVEL.format(level_num=level_num),
                     name=chain_name,
@@ -319,22 +342,23 @@ class CapExWorkflowResolutionService:
                     execution_type=EXECUTION_TYPE_SEQUENTIAL,
                     steps=[],  # Will be populated at runtime
                     strategy=STRATEGY_APPROVAL_MATRIX,
-                    expansion_config={
-                        "is_cross_util": is_cross_util,
-                        "resolver": resolver
-                    },
+                    assignment=template_assignment,  # Approval step template
+                    resolver=resolver,  # How to expand
+                    sla_hours=level_data.get('sla_hours', 72),
+                    allows_delegation=level_data.get('can_delegate', True),
+                    requires_comments=level_data.get('requires_comments', False),
+                    decision_type=level_data.get('approval_requirement') or 'any',
                     level=level_num,  # Use approval level number from matrix
                     sequence=idx + 1,  # Use index for sequence
                     metadata={
-                        "matrix_id": str(matrix.id),
+                        "matrix_id": str(matrix.id),  # For reference/audit
                         "matrix_name": matrix.name,
                         "level_num": level_num,
-                        "is_cross_util": is_cross_util,
                         "phase": "proposal_approval",
-                        "resolver": resolver,
                         "description": level_data.get('description'),
-                        "when": level_data.get('when'),
-                        "applies_to": level_data.get('applies_to')
+                        "when": level_data.get('when'),  # Condition string (e.g., "shortfall_exists")
+                        "applies_to": level_data.get('applies_to'),
+                        "conditional": bool(level_data.get('when') and level_data.get('when') != 'always')  # NEW: Flag for conditional execution
                     }
                 )
 
@@ -417,7 +441,7 @@ class CapExWorkflowResolutionService:
                         sequence=idx + 1,  # Use index for sequence
                         # level_order: Omitted - uses default=1 from ApprovalStep (for parallel steps at same level, not needed here)
                         # decision_type: How multiple approvers make decisions ("any" = one approval suffices, "all" = all must approve)
-                        decision_type=level_data.get('approval_requirement') or 'any',  # Default to 'any' if None or missing
+                        decision_type=(level_data.get('approval_requirement') or 'any'),  # Default to 'any' if None or missing
                         sla_hours=level_data.get('sla_hours') or 72,  # Default to 72 if None or missing
                         allows_delegation=level_data.get('can_delegate', True),
 
