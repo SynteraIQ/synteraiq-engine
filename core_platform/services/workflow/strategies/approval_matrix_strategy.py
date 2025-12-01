@@ -230,7 +230,7 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         """
         # Inherit cross-util and conditional metadata from template
         template_metadata = template.metadata or {}
-        
+
         metadata = {
             'resolver': resolver,
             'amount': float(amount),
