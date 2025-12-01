@@ -10,7 +10,7 @@ from uuid import UUID
 from decimal import Decimal
 from temporalio import activity
 
-from core_platform.db import get_async_session
+from core_platform.db.async_session import get_async_session
 from core_platform.utils.currency_utils import normalize_unit, to_absolute, to_display
 from core_platform.utils.logging import get_logger
 
@@ -62,30 +62,8 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
     proposal_currency = normalize_unit(context.get("proposal_currency", "Lacs"))
     logger.info(f"💰 Proposal currency: {proposal_currency} | Will convert allocation amounts to absolute rupees")
 
-    # Handle empty selections (HOD cleared all initiator selections)
-    # In this case, shortfall = full requested amount
-    if not project_selections:
-        logger.info(
-            f"💰 HOD cleared all selections | "
-            f"request={cross_util_request_id} | "
-            f"Setting shortfall to full requested amount"
-        )
-
-        # Get requested amount from context (already set at workflow submission)
-        requested_amount_rupees = Decimal(str(context.get("cross_util_requested_amount", 0)))
-        requested_amount_display = to_display(requested_amount_rupees, proposal_currency)
-
-        return {
-            "total_allocated": 0,
-            "total_allocated_display": 0,
-            "remaining_shortfall": float(requested_amount_rupees),
-            "remaining_shortfall_display": float(requested_amount_display),
-            "currency_unit": proposal_currency,
-            "allocations_saved": 0
-        }
-
     logger.info(
-        f"💰 Saving HOD allocations | "
+        f"💰 Saving allocations | "
         f"request={cross_util_request_id} | "
         f"projects={len(project_selections)}"
     )
@@ -120,8 +98,8 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
 
             # FIX 3: Supersede existing allocations before creating new ones
             # This handles the hold/release flow where HOD may re-approve with different selections
-            existing_allocations = await allocation_repo.find_by_filters(
-                cross_utilization_request_id=cross_util_request_id
+            existing_allocations = await allocation_repo.find_by_request(
+                request_id=cross_util_request_id
             )
 
             superseded_count = 0
@@ -129,9 +107,9 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
                 if existing.status in ['pending', 'approved']:
                     # Release budget reservation before superseding
                     try:
-                        if existing.aop_project_id:
+                        if existing.donor_project_id:  # ✅ Correct field name
                             await budget_mutation_service.release_budget_reservation(
-                                project_id=existing.aop_project_id,
+                                project_id=existing.donor_project_id,
                                 amount=existing.allocated_amount,
                                 fiscal_year=fiscal_year,
                                 reference_type="cross_utilization",
@@ -140,7 +118,7 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
                             )
                             logger.info(
                                 f"  🔄 Released reservation: {existing.allocated_amount:,.2f} rupees "
-                                f"from project {existing.aop_project_id}"
+                                f"from project {existing.donor_project_id}"
                             )
                     except Exception as e:
                         logger.warning(f"  ⚠️ Failed to release reservation for allocation {existing.id}: {e}")
@@ -152,51 +130,183 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
             if superseded_count > 0:
                 logger.info(f"🔄 Superseded {superseded_count} existing allocations for re-approval")
 
-            # Save allocations and reserve budget
-            allocations_created = []
-            total_allocated_rupees = Decimal("0")
+            # STEP 1: Determine resolver type from step_run metadata (needed for selection history)
+            resolver = 'source'  # Default resolver
+            step_id = params.get("step_id")
+            if step_id:
+                try:
+                    from core_platform.repositories.workflow import StepRunRepository
+                    step_run_repo = StepRunRepository(session)
+                    workflow_run_id = UUID(params.get("workflow_run_id"))
+                    step_run = await step_run_repo.find_by_workflow_run_and_step_id(
+                        workflow_run_id=workflow_run_id,
+                        step_id=step_id
+                    )
+                    if step_run and step_run.context:
+                        step_metadata = step_run.context.get('metadata', {})
+                        resolver = step_metadata.get('resolver', 'source')
+                        logger.info(f"  📝 Resolver type from step metadata: {resolver}")
+                except Exception as e:
+                    logger.warning(f"  ⚠️ Could not determine resolver type from step_run: {e}, using default 'source'")
+
+            # STEP 2: Build enriched selections from project_selections (BEFORE creating allocations)
+            # This is the PRIMARY update point for both Source HOD (resolver='source') and SPG (resolver='strategic')
+            enriched_selections = []
+            from core_platform.repositories.finance.capex import AOPProjectRepository
+            from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+            from core_platform.repositories.core.department import DepartmentRepository
+            project_repo = AOPProjectRepository(session)
+            budget_repo = BudgetAllocationRepository(session)
+            dept_repo = DepartmentRepository(session)
 
             for selection in project_selections:
                 project_id = UUID(selection["project_id"])
                 project_name = selection.get("project_name", "")
 
                 # IMPORTANT: Amount from UI is in display units (e.g., 5.0 for ₹5L)
-                # Convert to absolute rupees before storing (consistent with BudgetAllocation)
+                # Convert to absolute rupees for storage
                 amount_display = Decimal(str(selection.get("amount", 0)))
                 amount_rupees = to_absolute(amount_display, proposal_currency)
 
                 logger.debug(
-                    f"  💰 Converting allocation amount: {amount_display} {proposal_currency} → {amount_rupees:,.2f} rupees "
+                    f"  💰 Converting selection amount: {amount_display} {proposal_currency} → {amount_rupees:,.2f} rupees "
                     f"(project: {project_name})"
                 )
 
-                # Get department from project
-                from core_platform.repositories.finance.capex import AOPProjectRepository
-                project_repo = AOPProjectRepository(session)
+                # Get project and department info
                 project = await project_repo.get_by_id(project_id)
+                if not project:
+                    logger.warning(f"Project {project_id} not found, skipping selection")
+                    continue
 
+                department_id = project.department_id
+                if not department_id:
+                    logger.error(
+                        f"Project {project.name} (ID: {project_id}) does not have a department_id set. "
+                        f"Cannot create selection. Skipping."
+                    )
+                    continue
+
+                department = None
+                if department_id:
+                    department = await dept_repo.get_by_id(department_id)
+
+                # Build enriched selection (single source of truth format)
+                enriched_selection = {
+                    'project_id': str(project_id),
+                    'aop_project_id': str(project_id),
+                    'project_name': project.name if project else project_name,
+                    'project_no': project.project_no if project else '',
+                    'department_id': str(department_id) if department_id else None,
+                    'department_name': department.name if department else '',
+                    'department_code': department.code if department else '',
+                    'amount': float(amount_display),
+                    'amount_display': float(amount_display),
+                    'amount_abs': float(amount_rupees),
+                    'currency_unit': proposal_currency,
+                    'allocation_status': 'pending',  # Will be updated when allocation is created
+                    'allocated_by': str(allocated_by) if allocated_by else None,
+                    'allocated_at': None  # Will be set when allocation is created
+                }
+                enriched_selections.append(enriched_selection)
+
+            # STEP 3: Update current_selections FIRST (via SelectionUpdateService)
+            # This is the PRIMARY update point - current_selections is updated BEFORE allocations are created
+            if enriched_selections:
+                from core_platform.services.finance.capex.budget.selection_update_service import SelectionUpdateService
+                selection_service = SelectionUpdateService(session)
+                await selection_service.update_selections(
+                    request_id=cross_util_request_id,
+                    new_selections=enriched_selections,
+                    currency_unit=proposal_currency,
+                    updated_by=allocated_by,
+                    resolver=resolver,  # 'source' for Source HOD, 'strategic' for SPG
+                    action='updated'
+                )
+                logger.info(
+                    f"✅ Updated request.current_selections FIRST with {len(enriched_selections)} selections "
+                    f"(resolver={resolver}, version incremented) - This is the PRIMARY update point"
+                )
+
+                # Reload request to get updated current_selections
+                await session.refresh(cross_util_request)
+            else:
+                # Empty selections - clear current_selections
+                from core_platform.services.finance.capex.budget.selection_update_service import SelectionUpdateService
+                selection_service = SelectionUpdateService(session)
+                await selection_service.update_selections(
+                    request_id=cross_util_request_id,
+                    new_selections=[],
+                    currency_unit=proposal_currency,
+                    updated_by=allocated_by,
+                    resolver=resolver,
+                    action='updated'
+                )
+                await session.refresh(cross_util_request)
+                logger.info(f"✅ Cleared request.current_selections (resolver={resolver})")
+
+            # STEP 4: Create allocations based on updated current_selections (derived from selections)
+            # Allocations are now derived from current_selections, not created independently
+            allocations_created = []
+            total_allocated_rupees = Decimal("0")
+
+            # Read from updated current_selections
+            selections = cross_util_request.current_selections.get('selections', []) if cross_util_request.current_selections else []
+
+            for selection in selections:
+                project_id = UUID(selection.get('project_id') or selection.get('aop_project_id'))
+                if not project_id:
+                    logger.warning(f"Selection missing project_id, skipping allocation creation")
+                    continue
+
+                amount_rupees = Decimal(str(selection.get('amount_abs', 0)))
+                if amount_rupees <= 0:
+                    logger.warning(f"Selection has invalid amount_abs: {amount_rupees}, skipping")
+                    continue
+
+                # Get project to verify it exists
+                project = await project_repo.get_by_id(project_id)
                 if not project:
                     logger.warning(f"Project {project_id} not found, skipping allocation")
                     continue
 
-                department_id = project.department_id
-                
-                # Validate department_id is set (required for donor_department_id)
+                department_id = UUID(selection.get('department_id')) if selection.get('department_id') else None
                 if not department_id:
+                    logger.error(f"Selection missing department_id for project {project.name}, skipping allocation")
+                    continue
+
+                # Find BudgetAllocation for this AOP project (required for donor_budget_id)
+                budget_allocations, _ = await budget_repo.list_by_filters(
+                    account_id=cross_util_request.account_id,
+                    entity_type='AOPProject',
+                    entity_id=project_id,
+                    fiscal_year=fiscal_year,
+                    budget_type='capex',
+                    is_active=True,
+                    limit=1,
+                    offset=0
+                )
+
+                budget_alloc = budget_allocations[0] if budget_allocations else None
+                if not budget_alloc:
                     logger.error(
-                        f"Project {project.name} (ID: {project_id}) does not have a department_id set. "
-                        f"Cannot create cross-utilization allocation. Skipping this allocation."
+                        f"BudgetAllocation not found for project {project.name} (ID: {project_id}) "
+                        f"for fiscal year {fiscal_year}. Cannot create cross-utilization allocation. Skipping."
                     )
                     continue
 
-                # Create allocation with absolute rupees
+                # Create allocation based on selection from current_selections
                 allocation = CrossUtilizationAllocation(
-                    cross_utilization_request_id=cross_util_request_id,
-                    aop_project_id=project_id,
+                    account_id=cross_util_request.account_id,
+                    request_id=cross_util_request_id,
+                    donor_budget_id=budget_alloc.id,
                     donor_department_id=department_id,
-                    allocated_amount=amount_rupees,  # ✅ Absolute rupees
+                    donor_project_id=project_id,
+                    allocated_amount=amount_rupees,  # From current_selections
                     status="pending",
-                    allocated_by=allocated_by
+                    allocated_by=allocated_by,
+                    donor_name=project.name,
+                    donor_code=project.project_no or ""
                 )
 
                 created = await allocation_repo.create(allocation)
@@ -207,15 +317,16 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
                 try:
                     await budget_mutation_service.reserve_budget(
                         project_id=project_id,
-                        amount=amount_rupees,  # ✅ Absolute rupees
+                        amount=amount_rupees,
                         fiscal_year=fiscal_year,
                         reference_type="cross_utilization",
                         reference_id=cross_util_request_id,
                         department_id=department_id
                     )
-                    logger.info(f"  ✅ Reserved {amount_rupees:,.2f} rupees ({amount_display} {proposal_currency}) from project {project_name}")
+                    amount_display = to_display(amount_rupees, proposal_currency)
+                    logger.info(f"  ✅ Reserved {amount_rupees:,.2f} rupees ({amount_display} {proposal_currency}) from project {project.name}")
                 except Exception as e:
-                    logger.error(f"  ❌ Failed to reserve budget for project {project_name}: {e}")
+                    logger.error(f"  ❌ Failed to reserve budget for project {project.name}: {e}")
                     # Continue with other allocations even if one fails
                     continue
 
@@ -225,7 +336,7 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
             remaining_shortfall_display = to_display(remaining_shortfall, proposal_currency)
 
             logger.info(
-                f"✅ Saved {len(allocations_created)} allocations | "
+                f"✅ Created {len(allocations_created)} allocations from current_selections | "
                 f"total_allocated={total_allocated_rupees:,.2f} rupees | "
                 f"remaining_shortfall={remaining_shortfall:,.2f} rupees"
             )

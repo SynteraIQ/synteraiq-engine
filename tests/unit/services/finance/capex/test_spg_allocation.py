@@ -93,15 +93,10 @@ class TestSPGAllocation:
                 spg_service._budget_mutation_service = AsyncMock()
                 spg_service._budget_mutation_service.reserve_cross_util_allocation = AsyncMock()
 
-                # Mock workflow generator
-                with patch('core_platform.services.finance.capex.workflow.cross_util_workflow_generator.CrossUtilWorkflowGenerator') as mock_gen:
-                    mock_gen_instance = AsyncMock()
-                    mock_gen_instance.generate_donor_hod_steps = AsyncMock(return_value=[
-                        {"step_id": "donor_hod_1", "approver_name": "Test HOD", "department_id": str(dept_id), "amount": 300000}
-                    ])
-                    mock_gen.return_value = mock_gen_instance
+                # NOTE: Donor HOD steps are now generated dynamically by ApprovalMatrixStrategy at runtime
+                # No hardcoded generation needed - removed workflow generator mock
 
-                    # Execute
+                # Execute
                     result = await spg_service.allocate_from_any_department(
                         request_id=mock_request.id,
                         account_id=mock_request.account_id,
@@ -165,16 +160,10 @@ class TestSPGAllocation:
                 spg_service._budget_mutation_service = AsyncMock()
                 spg_service._budget_mutation_service.reserve_cross_util_allocation = AsyncMock()
 
-                # Mock workflow generator
-                with patch('core_platform.services.finance.capex.workflow.cross_util_workflow_generator.CrossUtilWorkflowGenerator') as mock_gen:
-                    mock_gen_instance = AsyncMock()
-                    mock_gen_instance.generate_donor_hod_steps = AsyncMock(return_value=[
-                        {"step_id": "donor_hod_1", "approver_name": "Dept 1 HOD", "department_id": str(dept1_id), "amount": 200000},
-                        {"step_id": "donor_hod_2", "approver_name": "Dept 2 HOD", "department_id": str(dept2_id), "amount": 300000}
-                    ])
-                    mock_gen.return_value = mock_gen_instance
+                # NOTE: Donor HOD steps are now generated dynamically by ApprovalMatrixStrategy at runtime
+                # No hardcoded generation needed - removed workflow generator mock
 
-                    # Execute - allocate from 2 different departments
+                # Execute - allocate from 2 different departments
                     result = await spg_service.allocate_from_any_department(
                         request_id=mock_request.id,
                         account_id=mock_request.account_id,
@@ -222,13 +211,10 @@ class TestSPGAllocation:
                 spg_service._budget_mutation_service = AsyncMock()
                 spg_service._budget_mutation_service.reserve_cross_util_allocation = AsyncMock()
 
-                # Mock workflow generator
-                with patch('core_platform.services.finance.capex.workflow.cross_util_workflow_generator.CrossUtilWorkflowGenerator') as mock_gen:
-                    mock_gen_instance = AsyncMock()
-                    mock_gen_instance.generate_donor_hod_steps = AsyncMock(return_value=[])
-                    mock_gen.return_value = mock_gen_instance
+                # NOTE: Donor HOD steps are now generated dynamically by ApprovalMatrixStrategy at runtime
+                # No hardcoded generation needed - removed workflow generator mock
 
-                    # Execute - allocate only 250K out of 500K requested
+                # Execute - allocate only 250K out of 500K requested
                     result = await spg_service.allocate_from_any_department(
                         request_id=mock_request.id,
                         account_id=mock_request.account_id,
@@ -312,13 +298,10 @@ class TestSPGAllocation:
                 spg_service._budget_mutation_service = AsyncMock()
                 spg_service._budget_mutation_service.reserve_cross_util_allocation = AsyncMock()
 
-                # Mock workflow generator
-                with patch('core_platform.services.finance.capex.workflow.cross_util_workflow_generator.CrossUtilWorkflowGenerator') as mock_gen:
-                    mock_gen_instance = AsyncMock()
-                    mock_gen_instance.generate_donor_hod_steps = AsyncMock(return_value=[])
-                    mock_gen.return_value = mock_gen_instance
+                # NOTE: Donor HOD steps are now generated dynamically by ApprovalMatrixStrategy at runtime
+                # No hardcoded generation needed - removed workflow generator mock
 
-                    # Execute - SPG adds 300K to existing 200K
+                # Execute - SPG adds 300K to existing 200K
                     result = await spg_service.allocate_from_any_department(
                         request_id=mock_request.id,
                         account_id=mock_request.account_id,

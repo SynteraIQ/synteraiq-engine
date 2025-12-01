@@ -665,6 +665,9 @@ class WorkflowQueryService(BaseService):
             # Convert entities to dicts for serialization using mappers
             workflow_run_dict = WorkflowRunMapper.to_dict(workflow_run)
 
+            # Cache for CrossUtilizationRequest (avoid reloading same request)
+            cross_util_cache = {}
+
             steps_dicts = []
             for step in steps:
                 # Get pre-computed permissions for this step
@@ -682,6 +685,39 @@ class WorkflowQueryService(BaseService):
                     precomputed_permissions=permissions,  # ✅ Pass pre-computed permissions
                     account_timezone=account_timezone  # ✅ Pass account timezone for datetime formatting
                 )
+
+                # Enrich cross-util steps with current_selections from CrossUtilizationRequest
+                if step_dict.get('context'):
+                    step_metadata = step_dict['context'].get('metadata')
+                    if step_metadata and isinstance(step_metadata, dict):
+                        cross_util_request_id = step_metadata.get('cross_util_request_id')
+
+                        if cross_util_request_id:
+                            logger.info(f"📦 Found cross_util_request_id={cross_util_request_id} in step {step.id}")
+
+                            # Load CrossUtilizationRequest (use cache to avoid reloading)
+                            if cross_util_request_id not in cross_util_cache:
+                                try:
+                                    from core_platform.repositories.finance.capex.budget.cross_utilization_request import CrossUtilizationRequestRepository
+                                    request_repo = CrossUtilizationRequestRepository(self.session)
+                                    cross_util_request = await request_repo.get_by_id(UUID(cross_util_request_id))
+                                    cross_util_cache[cross_util_request_id] = cross_util_request
+                                    if cross_util_request:
+                                        logger.info(f"✅ Loaded CrossUtilizationRequest {cross_util_request_id}")
+                                        logger.info(f"   current_selections exists: {cross_util_request.current_selections is not None}")
+                                except Exception as e:
+                                    logger.warning(f"Failed to load CrossUtilizationRequest {cross_util_request_id}: {e}")
+                                    cross_util_cache[cross_util_request_id] = None
+
+                            cross_util_request = cross_util_cache.get(cross_util_request_id)
+                            if cross_util_request:
+                                # Add current_selections to step metadata
+                                current_selections = []
+                                if cross_util_request.current_selections:
+                                    current_selections = cross_util_request.current_selections.get('selections', [])
+                                step_metadata['current_selections'] = current_selections
+                                logger.info(f"✅ Added {len(current_selections)} selections to step metadata")
+
                 steps_dicts.append(step_dict)
 
             return ServiceResult.success_result(

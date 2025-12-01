@@ -30,7 +30,6 @@ from core_platform.entities.workflow.steps import (
 from core_platform.exceptions import BusinessException, ResourceNotFoundException
 from core_platform.utils.logging import get_logger
 from core_platform.utils.currency_utils import format_currency, to_absolute
-from core_platform.services.finance.capex.budget import CrossUtilizationService
 from core_platform.repositories.core.account import AccountRepository
 from core_platform.constants import get_currency_unit
 from core_platform.constants.finance.capex_workflow import (
@@ -222,7 +221,8 @@ class CapExWorkflowResolutionService:
         approval_levels: List[Dict[str, Any]],
         proposal: CapExProposal,
         matrix: ApprovalMatrix,
-        is_cross_util: bool = False
+        is_cross_util: bool = False,
+        cross_util_request_id: Optional[UUID] = None
     ) -> List[Dict[str, Any]]:
         """
         Resolve approval steps from approval levels.
@@ -239,6 +239,7 @@ class CapExWorkflowResolutionService:
             proposal: CapEx proposal
             matrix: ApprovalMatrix entity (for metadata)
             is_cross_util: Whether this is for a cross-util proposal
+            cross_util_request_id: UUID of CrossUtilizationRequest (for cross-util proposals)
 
         Returns:
             List containing a mix of ApprovalStep and ApprovalChainStep dictionaries,
@@ -254,6 +255,19 @@ class CapExWorkflowResolutionService:
         """
         result_steps = []
 
+        # Build cross-util metadata for step enrichment
+        # These fields are needed by the UI to show "Approve & Allocate" dialog
+        cross_util_metadata = {}
+        if is_cross_util and cross_util_request_id:
+            cross_util_metadata = {
+                "is_cross_util_step": True,
+                "cross_util_request_id": str(cross_util_request_id),
+                "cross_util_type": proposal.cross_util_type or "internal",
+                "fiscal_year": proposal.fiscal_year,
+                "proposal_currency": proposal.currency or "LACS",
+                "amount_display_unit": proposal.currency or "LACS",
+            }
+
         # Preserve array order (UI uses array index for ordering, level field may not match)
         # Process each level individually - can create mix of ApprovalStep and ApprovalChainStep
         for idx, level_data in enumerate(approval_levels):
@@ -266,10 +280,75 @@ class CapExWorkflowResolutionService:
                 logger.info(f"   Level {idx + 1} (level {level_num}): Creating ApprovalChainStep with resolver '{resolver}'")
 
                 # Generate name for ApprovalChainStep (typically for "donors" resolver)
+                # Use same naming logic as ApprovalStep: explicit name > generated from role + resolver > fallback
                 chain_name = level_data.get('name')
                 if not chain_name:
-                    # Default name for dynamic approval chain
-                    chain_name = f"Approval Chain Level {level_num}"
+                    # Generate descriptive name from business role + resolver (same as ApprovalStep)
+                    role_id = level_data.get('business_role_id')
+                    role_code = level_data.get('business_role_code')
+
+                    if role_id:
+                        try:
+                            from uuid import UUID
+                            business_role = await self.business_role_repo.get_by_id(UUID(str(role_id)))
+
+                            if business_role and business_role.account_id == proposal.account_id:
+                                role_name = business_role.name or business_role.code or "Approver"
+
+                                # Generate name based on resolver (same pattern as ApprovalStep)
+                                if resolver == 'source':
+                                    chain_name = f"{role_name} (Requesting Department)"
+                                elif resolver == 'donors':
+                                    chain_name = f"{role_name} (Contributing Departments)"
+                                elif resolver == 'strategic':
+                                    chain_name = f"{role_name} (Strategic)"
+                                else:
+                                    chain_name = f"{role_name} Approval"
+                            else:
+                                # Fallback if role not found
+                                chain_name = f"Approval Chain Level {level_num}"
+                        except Exception as e:
+                            logger.warning(
+                                f"  ⚠️ Failed to lookup business role {role_id} for ApprovalChainStep name: {e} | "
+                                f"Using fallback name"
+                            )
+                            chain_name = f"Approval Chain Level {level_num}"
+                    elif role_code:
+                        # Use role code if available but role_id lookup failed
+                        if resolver == 'source':
+                            chain_name = f"{role_code} (Requesting Department)"
+                        elif resolver == 'donors':
+                            chain_name = f"{role_code} (Contributing Departments)"
+                        elif resolver == 'strategic':
+                            chain_name = f"{role_code} (Strategic)"
+                        else:
+                            chain_name = f"{role_code} Approval"
+                    else:
+                        # Final fallback if no role information available
+                        chain_name = f"Approval Chain Level {level_num}"
+
+                # Create assignment for the template
+                role_id = level_data.get('business_role_id')
+                role_code = level_data.get('business_role_code')
+                role_name = None
+
+                # Fetch role name from business role entity
+                if role_id:
+                    try:
+                        from uuid import UUID
+                        business_role = await self.business_role_repo.get_by_id(UUID(str(role_id)))
+                        if business_role and business_role.account_id == proposal.account_id:
+                            role_name = business_role.name
+                    except Exception as e:
+                        logger.warning(f"Failed to lookup business role {role_id}: {e}")
+
+                # Create BusinessRoleAssignment for the template
+                template_assignment = BusinessRoleAssignment(
+                    type="business_role",
+                    role_id=role_id,
+                    role_code=role_code or "APPROVER",
+                    role_name=role_name or role_code or "Approver"
+                )
 
                 chain_step = ApprovalChainStep(
                     id=STEP_ID_PATTERN_APPROVAL_CHAIN_LEVEL.format(level_num=level_num),
@@ -278,22 +357,27 @@ class CapExWorkflowResolutionService:
                     execution_type=EXECUTION_TYPE_SEQUENTIAL,
                     steps=[],  # Will be populated at runtime
                     strategy=STRATEGY_APPROVAL_MATRIX,
-                    expansion_config={
-                        "is_cross_util": is_cross_util,
-                        "resolver": resolver
-                    },
+                    assignment=template_assignment,  # Approval step template
+                    resolver=resolver,  # How to expand
+                    sla_hours=level_data.get('sla_hours', 72),
+                    allows_delegation=level_data.get('can_delegate', True),
+                    requires_comments=level_data.get('requires_comments', False),
+                    decision_type=level_data.get('approval_requirement') or 'any',
                     level=level_num,  # Use approval level number from matrix
                     sequence=idx + 1,  # Use index for sequence
                     metadata={
-                        "matrix_id": str(matrix.id),
+                        "matrix_id": str(matrix.id),  # For reference/audit
                         "matrix_name": matrix.name,
                         "level_num": level_num,
-                        "is_cross_util": is_cross_util,
                         "phase": "proposal_approval",
-                        "resolver": resolver,
                         "description": level_data.get('description'),
-                        "when": level_data.get('when'),
-                        "applies_to": level_data.get('applies_to')
+                        "when": level_data.get('when'),  # Condition string (e.g., "shortfall_exists")
+                        "applies_to": level_data.get('applies_to'),
+                        "conditional": bool(level_data.get('when') and level_data.get('when') != 'always'),
+                        # Cross-util metadata for UI (Approve & Allocate dialog)
+                        # 'donors' resolver: HODs cannot edit, they just approve/reject
+                        "can_edit_allocations": resolver in ('source', 'strategic'),
+                        **cross_util_metadata  # Spread is_cross_util_step, cross_util_request_id, etc.
                     }
                 )
 
@@ -376,20 +460,24 @@ class CapExWorkflowResolutionService:
                         sequence=idx + 1,  # Use index for sequence
                         # level_order: Omitted - uses default=1 from ApprovalStep (for parallel steps at same level, not needed here)
                         # decision_type: How multiple approvers make decisions ("any" = one approval suffices, "all" = all must approve)
-                        decision_type=level_data.get('approval_requirement') or 'any',  # Default to 'any' if None or missing
+                        decision_type=(level_data.get('approval_requirement') or 'any'),  # Default to 'any' if None or missing
                         sla_hours=level_data.get('sla_hours') or 72,  # Default to 72 if None or missing
                         allows_delegation=level_data.get('can_delegate', True),
 
                         # Optional metadata (preserve all level_data fields for runtime use)
                         metadata={
                             'is_parallel': is_parallel,
-                            'resolver': level_data.get('resolver'),  # For dynamic resolution
+                            'resolver': resolver,  # For dynamic resolution
                             'when': level_data.get('when'),  # Conditional execution
                             'strategy': strategy,  # Parallel execution config
                             'description': level_data.get('description'),  # Step description
                             'applies_to': level_data.get('applies_to'),  # Which approvals this applies to
                             # CRITICAL: Add department_id for permission resolution (used for "source" and "donors" resolvers)
                             'department_id': str(proposal.department_id) if proposal.department_id else None,
+                            # Cross-util metadata for UI (Approve & Allocate dialog)
+                            # 'source' and 'strategic' resolvers can edit allocations
+                            'can_edit_allocations': resolver in ('source', 'strategic'),
+                            **cross_util_metadata  # Spread is_cross_util_step, cross_util_request_id, etc.
                         }
                     )
 
@@ -487,7 +575,7 @@ class CapExWorkflowResolutionService:
         Create complete WorkflowDefinition entity for proposal.
 
         Simplified single method that:
-        1. Creates CrossUtilizationRequest if cross-util proposal
+        1. Loads existing CrossUtilizationRequest for cross-util proposal
         2. Matches approval matrix
         3. Creates trigger step
         4. Reads approval steps from matrix
@@ -514,43 +602,17 @@ class CapExWorkflowResolutionService:
         steps = []
         is_cross_util = proposal.is_cross_util
 
-        # Step 1: Create CrossUtilizationRequest if needed
+        # Step 1: Load existing CrossUtilizationRequest
         cross_util_request_id = None
         if is_cross_util:
-            cross_util_service = CrossUtilizationService(self.session)
-            budget_shortfall = proposal.budget_shortfall or Decimal('0')
-
-            logger.info(
-                f"📝 Creating CrossUtilizationRequest for proposal {proposal.id} | "
-                f"type={proposal.cross_util_type} | shortfall={budget_shortfall}"
-            )
-
-            requested_amount_absolute = to_absolute(proposal.amount, proposal.currency)
-            initiator_id = proposal.submitted_by or proposal.created_by
-
-            if not proposal.submitted_by:
-                logger.warning(
-                    f"⚠️ proposal.submitted_by is not set, using created_by as fallback | "
-                    f"proposal_id={proposal.id}"
+            if proposal.cross_util_request:
+                cross_util_request_id = proposal.cross_util_request.id
+                logger.info(f"✅ Loading existing CrossUtilizationRequest {cross_util_request_id} for proposal {proposal.id}")
+            else:
+                raise BusinessException(
+                    message=f"CrossUtilizationRequest not found for cross-util proposal {proposal.id}. "
+                            f"CrossUtilizationRequest must be created during proposal creation."
                 )
-
-            cross_util_request = await cross_util_service.create_request(
-                account_id=proposal.account_id,
-                workspace_id=proposal.workspace_id,
-                playbook_id=proposal.playbook_id,
-                triggering_entity_type='CapExProposal',
-                triggering_entity_id=proposal.id,
-                requesting_entity_type='Department',
-                requesting_entity_id=proposal.department_id,
-                fiscal_year=proposal.fiscal_year,
-                request_type=proposal.cross_util_type,
-                requested_amount=requested_amount_absolute,
-                justification=proposal.justification or f"Budget shortfall for proposal {proposal.proposal_no}",
-                initiated_by=initiator_id,
-                requesting_department_id=proposal.department_id
-            )
-            cross_util_request_id = cross_util_request.id
-            logger.info(f"✅ Created CrossUtilizationRequest {cross_util_request_id}")
 
         # Step 2: Match approval matrix
         logger.info(f"🔍 Matching approval matrix...")
@@ -627,7 +689,8 @@ class CapExWorkflowResolutionService:
             approval_levels=matrix.approval_levels,
             proposal=proposal,
             matrix=matrix,
-            is_cross_util=is_cross_util
+            is_cross_util=is_cross_util,
+            cross_util_request_id=cross_util_request_id
         )
 
         steps.extend(approval_steps)

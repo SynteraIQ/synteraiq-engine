@@ -28,7 +28,6 @@ from core_platform.repositories.core.user import UserRepository
 from core_platform.repositories.core.business_role import BusinessRoleRepository
 from core_platform.repositories.finance.capex.approval.approval_matrix_repository import ApprovalMatrixRepository
 
-from .cross_util_metadata_enricher import enrich_steps_with_cross_util_metadata
 from core_platform.utils.currency_utils import normalize_unit, to_display
 from core_platform.constants.finance.capex_workflow import STEP_ID_CROSS_UTIL_APPROVAL_CHAIN
 
@@ -819,41 +818,6 @@ class WorkflowSubmissionService(BaseService):
                 code="NO_WORKFLOW_STEPS"
             )
 
-        # Enrich direct ApprovalStep instances with cross-util metadata (if applicable)
-        # Note: ApprovalChainStep instances are enriched in _expand_approval_chain_step
-        if proposal.is_cross_util and isinstance(workflow_def.definition, dict):
-            workflow_dict = workflow_def.definition
-            matrix_id = workflow_dict.get('matrix_id')
-
-            if matrix_id:
-                try:
-                    from core_platform.repositories.finance.capex.approval.approval_matrix_repository import ApprovalMatrixRepository
-                    matrix_repo = ApprovalMatrixRepository(self.session)
-                    matrix = await matrix_repo.get_by_id(UUID(matrix_id))
-
-                    if matrix and matrix.approval_levels:
-                        # Get cross_util_request_id if available
-                        cross_util_request_id = None
-                        if proposal.cross_util_request:
-                            cross_util_request_id = str(proposal.cross_util_request.id)
-
-                        # Enrich only direct ApprovalStep instances (not ApprovalChainStep)
-                        direct_approval_steps = [
-                            step for step in workflow_steps
-                            if step.get('type') == 'approval' and step.get('id') != STEP_ID_CROSS_UTIL_APPROVAL_CHAIN
-                        ]
-
-                        if direct_approval_steps:
-                            enrich_steps_with_cross_util_metadata(
-                                direct_approval_steps,
-                                proposal,
-                                matrix.approval_levels,
-                                cross_util_request_id
-                            )
-                            logger.info(f"  ✓ Enriched {len(direct_approval_steps)} direct approval step(s) with cross-util metadata")
-                except Exception as e:
-                    logger.warning(f"  ⚠️ Failed to enrich steps with cross-util metadata: {e}")
-
         logger.info(f"  Creating {len(workflow_steps)} StepRun entities...")
 
         # ✅ PERFORMANCE OPTIMIZATION: Batch fetch users for all roles upfront (eliminates N+1 query)
@@ -1127,6 +1091,19 @@ class WorkflowSubmissionService(BaseService):
                 'name': step_name,  # Ensure name is always a valid string (overrides any None value from step dict)
                 'resolved_assignees': resolved_assignees or []
             }
+
+            # For approval_chain steps, ensure strategy and resolver are preserved in context
+            # This is needed for runtime expansion by the Temporal workflow executor
+            if step_type == 'approval_chain':
+                if 'strategy' not in step_context and 'strategy' in step:
+                    step_context['strategy'] = step.get('strategy')
+                if 'resolver' not in step_context and 'resolver' in step:
+                    step_context['resolver'] = step.get('resolver')
+                logger.debug(
+                    f"  📋 Approval chain step context includes: "
+                    f"strategy={step_context.get('strategy')}, "
+                    f"resolver={step_context.get('resolver')}"
+                )
 
             # CRITICAL: For approval steps, ensure 'level' and 'level_order' are set (optional fields but provide defaults for better UX)
             if step_type == 'approval':

@@ -99,6 +99,7 @@ class ApprovalLevel(TypedDict, total=False):
     # SLA & Delegation
     sla_hours: int
     can_delegate: bool
+    requires_comments: bool
 
     # Approver Resolution
     resolver: str  # "source", "donors", "strategic"

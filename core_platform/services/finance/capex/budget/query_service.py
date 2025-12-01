@@ -584,13 +584,21 @@ class BudgetQueryService(BaseService):
             shortfall = max(Decimal("0"), amount - available_budget)
             has_sufficient = shortfall == 0
 
+            # Format display values using backend formatter (no UI formatting needed)
+            required_display = format_number(float(amount), "indian")
+            available_display = format_number(float(available_budget), "indian")
+            shortfall_display = format_number(float(shortfall), "indian")
+
             return ServiceResult.success_result(
                 message="Budget check completed",
                 data={
                     "has_sufficient": has_sufficient,
                     "required": float(amount),
+                    "required_display": required_display,
                     "available": float(available_budget),
+                    "available_display": available_display,
                     "shortfall": float(shortfall),
+                    "shortfall_display": shortfall_display,
                     "fiscal_year": fiscal_year,
                     "department_id": str(department_id),
                 },
@@ -731,13 +739,13 @@ class BudgetQueryService(BaseService):
     ) -> ServiceResult:
         """
         Find AOPProjectYear by project ID and fiscal year.
-        
+
         This is the source of truth for budgeted proposals.
-        
+
         Args:
             aop_project_id: AOP Project ID
             fiscal_year: Fiscal year
-            
+
         Returns:
             ServiceResult with AOPProjectYear data or error
         """
@@ -746,7 +754,7 @@ class BudgetQueryService(BaseService):
                 project_id=aop_project_id,
                 fiscal_year=fiscal_year,
             )
-            
+
             if not aop_year:
                 return ServiceResult.not_found_result(
                     message=f"AOPProjectYear not found for project {aop_project_id} and fiscal year {fiscal_year}",
@@ -755,7 +763,7 @@ class BudgetQueryService(BaseService):
                         "fiscal_year": fiscal_year,
                     }
                 )
-            
+
             return ServiceResult.success_result(
                 message="AOPProjectYear retrieved successfully",
                 data={
@@ -770,7 +778,7 @@ class BudgetQueryService(BaseService):
                     "estimate": float(aop_year.estimate or 0),
                 }
             )
-            
+
         except Exception as exc:
             logger.error(f"Failed to find AOPProjectYear: {exc}", exc_info=True)
             return ServiceResult.error_result(

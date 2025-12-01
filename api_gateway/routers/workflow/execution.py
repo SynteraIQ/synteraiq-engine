@@ -353,6 +353,7 @@ async def execute_step_action(
     # Add action-specific parameters
     if request.action == "approve":
         kwargs["comment"] = action_comment
+        kwargs["project_selections"] = request.project_selections  # For cross-utilization approvals
     elif request.action in ["reject", "hold"]:
         kwargs["reason"] = action_comment
     elif request.action == "release":

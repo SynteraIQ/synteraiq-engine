@@ -7,7 +7,7 @@ Response serialization uses mappers (WorkflowRunMapper, StepRunMapper) for
 display formatting, while request contracts handle validation.
 """
 
-from typing import Literal, Optional
+from typing import Literal, Optional, List, Dict, Any
 from pydantic import BaseModel, Field, ConfigDict
 
 from api_gateway.contracts.v1.base import BaseRequest, BaseResponse
@@ -54,12 +54,24 @@ class WorkflowStepActionRequest(BaseRequest):
         description="Optional reason for the action (used for reject/hold, alias for comment)"
     )
 
+    project_selections: Optional[List[Dict[str, Any]]] = Field(
+        None,
+        description="Project selections for cross-utilization approvals (e.g., [{\"project_id\": \"uuid\", \"project_name\": \"Project A\", \"amount\": 5.0}])"
+    )
+
     model_config = ConfigDict(
         json_schema_extra={
             "examples": [
                 {
                     "action": "approve",
                     "comment": "Approved - looks good"
+                },
+                {
+                    "action": "approve",
+                    "comment": "Approved with project allocations",
+                    "project_selections": [
+                        {"project_id": "550e8400-e29b-41d4-a716-446655440000", "project_name": "HR IT System", "amount": 5.0}
+                    ]
                 },
                 {
                     "action": "reject",

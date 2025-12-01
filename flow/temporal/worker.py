@@ -54,6 +54,9 @@ from flow.temporal.activities.workflow_tracking import (
     update_step_status_activity,
     initialize_step_runs_activity
 )
+from flow.temporal.activities.capex_activities import (
+    save_cross_util_allocations
+)
 from flow.temporal.models import WorkerConfig
 
 logger = logging.getLogger(__name__)
@@ -167,6 +170,8 @@ class WorkflowWorker:
                 update_approval_request_activity,
                 # Cleanup
                 cleanup_workflow_resources_activity,
+                # CapEx-specific activities
+                save_cross_util_allocations,
             ],
             max_concurrent_activities=self.max_concurrent_activities,
             max_concurrent_workflow_tasks=self.max_concurrent_workflows,

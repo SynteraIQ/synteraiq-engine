@@ -11,6 +11,8 @@ from .capex_approval_history import CapExApprovalHistory
 from .approval_threshold import ApprovalThreshold  # DEPRECATED - use ApprovalMatrix instead
 from .approval_matrix import ApprovalMatrix, ApprovalLevel, ApprovalConditions
 from .budget_movement import CapExBudgetMovement
+from .cross_utilization_allocation import CrossUtilizationAllocation
+from .cross_utilization_request import CrossUtilizationRequest
 
 __all__ = [
     "AOPProject",
@@ -25,4 +27,6 @@ __all__ = [
     "ApprovalLevel",
     "ApprovalConditions",
     "CapExBudgetMovement",
+    "CrossUtilizationAllocation",
+    "CrossUtilizationRequest",
 ]

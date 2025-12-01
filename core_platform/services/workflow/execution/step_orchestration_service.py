@@ -17,7 +17,7 @@ DATABASE UPDATES:
 - This ensures consistency and recoverability
 """
 
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from uuid import UUID
 from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -175,6 +175,7 @@ class WorkflowStepOrchestrationService:
         step_id: str,
         user_id: UUID,
         comment: Optional[str] = None,
+        project_selections: Optional[List[Dict[str, Any]]] = None,
         account_id: Optional[UUID] = None,
         workspace_id: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
@@ -195,6 +196,7 @@ class WorkflowStepOrchestrationService:
             step_id: Step ID to approve (explicit!)
             user_id: User making the approval
             comment: Optional approval comment
+            project_selections: Optional project selections for cross-utilization approvals
             account_id: Account ID (for RBAC)
             workspace_id: Workspace ID (for RBAC)
 
@@ -286,6 +288,11 @@ class WorkflowStepOrchestrationService:
                 "comment": comment,
                 "timestamp": datetime.utcnow().isoformat()
             }
+
+            # Add project_selections if provided (for cross-utilization approvals)
+            if project_selections:
+                signal_data["project_selections"] = project_selections
+                logger.info(f"💰 Including {len(project_selections)} project selections in approval signal")
 
             try:
                 # Use the temporal_workflow_id from database (already retrieved above)
