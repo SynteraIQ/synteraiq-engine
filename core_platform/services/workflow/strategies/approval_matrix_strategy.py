@@ -217,7 +217,7 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         extra_metadata: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
-        Build metadata for expanded ApprovalStep, inheriting conditional logic from template.
+        Build metadata for expanded ApprovalStep, inheriting conditional logic and cross-util fields from template.
 
         Args:
             template: ApprovalChainStep template
@@ -226,14 +226,27 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
             extra_metadata: Resolver-specific metadata (department_id, etc.)
 
         Returns:
-            Complete metadata dict with conditional fields
+            Complete metadata dict with conditional and cross-util fields
         """
+        # Inherit cross-util and conditional metadata from template
+        template_metadata = template.metadata or {}
+        
         metadata = {
             'resolver': resolver,
             'amount': float(amount),
             # Inherit conditional logic from template (configuration-driven)
-            'conditional': template.metadata.get('conditional', False),
-            'when': template.metadata.get('when'),
+            'conditional': template_metadata.get('conditional', False),
+            'when': template_metadata.get('when'),
+            # Inherit cross-util metadata from template (for UI Approve & Allocate dialog)
+            'is_cross_util_step': template_metadata.get('is_cross_util_step', False),
+            'cross_util_request_id': template_metadata.get('cross_util_request_id'),
+            'cross_util_type': template_metadata.get('cross_util_type'),
+            'fiscal_year': template_metadata.get('fiscal_year'),
+            'proposal_currency': template_metadata.get('proposal_currency'),
+            'amount_display_unit': template_metadata.get('amount_display_unit'),
+            # 'donors' resolver: HODs cannot edit, they just approve/reject
+            # 'source' and 'strategic': Can edit allocations
+            'can_edit_allocations': resolver in ('source', 'strategic'),
         }
 
         if extra_metadata:

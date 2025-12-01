@@ -221,7 +221,8 @@ class CapExWorkflowResolutionService:
         approval_levels: List[Dict[str, Any]],
         proposal: CapExProposal,
         matrix: ApprovalMatrix,
-        is_cross_util: bool = False
+        is_cross_util: bool = False,
+        cross_util_request_id: Optional[UUID] = None
     ) -> List[Dict[str, Any]]:
         """
         Resolve approval steps from approval levels.
@@ -238,6 +239,7 @@ class CapExWorkflowResolutionService:
             proposal: CapEx proposal
             matrix: ApprovalMatrix entity (for metadata)
             is_cross_util: Whether this is for a cross-util proposal
+            cross_util_request_id: UUID of CrossUtilizationRequest (for cross-util proposals)
 
         Returns:
             List containing a mix of ApprovalStep and ApprovalChainStep dictionaries,
@@ -252,6 +254,19 @@ class CapExWorkflowResolutionService:
             - Each approval level produces exactly ONE step (either ApprovalStep or ApprovalChainStep)
         """
         result_steps = []
+
+        # Build cross-util metadata for step enrichment
+        # These fields are needed by the UI to show "Approve & Allocate" dialog
+        cross_util_metadata = {}
+        if is_cross_util and cross_util_request_id:
+            cross_util_metadata = {
+                "is_cross_util_step": True,
+                "cross_util_request_id": str(cross_util_request_id),
+                "cross_util_type": proposal.cross_util_type or "internal",
+                "fiscal_year": proposal.fiscal_year,
+                "proposal_currency": proposal.currency or "LACS",
+                "amount_display_unit": proposal.currency or "LACS",
+            }
 
         # Preserve array order (UI uses array index for ordering, level field may not match)
         # Process each level individually - can create mix of ApprovalStep and ApprovalChainStep
@@ -358,7 +373,11 @@ class CapExWorkflowResolutionService:
                         "description": level_data.get('description'),
                         "when": level_data.get('when'),  # Condition string (e.g., "shortfall_exists")
                         "applies_to": level_data.get('applies_to'),
-                        "conditional": bool(level_data.get('when') and level_data.get('when') != 'always')  # NEW: Flag for conditional execution
+                        "conditional": bool(level_data.get('when') and level_data.get('when') != 'always'),
+                        # Cross-util metadata for UI (Approve & Allocate dialog)
+                        # 'donors' resolver: HODs cannot edit, they just approve/reject
+                        "can_edit_allocations": resolver in ('source', 'strategic'),
+                        **cross_util_metadata  # Spread is_cross_util_step, cross_util_request_id, etc.
                     }
                 )
 
@@ -448,13 +467,17 @@ class CapExWorkflowResolutionService:
                         # Optional metadata (preserve all level_data fields for runtime use)
                         metadata={
                             'is_parallel': is_parallel,
-                            'resolver': level_data.get('resolver'),  # For dynamic resolution
+                            'resolver': resolver,  # For dynamic resolution
                             'when': level_data.get('when'),  # Conditional execution
                             'strategy': strategy,  # Parallel execution config
                             'description': level_data.get('description'),  # Step description
                             'applies_to': level_data.get('applies_to'),  # Which approvals this applies to
                             # CRITICAL: Add department_id for permission resolution (used for "source" and "donors" resolvers)
                             'department_id': str(proposal.department_id) if proposal.department_id else None,
+                            # Cross-util metadata for UI (Approve & Allocate dialog)
+                            # 'source' and 'strategic' resolvers can edit allocations
+                            'can_edit_allocations': resolver in ('source', 'strategic'),
+                            **cross_util_metadata  # Spread is_cross_util_step, cross_util_request_id, etc.
                         }
                     )
 
@@ -666,7 +689,8 @@ class CapExWorkflowResolutionService:
             approval_levels=matrix.approval_levels,
             proposal=proposal,
             matrix=matrix,
-            is_cross_util=is_cross_util
+            is_cross_util=is_cross_util,
+            cross_util_request_id=cross_util_request_id
         )
 
         steps.extend(approval_steps)
