@@ -148,6 +148,7 @@ class StepRunMapper(BaseDisplayMapper):
             'step_definition_id': step_run.step_definition_id,  # Logical step ID from workflow definition (e.g., "approval_level_1")
             'step_name': step_run.step_name,
             'step_type': step_run.step_type,
+            'parent_group_id': step_run.parent_group_id,  # Parent approval_chain ID (for nested execution UI grouping)
             'status': normalized_status,
             'status_raw': step_run.status,
             'status_display': status_display,

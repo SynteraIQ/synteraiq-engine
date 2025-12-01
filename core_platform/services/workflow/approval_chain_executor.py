@@ -129,7 +129,8 @@ class ApprovalChainExecutor:
 
         # Create step_run entities for each expanded step
         expanded_step_runs = []
-        base_sequence = approval_chain_step_definition.sequence if approval_chain_step_definition.sequence else 2
+        # ✅ Child steps should use parent's sequence (they're nested, not sequential in main workflow)
+        parent_sequence = approval_chain_step_definition.sequence if approval_chain_step_definition.sequence else 2
 
         for idx, approval_config in enumerate(expanded_configs):
             # Create step context (flattened structure - no config/data wrappers)
@@ -167,7 +168,7 @@ class ApprovalChainExecutor:
                 step_name=approval_config.name,
                 step_type="approval",
                 status="pending",
-                sequence=base_sequence + idx + 1,  # Increment sequence for each expanded step
+                sequence=parent_sequence,  # ✅ Use parent's sequence (child steps are nested, not sequential)
                 context=step_context,
                 workspace_id=workspace_id,
                 account_id=account_id,  # Required NOT NULL field

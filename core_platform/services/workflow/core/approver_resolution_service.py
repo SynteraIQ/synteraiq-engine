@@ -95,28 +95,17 @@ class ApproverResolutionService:
                     f"Department scope role '{business_role.code}' requires department context"
                 )
 
-            # Step 1: Try explicit department assignment
-            role_maps = await self.role_map_repo.find_by_role_and_department(
+            # ✅ Simple logic: User is part of department AND has business role HOD
+            role_maps = await self.role_map_repo.find_members_with_business_role_in_department(
                 business_role_id=business_role_id,
-                department_id=department_id
+                department_id=department_id,
+                account_id=account_id
             )
 
-            # Step 2: If no explicit assignment, try inference from department membership + business role
-            if not role_maps:
+            if role_maps:
                 logger.info(
-                    f"🔍 No explicit {business_role.code} assignment for department {department_id}, "
-                    f"trying inference from department membership..."
+                    f"✅ Found {len(role_maps)} {business_role.code}(s) via department membership + business role"
                 )
-                role_maps = await self.role_map_repo.find_members_with_business_role_in_department(
-                    business_role_id=business_role_id,
-                    department_id=department_id,
-                    account_id=account_id
-                )
-
-                if role_maps:
-                    logger.info(
-                        f"✅ Inferred {len(role_maps)} {business_role.code}(s) from department membership + business role"
-                    )
 
             context_name = f"department {department_id}"
 

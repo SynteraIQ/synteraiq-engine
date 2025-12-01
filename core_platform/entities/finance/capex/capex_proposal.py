@@ -89,7 +89,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         # Check constraints for data integrity
         CheckConstraint('amount > 0', name='ck_capex_positive_amount'),
         CheckConstraint(
-            "status IN ('draft', 'pending_approval', 'approved', 'rejected', 'on_hold', 'cancelled', 'withdrawn')",
+            "status IN ('draft', 'pending_approval', 'approved', 'rejected', 'on_hold', 'cancelled', 'withdrawn', 'failed')",
             name='ck_capex_valid_status'
         ),
         CheckConstraint(

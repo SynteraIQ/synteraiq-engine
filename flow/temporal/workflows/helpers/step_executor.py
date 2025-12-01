@@ -20,37 +20,44 @@ def _evaluate_condition(condition: str, context: Dict[str, Any], entity_type: st
     """
     Evaluate a workflow condition against context data.
 
-    Delegates to entity-specific condition evaluators from EntityConfigRegistry.
-    Falls back to built-in generic conditions if entity-specific evaluation fails.
+    Uses generic built-in conditions only (no SQLAlchemy imports allowed in workflow sandbox).
+    Entity-specific condition evaluation should be done in activities if needed.
 
     Args:
         condition: Condition name to evaluate
         context: Workflow context data
-        entity_type: Optional entity type for entity-specific condition evaluation
+        entity_type: Optional entity type (for logging only, not used in evaluation)
 
     Returns:
         True if condition is met, False otherwise
     """
-    # Try entity-specific condition evaluator first
-    if entity_type:
-        try:
-            from core_platform.services.workflow.entity_config_registry import get_entity_config_registry
-            registry = get_entity_config_registry()
-            config = registry.get_config(entity_type)
-            return config.evaluate_condition(condition, context)
-        except (ValueError, KeyError) as e:
-            # Entity type not registered or condition not found
-            # Fall through to generic conditions
-            workflow.logger.debug(
-                f"Entity-specific condition evaluation failed for entity_type='{entity_type}', "
-                f"condition='{condition}': {e}. Trying generic conditions."
-            )
-
-    # Generic built-in conditions
+    # Generic built-in conditions (no SQLAlchemy imports)
     if condition == "always":
         return True
     elif condition == "never":
         return False
+    elif condition == "shortfall_exists":
+        # Check if shortfall exists in context
+        # Can be in multiple places: context.remaining_shortfall, context.shortfall, etc.
+        remaining_shortfall = context.get("remaining_shortfall", 0)
+        shortfall = context.get("shortfall", 0)
+        shortfall_amount = context.get("shortfall_amount", 0)
+
+        # Check if any shortfall value is > 0
+        has_shortfall = (
+            (isinstance(remaining_shortfall, (int, float)) and remaining_shortfall > 0) or
+            (isinstance(shortfall, (int, float)) and shortfall > 0) or
+            (isinstance(shortfall_amount, (int, float)) and shortfall_amount > 0)
+        )
+
+        workflow.logger.debug(
+            f"Evaluating 'shortfall_exists' condition: "
+            f"remaining_shortfall={remaining_shortfall}, "
+            f"shortfall={shortfall}, "
+            f"shortfall_amount={shortfall_amount}, "
+            f"result={has_shortfall}"
+        )
+        return has_shortfall
     else:
         # Unknown condition - log warning and default to True (execute)
         workflow.logger.warning(

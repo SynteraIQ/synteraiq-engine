@@ -129,6 +129,7 @@ class WorkflowMapper:
                 "step_name": step.get("step_name"),
                 "step_type": step.get("step_type"),
                 "status": step.get("status"),
+                "parent_group_id": step.get("parent_group_id"),  # Parent approval_chain ID (for nested execution UI grouping)
                 "context": context,
                 "metadata": metadata,  # Expose context.metadata at root level for frontend
                 "result": step.get("result", {}),
@@ -151,6 +152,7 @@ class WorkflowMapper:
                 "step_name": step.step_name if hasattr(step, 'step_name') else None,
                 "step_type": step.step_type if hasattr(step, 'step_type') else None,
                 "status": step.status if hasattr(step, 'status') else None,
+                "parent_group_id": step.parent_group_id if hasattr(step, 'parent_group_id') else None,  # Parent approval_chain ID (for nested execution UI grouping)
                 "context": context,
                 "metadata": metadata,  # Expose context.metadata at root level for frontend
                 "result": step.result if hasattr(step, 'result') else {},

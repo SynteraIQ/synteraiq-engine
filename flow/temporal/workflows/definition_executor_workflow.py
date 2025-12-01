@@ -205,23 +205,33 @@ class DefinitionExecutorWorkflow:
                 )
             )
 
-            step_runs = step_runs_result.get("step_runs", [])
+            all_step_runs = step_runs_result.get("step_runs", [])
+
+            # Filter out child steps (those with parent_group_id) - they are executed in nested mode
+            step_runs = [
+                sr for sr in all_step_runs
+                if not sr.get("parent_group_id")  # Only top-level steps (no parent)
+            ]
+
             workflow.logger.info(
-                f"✅ Loaded {len(step_runs)} step_runs from database",
+                f"✅ Loaded {len(all_step_runs)} total step_runs from database, "
+                f"{len(step_runs)} top-level steps (filtered out {len(all_step_runs) - len(step_runs)} child steps)",
                 extra={
                     "workflow_run_id": str(self.workflow_run_id),
-                    "step_count": len(step_runs)
+                    "total_step_count": len(all_step_runs),
+                    "top_level_step_count": len(step_runs),
+                    "child_step_count": len(all_step_runs) - len(step_runs)
                 }
             )
 
             if not step_runs:
                 raise ValueError(
-                    f"No step_runs found for workflow_run_id {self.workflow_run_id}. "
+                    f"No top-level step_runs found for workflow_run_id {self.workflow_run_id}. "
                     f"Step_runs should have been created at submission time."
                 )
 
             # Execute step_runs in sequence (already ordered by sequence from database)
-            # Use while loop instead of for loop to handle dynamic StepRun insertion after expansion
+            # Only top-level steps are processed here - children are executed in nested mode
             index = 0
             while index < len(step_runs):
                 step_run_data = step_runs[index]
@@ -271,73 +281,10 @@ class DefinitionExecutorWorkflow:
                 workflow.logger.info(f"  ➡️  Executing step: {step_name}")
                 await self._execute_step_run(step_run_data, input)
 
-                # After execution, check if this was an approval_chain step that expanded
-                # If so, reload StepRuns to pick up newly created child StepRuns
-                if step_type == "approval_chain":
-                    workflow.logger.info(
-                        f"  🔄 Approval chain step executed - reloading StepRuns to check for expanded children"
-                    )
-
-                    # Reload StepRuns from database to get newly created child StepRuns
-                    step_runs_result = await workflow.execute_activity(
-                        "get_step_runs_for_workflow_run",
-                        args=[{
-                            "workflow_run_id": str(self.workflow_run_id)
-                        }],
-                        task_queue=ACTIVITY_TASK_QUEUE,
-                        start_to_close_timeout=timedelta(seconds=30),
-                        retry_policy=RetryPolicy(
-                            initial_interval=timedelta(seconds=2),
-                            maximum_interval=timedelta(seconds=10),
-                            backoff_coefficient=2.0,
-                            maximum_attempts=5
-                        )
-                    )
-
-                    updated_step_runs = step_runs_result.get("step_runs", [])
-
-                    # Find child StepRuns that were just created (by parent_group_id)
-                    child_step_runs = [
-                        sr for sr in updated_step_runs
-                        if sr.get("parent_group_id") == step_definition_id
-                        and sr.get("step_definition_id") not in [s.get("step_definition_id") for s in step_runs]
-                    ]
-
-                    if child_step_runs:
-                        # Sort child StepRuns by sequence
-                        child_step_runs.sort(key=lambda x: x.get("sequence", 0))
-
-                        workflow.logger.info(
-                            f"  ✅ Found {len(child_step_runs)} child StepRun(s) created by expansion",
-                            extra={
-                                "parent_step_id": step_definition_id,
-                                "child_count": len(child_step_runs),
-                                "child_step_ids": [sr.get("step_definition_id") for sr in child_step_runs]
-                            }
-                        )
-
-                        # Insert child StepRuns into the current execution queue right after parent
-                        # Insert them in reverse order so they execute in sequence order
-                        for child_step_run in reversed(child_step_runs):
-                            step_runs.insert(index + 1, child_step_run)
-
-                        workflow.logger.info(
-                            f"  ✅ Inserted {len(child_step_runs)} child StepRun(s) into execution queue at position {index + 1}"
-                        )
-
-                    # Update step_runs list to include all StepRuns (for sequence tracking)
-                    step_runs = updated_step_runs
-                    # Re-index to continue from current position
-                    # Find current step_run in updated list
-                    current_index = next(
-                        (i for i, sr in enumerate(step_runs) if sr.get("step_definition_id") == step_definition_id),
-                        index
-                    )
-                    index = current_index + 1
-
-                else:
-                    # Normal step - just move to next
-                    index += 1
+                # After execution, move to next step
+                # NOTE: approval_chain handling is now done in _execute_step()
+                # Children are executed in nested mode, not inserted into main queue
+                index += 1
 
             # Mark as completed (if not cancelled)
             if not self._is_cancelled:
@@ -544,6 +491,156 @@ class DefinitionExecutorWorkflow:
         step = Step.from_dict(step_config)
         await self._execute_step(step, workflow_input)
 
+    async def _execute_approval_chain_children(
+        self,
+        parent_step: Step,
+        workflow_input: WorkflowInput
+    ) -> None:
+        """
+        Execute all child steps within an approval_chain container.
+
+        Children are executed in nested mode - not added to main queue.
+        Parent completes only after all children finish.
+
+        Args:
+            parent_step: The approval_chain step (parent container)
+            workflow_input: Original workflow input
+        """
+        workflow.logger.info(
+            f"🔗 Entering nested execution for approval_chain: {parent_step.name}",
+            extra={
+                "parent_step_id": parent_step.id,
+                "parent_step_name": parent_step.name
+            }
+        )
+
+        # Load child StepRuns from database
+        step_runs_result = await workflow.execute_activity(
+            "get_step_runs_for_workflow_run",
+            args=[{
+                "workflow_run_id": str(self.workflow_run_id)
+            }],
+            task_queue=ACTIVITY_TASK_QUEUE,
+            start_to_close_timeout=timedelta(seconds=30),
+            retry_policy=RetryPolicy(
+                initial_interval=timedelta(seconds=2),
+                maximum_interval=timedelta(seconds=10),
+                backoff_coefficient=2.0,
+                maximum_attempts=5
+            )
+        )
+
+        all_step_runs = step_runs_result.get("step_runs", [])
+
+        # Find children by parent_group_id (match parent step.id)
+        child_step_runs = [
+            sr for sr in all_step_runs
+            if sr.get("parent_group_id") == parent_step.id
+        ]
+
+        if not child_step_runs:
+            workflow.logger.warning(
+                f"⚠️ No child steps found for approval_chain {parent_step.id}",
+                extra={"parent_step_id": parent_step.id}
+            )
+            return
+
+        # Sort by sequence
+        child_step_runs.sort(key=lambda x: x.get("sequence", 0))
+
+        workflow.logger.info(
+            f"✅ Found {len(child_step_runs)} child step(s) to execute within container",
+            extra={
+                "parent_step_id": parent_step.id,
+                "child_count": len(child_step_runs),
+                "child_step_ids": [sr.get("step_definition_id") for sr in child_step_runs]
+            }
+        )
+
+        # Execute each child step sequentially
+        for child_step_run in child_step_runs:
+            child_step_id = child_step_run.get("step_definition_id")
+            child_status = child_step_run.get("status")
+            child_name = child_step_run.get("step_name", "Unknown")
+
+            # Skip if already completed/failed
+            if child_status in ["completed", "failed", "skipped", "approved", "rejected"]:
+                workflow.logger.info(
+                    f"  ⏭️ Skipping child step (status: {child_status}): {child_name}",
+                    extra={
+                        "child_step_id": child_step_id,
+                        "child_status": child_status
+                    }
+                )
+                continue
+
+            # Execute child step
+            workflow.logger.info(
+                f"  ➡️ Executing child step: {child_name}",
+                extra={
+                    "parent_step_id": parent_step.id,
+                    "child_step_id": child_step_id,
+                    "child_name": child_name
+                }
+            )
+
+            try:
+                await self._execute_step_run(child_step_run, workflow_input)
+
+                # Reload to get updated status
+                updated_result = await workflow.execute_activity(
+                    "get_step_runs_for_workflow_run",
+                    args=[{"workflow_run_id": str(self.workflow_run_id)}],
+                    task_queue=ACTIVITY_TASK_QUEUE,
+                    start_to_close_timeout=timedelta(seconds=10)
+                )
+
+                updated_runs = updated_result.get("step_runs", [])
+                updated_child = next(
+                    (sr for sr in updated_runs if sr.get("step_definition_id") == child_step_id),
+                    None
+                )
+
+                if updated_child:
+                    final_status = updated_child.get("status")
+                    if final_status == "failed":
+                        workflow.logger.error(
+                            f"❌ Child step failed: {child_name}",
+                            extra={
+                                "child_step_id": child_step_id,
+                                "parent_step_id": parent_step.id
+                            }
+                        )
+                        # Continue to next child (can be made configurable to fail entire chain)
+                    elif final_status in ["completed", "approved"]:
+                        workflow.logger.info(
+                            f"✅ Child step completed: {child_name}",
+                            extra={
+                                "child_step_id": child_step_id,
+                                "child_status": final_status
+                            }
+                        )
+            except Exception as e:
+                workflow.logger.error(
+                    f"❌ Error executing child step {child_name}: {e}",
+                    exc_info=True,
+                    extra={
+                        "child_step_id": child_step_id,
+                        "parent_step_id": parent_step.id,
+                        "error": str(e)
+                    }
+                )
+                # Continue to next child (can be made configurable)
+
+        workflow.logger.info(
+            f"✅ All children of approval_chain {parent_step.id} processed",
+            extra={
+                "parent_step_id": parent_step.id,
+                "parent_step_name": parent_step.name,
+                "total_children": len(child_step_runs)
+            }
+        )
+
     # ═══════════════════════════════════════════════════════════════════════════
     # STEP EXECUTION: Individual Step Processing (Regular, Approval, Conditional)
     # ═══════════════════════════════════════════════════════════════════════════
@@ -628,8 +725,33 @@ class DefinitionExecutorWorkflow:
                 }
             )
 
-            # Mark approval_chain step as completed (it's a logical container)
-            # The child steps will be executed by the main workflow loop after reload
+            # Mark approval_chain step as running (waiting for children to complete)
+            await self._update_step_status(
+                step_id=step.id,
+                status="running",
+                started_at=workflow.now().replace(tzinfo=None)
+            )
+
+            # Track expansion event
+            await self._track_event(
+                event_type="step_started",
+                step_id=step.id,
+                step_name=step.name,
+                metadata={
+                    "step_type": step.type.value,
+                    "expanded_count": len(expanded_step_ids),
+                    "expanded_step_ids": expanded_step_ids,
+                    "note": "Approval chain expanded - entering nested execution"
+                }
+            )
+
+            # Enter nested execution mode - execute children within container
+            await self._execute_approval_chain_children(
+                parent_step=step,
+                workflow_input=workflow_input
+            )
+
+            # Mark parent as completed (all children done)
             await self._update_step_status(
                 step_id=step.id,
                 status="completed",
@@ -637,7 +759,7 @@ class DefinitionExecutorWorkflow:
             )
             self.state.completed_steps.append(step.id)
 
-            # Track expansion event
+            # Track completion event
             await self._track_event(
                 event_type="step_completed",
                 step_id=step.id,
@@ -645,14 +767,11 @@ class DefinitionExecutorWorkflow:
                 metadata={
                     "step_type": step.type.value,
                     "expanded_count": len(expanded_step_ids),
-                    "expanded_step_ids": expanded_step_ids,
-                    "note": "Approval chain expanded - child steps created in database"
+                    "note": "Approval chain completed - all children finished"
                 }
             )
 
-            # NOTE: Return early - don't execute as regular step
-            # The main workflow loop will detect step_type == "approval_chain" and reload StepRuns
-            # to pick up the newly created child StepRuns
+            # Return early - don't execute as regular step
             return
 
         step_start_time = workflow.now()
@@ -838,6 +957,9 @@ class DefinitionExecutorWorkflow:
                 completed_at=step_end_time.replace(tzinfo=None),
                 result=result.outputs
             )
+
+            # Note: Parent chain completion check is done in main loop after step execution
+            # to have access to step_run_data with parent_group_id
 
             # Update state in database
             await self._update_state()

@@ -454,10 +454,21 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                             if business_role_id:
                                 approver_service = ApproverResolutionService(session)
 
+                                # ✅ department_id comes ONLY from step metadata (no fallback)
+                                step_metadata = step_config.metadata or {}
+                                department_id = step_metadata.get('department_id')  # Can be None for account-level steps
+
+                                resolver = step_metadata.get('resolver', 'unknown')
+                                logger.info(
+                                    f"  🔍 Resolving approvers for {role_code} | "
+                                    f"resolver={resolver} | "
+                                    f"department_id={department_id}"
+                                )
+
                                 approvers = await approver_service.resolve_approvers_for_role(
                                     business_role_id=business_role_id,
                                     account_id=workflow_run.account_id,
-                                    department_id=workflow_run.entity_snapshot.get('department_id') if workflow_run.entity_snapshot else None,
+                                    department_id=department_id,
                                     workspace_id=workflow_run.workspace_id
                                 )
 

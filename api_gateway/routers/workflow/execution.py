@@ -284,8 +284,73 @@ async def get_step_run(
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
 
-    # Transform using consistent helper
-    transformed_data = transform_step_to_response(service_result.data)
+    # Transform using consistent helper with permission computation
+    step_run = service_result.data
+    if step_run:
+        # Compute permissions using centralized resolver (same as workflow detail)
+        from core_platform.services.workflow.utils import WorkflowPermissionResolver
+
+        resolver = WorkflowPermissionResolver(session)
+        can_approve, approve_reason = await resolver.can_user_act_on_step(
+            user_id=current_user.id,
+            step_run=step_run,
+            action="approve"
+        )
+        can_reject, reject_reason = await resolver.can_user_act_on_step(
+            user_id=current_user.id,
+            step_run=step_run,
+            action="reject"
+        )
+
+        # Use StepRunMapper for consistency with workflow detail endpoint
+        from api_gateway.mappers.workflow import StepRunMapper
+        from core_platform.repositories.core import UserRepository
+
+        # Build users_map for assignment resolution
+        user_repo = UserRepository(session)
+        user_ids = set()
+        if hasattr(step_run, 'get_resolved_users'):
+            try:
+                resolved = step_run.get_resolved_users()
+                user_ids.update(resolved)
+            except Exception:
+                pass
+
+        users_map = {}
+        if user_ids:
+            users = await user_repo.get_by_ids(list(user_ids))
+            for user in users:
+                users_map[str(user.id)] = {
+                    'id': str(user.id),
+                    'name': f"{user.first_name or ''} {user.last_name or ''}".strip() or "Unknown",
+                    'email': user.email
+                }
+
+        # Get account timezone
+        account_timezone = None
+        try:
+            from core_platform.repositories.core.account import AccountRepository
+            account_repo = AccountRepository(session)
+            account = await account_repo.get_by_id(current_user.account_id)
+            if account and account.timezone:
+                account_timezone = account.timezone
+        except Exception:
+            pass
+
+        transformed_data = StepRunMapper.to_dict(
+            step_run,
+            users_map=users_map,
+            current_user_id=str(current_user.id),
+            precomputed_permissions={
+                'can_approve': can_approve,
+                'can_reject': can_reject,
+                'can_delegate': False,  # TODO: Add delegation check
+                'can_comment': True
+            },
+            account_timezone=account_timezone
+        )
+    else:
+        transformed_data = None
 
     return handler.success_response(
         data=transformed_data,
