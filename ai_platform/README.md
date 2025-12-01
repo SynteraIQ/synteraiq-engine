@@ -6,7 +6,7 @@ This directory contains the unified AI platform that consolidates:
 - `/llm` - Enhanced LLM client
 - `/agents` - Domain agents
 - `/flow/tools` - Workflow tools
-- `/core_ai` - Core AI capabilities
+- `/ai_platform/core` - Core AI capabilities
 - Various AI services
 
 ## Structure
@@ -49,4 +49,3 @@ ai_platform/
 - Enhanced chat extensions
 - Multi-agent collaboration
 - Advanced context strategies
-
