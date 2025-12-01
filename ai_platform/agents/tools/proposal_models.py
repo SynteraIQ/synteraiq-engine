@@ -38,15 +38,13 @@ class ProposalInitialData(BaseModel):
     )
     justification: Optional[str] = Field(
         default=None,
-        min_length=10,
         max_length=5000,
-        description="Business justification (min 10 chars, max 5000 chars)"
+        description="Business justification (max 5000 chars)"
     )
     description: Optional[str] = Field(
         default=None,
-        min_length=10,
         max_length=2000,
-        description="Project description (min 10 chars, max 2000 chars)"
+        description="Project description (max 2000 chars)"
     )
     payback_roi: Optional[str] = Field(
         default=None,

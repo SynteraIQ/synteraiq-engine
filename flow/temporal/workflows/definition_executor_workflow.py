@@ -1174,12 +1174,32 @@ class DefinitionExecutorWorkflow:
         # Use workflow.now() instead of datetime.now() for Temporal workflows
         current_time = workflow.now()
 
+        # Parse timestamp if provided as string, otherwise use current_time
+        timestamp = decision.get("timestamp")
+        if timestamp:
+            if isinstance(timestamp, str):
+                # Parse ISO format string to datetime
+                # Handle 'Z' suffix (UTC) by replacing with +00:00
+                iso_str = timestamp.replace('Z', '+00:00') if timestamp.endswith('Z') else timestamp
+                try:
+                    decided_at = datetime.fromisoformat(iso_str)
+                except ValueError:
+                    # Fallback to current_time if parsing fails
+                    workflow.logger.warning(f"Failed to parse timestamp '{timestamp}', using current_time")
+                    decided_at = current_time
+            elif isinstance(timestamp, datetime):
+                decided_at = timestamp
+            else:
+                decided_at = current_time
+        else:
+            decided_at = current_time
+
         approval_decision = ApprovalDecision(
             step_id=step_id,
             decision=decision.get("decision", "approved"),
             actor_id=UUID(decision.get("user_id")) if decision.get("user_id") else None,
             comment=decision.get("comment"),
-            decided_at=decision.get("timestamp", current_time),
+            decided_at=decided_at,
             project_selections=decision.get("project_selections")  # Required for donor budget reservation
         )
 
@@ -1233,13 +1253,33 @@ class DefinitionExecutorWorkflow:
 
         current_time = workflow.now()
 
+        # Parse timestamp if provided as string, otherwise use current_time
+        timestamp = decision.get("timestamp")
+        if timestamp:
+            if isinstance(timestamp, str):
+                # Parse ISO format string to datetime
+                # Handle 'Z' suffix (UTC) by replacing with +00:00
+                iso_str = timestamp.replace('Z', '+00:00') if timestamp.endswith('Z') else timestamp
+                try:
+                    decided_at = datetime.fromisoformat(iso_str)
+                except ValueError:
+                    # Fallback to current_time if parsing fails
+                    workflow.logger.warning(f"Failed to parse timestamp '{timestamp}', using current_time")
+                    decided_at = current_time
+            elif isinstance(timestamp, datetime):
+                decided_at = timestamp
+            else:
+                decided_at = current_time
+        else:
+            decided_at = current_time
+
         # Create approval decision with metadata containing selected sources
         approval_decision = ApprovalDecision(
             step_id=step_id,
             decision="approved",  # Editing and submitting means approval
             actor_id=UUID(decision.get("user_id")) if decision.get("user_id") else None,
             comment=decision.get("comment"),
-            decided_at=decision.get("timestamp", current_time),
+            decided_at=decided_at,
             project_selections=decision.get("selected_sources", [])  # Pass selected projects for donor budget reservation
         )
 
@@ -1310,12 +1350,32 @@ class DefinitionExecutorWorkflow:
 
         current_time = workflow.now()
 
+        # Parse timestamp if provided as string, otherwise use current_time
+        timestamp = decision.get("timestamp")
+        if timestamp:
+            if isinstance(timestamp, str):
+                # Parse ISO format string to datetime
+                # Handle 'Z' suffix (UTC) by replacing with +00:00
+                iso_str = timestamp.replace('Z', '+00:00') if timestamp.endswith('Z') else timestamp
+                try:
+                    decided_at = datetime.fromisoformat(iso_str)
+                except ValueError:
+                    # Fallback to current_time if parsing fails
+                    workflow.logger.warning(f"Failed to parse timestamp '{timestamp}', using current_time")
+                    decided_at = current_time
+            elif isinstance(timestamp, datetime):
+                decided_at = timestamp
+            else:
+                decided_at = current_time
+        else:
+            decided_at = current_time
+
         approval_decision = ApprovalDecision(
             step_id=step_id,
             decision=decision_type,
             actor_id=UUID(decision.get("user_id")) if decision.get("user_id") else None,
             comment=decision.get("comment"),
-            decided_at=decision.get("timestamp", current_time)
+            decided_at=decided_at
         )
 
         # Store decision details in outputs
