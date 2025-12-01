@@ -52,14 +52,12 @@ class CreateProposalRequest(BaseRequest):
 
     description: str = Field(
         ...,
-        min_length=10,
         max_length=2000,
         description="Detailed project description"
     )
 
     justification: str = Field(
         ...,
-        min_length=10,  # Reduced from 20 for MVP
         max_length=5000,
         description="Business justification for the investment"
     )

@@ -129,7 +129,8 @@ class ApprovalChainExecutor:
 
         # Create step_run entities for each expanded step
         expanded_step_runs = []
-        # ✅ Child steps should use parent's sequence (they're nested, not sequential in main workflow)
+        # ✅ Child steps get incremental sequences starting from parent's sequence
+        # This ensures they appear right after the parent when ordered by sequence
         parent_sequence = approval_chain_step_definition.sequence if approval_chain_step_definition.sequence else 2
 
         for idx, approval_config in enumerate(expanded_configs):
@@ -162,13 +163,17 @@ class ApprovalChainExecutor:
             })
 
             # Create step_run with parent_group_id for hierarchical tracking
+            # ✅ Child steps use same sequence as parent, rely on parent_group_id ordering
+            # Ordering: sequence first, then nullsfirst(parent_group_id), then created_at
+            # This ensures: all steps with sequence 3 (parent + children) are grouped together,
+            # with top-level (NULL parent_group_id) appearing first, then children grouped by parent
             step_run = StepRun(
                 workflow_run_id=workflow_run_id,
                 step_definition_id=f"{approval_chain_step_definition.id}_expanded_{approval_config.id}",
                 step_name=approval_config.name,
                 step_type="approval",
                 status="pending",
-                sequence=parent_sequence,  # ✅ Use parent's sequence (child steps are nested, not sequential)
+                sequence=parent_sequence,  # Same sequence as parent - ordering handled by parent_group_id
                 context=step_context,
                 workspace_id=workspace_id,
                 account_id=account_id,  # Required NOT NULL field

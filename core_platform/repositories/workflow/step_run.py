@@ -7,6 +7,7 @@ from typing import List, Optional, Dict, Any
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, update
+from sqlalchemy import nullsfirst
 from datetime import datetime
 
 from core_platform.entities.workflow import StepRun
@@ -40,7 +41,13 @@ class StepRunRepository(BaseRepository[StepRun]):
         if status:
             stmt = stmt.where(StepRun.status == status)
 
-        stmt = stmt.order_by(StepRun.sequence, StepRun.created_at)
+        # Order by sequence, then by parent_group_id (NULL first for top-level steps),
+        # then by created_at to maintain order within groups
+        stmt = stmt.order_by(
+            StepRun.sequence,
+            nullsfirst(StepRun.parent_group_id),  # Top-level steps first, then children grouped by parent
+            StepRun.created_at
+        )
 
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

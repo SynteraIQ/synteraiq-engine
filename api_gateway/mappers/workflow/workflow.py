@@ -126,6 +126,7 @@ class WorkflowMapper:
                 "id": str(step.get("id")) if step.get("id") else None,
                 "workflow_run_id": str(step.get("workflow_run_id")) if step.get("workflow_run_id") else None,
                 "step_id": step.get("step_id"),
+                "step_definition_id": step.get("step_definition_id"),  # Step definition ID (for matching parent_group_id)
                 "step_name": step.get("step_name"),
                 "step_type": step.get("step_type"),
                 "status": step.get("status"),
