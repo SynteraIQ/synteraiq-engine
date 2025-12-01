@@ -82,6 +82,10 @@ from api_gateway.routers.workflow.signals import router as workflow_signals_rout
 from api_gateway.routers.chat import router as chat_router
 from api_gateway.routers.health import router as health_router
 
+# MCP Gateway routers
+from ai_platform.gateway.router import router as mcp_router
+from ai_platform.gateway.context_forge_integration import router as context_forge_router
+
 # Settings removed - reading directly from environment
 
 
@@ -237,6 +241,79 @@ async def lifespan(app: FastAPI):
         logger.warning(f"⚠️  Failed to pre-warm AskIQ services: {e}")
         # Don't fail startup, services will lazy-initialize on first use
 
+    # Initialize MCP Gateway
+    try:
+        logger.info("🔧 Initializing MCP Gateway...")
+        from core_platform.db.async_session import get_async_session_context
+        from ai_platform.agents.tools.registry import ToolRegistry
+        from ai_platform.agents.unified_agent import UnifiedAgent
+        from ai_platform.gateway.router import setup_mcp_gateway
+        from ai_platform.gateway.mcp_gateway import MCPGatewayConfig
+        from ai_platform.gateway.context_forge_integration import setup_context_forge_integration
+        from ai_platform.gateway.context_forge_adapter import ContextForgeAdapter
+
+        # Get database session for tool registry
+        async with get_async_session_context() as session:
+            # Initialize ToolRegistry and UnifiedAgent
+            tool_registry = ToolRegistry(session)
+            unified_agent = UnifiedAgent(tool_registry)
+
+            # Configure MCP Gateway
+            config = MCPGatewayConfig(
+                max_connections=int(os.getenv("MCP_MAX_CONNECTIONS", 100)),
+                connection_timeout=int(os.getenv("MCP_CONNECTION_TIMEOUT", 300)),
+                rate_limit_per_user=int(os.getenv("MCP_RATE_LIMIT_PER_USER", 100)),
+                enable_streaming=os.getenv("MCP_ENABLE_STREAMING", "true").lower() == "true",
+                enable_caching=os.getenv("MCP_ENABLE_CACHING", "true").lower() == "true",
+            )
+
+            # Setup MCP Gateway
+            gateway = setup_mcp_gateway(
+                unified_agent=unified_agent,
+                tool_registry=tool_registry,
+                config=config
+            )
+
+            # Store in app state
+            app.state.mcp_gateway = gateway
+            app.state.tool_registry = tool_registry
+            app.state.unified_agent = unified_agent
+
+            logger.info("✅ MCP Gateway initialized successfully")
+
+            # Optional: Initialize Context Forge adapter if configured
+            context_forge_url = os.getenv("MCP_CONTEXT_FORGE_URL")
+            if context_forge_url:
+                try:
+                    logger.info(f"🔧 Initializing Context Forge adapter ({context_forge_url})...")
+                    adapter = ContextForgeAdapter(
+                        context_forge_url=context_forge_url,
+                        basic_auth_password=os.getenv("MCP_CONTEXT_FORGE_PASSWORD"),
+                        timeout=30
+                    )
+
+                    # Test connectivity
+                    is_healthy = await adapter.health_check()
+                    if is_healthy:
+                        setup_context_forge_integration(adapter, tool_registry)
+                        app.state.context_forge_adapter = adapter
+                        logger.info("✅ Context Forge adapter initialized successfully")
+                    else:
+                        logger.warning("⚠️  Context Forge Gateway is not healthy. Tools will not be registered.")
+                        app.state.context_forge_adapter = None
+
+                except Exception as e:
+                    logger.warning(f"⚠️  Failed to initialize Context Forge adapter: {e}")
+                    app.state.context_forge_adapter = None
+            else:
+                logger.info("ℹ️  Context Forge not configured (set MCP_CONTEXT_FORGE_URL to enable)")
+                app.state.context_forge_adapter = None
+
+    except Exception as e:
+        logger.error(f"❌ Failed to initialize MCP Gateway: {e}", exc_info=True)
+        logger.warning("⚠️  Continuing without MCP Gateway...")
+        # Don't crash the app - MCP endpoints will return 500 if not initialized
+
     logger.info("✅ API Gateway startup complete")
     logger.info("=" * 60)
 
@@ -245,6 +322,14 @@ async def lifespan(app: FastAPI):
     logger.info("=" * 60)
     logger.info("👋 Shutting down SynteraIQ API Gateway...")
     logger.info("=" * 60)
+
+    # Cleanup MCP Gateway resources
+    if hasattr(app.state, 'context_forge_adapter') and app.state.context_forge_adapter:
+        try:
+            await app.state.context_forge_adapter.close()
+            logger.info("✅ Context Forge adapter closed")
+        except Exception as e:
+            logger.error(f"❌ Error closing Context Forge adapter: {e}")
 
 
 # ----------------------------------------------------------------------------
@@ -608,6 +693,10 @@ app.include_router(microsoft_router, prefix=API_V1_STR, tags=["Connect IQ - Micr
 # Other routers
 # Analytics router removed - will implement insights properly later
 app.include_router(chat_router,       prefix=API_V1_STR, tags=["Chat"])
+
+# MCP Gateway routers
+app.include_router(mcp_router, tags=["MCP Gateway"])
+app.include_router(context_forge_router, tags=["MCP Context Forge"])
 
 
 # ----------------------------------------------------------------------------

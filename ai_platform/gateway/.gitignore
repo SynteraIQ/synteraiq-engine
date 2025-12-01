@@ -1,0 +1,11 @@
+# Node.js dependencies
+node_modules/
+package-lock.json
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Claude Desktop config (contains tokens)
+claude_desktop_config.json
