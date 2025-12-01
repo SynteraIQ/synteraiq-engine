@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List
+from typing import List, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -66,3 +66,30 @@ def load_playbook_integrations(session: Session) -> List[IntegrationConfig]:
             except Exception:
                 continue
     return configs
+
+
+def validate_integrations(session: Session) -> Tuple[List[IntegrationConfig], List[str]]:
+    """
+    Load and validate integrations, returning (valid_configs, errors).
+    """
+    valid: List[IntegrationConfig] = []
+    errors: List[str] = []
+    playbooks = session.query(Playbook).filter(Playbook.status == "active").all()
+    for pb in playbooks:
+        manifest = pb.manifest or {}
+        integrations = manifest.get("integrations", [])
+        for integ in integrations:
+            slug = integ.get("slug") or integ.get("id") or "<missing>"
+            try:
+                config = _parse_integration(integ, pb)
+                # Basic validation
+                if not config.endpoint_url:
+                    raise ValueError("endpoint_url is required")
+                if config.http_method.upper() not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+                    raise ValueError(f"Unsupported http_method {config.http_method}")
+                if config.auth_type not in {"api_key", "bearer", "none"}:
+                    raise ValueError(f"Unsupported auth_type {config.auth_type}")
+                valid.append(config)
+            except Exception as exc:
+                errors.append(f"Playbook {pb.slug} integration {slug}: {exc}")
+    return valid, errors
