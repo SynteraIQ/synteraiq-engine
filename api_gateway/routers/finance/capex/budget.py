@@ -315,7 +315,7 @@ async def get_projects_with_available_budget(
     result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="get_projects_with_budget",
-        workspace_id=current_user.default_workspace_id,
+        workspace_id=current_user.workspace_id,
         fiscal_year=fiscal_year,
         department_id=department_id,
         min_available=min_available
