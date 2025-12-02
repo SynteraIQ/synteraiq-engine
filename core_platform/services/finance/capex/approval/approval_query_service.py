@@ -106,22 +106,44 @@ class ApprovalQueryService:
         try:
             logger.info(
                 f"Listing approvals for user={user_id}, workspace={workspace_id}, "
-                f"my_approvals={my_approvals}, status={status}, category={category}"
+                f"my_approvals={my_approvals}, status={status}, category={category}, search={search_term}"
             )
 
+            # If search_term provided, first find matching proposal IDs
+            # This enables searching by proposal name/description/number in approvals
+            matching_proposal_ids = None
+            if search_term:
+                # Search proposals with tokenized multi-word search
+                matching_proposals, _ = await self.proposal_repo.find_paginated(
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    search_term=search_term,
+                    category=category,
+                    limit=1000,  # Get all matching proposals for filtering
+                    offset=0
+                )
+                matching_proposal_ids = [p.id for p in matching_proposals]
+                logger.info(f"Search term '{search_term}' matched {len(matching_proposal_ids)} proposals")
 
+                if not matching_proposal_ids:
+                    # No proposals match search - return empty result
+                    return ServiceResult.success_result(
+                        message="No approvals found matching search",
+                        data={'items': [], 'total': 0}
+                    )
 
             # 1. Get workflow runs via WorkflowQueryService
+            # Don't pass search_term to workflow query - we handle search via proposals above
             result = await self.workflow_query_service.list_workflow_runs(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 entity_type='capex_proposal',
                 status=status,
-                search_term=search_term,
+                search_term=None,  # Search handled above via proposals
                 sort_by='created_at',  # Sort by creation date
                 sort_order='desc',     # Most recent first
-                limit=limit * 2 if my_approvals else limit,
-                offset=offset
+                limit=limit * 10 if (my_approvals or matching_proposal_ids) else limit,  # Fetch more for filtering
+                offset=0 if matching_proposal_ids else offset  # Reset offset if filtering by search
             )
 
             if not result.success:
@@ -130,7 +152,14 @@ class ApprovalQueryService:
             workflow_runs = result.data['items']
             total = result.data['total']
 
-            logger.info(f"Found {len(workflow_runs)} workflow runs (before user filtering)")
+            logger.info(f"Found {len(workflow_runs)} workflow runs (before filtering)")
+
+            # Filter workflow runs by matching proposal IDs if search was applied
+            if matching_proposal_ids:
+                matching_ids_set = set(matching_proposal_ids)
+                workflow_runs = [wr for wr in workflow_runs if wr.entity_id in matching_ids_set]
+                total = len(workflow_runs)
+                logger.info(f"Filtered to {len(workflow_runs)} workflow runs matching search")
 
             # 2. Filter by user assignment if my_approvals=True
             if my_approvals and user_id:
@@ -147,12 +176,15 @@ class ApprovalQueryService:
 
                 filtered_ids = set(filter_result.data)
                 workflow_runs = [wr for wr in workflow_runs if wr.id in filtered_ids]
-                workflow_runs = workflow_runs[:limit]
-                total = len(filtered_ids)
+                total = len(workflow_runs)
 
                 logger.info(f"Filtered to {len(workflow_runs)} workflows assigned to user")
 
-            logger.info(f"Returning {len(workflow_runs)} workflow runs")
+            # Apply pagination after all filtering (search + my_approvals)
+            if matching_proposal_ids or my_approvals:
+                workflow_runs = workflow_runs[offset:offset + limit]
+
+            logger.info(f"Returning {len(workflow_runs)} workflow runs (after pagination)")
 
             # 2. Batch fetch and enrich proposals
             proposal_ids = [wr.entity_id for wr in workflow_runs]

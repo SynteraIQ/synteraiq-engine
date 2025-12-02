@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from core_platform.entities.finance.capex import AOPProject, AOPProjectYear
+from core_platform.utils.search import build_tokenized_search
 from core_platform.entities.core.department import Department
 from core_platform.repositories.base_repository import BaseRepository
 
@@ -175,16 +176,15 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         if priority:
             stmt = stmt.where(AOPProject.priority == priority)
 
-        # Search functionality
+        # Search functionality - tokenized multi-word search
         if search:
-            search_term = f"%{search}%"
-            stmt = stmt.where(
-                or_(
-                    AOPProject.name.ilike(search_term),
-                    AOPProject.description.ilike(search_term),
-                    AOPProject.project_no.ilike(search_term)
-                )
+            search_filter = build_tokenized_search(
+                search_term=search,
+                columns=[AOPProject.name, AOPProject.description, AOPProject.project_no],
+                match_all=True
             )
+            if search_filter is not None:
+                stmt = stmt.where(search_filter)
 
         # Fiscal year filter - join with AOPProjectYear
         if fiscal_year is not None:

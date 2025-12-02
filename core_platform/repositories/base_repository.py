@@ -11,6 +11,8 @@ from sqlalchemy.orm import selectinload, joinedload
 from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement  # ✅ correct import
 
+from core_platform.utils.search import build_tokenized_search
+
 T = TypeVar("T")
 
 def _utcnow():
@@ -315,16 +317,17 @@ class BaseRepository(Generic[T]):
                 if value is not None:
                     conditions.append(self._col(key) == value)
 
-        # Search
+        # Search - tokenized multi-word search
         if search and search_fields:
-            like = f"%{search}%"
-            search_conds = []
-            for field in search_fields:
-                if self._has_attr(field):
-                    col = self._col(field)
-                    search_conds.append(col.ilike(like))
-            if search_conds:
-                conditions.append(or_(*search_conds))
+            columns = [self._col(field) for field in search_fields if self._has_attr(field)]
+            if columns:
+                search_filter = build_tokenized_search(
+                    search_term=search,
+                    columns=columns,
+                    match_all=True
+                )
+                if search_filter is not None:
+                    conditions.append(search_filter)
 
         # Count
         count_stmt = select(func.count(self._col("id")))

@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload, joinedload
 
 from ..base_repository import BaseRepository
 from core_platform.entities.core.rbac import Role, RolePermission, Permission
+from core_platform.utils.search import build_tokenized_search
 
 
 class RoleRepository(BaseRepository[Role]):
@@ -150,14 +151,13 @@ class RoleRepository(BaseRepository[Role]):
             conditions.append(self.model.is_system == False)
 
         if search:
-            search_term = f"%{search}%"
-            conditions.append(
-                or_(
-                    self.model.name.ilike(search_term),
-                    self.model.slug.ilike(search_term),
-                    self.model.description.ilike(search_term)
-                )
+            search_filter = build_tokenized_search(
+                search_term=search,
+                columns=[self.model.name, self.model.slug, self.model.description],
+                match_all=True
             )
+            if search_filter is not None:
+                conditions.append(search_filter)
 
         # Exclude soft-deleted roles
         conditions.append(self.model.deleted_at.is_(None))

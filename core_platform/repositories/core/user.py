@@ -21,6 +21,7 @@ from core_platform.entities.core.memberships import (
     WorkspaceMembership
 )
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.search import build_tokenized_search
 
 class UserRepository(BaseRepository[User]):
     """Repository for user data operations"""
@@ -642,15 +643,13 @@ class UserRepository(BaseRepository[User]):
         stmt = select(User).where()
 
         if search_term:
-            search_pattern = f"%{search_term}%"
-            stmt = stmt.where(
-                or_(
-                    User.email.ilike(search_pattern),
-                    User.first_name.ilike(search_pattern),
-                    User.last_name.ilike(search_pattern),
-                    User.display_name.ilike(search_pattern)
-                )
+            search_filter = build_tokenized_search(
+                search_term=search_term,
+                columns=[User.email, User.first_name, User.last_name, User.display_name],
+                match_all=True
             )
+            if search_filter is not None:
+                stmt = stmt.where(search_filter)
 
         if status:
             stmt = stmt.where(User.status == status)

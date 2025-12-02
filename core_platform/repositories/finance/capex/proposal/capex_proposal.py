@@ -17,6 +17,7 @@ from core_platform.entities.finance.capex import CapExProposal
 from core_platform.entities.core.department import Department
 from core_platform.constants import PROPOSAL_STATUS_PENDING_APPROVAL
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.search import build_tokenized_search
 
 class CapExProposalRepository(BaseRepository[CapExProposal]):
     """
@@ -229,20 +230,26 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         if workspace_id is not None:
             stmt = stmt.where(CapExProposal.workspace_id == workspace_id)
 
-        # Apply search filter
+        # Apply search filter - tokenized multi-word search
         if search_term:
             if not search_fields:
                 search_fields = ['name', 'description', 'proposal_no']
 
-            search_conditions = []
-            for field in search_fields:
-                if hasattr(CapExProposal, field):
-                    search_conditions.append(
-                        getattr(CapExProposal, field).ilike(f"%{search_term}%")
-                    )
+            # Build list of columns to search
+            columns = [
+                getattr(CapExProposal, field)
+                for field in search_fields
+                if hasattr(CapExProposal, field)
+            ]
 
-            if search_conditions:
-                stmt = stmt.where(or_(*search_conditions))
+            if columns:
+                search_filter = build_tokenized_search(
+                    search_term=search_term,
+                    columns=columns,
+                    match_all=True
+                )
+                if search_filter is not None:
+                    stmt = stmt.where(search_filter)
 
         # Apply filters
         if status:

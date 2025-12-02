@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 
 from core_platform.entities.workflow import WorkflowDefinition
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.search import build_tokenized_search
 
 class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
     """Repository for workflow definition operations."""
@@ -184,13 +185,13 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
             query = query.where(or_(*tag_conditions))
         
         if search:
-            search_pattern = f"%{search}%"
-            query = query.where(
-                or_(
-                    WorkflowDefinition.name.ilike(search_pattern),
-                    WorkflowDefinition.description.ilike(search_pattern)
-                )
+            search_filter = build_tokenized_search(
+                search_term=search,
+                columns=[WorkflowDefinition.name, WorkflowDefinition.description],
+                match_all=True
             )
+            if search_filter is not None:
+                query = query.where(search_filter)
         
         # Get total count
         count_query = select(func.count()).select_from(query.subquery())
@@ -297,15 +298,18 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         if workflow_type:
             filters.append(WorkflowDefinition.workflow_type == workflow_type)
 
-        # Text search
+        # Text search - tokenized multi-word search
         if search_term:
-            filters.append(
-                or_(
-                    WorkflowDefinition.name.ilike(f"%{search_term}%"),
-                    WorkflowDefinition.slug.ilike(f"%{search_term}%"),
-                    WorkflowDefinition.description.ilike(f"%{search_term}%") if hasattr(WorkflowDefinition, 'description') else False
-                )
+            columns = [WorkflowDefinition.name, WorkflowDefinition.slug]
+            if hasattr(WorkflowDefinition, 'description'):
+                columns.append(WorkflowDefinition.description)
+            search_filter = build_tokenized_search(
+                search_term=search_term,
+                columns=columns,
+                match_all=True
             )
+            if search_filter is not None:
+                filters.append(search_filter)
 
         # Count total
         count_query = select(func.count()).select_from(WorkflowDefinition).where(and_(*filters))
