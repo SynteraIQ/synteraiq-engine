@@ -3111,10 +3111,18 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             if p.aop_project_id:
                 aop_project_ids.add(p.aop_project_id)
 
-        # Attachment counts - set to 0 to avoid async lazy loading
-        # ✅ Clean architecture: Repository should handle eager loading if needed
-        # TODO: Add repository method to get attachment counts or eager load attachments
-        attachment_counts = {p.id: 0 for p in proposals}
+        # Fetch attachment counts for all proposals in batch
+        from core_platform.repositories.finance.capex.proposal.attachment_repository import AttachmentRepository
+        attachment_repo = AttachmentRepository(self.session)
+        proposal_ids = [p.id for p in proposals]
+        account_id = proposals[0].account_id if proposals else None
+        if account_id and proposal_ids:
+            attachment_counts = await attachment_repo.get_attachment_counts_for_proposals(
+                proposal_ids=proposal_ids,
+                account_id=account_id
+            )
+        else:
+            attachment_counts = {p.id: 0 for p in proposals}
 
         # ========================================
         # Batch fetch all required data in parallel
