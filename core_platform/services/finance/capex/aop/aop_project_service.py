@@ -10,7 +10,7 @@ This service handles:
 """
 
 from typing import List, Optional, Dict, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 from decimal import Decimal
 from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1289,10 +1289,19 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         selected_fiscal_year: Optional[int] = None
     ) -> None:
         """
-        Create budget allocation for an AOP project year.
+        Create/update budget allocation for an AOP project year.
 
-        This is called automatically when AOP is uploaded.
-        Creates project-level budget allocations that can be used for cross-utilization.
+        **SYNCHRONIZATION**: This method ensures BudgetAllocation stays in sync with AOPProjectYear
+        (source of truth) for historical tracking and audit purposes.
+
+        This is called automatically when AOP is uploaded or updated.
+        Creates/updates project-level budget allocations that can be used for cross-utilization.
+
+        **Sync Logic**:
+        - Reads allocated_amount and reserved_amount from AOPProjectYear (source of truth)
+        - Converts from absolute rupees to account currency units
+        - Updates BudgetAllocation to match AOPProjectYear
+        - Creates BudgetMovement record for audit trail
 
         Args:
             project: The AOP project
@@ -1352,20 +1361,95 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         )
 
         if existing:
-            # Update existing allocation
+            # Update existing allocation - SYNC from AOPProjectYear (source of truth)
             logger.info(f"    → Budget allocation already exists: {existing.id}")
-            logger.info(f"      Current total: ₹{existing.total_budget:,.2f}")
-            logger.info(f"      Updating to: ₹{total_budget:,.2f}")
-            logger.info(f"      Setting allocated_amount to: ₹{allocated_amount:,.2f}")
 
+            # Store before values for movement tracking
+            before_total = existing.total_budget
+            before_allocated = existing.allocated_amount
+            before_reserved = existing.reserved
+            before_available = existing.available_budget
+
+            # Convert AOPProjectYear amounts (absolute rupees) to account currency units
+            from core_platform.utils.currency_utils import to_display
+            currency_unit = existing.currency or "Lacs"
+
+            # Sync allocated_amount and reserved from AOPProjectYear (source of truth)
+            # AOPProjectYear stores in absolute rupees, BudgetAllocation in account currency
+            allocated_from_aop = to_display(
+                Decimal(str(year_entity.allocated_amount or 0)),
+                currency_unit
+            )
+            reserved_from_aop = to_display(
+                Decimal(str(year_entity.reserved_amount or 0)),
+                currency_unit
+            )
+
+            logger.info(f"      Current: total=₹{before_total:,.2f}, allocated=₹{before_allocated:,.2f}, reserved=₹{before_reserved:,.2f}")
+            logger.info(f"      AOPProjectYear: allocated=₹{year_entity.allocated_amount or 0:,.2f} (abs), reserved=₹{year_entity.reserved_amount or 0:,.2f} (abs)")
+            logger.info(f"      Syncing to: total=₹{total_budget:,.2f}, allocated=₹{allocated_from_aop:,.2f}, reserved=₹{reserved_from_aop:,.2f}")
+
+            # Update BudgetAllocation to match AOPProjectYear
             existing.total_budget = total_budget
-            existing.allocated_amount = allocated_amount
+            existing.allocated_amount = allocated_from_aop  # Sync from AOPProjectYear
+            existing.reserved = reserved_from_aop  # Sync from AOPProjectYear
             existing.updated_by = user_id
             existing.updated_at = datetime.utcnow()
 
-            logger.info(f"    ✓ Updated existing budget allocation")
+            # Create BudgetMovement record for audit trail if values changed
+            if (before_total != total_budget or
+                before_allocated != allocated_from_aop or
+                before_reserved != reserved_from_aop):
+                from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
+                from core_platform.services.finance.capex.budget.mixins import MovementContext
+
+                movement = CapExBudgetMovement(
+                    id=uuid4(),
+                    account_id=project.account_id,
+                    proposal_id=None,  # AOP sync, not proposal-driven
+                    movement_type="sync_from_aop",
+                    amount=Decimal(0),  # No amount change, just sync
+                    currency=currency_unit,
+                    budget_allocation_id=existing.id,
+                    before_reserved=before_reserved,
+                    after_reserved=reserved_from_aop,
+                    before_allocated=before_allocated,
+                    after_allocated=allocated_from_aop,
+                    before_available=before_available,
+                    after_available=existing.available_budget,
+                    fiscal_year=year_entity.fiscal_year,
+                    performed_by=user_id,
+                    performed_at=datetime.utcnow(),
+                    reason=f"AOP sync: BudgetAllocation synced from AOPProjectYear for {project.name} (FY{year_entity.fiscal_year})",
+                    context={
+                        "before_total": str(before_total),
+                        "after_total": str(total_budget),
+                        "aop_planned": str(year_entity.planned or 0),
+                        "aop_allocated_abs": str(year_entity.allocated_amount or 0),
+                        "aop_reserved_abs": str(year_entity.reserved_amount or 0),
+                        "sync_source": "AOPProjectYear",
+                    }
+                )
+                self.session.add(movement)
+                logger.info(f"      ✓ Created BudgetMovement record for sync")
+
+            logger.info(f"    ✓ Updated existing budget allocation (synced from AOPProjectYear)")
         else:
-            # Create new budget allocation
+            # Create new budget allocation - SYNC from AOPProjectYear (source of truth)
+            # Convert AOPProjectYear amounts (absolute rupees) to account currency units
+            from core_platform.utils.currency_utils import to_display
+            currency_unit = project.currency or "Lacs"
+
+            # Sync allocated_amount and reserved from AOPProjectYear (source of truth)
+            allocated_from_aop = to_display(
+                Decimal(str(year_entity.allocated_amount or 0)),
+                currency_unit
+            )
+            reserved_from_aop = to_display(
+                Decimal(str(year_entity.reserved_amount or 0)),
+                currency_unit
+            )
+
             budget_alloc = BudgetAllocation(
                 account_id=project.account_id,
                 workspace_id=project.workspace_id,
@@ -1376,9 +1460,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 budget_type='capex',
                 category='project_budget',
                 total_budget=total_budget,  # ← Historical: approved, Future: planned
-                allocated_amount=allocated_amount,  # ← Historical: approved, Future: 0
-                reserved=Decimal(0),
+                allocated_amount=allocated_from_aop,  # ← Synced from AOPProjectYear
+                reserved=reserved_from_aop,  # ← Synced from AOPProjectYear
                 spent_amount=Decimal(0),
+                currency=currency_unit,
                 is_active=True,
                 aop_project_id=project.id,  # ← Links back to AOP project
                 description=f"Budget for AOP Project: {project.name} ({project.project_no})",
@@ -1388,12 +1473,45 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
             self.session.add(budget_alloc)
 
+            # Create BudgetMovement record for audit trail
+            from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
+            movement = CapExBudgetMovement(
+                id=uuid4(),
+                account_id=project.account_id,
+                proposal_id=None,  # AOP creation, not proposal-driven
+                movement_type="sync_from_aop",
+                amount=Decimal(0),  # No amount change, just sync
+                currency=currency_unit,
+                budget_allocation_id=budget_alloc.id,
+                before_reserved=Decimal(0),
+                after_reserved=reserved_from_aop,
+                before_allocated=Decimal(0),
+                after_allocated=allocated_from_aop,
+                before_available=total_budget,
+                after_available=budget_alloc.available_budget,
+                fiscal_year=year_entity.fiscal_year,
+                performed_by=user_id,
+                performed_at=datetime.utcnow(),
+                reason=f"AOP creation: BudgetAllocation created from AOPProjectYear for {project.name} (FY{year_entity.fiscal_year})",
+                context={
+                    "before_total": "0",
+                    "after_total": str(total_budget),
+                    "aop_planned": str(year_entity.planned or 0),
+                    "aop_allocated_abs": str(year_entity.allocated_amount or 0),
+                    "aop_reserved_abs": str(year_entity.reserved_amount or 0),
+                    "sync_source": "AOPProjectYear",
+                }
+            )
+            self.session.add(movement)
+
             logger.info(
-                f"    ✓ Created budget allocation:\n"
+                f"    ✓ Created budget allocation (synced from AOPProjectYear):\n"
                 f"      ID: {budget_alloc.id}\n"
                 f"      Total: ₹{budget_alloc.total_budget:,.2f}\n"
-                f"      Allocated: ₹{budget_alloc.allocated_amount:,.2f}\n"
-                f"      Available: ₹{budget_alloc.available_budget:,.2f}"
+                f"      Allocated: ₹{budget_alloc.allocated_amount:,.2f} (from AOP: ₹{year_entity.allocated_amount or 0:,.2f} abs)\n"
+                f"      Reserved: ₹{budget_alloc.reserved:,.2f} (from AOP: ₹{year_entity.reserved_amount or 0:,.2f} abs)\n"
+                f"      Available: ₹{budget_alloc.available_budget:,.2f}\n"
+                f"      ✓ Created BudgetMovement record for audit trail"
             )
 
     async def get_project_with_details(

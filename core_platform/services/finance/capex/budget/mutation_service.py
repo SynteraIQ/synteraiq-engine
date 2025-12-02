@@ -35,6 +35,12 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
     - AOPProjectYear.allocated_amount and reserved_amount are updated directly
     - BudgetAllocation tables are kept for historical tracking and audit trail
     - Both tables are updated in each mutation for consistency
+
+    **SYNCHRONIZATION REQUIREMENT**:
+    - BudgetAllocation MUST stay in sync with AOPProjectYear for historical purposes
+    - When AOPProjectYear changes, BudgetAllocation must be updated to match
+    - BudgetMovement records are created for all changes (audit trail)
+    - Currency conversion: AOPProjectYear (absolute rupees) ↔ BudgetAllocation (account currency units)
     """
 
     def __init__(
@@ -199,11 +205,20 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
 
         # Determine currency unit for conversion
         # AOPProjectYear stores amounts in absolute rupees, so we need to convert
-        currency = currency_unit or allocation.currency or "INR"
+        # BUG FIX: allocation.currency is "INR" (currency code), not "LACS" (currency unit)
+        # For INR, default to LACS as the display unit
+        unit = currency_unit
+        if not unit:
+            currency_code = allocation.currency or "INR"
+            # Map currency code to default display unit
+            if currency_code == "INR":
+                unit = "LACS"  # Default display unit for INR
+            else:
+                unit = currency_code  # For other currencies, use as-is
 
         # Convert amount to absolute rupees for AOPProjectYear update
         # BudgetAllocation stores in account currency unit, so keep original amount for that
-        amount_abs = self.to_absolute(amount, currency)
+        amount_abs = self.to_absolute(amount, unit)
 
         reservation = BudgetReservation(
             budget_allocation_id=allocation_id,
@@ -293,11 +308,20 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
                 project_id=aop_project_id,
                 fiscal_year=fiscal_year,
             )
-            if aop_year and aop_year.available_amount < delta:
-                raise ValidationException(
-                    f"Insufficient budget in AOP year {fiscal_year}. "
-                    f"Available: {aop_year.available_amount}, required: {delta}"
-                )
+            if aop_year:
+                # BUG FIX: Convert delta to absolute rupees for comparison
+                currency_code = allocation.currency or "INR"
+                if currency_code == "INR":
+                    unit = "LACS"
+                else:
+                    unit = currency_code
+                delta_abs = self.to_absolute(delta, unit)
+
+                if aop_year.available_amount < delta_abs:
+                    raise ValidationException(
+                        f"Insufficient budget in AOP year {fiscal_year}. "
+                        f"Available: {aop_year.available_amount} rupees, required: {delta_abs} rupees ({delta} {unit})"
+                    )
 
         before_reserved = allocation.reserved
         before_available = allocation.available_budget
@@ -327,11 +351,20 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         self.session.add(movement)
 
         # Update AOPProjectYear.reserved_amount (source of truth)
-        await self._update_aop_year_reserved(
-            aop_project_id=aop_project_id,
-            fiscal_year=fiscal_year,
-            delta=delta,
-        )
+        # BUG FIX: Convert delta from Lakhs to absolute rupees
+        if aop_project_id and fiscal_year:
+            currency_code = allocation.currency or "INR"
+            if currency_code == "INR":
+                unit = "LACS"
+            else:
+                unit = currency_code
+            delta_abs = self.to_absolute(delta, unit)
+
+            await self._update_aop_year_reserved(
+                aop_project_id=aop_project_id,
+                fiscal_year=fiscal_year,
+                delta=delta_abs,
+            )
 
         self.log_info(
             "Budget reservation adjusted",
@@ -397,11 +430,20 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         self.session.add(movement)
 
         # Update AOPProjectYear.reserved_amount (source of truth) - decrease
-        await self._update_aop_year_reserved(
-            aop_project_id=aop_project_id,
-            fiscal_year=fiscal_year,
-            delta=-released_amount,
-        )
+        # BUG FIX: Convert released_amount from Lakhs to absolute rupees
+        if aop_project_id and fiscal_year:
+            currency_code = allocation.currency or "INR"
+            if currency_code == "INR":
+                unit = "LACS"
+            else:
+                unit = currency_code
+            released_amount_abs = self.to_absolute(released_amount, unit)
+
+            await self._update_aop_year_reserved(
+                aop_project_id=aop_project_id,
+                fiscal_year=fiscal_year,
+                delta=-released_amount_abs,
+            )
 
         self.log_info(
             "Budget reservation released",
@@ -473,15 +515,21 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         # AOPProjectYear stores in absolute rupees, so convert allocated_amount
         if aop_project_id and fiscal_year:
             # Determine currency unit for conversion
-            currency = allocation.currency or "INR"
+            # BUG FIX: allocation.currency is "INR" (currency code), not "LACS" (currency unit)
+            # For INR, default to LACS as the display unit
+            currency_code = allocation.currency or "INR"
+            if currency_code == "INR":
+                unit = "LACS"  # Default display unit for INR
+            else:
+                unit = currency_code  # For other currencies, use as-is
 
             # Convert allocated_amount to absolute rupees for AOPProjectYear
-            allocated_amount_abs = self.to_absolute(allocated_amount, currency)
+            allocated_amount_abs = self.to_absolute(allocated_amount, unit)
 
             self.logger.info(
                 f"🔍 [BUDGET-ALLOCATE] Updating AOPProjectYear | "
                 f"aop_project_id={aop_project_id}, fiscal_year={fiscal_year}, "
-                f"allocated_amount={allocated_amount} {currency} = {allocated_amount_abs} absolute"
+                f"allocated_amount={allocated_amount} {unit} = {allocated_amount_abs} absolute"
             )
 
             await self._update_aop_year_reserved(
@@ -581,6 +629,37 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         donor.allocated_amount -= amount
         recipient.allocated_amount += amount
 
+        # Convert amount to absolute rupees for AOPProjectYear updates
+        donor_currency_code = donor.currency or "INR"
+        if donor_currency_code == "INR":
+            donor_unit = "LACS"
+        else:
+            donor_unit = donor_currency_code
+        donor_amount_abs = self.to_absolute(amount, donor_unit)
+
+        recipient_currency_code = recipient.currency or "INR"
+        if recipient_currency_code == "INR":
+            recipient_unit = "LACS"
+        else:
+            recipient_unit = recipient_currency_code
+        recipient_amount_abs = self.to_absolute(amount, recipient_unit)
+
+        # Update donor AOPProjectYear if budgeted allocation
+        if donor.aop_project_id and donor.fiscal_year:
+            await self._update_aop_year_allocated(
+                aop_project_id=donor.aop_project_id,
+                fiscal_year=donor.fiscal_year,
+                delta=-donor_amount_abs,  # Decrease donor's allocated
+            )
+
+        # Update recipient AOPProjectYear if budgeted allocation
+        if recipient.aop_project_id and recipient.fiscal_year:
+            await self._update_aop_year_allocated(
+                aop_project_id=recipient.aop_project_id,
+                fiscal_year=recipient.fiscal_year,
+                delta=recipient_amount_abs,  # Increase recipient's allocated
+            )
+
         donor_movement = self.build_movement(
             movement_type="transfer_out",
             budget_allocation_id=from_allocation_id,
@@ -630,9 +709,6 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         self.session.add(donor_movement)
         self.session.add(recipient_movement)
 
-        # ✅ REFACTORING COMPLETE: Removed dual updates to aop_project_years
-        # aop_project_years.allocated_amount is now computed from budget_allocations
-
         self.log_info(
             "Budget transferred",
             from_allocation_id=str(from_allocation_id),
@@ -673,6 +749,22 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(reservation)
 
+        # Convert amount to absolute rupees for AOPProjectYear update
+        currency_code = donor_allocation.currency or "INR"
+        if currency_code == "INR":
+            unit = "LACS"
+        else:
+            unit = currency_code
+        amount_abs = self.to_absolute(amount, unit)
+
+        # Update AOPProjectYear.reserved_amount if this is a budgeted allocation
+        if donor_allocation.aop_project_id and donor_allocation.fiscal_year:
+            await self._update_aop_year_reserved(
+                aop_project_id=donor_allocation.aop_project_id,
+                fiscal_year=donor_allocation.fiscal_year,
+                delta=amount_abs,
+            )
+
         before_reserved = donor_allocation.reserved
         before_available = donor_allocation.available_budget
         donor_allocation.reserved += amount
@@ -702,9 +794,6 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        # ✅ REFACTORING COMPLETE: Removed dual update to aop_project_years
-        # aop_project_years.reserved_amount is now computed from budget_allocations
-
         self.log_info(
             "Cross-utilization allocation reserved",
             allocation_id=str(allocation_id),
@@ -733,7 +822,25 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         before_reserved = donor_allocation.reserved
         before_available = donor_allocation.available_budget
 
-        donor_allocation.reserved -= reservation.amount
+        released_amount = reservation.amount
+
+        # Convert amount to absolute rupees for AOPProjectYear update
+        currency_code = donor_allocation.currency or "INR"
+        if currency_code == "INR":
+            unit = "LACS"
+        else:
+            unit = currency_code
+        released_amount_abs = self.to_absolute(released_amount, unit)
+
+        # Update AOPProjectYear.reserved_amount if this is a budgeted allocation
+        if donor_allocation.aop_project_id and donor_allocation.fiscal_year:
+            await self._update_aop_year_reserved(
+                aop_project_id=donor_allocation.aop_project_id,
+                fiscal_year=donor_allocation.fiscal_year,
+                delta=-released_amount_abs,
+            )
+
+        donor_allocation.reserved -= released_amount
         if donor_allocation.reserved < 0:
             donor_allocation.reserved = Decimal("0")
 
@@ -746,7 +853,7 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
             budget_allocation_id=donor_allocation_id,
             account_id=donor_allocation.account_id,
             performed_by=released_by,
-            amount=reservation.amount,
+            amount=released_amount,
             currency=donor_allocation.currency,
             fiscal_year=donor_allocation.fiscal_year,
             context=MovementContext(
@@ -766,13 +873,143 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
         )
         self.session.add(movement)
 
-        # ✅ REFACTORING COMPLETE: Removed dual update to aop_project_years
-        # aop_project_years.reserved_amount is now computed from budget_allocations via view
-        # The view (aop_project_years_with_budget) automatically reflects this reservation release
-
         self.log_info(
             "Cross-utilization allocation reservation released",
             allocation_id=str(allocation_id),
             donor_allocation_id=str(donor_allocation_id),
             amount=str(reservation.amount),
         )
+
+    async def sync_budget_allocation_from_aop(
+        self,
+        aop_project_id: UUID,
+        fiscal_year: int,
+        synced_by: UUID,
+        reason: Optional[str] = None,
+    ) -> None:
+        """
+        Sync BudgetAllocation from AOPProjectYear (source of truth).
+
+        This ensures BudgetAllocation stays in sync with AOPProjectYear for historical tracking.
+        Creates BudgetMovement record for audit trail.
+
+        Args:
+            aop_project_id: AOP project ID
+            fiscal_year: Fiscal year to sync
+            synced_by: User performing the sync
+            reason: Optional reason for sync
+        """
+        # Get AOPProjectYear (source of truth)
+        aop_year = await self.aop_year_repo.find_by_project_and_year(
+            project_id=aop_project_id,
+            fiscal_year=fiscal_year,
+        )
+
+        if not aop_year:
+            self.logger.warning(
+                f"⚠️  Cannot sync BudgetAllocation - AOPProjectYear not found | "
+                f"aop_project_id={aop_project_id}, fiscal_year={fiscal_year}"
+            )
+            return
+
+        # Get BudgetAllocation for this project year
+        allocation = await self.allocation_repo.find_by_aop_project_and_year(
+            aop_project_id=aop_project_id,
+            fiscal_year=fiscal_year,
+        )
+
+        if not allocation:
+            self.logger.warning(
+                f"⚠️  Cannot sync BudgetAllocation - not found | "
+                f"aop_project_id={aop_project_id}, fiscal_year={fiscal_year}"
+            )
+            return
+
+        # Store before values for movement tracking
+        before_total = allocation.total_budget
+        before_allocated = allocation.allocated_amount
+        before_reserved = allocation.reserved
+        before_available = allocation.available_budget
+
+        # Convert AOPProjectYear amounts (absolute rupees) to account currency units
+        from core_platform.utils.currency_utils import to_display
+        # BUG FIX: allocation.currency is "INR" (currency code), not "LACS" (currency unit)
+        currency_code = allocation.currency or "INR"
+        if currency_code == "INR":
+            unit = "LACS"  # Default display unit for INR
+        else:
+            unit = currency_code  # For other currencies, use as-is
+
+        allocated_from_aop = to_display(
+            Decimal(str(aop_year.allocated_amount or 0)),
+            unit
+        )
+        reserved_from_aop = to_display(
+            Decimal(str(aop_year.reserved_amount or 0)),
+            unit
+        )
+
+        # Update total_budget from AOPProjectYear.planned
+        total_from_aop = to_display(
+            Decimal(str(aop_year.planned or 0)),
+            unit
+        )
+
+        # Update BudgetAllocation to match AOPProjectYear
+        allocation.total_budget = total_from_aop
+        allocation.allocated_amount = allocated_from_aop
+        allocation.reserved = reserved_from_aop
+        allocation.updated_by = synced_by
+        allocation.updated_at = datetime.now()
+
+        # Create BudgetMovement record for audit trail if values changed
+        if (before_total != total_from_aop or
+            before_allocated != allocated_from_aop or
+            before_reserved != reserved_from_aop):
+
+            movement = self.build_movement(
+                movement_type="sync_from_aop",
+                budget_allocation_id=allocation.id,
+                account_id=allocation.account_id,
+                performed_by=synced_by,
+                amount=Decimal(0),  # No amount change, just sync
+                currency=allocation.currency,
+                fiscal_year=fiscal_year,
+                context=MovementContext(
+                    before_reserved=before_reserved,
+                    after_reserved=reserved_from_aop,
+                    before_allocated=before_allocated,
+                    after_allocated=allocated_from_aop,
+                    before_available=before_available,
+                    after_available=allocation.available_budget,
+                ),
+                proposal_id=None,  # AOP sync, not proposal-driven
+                reason=reason or f"BudgetAllocation synced from AOPProjectYear (FY{fiscal_year})",
+                extra={
+                    "before_total": str(before_total),
+                    "after_total": str(total_from_aop),
+                    "aop_planned_abs": str(aop_year.planned or 0),
+                    "aop_allocated_abs": str(aop_year.allocated_amount or 0),
+                    "aop_reserved_abs": str(aop_year.reserved_amount or 0),
+                    "sync_source": "AOPProjectYear",
+                }
+            )
+            self.session.add(movement)
+
+            self.log_info(
+                "BudgetAllocation synced from AOPProjectYear",
+                aop_project_id=str(aop_project_id),
+                fiscal_year=fiscal_year,
+                allocation_id=str(allocation.id),
+                before_total=str(before_total),
+                after_total=str(total_from_aop),
+                before_allocated=str(before_allocated),
+                after_allocated=str(allocated_from_aop),
+                before_reserved=str(before_reserved),
+                after_reserved=str(reserved_from_aop),
+            )
+        else:
+            self.logger.debug(
+                f"BudgetAllocation already in sync with AOPProjectYear | "
+                f"aop_project_id={aop_project_id}, fiscal_year={fiscal_year}"
+            )

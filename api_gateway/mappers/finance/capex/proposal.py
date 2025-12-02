@@ -280,14 +280,15 @@ class CapExProposalMapper(BaseDisplayMapper):
         # Extract amount for formatting
         amount = float(proposal.amount) if proposal.amount else 0.0
 
-        # Format budget display values (values come from DB in rupees)
-        budget_available_display = CapExProposalMapper._format_budget_display(
+        # Use pre-formatted display values from backend if available (from AOPProjectYear)
+        # Otherwise format from raw values (fallback for backward compatibility)
+        budget_available_display = enriched_data.get('budget_available_display') or CapExProposalMapper._format_budget_display(
             enriched_data.get('budget_available'), currency_unit
         )
-        budget_allocated_display = CapExProposalMapper._format_budget_display(
+        budget_allocated_display = enriched_data.get('budget_allocated_display') or CapExProposalMapper._format_budget_display(
             enriched_data.get('budget_allocated'), currency_unit
         )
-        budget_reserved_display = CapExProposalMapper._format_budget_display(
+        budget_reserved_display = enriched_data.get('budget_reserved_display') or CapExProposalMapper._format_budget_display(
             enriched_data.get('budget_reserved'), currency_unit
         )
 

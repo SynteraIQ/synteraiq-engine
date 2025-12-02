@@ -14,14 +14,16 @@ from uuid import UUID
 from datetime import datetime
 from decimal import Decimal
 import logging
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.service_handler import ServiceHandler
-from core_platform.services.finance.capex import BudgetQueryService
+from core_platform.services.finance.capex import BudgetQueryService, AOPProjectService
+from core_platform.utils.fiscal_year import get_current_fiscal_year
+from core_platform.exceptions.business import ValidationException
 
 logger = logging.getLogger(__name__)
 
@@ -37,15 +39,24 @@ router = APIRouter(
 async def check_budget_availability(
     playbook_slug: str,
     department_id: UUID = Query(..., description="Department ID"),
-    fiscal_year: int = Query(..., description="Fiscal year"),
+    fiscal_year: Optional[int] = Query(None, description="Fiscal year (defaults to current fiscal year)"),
     amount: float = Query(..., description="Required amount"),
+    aop_project_id: Optional[UUID] = Query(None, description="Optional AOP project ID for project-specific budget check"),
     # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Check if department has sufficient budget for a proposal amount.
+    Uses current fiscal year if not specified.
+
+    If aop_project_id is provided, checks budget for that specific project.
+    Otherwise, checks budget across all projects in the department.
     """
+    # Default to current fiscal year if not provided
+    if fiscal_year is None:
+        fiscal_year = get_current_fiscal_year()
+
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
@@ -53,7 +64,8 @@ async def check_budget_availability(
         method_name="check_budget_availability",
         department_id=department_id,
         fiscal_year=fiscal_year,
-        amount=Decimal(str(amount))
+        amount=Decimal(str(amount)),
+        aop_project_id=aop_project_id
     )
 
     if not service_result.success:
@@ -338,3 +350,208 @@ async def get_projects_with_available_budget(
         data=formatted_projects,
         message=f"Retrieved {len(formatted_projects)} projects with available budget"
     )
+
+
+# ========== Project Budget Info Endpoint ==========
+
+@router.get("/project-budget", summary="Get project budget information")
+async def get_project_budget(
+    playbook_slug: str,
+    project_id: Optional[UUID] = Query(None, description="Single project ID"),
+    department_id: Optional[UUID] = Query(None, description="Filter by department"),
+    category: Optional[str] = Query(None, description="Filter by category"),
+    fiscal_year: Optional[int] = Query(None, description="Fiscal year (defaults to current fiscal year)"),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get budget information for project(s).
+
+    Supports:
+    - Single project: ?project_id=xxx
+    - Multiple projects: ?department_id=xxx or ?category=budgeted
+    - Always includes current fiscal year data
+    - Uses AOPProjectYear as source of truth (planned - allocated - reserved = available)
+    """
+    # Default to current fiscal year if not provided
+    if fiscal_year is None:
+        fiscal_year = get_current_fiscal_year()
+
+    handler = ServiceHandler(session, current_user)
+
+    service_result = await handler.execute_service(
+        service_class=BudgetQueryService,
+        method_name="get_project_budget_info",
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        fiscal_year=fiscal_year,
+        project_id=project_id,
+        department_id=department_id,
+        category=category
+    )
+
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "FETCH_ERROR"
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message
+    )
+
+
+# ========== Budget Sync Endpoint ==========
+
+@router.post("/sync-from-aop", summary="Sync BudgetAllocation from AOPProjectYear")
+async def sync_budget_from_aop(
+    playbook_slug: str,
+    project_id: UUID = Query(..., description="AOP project ID"),
+    fiscal_year: int = Query(..., description="Fiscal year to sync"),
+    reason: Optional[str] = Query(None, description="Optional reason for sync"),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Sync BudgetAllocation from AOPProjectYear (source of truth).
+
+    This ensures BudgetAllocation stays in sync with AOPProjectYear for historical tracking.
+    Creates BudgetMovement record for audit trail.
+
+    Use this when:
+    - BudgetAllocation gets out of sync with AOPProjectYear
+    - After manual AOPProjectYear updates
+    - For data migration or corrections
+
+    Returns 404 if project, AOPProjectYear, or BudgetAllocation not found.
+    Returns 400 if validation fails.
+    """
+    handler = ServiceHandler(session, current_user)
+
+    logger.info(
+        f"🔄 Starting BudgetAllocation sync from AOPProjectYear | "
+        f"project_id={project_id}, fiscal_year={fiscal_year}, "
+        f"synced_by={current_user.id}, playbook_slug={playbook_slug}"
+    )
+
+    try:
+        # Validate project exists and belongs to account
+        from core_platform.services.finance.capex import AOPProjectService
+
+        project_service = AOPProjectService(session)
+        project_result = await handler.execute_service(
+            service_class=AOPProjectService,
+            method_name="get_project_with_details",
+            project_id=project_id,
+            account_id=current_user.account_id,
+            include_budget_summary=False,
+            include_linked_proposals=False
+        )
+
+        if not project_result.success:
+            logger.warning(
+                f"⚠️  Project not found or access denied | "
+                f"project_id={project_id}, account_id={current_user.account_id}"
+            )
+            return handler.error_response(
+                message=f"Project not found or you don't have access to it",
+                code="PROJECT_NOT_FOUND",
+                status_code=404
+            )
+
+        # Validate AOPProjectYear exists for this project and fiscal year
+        from core_platform.repositories.finance.capex.aop.aop_project_year import AOPProjectYearRepository
+
+        aop_year_repo = AOPProjectYearRepository(session)
+        aop_year = await aop_year_repo.find_by_project_and_year(
+            project_id=project_id,
+            fiscal_year=fiscal_year
+        )
+
+        if not aop_year:
+            logger.warning(
+                f"⚠️  AOPProjectYear not found | "
+                f"project_id={project_id}, fiscal_year={fiscal_year}"
+            )
+            return handler.error_response(
+                message=f"AOPProjectYear not found for project in FY{fiscal_year}. Please ensure the project has budget data for this fiscal year.",
+                code="AOP_YEAR_NOT_FOUND",
+                status_code=404
+            )
+
+        # Validate BudgetAllocation exists
+        from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+
+        allocation_repo = BudgetAllocationRepository(session)
+        allocation = await allocation_repo.find_by_aop_project_and_year(
+            aop_project_id=project_id,
+            fiscal_year=fiscal_year
+        )
+
+        if not allocation:
+            logger.warning(
+                f"⚠️  BudgetAllocation not found | "
+                f"project_id={project_id}, fiscal_year={fiscal_year}"
+            )
+            return handler.error_response(
+                message=f"BudgetAllocation not found for project in FY{fiscal_year}. Budget allocation must exist before syncing.",
+                code="ALLOCATION_NOT_FOUND",
+                status_code=404
+            )
+
+        # Perform sync
+        from core_platform.services.finance.capex.budget.mutation_service import BudgetMutationService
+
+        budget_mutation_service = BudgetMutationService(session)
+
+        await budget_mutation_service.sync_budget_allocation_from_aop(
+            aop_project_id=project_id,
+            fiscal_year=fiscal_year,
+            synced_by=current_user.id,
+            reason=reason or f"Manual sync from AOP projects list (FY{fiscal_year})"
+        )
+
+        await session.commit()
+
+        logger.info(
+            f"✅ BudgetAllocation synced successfully from AOPProjectYear | "
+            f"project_id={project_id}, fiscal_year={fiscal_year}, "
+            f"synced_by={current_user.id}, allocation_id={allocation.id}"
+        )
+
+        return handler.success_response(
+            data={
+                "project_id": str(project_id),
+                "fiscal_year": fiscal_year,
+                "synced_at": datetime.utcnow().isoformat()
+            },
+            message=f"BudgetAllocation synced from AOPProjectYear for FY{fiscal_year}"
+        )
+
+    except ValidationException as e:
+        logger.warning(
+            f"⚠️  Validation error during sync | "
+            f"project_id={project_id}, fiscal_year={fiscal_year}, error={str(e)}"
+        )
+        await session.rollback()
+        return handler.error_response(
+            message=f"Validation error: {str(e)}",
+            code="VALIDATION_ERROR",
+            status_code=422
+        )
+    except HTTPException:
+        raise  # Re-raise HTTPException as-is
+    except Exception as e:
+        logger.error(
+            f"❌ Failed to sync BudgetAllocation from AOPProjectYear | "
+            f"project_id={project_id}, fiscal_year={fiscal_year}, "
+            f"synced_by={current_user.id}, error={str(e)}",
+            exc_info=True
+        )
+        await session.rollback()
+        return handler.error_response(
+            message=f"Failed to sync budget allocation: {str(e)}",
+            code="SYNC_ERROR",
+            status_code=500
+        )

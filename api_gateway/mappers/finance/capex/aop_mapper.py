@@ -80,7 +80,6 @@ class AOPMapper(BaseDisplayMapper):
         actuals = float(year.actuals_till_date or 0)
         estimate = float(year.estimate or 0)
         likely = float(year.likely or 0)
-        approved = float(year.approved or 0)
 
         # Use entity's available_amount property (correct calculation!)
         # available_amount = planned - allocated_amount - reserved_amount - actuals_till_date
@@ -103,7 +102,6 @@ class AOPMapper(BaseDisplayMapper):
             'actuals_till_date': actuals,
             'estimate': estimate,
             'likely': likely,
-            'approved': approved,
             'reserved': reserved,  # Draft proposals
             'allocated': allocated,  # Approved proposals
             'available_budget': available,  # Correct: planned - allocated - reserved - actuals
@@ -117,7 +115,6 @@ class AOPMapper(BaseDisplayMapper):
             ('actuals_till_date', actuals),
             ('estimate', estimate),
             ('likely', likely),
-            ('approved', approved),
             ('reserved', reserved),
             ('allocated', allocated),
             ('available_budget', available),
@@ -234,15 +231,21 @@ class AOPMapper(BaseDisplayMapper):
                     AOPMapper.to_year_response(year)
                     for year in project.years
                 ]
+                # Extract fiscal years list for quick reference
+                project_dict['fiscal_years'] = [str(year.fiscal_year) for year in project.years]
             else:
                 project_dict['years'] = []
+                project_dict['fiscal_years'] = []
         except Exception as e:
             logger.warning(f"Failed to access project years: {e}")
             project_dict['years'] = []
+            project_dict['fiscal_years'] = []
 
         # Ensure years is always a list
         if 'years' not in project_dict:
             project_dict['years'] = []
+        if 'fiscal_years' not in project_dict:
+            project_dict['fiscal_years'] = []
 
         # IMPORTANT: Compute totals here in the mapper, not in the contract
         # Contracts should be simple DTOs without business logic
@@ -251,10 +254,9 @@ class AOPMapper(BaseDisplayMapper):
         # Compute raw totals directly from years (avoid computed properties to prevent greenlet errors)
         raw_total_budget = 0.0
         raw_total_planned = 0.0
-        raw_total_approved = 0.0
         raw_total_actuals = 0.0
-        raw_total_allocated = 0.0  # Budget allocated to proposals
-        raw_total_reserved = 0.0   # Budget reserved by proposals
+        raw_total_allocated = 0.0  # Budget allocated to approved proposals
+        raw_total_reserved = 0.0   # Budget reserved by draft proposals
         raw_total_available = 0.0  # Available budget for new proposals
         raw_total_likely = 0.0     # Total likely amount (sum of FY likely values for board approval)
 
@@ -273,19 +275,19 @@ class AOPMapper(BaseDisplayMapper):
         if hasattr(project, 'years') and project.years:
             for year in project.years:
                 year_planned = float(year.planned or 0)
-                year_approved = float(year.approved or 0)
                 year_allocated = float(year.allocated_amount or 0)
                 year_reserved = float(year.reserved_amount or 0)
                 year_actuals = float(year.actuals_till_date or 0)
                 year_available = float(year.available_amount)
                 year_likely = float(year.likely or 0)
 
-                # Debug: Check if reserved is being subtracted
-                calculated_available = year_planned - year_allocated - year_reserved - year_actuals
+                # Verify available calculation: available = planned - allocated - reserved
+                # Note: actuals are NOT subtracted from available (tracked separately for reporting)
+                calculated_available = year_planned - year_allocated - year_reserved
 
                 logger.info(
                     f"  FY{year.fiscal_year}: planned={year_planned:,.0f}, "
-                    f"approved={year_approved:,.0f}, likely={year_likely:,.0f}, "
+                    f"likely={year_likely:,.0f}, "
                     f"allocated={year_allocated:,.0f}, reserved={year_reserved:,.0f}, "
                     f"available={year_available:,.0f}, actuals={year_actuals:,.0f}"
                 )
@@ -297,7 +299,6 @@ class AOPMapper(BaseDisplayMapper):
                 )
 
                 raw_total_planned += year_planned
-                raw_total_approved += year_approved
                 raw_total_actuals += year_actuals
                 raw_total_allocated += year_allocated
                 raw_total_reserved += year_reserved
@@ -325,7 +326,6 @@ class AOPMapper(BaseDisplayMapper):
         # Send absolute values (no conversion)
         project_dict['total_budget'] = raw_total_budget
         project_dict['total_planned'] = raw_total_planned
-        project_dict['total_approved'] = raw_total_approved
         project_dict['total_actuals'] = raw_total_actuals
         project_dict['balance'] = raw_balance
         project_dict['total_allocated'] = raw_total_allocated
@@ -337,7 +337,6 @@ class AOPMapper(BaseDisplayMapper):
         for field_name, value in [
             ('total_budget', raw_total_budget),
             ('total_planned', raw_total_planned),
-            ('total_approved', raw_total_approved),
             ('total_likely', raw_total_likely),
             ('total_actuals', raw_total_actuals),
             ('balance', raw_balance),
