@@ -43,6 +43,9 @@ class PlaybookMapper:
             workspace_id=playbook.workspace_id,
             department_id=playbook.department_id,
             manifest=playbook.manifest,
+            current_fiscal_year=playbook.current_fiscal_year,
+            current_fiscal_year_display=playbook.current_fiscal_year_display,
+            fiscal_years=playbook.fiscal_years,
             created_at=playbook.created_at,
             updated_at=playbook.updated_at,
             created_by=playbook.created_by,
@@ -73,6 +76,9 @@ class PlaybookMapper:
             workspace_id=playbook.workspace_id,
             department_id=playbook.department_id,
             manifest=playbook.manifest,  # NEW: Include manifest in list response
+            current_fiscal_year=playbook.current_fiscal_year,
+            current_fiscal_year_display=playbook.current_fiscal_year_display,
+            fiscal_years=playbook.fiscal_years,
             created_at=playbook.created_at,
             updated_at=playbook.updated_at
         )

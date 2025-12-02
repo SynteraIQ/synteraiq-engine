@@ -594,9 +594,9 @@ class AOPUploadHistoryResponse(BaseResponse):
     file_size: int = Field(0, description="File size in bytes")
     file_size_display: str = Field("0 B", description="Human-readable file size")
 
-    # Upload metadata
-    fiscal_year: str = Field(..., description="Fiscal year")
-    fiscal_year_display: str = Field(..., description="Formatted fiscal year (e.g., 'FY 2024-25')")
+    # Upload metadata (stored in database at upload time)
+    fiscal_year: str = Field(..., description="Fiscal year as string (e.g., '2026')")
+    fiscal_year_display: str = Field(..., description="Formatted fiscal year (e.g., 'FY2026')")
 
     # Processing statistics
     projects_created: int = Field(0, description="Number of new projects created")

@@ -232,15 +232,24 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
 
         # Apply search filter - tokenized multi-word search
         if search_term:
+            # Join with Department table for department name/code search
+            stmt = stmt.outerjoin(Department, CapExProposal.department_id == Department.id)
+
             if not search_fields:
                 search_fields = ['name', 'description', 'proposal_no']
 
-            # Build list of columns to search
+            # Build list of columns to search (from proposal)
             columns = [
                 getattr(CapExProposal, field)
                 for field in search_fields
                 if hasattr(CapExProposal, field)
             ]
+
+            # Add department columns to search
+            columns.extend([
+                Department.name,
+                Department.code
+            ])
 
             if columns:
                 search_filter = build_tokenized_search(

@@ -36,6 +36,10 @@ class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin, DisplayFormattingMixin)
     file_size = Column(BigInteger, nullable=False)  # Size in bytes
     file_type = Column(String(50), nullable=False, default='CSV')  # CSV, XLSX
 
+    # Fiscal year metadata (stored at upload time from playbook)
+    fiscal_year = Column(Integer, nullable=True, comment="Fiscal year for this upload (e.g., 2026)")
+    fiscal_year_display = Column(String(20), nullable=True, comment="Formatted fiscal year (e.g., 'FY2026')")
+
     # Upload results
     status = Column(String(20), nullable=False, default='PROCESSING')  # PROCESSING, SUCCESS, PARTIAL, FAILED
     projects_created = Column(Integer, default=0, nullable=False)

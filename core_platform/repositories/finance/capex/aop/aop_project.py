@@ -178,9 +178,18 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
 
         # Search functionality - tokenized multi-word search
         if search:
+            # Join with Department table for department name/code search
+            stmt = stmt.outerjoin(Department, AOPProject.department_id == Department.id)
+
             search_filter = build_tokenized_search(
                 search_term=search,
-                columns=[AOPProject.name, AOPProject.description, AOPProject.project_no],
+                columns=[
+                    AOPProject.name,
+                    AOPProject.description,
+                    AOPProject.project_no,
+                    Department.name,
+                    Department.code
+                ],
                 match_all=True
             )
             if search_filter is not None:
@@ -423,6 +432,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             },
             "fiscal_years": fiscal_years,
             "current_fiscal_year": current_fiscal_year,
+            "current_fiscal_year_display": f"FY{current_fiscal_year}",
             "time_ranges": [],  # Empty for now - can be added later
             "summary": {
                 "total_projects": total_projects,

@@ -518,6 +518,8 @@ class AOPUploadService(BaseService):
                 original_filename=upload_session.filename,
                 file_size=0,  # Would need to pass file size
                 file_type=upload_session.filename.split('.')[-1].upper() if '.' in upload_session.filename else 'CSV',
+                fiscal_year=upload_session.fiscal_year,
+                fiscal_year_display=f"FY{upload_session.fiscal_year}" if upload_session.fiscal_year else None,
                 status=status.upper(),
                 projects_created=result.created,
                 projects_updated=result.updated,
