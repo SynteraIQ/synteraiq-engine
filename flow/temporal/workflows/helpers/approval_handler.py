@@ -43,21 +43,66 @@ async def wait_for_approval_decision(
     """
     timeout_hours = step.inputs.get("timeout_hours", 72)
 
-    workflow.logger.info(f"Waiting for approval decision on step {step.id}")
+    workflow.logger.info(
+        f"🔍 [APPROVAL-HANDLER] Starting approval decision wait | "
+        f"step_id={step.id}, step_name={step.name}, timeout_hours={timeout_hours}",
+        extra={
+            "step_id": step.id,
+            "step_name": step.name,
+            "workflow_run_id": str(workflow_run_id),
+            "timeout_hours": timeout_hours,
+        }
+    )
 
     # Track that step is waiting for event
-    await track_event_func(
-        event_type="step_waiting_for_event",
-        step_id=step.id,
-        step_name=step.name,
-        metadata={"wait_event": "approval_decision", "timeout_hours": timeout_hours}
-    )
+    try:
+        await track_event_func(
+            event_type="step_waiting_for_event",
+            step_id=step.id,
+            step_name=step.name,
+            metadata={"wait_event": "approval_decision", "timeout_hours": timeout_hours}
+        )
+    except Exception as e:
+        workflow.logger.warning(
+            f"⚠️ [APPROVAL-HANDLER] Failed to track waiting event (non-critical) | "
+            f"step_id={step.id}, error={str(e)}",
+            extra={
+                "step_id": step.id,
+                "workflow_run_id": str(workflow_run_id),
+                "error": str(e),
+            }
+        )
+        # Don't fail the workflow for tracking errors
 
     # Update step status to waiting
-    await update_step_status_func(
-        step_id=step.id,
-        status="waiting"
-    )
+    try:
+        await update_step_status_func(
+            step_id=step.id,
+            status="waiting"
+        )
+        workflow.logger.info(
+            f"✅ [APPROVAL-HANDLER] Step status updated to 'waiting' | step_id={step.id}",
+            extra={
+                "step_id": step.id,
+                "workflow_run_id": str(workflow_run_id),
+                "status": "waiting",
+            }
+        )
+    except Exception as e:
+        workflow.logger.error(
+            f"❌ [APPROVAL-HANDLER] FAILED to update step status to 'waiting' at start | "
+            f"step_id={step.id}, error={str(e)}",
+            extra={
+                "step_id": step.id,
+                "step_name": step.name,
+                "workflow_run_id": str(workflow_run_id),
+                "intended_status": "waiting",
+                "error": str(e),
+                "error_type": type(e).__name__,
+            },
+            exc_info=True
+        )
+        raise
 
     try:
         # Loop until we get a final decision (approved/rejected)
@@ -101,10 +146,33 @@ async def wait_for_approval_decision(
                 })
 
                 # Update step status to "on_hold" so UI can show Release button
-                await update_step_status_func(
-                    step_id=step.id,
-                    status="on_hold"
-                )
+                try:
+                    await update_step_status_func(
+                        step_id=step.id,
+                        status="on_hold"
+                    )
+                    workflow.logger.info(
+                        f"✅ [APPROVAL-HANDLER] Step status updated to 'on_hold' | step_id={step.id}",
+                        extra={
+                            "step_id": step.id,
+                            "workflow_run_id": str(workflow_run_id),
+                            "status": "on_hold",
+                        }
+                    )
+                except Exception as e:
+                    workflow.logger.error(
+                        f"❌ [APPROVAL-HANDLER] FAILED to update step status to 'on_hold' | "
+                        f"step_id={step.id}, error={str(e)}",
+                        extra={
+                            "step_id": step.id,
+                            "workflow_run_id": str(workflow_run_id),
+                            "intended_status": "on_hold",
+                            "error": str(e),
+                            "error_type": type(e).__name__,
+                        },
+                        exc_info=True
+                    )
+                    raise
 
                 # Update entity status (proposal) to on_hold via lifecycle handler
                 await workflow.execute_activity(
@@ -143,16 +211,40 @@ async def wait_for_approval_decision(
                     # Update step status back to "waiting" so UI reflects resume state
                     workflow.logger.info(
                         f"📝 [RELEASE] Updating step status to 'waiting' | "
-                        f"step_id={step.id}"
+                        f"step_id={step.id}",
+                        extra={
+                            "step_id": step.id,
+                            "workflow_run_id": str(workflow_run_id),
+                        }
                     )
-                    await update_step_status_func(
-                        step_id=step.id,
-                        status="waiting"
-                    )
-                    workflow.logger.info(
-                        f"✅ [RELEASE] Step status updated to 'waiting' | "
-                        f"step_id={step.id}"
-                    )
+                    try:
+                        await update_step_status_func(
+                            step_id=step.id,
+                            status="waiting"
+                        )
+                        workflow.logger.info(
+                            f"✅ [RELEASE] Step status updated to 'waiting' | "
+                            f"step_id={step.id}",
+                            extra={
+                                "step_id": step.id,
+                                "workflow_run_id": str(workflow_run_id),
+                                "status": "waiting",
+                            }
+                        )
+                    except Exception as e:
+                        workflow.logger.error(
+                            f"❌ [APPROVAL-HANDLER] FAILED to update step status to 'waiting' after release | "
+                            f"step_id={step.id}, error={str(e)}",
+                            extra={
+                                "step_id": step.id,
+                                "workflow_run_id": str(workflow_run_id),
+                                "intended_status": "waiting",
+                                "error": str(e),
+                                "error_type": type(e).__name__,
+                            },
+                            exc_info=True
+                        )
+                        raise
 
                     # Update entity status (proposal) back to pending_approval via lifecycle handler
                     workflow.logger.info(
@@ -249,7 +341,18 @@ async def wait_for_approval_decision(
                             f"remaining_shortfall={allocation_result.get('remaining_shortfall', 0)}"
                         )
                 except Exception as e:
-                    workflow.logger.error(f"❌ Failed to save allocations: {e}")
+                    workflow.logger.error(
+                        f"❌ Failed to save cross-util allocations for approval step {step.id}",
+                        extra={
+                            "step_id": step.id,
+                            "step_name": step.name,
+                            "workflow_run_id": str(workflow_run_id),
+                            "error": str(e),
+                            "error_type": type(e).__name__,
+                            "project_selections_count": len(project_selections) if project_selections else 0,
+                        },
+                        exc_info=True
+                    )
                     # For empty selections, still set context defaults so condition evaluation works
                     if not project_selections:
                         requested = workflow_state.context.get("cross_util_requested_amount", 0)
@@ -257,57 +360,154 @@ async def wait_for_approval_decision(
                         workflow_state.context["total_allocated"] = 0
                         workflow.logger.warning(
                             f"⚠️ Setting default shortfall context after error | "
-                            f"remaining_shortfall={requested}"
+                            f"remaining_shortfall={requested}",
+                            extra={
+                                "step_id": step.id,
+                                "workflow_run_id": str(workflow_run_id),
+                            }
                         )
 
             # Update step status to approved in database
             workflow.logger.info(
                 f"🔍 [APPROVAL-HANDLER] BEFORE step status update | "
-                f"step_id={step.id}, status='approved', decided_at={decision.decided_at}"
+                f"step_id={step.id}, status='approved', decided_at={decision.decided_at}",
+                extra={
+                    "step_id": step.id,
+                    "step_name": step.name,
+                    "workflow_run_id": str(workflow_run_id),
+                    "status": "approved",
+                    "decided_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at),
+                }
             )
-            await update_step_status_func(
-                step_id=step.id,
-                status="approved",
-                completed_at=decision.decided_at
-            )
-            workflow.logger.info(
-                f"🔍 [APPROVAL-HANDLER] AFTER step status update | "
-                f"step_id={step.id}, status='approved' - UPDATE COMPLETED"
-            )
+            try:
+                await update_step_status_func(
+                    step_id=step.id,
+                    status="approved",
+                    completed_at=decision.decided_at
+                )
+                workflow.logger.info(
+                    f"✅ [APPROVAL-HANDLER] Step status update SUCCESS | "
+                    f"step_id={step.id}, status='approved'",
+                    extra={
+                        "step_id": step.id,
+                        "workflow_run_id": str(workflow_run_id),
+                        "status": "approved",
+                    }
+                )
+            except Exception as e:
+                workflow.logger.error(
+                    f"❌ [APPROVAL-HANDLER] FAILED to update step status to 'approved' | "
+                    f"step_id={step.id}, error={str(e)}",
+                    extra={
+                        "step_id": step.id,
+                        "step_name": step.name,
+                        "workflow_run_id": str(workflow_run_id),
+                        "intended_status": "approved",
+                        "error": str(e),
+                        "error_type": type(e).__name__,
+                    },
+                    exc_info=True
+                )
+                # Re-raise to let workflow handle the failure
+                raise
 
             # Note: Entity-specific business logic (budget allocation, etc.)
             # is handled by the lifecycle handler (on_workflow_completed) after ALL steps complete
 
         elif decision.decision == "rejected":
-            workflow.logger.info(f"❌ [APPROVAL-HANDLER] Rejection received for step {step.id}")
+            workflow.logger.info(
+                f"❌ [APPROVAL-HANDLER] Rejection received for step {step.id}",
+                extra={
+                    "step_id": step.id,
+                    "step_name": step.name,
+                    "workflow_run_id": str(workflow_run_id),
+                    "decision": "rejected",
+                }
+            )
             # Note: No business logic executed here!
             # All entity-specific business logic (budget release, status updates, etc.)
             # is handled by the lifecycle handler (on_workflow_completed) when workflow fails
 
             # Update step status to rejected
-            await update_step_status_func(
-                step_id=step.id,
-                status="rejected",
-                completed_at=decision.decided_at
-            )
+            try:
+                await update_step_status_func(
+                    step_id=step.id,
+                    status="rejected",
+                    completed_at=decision.decided_at
+                )
+                workflow.logger.info(
+                    f"✅ [APPROVAL-HANDLER] Step status update SUCCESS | "
+                    f"step_id={step.id}, status='rejected'",
+                    extra={
+                        "step_id": step.id,
+                        "workflow_run_id": str(workflow_run_id),
+                        "status": "rejected",
+                    }
+                )
+            except Exception as e:
+                workflow.logger.error(
+                    f"❌ [APPROVAL-HANDLER] FAILED to update step status to 'rejected' | "
+                    f"step_id={step.id}, error={str(e)}",
+                    extra={
+                        "step_id": step.id,
+                        "step_name": step.name,
+                        "workflow_run_id": str(workflow_run_id),
+                        "intended_status": "rejected",
+                        "error": str(e),
+                        "error_type": type(e).__name__,
+                    },
+                    exc_info=True
+                )
+                # Re-raise to let workflow handle the failure
+                raise
 
         # Send notification to submitter
-        await workflow.execute_activity(
-            "send_approval_decision_notification_activity",
-            args=[{
-                "agent_type": step.agent_type,
-                "decision": decision.decision,
-                "decided_by": str(decision.actor_id),
-                "comment": decision.comment,
-                "context": workflow_state.context
-            }],
-            task_queue=ACTIVITY_TASK_QUEUE,
-            start_to_close_timeout=timedelta(seconds=30)
-        )
+        try:
+            await workflow.execute_activity(
+                "send_approval_decision_notification_activity",
+                args=[{
+                    "agent_type": step.agent_type,
+                    "decision": decision.decision,
+                    "decided_by": str(decision.actor_id),
+                    "comment": decision.comment,
+                    "context": workflow_state.context
+                }],
+                task_queue=ACTIVITY_TASK_QUEUE,
+                start_to_close_timeout=timedelta(seconds=30)
+            )
+            workflow.logger.info(
+                f"✅ [APPROVAL-HANDLER] Notification sent successfully | "
+                f"step_id={step.id}, decision={decision.decision}",
+                extra={
+                    "step_id": step.id,
+                    "workflow_run_id": str(workflow_run_id),
+                    "decision": decision.decision,
+                }
+            )
+        except Exception as e:
+            # Don't fail the workflow if notification fails - it's non-critical
+            workflow.logger.warning(
+                f"⚠️ [APPROVAL-HANDLER] Failed to send notification (non-critical) | "
+                f"step_id={step.id}, error={str(e)}",
+                extra={
+                    "step_id": step.id,
+                    "workflow_run_id": str(workflow_run_id),
+                    "decision": decision.decision,
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                }
+            )
 
         # Return the decision (caller will check and handle rejection)
         # No exception - rejection is a business decision, not an error
-        workflow.logger.info(f"🔍 [APPROVAL-HANDLER] Returning decision: '{decision.decision}' for step {step.id}")
+        workflow.logger.info(
+            f"🔍 [APPROVAL-HANDLER] Returning decision: '{decision.decision}' for step {step.id}",
+            extra={
+                "step_id": step.id,
+                "workflow_run_id": str(workflow_run_id),
+                "decision": decision.decision,
+            }
+        )
         return decision.decision
 
     except asyncio.TimeoutError:

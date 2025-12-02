@@ -797,12 +797,14 @@ class DefinitionExecutorWorkflow:
             )
 
             # Execute step via activity (agent handles logic)
-            result = await self._execute_regular_step(step, workflow_input)
+            # For approval steps, skip completion recording - it will be recorded after approval decision
+            is_approval_step = step.type.value == "approval"
+            result = await self._execute_regular_step(step, workflow_input, skip_completion_recording=is_approval_step)
 
             # Check if step requires waiting for approval based on step type
             # Don't import agents in workflow - keep workflow deterministic
             approval_decision = None
-            if step.type.value == "approval":
+            if is_approval_step:
                 # NEW: Check if approval step is conditional and should be skipped
                 if step.metadata.get("conditional") and step.metadata.get("when"):
                     condition = step.metadata["when"]
@@ -1017,14 +1019,16 @@ class DefinitionExecutorWorkflow:
     async def _execute_regular_step(
         self,
         step: Step,
-        workflow_input: WorkflowInput
+        workflow_input: WorkflowInput,
+        skip_completion_recording: bool = False
     ) -> StepExecutionResult:
         """Execute a regular (non-approval) step via activity (wrapper)"""
         return await execute_regular_step(
             step,
             self.workflow_run_id,
             workflow_input,
-            self.state
+            self.state,
+            skip_completion_recording=skip_completion_recording
         )
 
     async def _wait_for_approval(self, step: Step, agent: Any):
