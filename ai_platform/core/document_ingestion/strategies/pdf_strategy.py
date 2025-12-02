@@ -37,7 +37,8 @@ class PdfExtractionStrategy(ExtractionStrategy):
             return None
 
         return ExtractionResult(
-            text="\n".join(text_parts),
+            # Preserve page boundaries so downstream chunking can split on form-feed
+            text="\f".join(text_parts),
             extraction_method=ExtractionMethod.PDF_EXTRACTOR,
             document_type=DocumentType.PDF,
         )

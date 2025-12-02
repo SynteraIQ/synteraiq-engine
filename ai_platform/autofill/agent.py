@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import logging
-import base64
 import json
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple
 
-from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
-from ai_platform.llm_gateway.parser.base import OutputFormat
+from ai_platform.llm_gateway.simple_client import SimpleLLMClient
+from ai_platform.llm_gateway.types import LLMRequest, LLMResponse
 from ai_platform.llm_gateway.prompts.finops_adapter import (
     CapExExtractor,
     InvoiceExtractor,
@@ -172,7 +171,7 @@ class FieldConfidenceCalculator:
 
 
 class AutofillAgent(AutofillAgentPort):
-    def __init__(self, llm_client: Union[EnhancedLLMClient, ContextAwareLLMClient], field_config: List[Dict[str, Any]]) -> None:
+    def __init__(self, llm_client: SimpleLLMClient, field_config: List[Dict[str, Any]]) -> None:
         if llm_client is None:
             raise ValueError("AutofillAgent requires an initialized LLM client")
         self.llm_client = llm_client
@@ -205,6 +204,9 @@ class AutofillAgent(AutofillAgentPort):
         self.invoice_extractor = InvoiceExtractor()
         self.document_extractor = DocumentExtractor()
         self.confidence_calculator = FieldConfidenceCalculator()
+        # Chunking thresholds for large documents (LLM-friendly)
+        self.chunk_size = 3000  # fallback character chunks
+        self.max_chunks = 50    # soft cap for large docs
 
     def _schema_for_field(self, field_config: Dict[str, Any]) -> Dict[str, Any]:
         field_type = (field_config or {}).get("type", "string")
@@ -250,36 +252,24 @@ class AutofillAgent(AutofillAgentPort):
 
         return schema
 
-    def _extract_parsed_result(self, result: Dict[str, Any], filename: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+    def _extract_parsed_result(self, response: LLMResponse, filename: str) -> Dict[str, Any]:
         """
         Extract parsed result from LLM response.
-        Supports both function calling (preferred) and JSON mode (legacy fallback).
+        Supports function calling (preferred) and JSON mode as fallback.
         """
-        # First try parsed result (from function calling or JSON parsing)
-        parsed = result.get("parsed")
-        if parsed is not None:
-            if not isinstance(parsed, dict):
-                raise RuntimeError(f"Parsed LLM response for {filename} is not an object")
-            return parsed
+        # Preferred: function calling arguments
+        if response.function_call and response.function_call.arguments:
+            if not isinstance(response.function_call.arguments, dict):
+                raise RuntimeError(f"Function call arguments for {filename} are not an object")
+            return response.function_call.arguments
 
-        # Legacy fallback: try to parse content (shouldn't happen with function calling)
-        raw = result.get("content", "")
+        raw = response.content or ""
         if raw:
-            logger.warning(
-                "Falling back to content parsing (function calling should provide parsed result)",
-                extra={"filename": filename, "content_preview": raw[:200]}
-            )
             try:
-                # Try direct JSON parse first (function calling arguments are already dict)
-                if isinstance(raw, dict):
-                    parsed = raw
-                else:
-                    # Legacy JSON mode response - use JSONParser if available
-                    parsed = json.loads(raw) if raw else {}
+                parsed = json.loads(raw)
             except json.JSONDecodeError:
-                # Last resort: try the deprecated cleaning method
                 try:
-                    parsed = json.loads(self._clean_llm_json(raw)) if raw else {}
+                    parsed = json.loads(self._clean_llm_json(raw))
                 except Exception as exc:
                     raise RuntimeError(f"Failed to parse LLM response for {filename}") from exc
         else:
@@ -312,7 +302,7 @@ class AutofillAgent(AutofillAgentPort):
                 "filename": payload.filename,
                 "content_type": payload.content_type,
                 "extraction_method": payload.extraction_method.value,
-                "metadata": payload.metadata.dict(exclude_none=True),
+            "metadata": payload.metadata.model_dump(exclude_none=True),
             }
             context = await self._extract_with_context(doc_dict, structured_schema)
             if context:
@@ -390,25 +380,6 @@ class AutofillAgent(AutofillAgentPort):
         if not self._validate_text_for_llm(content, filename):
             logger.warning(f"Text quality too low for LLM processing: {filename}")
             return None
-
-        # Skip base64 decoding for PDF extractor (already decoded during structure phase)
-        if extraction_method_override == ExtractionMethod.PDF_EXTRACTOR.value:
-            logger.debug("Skipping base64 decode for PDF extractor content")
-        # Note: Base64FallbackStrategy is removed, so this legacy decode check is unlikely to trigger
-        # but kept for defensive programming
-        elif extraction_method_override != ExtractionMethod.PDF_EXTRACTOR.value:
-            # Legacy: check if content appears base64-encoded (shouldn't happen anymore)
-            if len(content) > 100 and content[:10].replace('/', '').replace('+', '').isalnum():
-                try:
-                    decoded = base64.b64decode(content).decode('utf-8', errors='ignore')
-                    if decoded and len(decoded) > 10:
-                        logger.warning(f"Unexpected base64 content detected for {filename}")
-                        # This shouldn't happen if structure validation is working
-                        content = decoded
-                        extraction_method_override = ExtractionMethod.UTF8_TEXT.value
-                except Exception:
-                    logger.warning("Could not decode base64 content for %s", filename)
-                    return None
 
         extraction_context = {
             "source": filename,
@@ -567,30 +538,22 @@ Narrative:
 {content}
 """
 
-        # Use function calling instead of JSON mode for reliable structured output
         extraction_function = {
             "name": "extract_narrative_fields",
             "description": "Extract proposal fields from narrative content",
-            "parameters": schema
+            "parameters": schema,
         }
 
-        llm_request = LLMExecutorRequest(
-            task_type="summary",
+        llm_request = LLMRequest(
             prompt=prompt,
-            functions=[extraction_function],  # Use function calling instead of output_format
-            schema=schema,  # Keep for backward compatibility
-            context={
-                "temperature": 0.2,
-                "max_tokens": 800,
-            },
-            cache_enabled=True,
+            functions=[extraction_function],
+            temperature=0.2,
+            max_tokens=800,
+            response_format={"type": "json_object"},
         )
 
-        result_dict = await self.llm_client.execute(llm_request)
-        if not result_dict.get("success"):
-            return None
-
-        parsed = self._extract_parsed_result(result_dict, filename, schema)
+        response = await self.llm_client.complete(llm_request)
+        parsed = self._extract_parsed_result(response, filename)
         logger.info("🧩 Narrative summary for %s: %s", filename, parsed)
         return parsed
     async def _call_llm(self, content: str, filename: str, schema: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -599,40 +562,40 @@ Narrative:
         Migrated from JSON mode to function calling for reliability.
         """
         extraction_prompt = self.capex_extractor.extraction_template
-        max_content_length = 8000
-        if len(content) > max_content_length:
-            truncated_content = content[:max_content_length] + "\n\n[... document truncated for processing ...]"
-        else:
-            truncated_content = content
 
-        formatted_prompt = extraction_prompt.template.format(document_content=truncated_content)
+        chunks: List[str] = self._split_into_chunks(content)
 
-        # Use function calling instead of JSON mode for reliable structured output
-        extraction_function = {
-            "name": "extract_proposal_fields",
-            "description": "Extract CapEx proposal fields from document content",
-            "parameters": schema
-        }
+        merged: Dict[str, Any] = {}
+        conflicts: set[str] = set()
 
-        llm_request = LLMExecutorRequest(
-            task_type="extraction",
-            prompt=formatted_prompt,
-            functions=[extraction_function],  # Use function calling instead of output_format
-            schema=schema,  # Keep for backward compatibility
-            context={
-                "temperature": extraction_prompt.temperature or 0.1,
-                "max_tokens": 4000,
-            },
-            cache_enabled=True,
-        )
+        for idx, chunk in enumerate(chunks):
+            formatted_prompt = extraction_prompt.template.format(document_content=chunk)
 
-        result_dict = await self.llm_client.execute(llm_request)
-        if not result_dict.get("success"):
-            raise RuntimeError(f"LLM returned invalid response for {filename}")
+            extraction_function = {
+                "name": "extract_proposal_fields",
+                "description": "Extract CapEx proposal fields from document content",
+                "parameters": schema,
+            }
 
-        parsed = self._extract_parsed_result(result_dict, filename, schema)
-        logger.info("🧩 Raw LLM payload for %s: %s", filename, parsed)
-        return parsed
+            llm_request = LLMRequest(
+                prompt=formatted_prompt,
+                functions=[extraction_function],
+                temperature=extraction_prompt.temperature or 0.1,
+                max_tokens=4000,
+                response_format={"type": "json_object"},
+                metadata={"chunk_index": idx},
+            )
+
+            response = await self.llm_client.complete(llm_request)
+            parsed = self._extract_parsed_result(response, filename)
+            merged, new_conflicts = self._merge_extractions(merged, parsed)
+            conflicts.update(new_conflicts)
+
+        if conflicts:
+            merged.setdefault("_conflicts", list(conflicts))
+
+        logger.info("🧩 Raw LLM payload for %s (merged across %d chunk(s))", filename, len(chunks))
+        return merged
 
     def _clean_llm_json(self, result: str) -> str:
         """
@@ -655,6 +618,62 @@ Narrative:
         json_str = re.sub(r',\s*}', '}', json_str)
         json_str = re.sub(r',\s*]', ']', json_str)
         return json_str
+
+    def _split_into_chunks(self, content: str) -> List[str]:
+        """
+        Split content into LLM-friendly chunks.
+        - If page markers exist (e.g., 'Page x'), use them.
+        - Otherwise fall back to fixed-size character chunks.
+        """
+        chunks: List[str] = []
+        # Simple heuristic: split on page markers if present
+        page_tokens = [seg.strip() for seg in content.split("\f") if seg.strip()]
+        if len(page_tokens) > 1:
+            for page in page_tokens:
+                if not page:
+                    continue
+                # Further split long pages
+                if len(page) > self.chunk_size:
+                    remaining = page
+                    while remaining:
+                        chunk = remaining[: self.chunk_size]
+                        remaining = remaining[self.chunk_size :]
+                        chunks.append(chunk)
+                else:
+                    chunks.append(page)
+        else:
+            # Fallback: fixed-size chunks
+            remaining = content
+            while remaining and len(chunks) < self.max_chunks:
+                chunk = remaining[: self.chunk_size]
+                remaining = remaining[self.chunk_size :]
+                chunks.append(chunk)
+            if remaining:
+                chunks[-1] += "\n\n[... document truncated for processing ...]"
+
+        # Respect max_chunks cap
+        if len(chunks) > self.max_chunks:
+            chunks = chunks[: self.max_chunks]
+            chunks[-1] += "\n\n[... further pages truncated ...]"
+
+        return chunks
+
+    def _merge_extractions(self, base: Dict[str, Any], incoming: Dict[str, Any]) -> Tuple[Dict[str, Any], set]:
+        """Shallow merge two extraction dicts; flag conflicts."""
+        merged = dict(base)
+        conflicts: set[str] = set()
+        for key, value in (incoming or {}).items():
+            if key == "_conflicts":
+                continue
+            if self._is_missing_value(value):
+                continue
+            if key not in merged or self._is_missing_value(merged.get(key)):
+                merged[key] = value
+                continue
+            if merged[key] != value:
+                conflicts.add(key)
+                # Keep existing but record conflict; caller can mark requires_review per field
+        return merged, conflicts
 
     def _merge_with_existing(self, new_fields: Dict[str, Any], existing_data: Dict[str, Any]) -> Dict[str, Any]:
         merged = dict(new_fields)
@@ -800,7 +819,12 @@ Narrative:
                     context.setdefault("method", context.get("extraction_method", "llm_extraction"))
                     if field_name in context.get("narrative_fields", []):
                         context["method"] = "narrative_summary"
-                    return value, context
+                    if field_name in context.get("conflicts", []):
+                        context["requires_review"] = True
+                    coerced, valid = self._coerce_field(field_name, value)
+                    if not valid:
+                        context["requires_review"] = True
+                    return coerced, context
 
             for mapped_path in paths:
                 value = self._get_nested_value(doc_data, mapped_path)
@@ -810,7 +834,10 @@ Narrative:
                     if field_name in context.get("narrative_fields", []):
                         context["method"] = "narrative_summary"
                     context["mapped_from"] = mapped_path
-                    return value, context
+                    coerced, valid = self._coerce_field(field_name, value)
+                    if not valid:
+                        context["requires_review"] = True
+                    return coerced, context
 
         return None, {"method": "not_found"}
 
@@ -881,6 +908,30 @@ Narrative:
             return True
         return False
 
+    def _coerce_field(self, field_id: str, value: Any) -> Tuple[Any, bool]:
+        """Coerce value to expected type; return (coerced, is_valid)."""
+        expected_type = self.field_types.get(field_id, "string")
+        if self._is_missing_value(value):
+            return None, False
+        try:
+            if expected_type == "number":
+                coerced = float(str(value).replace(",", ""))
+                if coerced != coerced:  # NaN
+                    return None, False
+                return coerced, True
+            if expected_type == "date":
+                text = str(value).strip()
+                if len(text) < 6:
+                    return None, False
+                return text, True
+            if expected_type == "list":
+                if isinstance(value, list):
+                    return value, True
+                return [str(value)], True
+            return str(value), True
+        except Exception:
+            return None, False
+
     def _coerce_type(self, field_id: str, value: Any) -> Any:
         if self._is_missing_value(value):
             return None
@@ -909,7 +960,3 @@ Narrative:
             'date': 'date string (ISO 8601) or null',
         }
         return mapping.get(field_type, 'string or null')
-
-
-
-

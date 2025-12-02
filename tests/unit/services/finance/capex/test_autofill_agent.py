@@ -3,6 +3,7 @@ import pytest
 
 from ai_platform.autofill.agent import AutofillAgent
 from ai_platform.core.document_ingestion.models import DocumentPayload, DocumentType, ExtractionMethod
+from ai_platform.llm_gateway.types import LLMResponse, FunctionCall
 
 
 class FakeLLMClient:
@@ -10,17 +11,32 @@ class FakeLLMClient:
         self._responses = list(responses)
         self.requests = []
 
-    async def execute(self, request):
+    async def complete(self, request):
         if not self._responses:
-            raise AssertionError("No fake responses left for LLMClient.execute")
+            raise AssertionError("No fake responses left for LLMClient.complete")
         response = self._responses.pop(0)
         self.requests.append(request)
         if callable(response):
-            return response(request)
-        return response
+            response = response(request)
+
+        function_call = None
+        content = response.get("content") or ""
+        if "parsed" in response:
+            function_call = FunctionCall(name="extract", arguments=response["parsed"])
+
+        return LLMResponse(
+            content=content,
+            model="dummy",
+            provider="dummy",
+            usage={},
+            function_call=function_call,
+        )
 
 
 def _make_payload(text: str) -> DocumentPayload:
+    # Ensure text is long enough to pass LLM validation thresholds
+    if len(text) < 60:
+        text = (text + " ") * 20
     return DocumentPayload(
         filename="test.txt",
         content_type="text/plain",
@@ -62,14 +78,15 @@ async def test_autofill_agent_uses_schema_for_structured_fields():
     result = await agent.run(documents=[_make_payload("dummy")], target_fields=["name", "total_cost"])
 
     request = fake_client.requests[0]
-    assert request.schema == {
+    fn = request.functions[0]
+    assert fn["parameters"] == {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "properties": {
             "name": {"type": ["string", "null"]},
             "total_cost": {"type": ["number", "string", "null"]},
         },
-        "additionalProperties": True,
+        "additionalProperties": False,
     }
 
     assert result.fields["name"].value == "Runway Expansion"
@@ -140,12 +157,13 @@ async def test_autofill_agent_runs_narrative_enrichment_with_schema():
 
     assert len(fake_client.requests) == 2
     narrative_request = fake_client.requests[1]
-    assert narrative_request.schema == {
+    fn = narrative_request.functions[0]
+    assert fn["parameters"] == {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "properties": {
             "project_description": {"type": ["string", "null"]},
         },
-        "additionalProperties": True,
+        "additionalProperties": False,
     }
     assert result.fields["description"].value == "Upgrade the runway lighting"

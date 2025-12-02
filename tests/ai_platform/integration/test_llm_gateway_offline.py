@@ -23,6 +23,10 @@ class DummyProvider(BaseLLMProvider):
             finish_reason="stop",
         )
 
+    async def stream(self, request):
+        # Yield the echoed content as a single chunk for streaming tests
+        yield f"echo:{request.prompt or request.messages[0].content}"
+
     @property
     def is_healthy(self) -> bool:
         return True
