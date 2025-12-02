@@ -231,13 +231,54 @@ class AttachmentRepository(BaseRepository[CapExAttachment]):
     async def create(self, attachment: CapExAttachment) -> CapExAttachment:
         """
         Create a new attachment record.
-        
+
         Args:
             attachment: Attachment entity to create
-            
+
         Returns:
             Created attachment with ID
         """
         self.session.add(attachment)
         await self.session.flush()
         return attachment
+
+    async def get_attachment_counts_for_proposals(
+        self,
+        proposal_ids: List[UUID],
+        account_id: UUID
+    ) -> dict[UUID, int]:
+        """
+        Get attachment counts for multiple proposals in a single query.
+
+        Args:
+            proposal_ids: List of proposal IDs to get counts for
+            account_id: Account ID for multi-tenancy
+
+        Returns:
+            Dictionary mapping proposal_id to attachment count
+        """
+        from sqlalchemy import func
+
+        if not proposal_ids:
+            return {}
+
+        stmt = (
+            select(
+                self.model.proposal_id,
+                func.count(self.model.id).label('count')
+            )
+            .where(
+                and_(
+                    self.model.proposal_id.in_(proposal_ids),
+                    self.model.account_id == account_id,
+                    self.model.deleted_at.is_(None)
+                )
+            )
+            .group_by(self.model.proposal_id)
+        )
+
+        result = await self.session.execute(stmt)
+        counts = {row.proposal_id: row.count for row in result}
+
+        # Return 0 for proposals with no attachments
+        return {pid: counts.get(pid, 0) for pid in proposal_ids}
