@@ -229,7 +229,7 @@ class CrossUtilizationService:
             )
             logger.info(
                 f"✅ Initialized {len(initiator_selections)} selections for request {request.id}"
-            )
+        )
 
         return request
 
@@ -368,7 +368,8 @@ class CrossUtilizationService:
             fiscal_year = None
 
         if fiscal_year is None:
-            fiscal_year = datetime.now().year
+            from core_platform.utils.fiscal_year import get_current_fiscal_year
+            fiscal_year = get_current_fiscal_year()
 
         target_allocation = await self._ensure_target_department_allocation(
             request=request,
@@ -603,7 +604,8 @@ class CrossUtilizationService:
         )
 
         # Determine fiscal year (from current year or request context)
-        fiscal_year = datetime.now().year
+        from core_platform.utils.fiscal_year import get_current_fiscal_year
+        fiscal_year = get_current_fiscal_year()
 
         # Validate
         if not project_allocations or len(project_allocations) == 0:
@@ -860,7 +862,7 @@ class CrossUtilizationService:
         # when the approval_chain step with resolver='donors' is expanded. No hardcoded generation needed.
         logger.info(
             f"  ✅ Donor HOD steps will be generated dynamically by ApprovalMatrixStrategy at runtime"
-        )
+            )
 
         # Calculate allocation completion
         shortfall = max(Decimal("0"), request.requested_amount - total_allocated)
@@ -973,7 +975,8 @@ class CrossUtilizationService:
         )
 
         # Determine fiscal year
-        fiscal_year = datetime.now().year
+        from core_platform.utils.fiscal_year import get_current_fiscal_year
+        fiscal_year = get_current_fiscal_year()
 
         # Validate
         if not project_allocations or len(project_allocations) == 0:

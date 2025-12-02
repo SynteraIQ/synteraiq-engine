@@ -71,7 +71,8 @@ async def execute_regular_step(
     step: Step,
     workflow_run_id: UUID,
     workflow_input: WorkflowInput,
-    workflow_state: Any
+    workflow_state: Any,
+    skip_completion_recording: bool = False
 ) -> StepExecutionResult:
     """
     Execute a regular (non-approval) step via Temporal activity.
@@ -81,6 +82,7 @@ async def execute_regular_step(
         workflow_run_id: ID of the workflow run
         workflow_input: Original workflow input
         workflow_state: Workflow state object containing context
+        skip_completion_recording: If True, skip recording step completion (for approval steps that record after decision)
 
     Returns:
         Step execution result
@@ -200,27 +202,33 @@ async def execute_regular_step(
     )
 
     # Record step completion in database
-    # Only set completed_at for actually completed steps
-    step_status = result.get("status", "completed")
-    is_terminal_status = step_status in ["completed", "approved", "rejected", "failed", "skipped", "cancelled"]
+    # Skip for approval steps - they record completion after approval decision is made
+    if not skip_completion_recording:
+        # Only set completed_at for actually completed steps
+        step_status = result.get("status", "completed")
+        is_terminal_status = step_status in ["completed", "approved", "rejected", "failed", "skipped", "cancelled"]
 
-    activity_args = {
-        "workflow_run_id": str(workflow_run_id),
-        "step_id": step.id,
-        "status": step_status,
-        "outputs": result.get("outputs", {})
-    }
+        activity_args = {
+            "workflow_run_id": str(workflow_run_id),
+            "step_id": step.id,
+            "status": step_status,
+            "outputs": result.get("outputs", {})
+        }
 
-    # Only include completed_at for terminal statuses
-    if is_terminal_status:
-        activity_args["completed_at"] = workflow.now().isoformat()
+        # Only include completed_at for terminal statuses
+        if is_terminal_status:
+            activity_args["completed_at"] = workflow.now().isoformat()
 
-    await workflow.execute_activity(
-        "record_step_completed",
-        args=[activity_args],
-        task_queue=ACTIVITY_TASK_QUEUE,
-        start_to_close_timeout=timedelta(seconds=10)
-    )
+        await workflow.execute_activity(
+            "record_step_completed",
+            args=[activity_args],
+            task_queue=ACTIVITY_TASK_QUEUE,
+            start_to_close_timeout=timedelta(seconds=10)
+        )
+    else:
+        workflow.logger.info(
+            f"Skipping step completion recording for step {step.id} - will be recorded after approval decision"
+        )
 
     return StepExecutionResult(**result)
 
@@ -292,14 +300,16 @@ async def execute_step_with_agent(
     )
 
     # Execute the step via activity (agent handles sending notifications)
+    # For approval steps, skip completion recording - it will be recorded after approval decision
     result = await execute_regular_step(
         step=step,
         workflow_run_id=workflow_run_id,
         workflow_input=workflow_input,
-        workflow_state=workflow_state
+        workflow_state=workflow_state,
+        skip_completion_recording=is_approval_step
     )
 
-    # If approval step, wait for decision
+    # If approval step, wait for decision (this will record the final status)
     if is_approval_step:
         await wait_for_approval_func(step, None)
 

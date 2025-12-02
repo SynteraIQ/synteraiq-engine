@@ -810,7 +810,10 @@ async def record_step_completed(params: Dict[str, Any]) -> Dict[str, Any]:
 
             # Note: Entity-specific business logic should be handled in lifecycle handlers
             # not in generic workflow persistence activities
-            logger.info(f"Step {step_id} completed with status {status}")
+            logger.info(
+                f"✅ Successfully recorded step completion | "
+                f"step_id={step_id} | step_status={status}"
+            )
 
             return {
                 "success": True,

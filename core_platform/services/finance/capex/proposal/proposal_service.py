@@ -468,6 +468,13 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             # Reserve budget via BudgetMutationService
             # ========================================================================
             if allocation_id:
+                # BUG FIX: proposal.currency is currency code ("INR"), not unit ("LACS")
+                currency_code = proposal.currency or "INR"
+                if currency_code == "INR":
+                    currency_unit = "LACS"  # Default display unit for INR
+                else:
+                    currency_unit = currency_code  # For other currencies, use as-is
+
                 await self.budget_mutation_service.reserve_proposal_budget(
                     proposal_id=proposal.id,
                     allocation_id=allocation_id,
@@ -477,7 +484,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     fiscal_year=fiscal_year_int,
                     notes=f"Proposal {proposal.proposal_no or proposal.id} created as draft"
                         + (" (cross-util: includes shortfall to be covered by donors)" if is_cross_util else ""),
-                    currency_unit=proposal.currency or "Lacs",  # Pass currency unit for conversion
+                    currency_unit=currency_unit,  # Pass correct currency unit for conversion
                 )
 
                 logger.info(
@@ -1583,6 +1590,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 errors=["MISSING_PLAYBOOK_ID"]
             )
 
+        # Use backend utility to get correct fiscal year (Indian FY: April to March)
+        from core_platform.utils.fiscal_year import get_current_fiscal_year
+        fiscal_year = get_current_fiscal_year()
+
         proposal = CapExProposal(
             name=name,
             description=description,
@@ -1597,7 +1608,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             department_id=resolved_department_id,
             status="draft",
             proposal_no=proposal_no,
-            fiscal_year=datetime.now().year,
+            fiscal_year=fiscal_year,
             created_by=created_by,
             playbook_id=playbook_id,
             **filtered_additional
@@ -1611,7 +1622,15 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         # Skip if cross_util_type is None, empty string, or 'none'
         if cross_util_type and cross_util_type not in (None, '', 'none'):
             cross_util_service = CrossUtilizationService(session)
-            requested_amount_absolute = to_absolute(requested_amount, currency)
+
+            # BUG FIX: currency is currency code ("INR"), not unit ("LACS")
+            currency_code = currency or "INR"
+            if currency_code == "INR":
+                currency_unit = "LACS"
+            else:
+                currency_unit = currency_code
+
+            requested_amount_absolute = to_absolute(requested_amount, currency_unit)
 
             # Enrich selections if provided, otherwise use empty list
             enriched_selections = []
@@ -1621,7 +1640,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 )
                 enriched_selections = await self._enrich_initiator_selections(
                     cross_util_initiator_selections,
-                    currency
+                    currency_unit  # Pass currency unit, not code
                 )
                 self.logger.info(
                     f"🔍 After enrichment: {len(enriched_selections)} selections ready for storage"
@@ -3105,15 +3124,32 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         users_map = await self.batch_fetch_users(user_ids)
         departments_map = await self.batch_fetch_departments(department_ids)
 
-        # Batch fetch budget allocations for AOP projects
-        budget_allocations_map = {}
+        # Batch fetch budget info for AOP projects using AOPProjectYear as source of truth
+        budget_info_map = {}
         if aop_project_ids:
-            from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-            budget_repo = BudgetAllocationRepository(self.session)
-            budget_allocations_map = await budget_repo.find_by_aop_projects_batch(
-                list(aop_project_ids),
-                fiscal_year=None  # Get latest allocation regardless of year
-            )
+            import asyncio
+            from core_platform.services.finance.capex.budget.query_service import BudgetQueryService
+            from core_platform.utils.fiscal_year import get_current_fiscal_year
+            budget_service = BudgetQueryService(self.session)
+            current_fy = get_current_fiscal_year()
+            account_id = proposals[0].account_id if proposals else None
+            workspace_id = proposals[0].workspace_id if proposals else None
+
+            # Fetch budget info for all projects in parallel
+            async def fetch_budget_info(project_id: UUID):
+                budget_result = await budget_service.get_project_budget_info(
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    fiscal_year=current_fy,
+                    project_id=project_id
+                )
+                if budget_result.success and budget_result.data:
+                    return project_id, budget_result.data
+                return project_id, None
+
+            # Fetch all in parallel
+            results = await asyncio.gather(*[fetch_budget_info(pid) for pid in aop_project_ids])
+            budget_info_map = {pid: data for pid, data in results if data is not None}
 
         # Always try to fetch workflow runs for proposals
         workflow_runs_map = {}
@@ -3179,10 +3215,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 status=proposal.status
             )
 
-            # Get budget allocation for this proposal's AOP project
-            budget_allocation = None
+            # Get budget info for this proposal's AOP project (using AOPProjectYear as source of truth)
+            budget_info = None
             if proposal.aop_project_id:
-                budget_allocation = budget_allocations_map.get(proposal.aop_project_id)
+                budget_info = budget_info_map.get(proposal.aop_project_id)
 
             # Build enriched data using pre-calculated values
             enriched = {
@@ -3215,48 +3251,26 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 'tat_display': tat_display,
             }
 
-            # Budget allocation data (Available, Allocated, Reserved)
-            # Note: BudgetAllocation stores amounts in account currency units (e.g., L, Lacs)
-            # But _build_absolute_amount_fields expects absolute rupees, so we need to convert
-            # Use budget_allocation.currency if it's a unit (L, Lacs), otherwise use proposal.currency
-            if budget_allocation and budget_allocation.currency:
-                # Check if it's a currency code (INR) or a unit (L, Lacs, Cr)
-                currency_str = budget_allocation.currency.strip().upper()
-                if currency_str in ['L', 'LACS', 'LAC', 'LAKHS', 'LAKH', 'CR', 'CRORES', 'CRORE']:
-                    currency_unit = budget_allocation.currency
-                else:
-                    # It's a currency code (INR), use proposal currency unit
-                    currency_unit = proposal.currency if hasattr(proposal, 'currency') and proposal.currency else 'Lacs'
+            # Budget data from AOPProjectYear (source of truth)
+            # Budget info already contains absolute values and pre-formatted display values
+            if budget_info and budget_info.get('current_year'):
+                current_year = budget_info['current_year']
+                # Values are already in absolute rupees from AOPProjectYear
+                enriched['budget_available'] = current_year.get('available')
+                enriched['budget_allocated'] = current_year.get('allocated')
+                enriched['budget_reserved'] = current_year.get('reserved')
+                # Pre-formatted display values from backend (no need for frontend formatting)
+                enriched['budget_available_display'] = current_year.get('available_display')
+                enriched['budget_allocated_display'] = current_year.get('allocated_display')
+                enriched['budget_reserved_display'] = current_year.get('reserved_display')
             else:
-                # Fallback to proposal currency or default
-                currency_unit = proposal.currency if hasattr(proposal, 'currency') and proposal.currency else 'Lacs'
-
-            # Convert from account currency units to absolute rupees for mapper
-            budget_available_abs = None
-            budget_allocated_abs = None
-            budget_reserved_abs = None
-
-            if budget_allocation:
-                if budget_allocation.available_budget is not None:
-                    budget_available_abs = float(self._convert_to_absolute_rupees(
-                        Decimal(str(budget_allocation.available_budget)),
-                        currency_unit
-                    ))
-                if budget_allocation.allocated_amount is not None:
-                    budget_allocated_abs = float(self._convert_to_absolute_rupees(
-                        Decimal(str(budget_allocation.allocated_amount)),
-                        currency_unit
-                    ))
-                if budget_allocation.reserved is not None:
-                    budget_reserved_abs = float(self._convert_to_absolute_rupees(
-                        Decimal(str(budget_allocation.reserved)),
-                        currency_unit
-                    ))
-
-            # Add budget fields to enriched dict
-            enriched['budget_available'] = budget_available_abs
-            enriched['budget_allocated'] = budget_allocated_abs
-            enriched['budget_reserved'] = budget_reserved_abs
+                # No budget info available (unbudgeted proposal or project not found)
+                enriched['budget_available'] = None
+                enriched['budget_allocated'] = None
+                enriched['budget_reserved'] = None
+                enriched['budget_available_display'] = None
+                enriched['budget_allocated_display'] = None
+                enriched['budget_reserved_display'] = None
 
             enriched_proposals.append(enriched)
 
@@ -3294,8 +3308,12 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         else:
             dept_code = department.code.upper()
 
-        # Get fiscal year
-        year = fiscal_year or datetime.now().year
+        # Get fiscal year - use backend utility if not provided
+        if fiscal_year is None:
+            from core_platform.utils.fiscal_year import get_current_fiscal_year
+            year = get_current_fiscal_year()
+        else:
+            year = fiscal_year
 
         # Get next sequence number for this department + year via repository
         pattern = f"{dept_code}-{year}-%"
