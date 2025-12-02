@@ -306,13 +306,13 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         departments = list(dept_result.scalars().all())
 
         if not departments:
-            # Create single allocation without department
+            # Create single allocation without department (using "Other" to match standard categories)
             allocation = BudgetAllocation(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 fiscal_year=fiscal_year,
                 budget_type="capex",
-                category="General",
+                category="Other",
                 total_budget=total_budget,
                 allocated_amount=Decimal("0"),
                 currency="INR",

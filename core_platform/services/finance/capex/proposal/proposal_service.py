@@ -1288,8 +1288,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         2. If department_name provided -> find or create department
         3. If budgeted with AOP -> use AOP's department
         4. If user manages department(s) -> use first one
-        5. Create "General" department as fallback
-        6. Allow None for maximum flexibility
+        5. Allow None for maximum flexibility (no hardcoded fallback)
         """
         self.logger.info(f"Resolving department for user {user_id}: dept_id={department_id}, dept_name='{department_name}', category={category}")
 
@@ -1341,20 +1340,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         except Exception as e:
             self.logger.warning(f"Failed to find user's managed departments: {e}")
 
-        # Strategy 5: Create/use "General" department as fallback
-        try:
-            dept_service = DepartmentService(session)
-            general_dept = await dept_service.get_or_create_by_name(
-                account_id=account_id,
-                department_name="General",
-                user_id=user_id
-            )
-            self.logger.info(f"Using General department as fallback: {general_dept.id}")
-            return general_dept.id
-        except Exception as e:
-            self.logger.error(f"Failed to create General department fallback: {e}")
-
-        # Strategy 6: Allow None (most flexible - let business logic decide)
+        # Strategy 5: Allow None (most flexible - let business logic decide)
+        # No hardcoded "General" fallback - department should be explicitly set or remain None
         self.logger.info("No department resolved, allowing None for maximum flexibility")
         return None
 
