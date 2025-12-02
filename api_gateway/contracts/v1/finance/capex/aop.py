@@ -718,3 +718,37 @@ class AOPUploadHistoryListResponse(BaseResponse):
                 }
             }
         }
+
+
+# ============================================================================
+# Available Projects for Cross-Utilization (Grouped by Department)
+# ============================================================================
+
+class AvailableProjectResponse(BaseResponse):
+    """Single project with available budget"""
+
+    id: UUID = Field(..., description="Project ID")
+    project_name: str = Field(..., description="Project name")
+    project_no: str = Field(..., description="Project number")
+    available_budget: Decimal = Field(..., description="Available budget (absolute rupees)")
+    available_budget_display: str = Field(..., description="Formatted available budget")
+
+
+class DepartmentProjectsResponse(BaseResponse):
+    """Department with its available projects"""
+
+    id: UUID = Field(..., description="Department ID")
+    name: str = Field(..., description="Department name")
+    code: str = Field(..., description="Department code")
+    total_available: Decimal = Field(..., description="Total available across all projects (absolute rupees)")
+    total_available_display: str = Field(..., description="Formatted total available")
+    projects: List[AvailableProjectResponse] = Field(default_factory=list, description="Projects with available budget")
+
+
+class GroupedAvailableProjectsResponse(BaseResponse):
+    """Available projects grouped by department for cross-utilization"""
+
+    departments: List[DepartmentProjectsResponse] = Field(
+        default_factory=list,
+        description="Departments with available projects"
+    )

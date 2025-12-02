@@ -143,7 +143,8 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                             'department_id': str(dept_id),
                             'department_code': dept_code,
                             'department_name': dept_name
-                        }
+                        },
+                        workflow_context=context.workflow_context
                     )
                 )
                 steps.append(step)
@@ -175,7 +176,8 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                     amount=amount,
                     extra_metadata={
                         'department_id': str(requesting_dept_id)
-                    }
+                    },
+                    workflow_context=context.workflow_context
                 )
             )
 
@@ -199,7 +201,8 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                 metadata=self._build_step_metadata(
                     template=template,
                     resolver=resolver,  # 'strategic' or 'account'
-                    amount=amount
+                    amount=amount,
+                    workflow_context=context.workflow_context
                 )
             )
 
@@ -214,7 +217,8 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         template: ApprovalChainStep,
         resolver: str,
         amount: Decimal,
-        extra_metadata: Optional[Dict[str, Any]] = None
+        extra_metadata: Optional[Dict[str, Any]] = None,
+        workflow_context: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Build metadata for expanded ApprovalStep, inheriting conditional logic and cross-util fields from template.
@@ -224,12 +228,27 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
             resolver: Resolver type
             amount: Entity amount
             extra_metadata: Resolver-specific metadata (department_id, etc.)
+            workflow_context: Workflow context for dynamic values (shortfall, etc.)
 
         Returns:
             Complete metadata dict with conditional and cross-util fields
         """
         # Inherit cross-util and conditional metadata from template
         template_metadata = template.metadata or {}
+
+        # Determine if step allows allocation editing based on resolver and cross-util type
+        # - Source HOD: Can edit allocations ONLY for INTERNAL cross-util (initiator already selected projects)
+        # - SPG (strategic): Can ALWAYS edit allocations (they select departments/projects)
+        # - Donor HODs: Can NEVER edit allocations (they just approve/reject)
+        can_edit = False
+        if resolver == 'source':
+            # Source HOD can only edit allocations for INTERNAL cross-util
+            # For EXTERNAL, they just approve the request (no allocations exist yet)
+            request_type = template_metadata.get('cross_util_type') or template_metadata.get('request_type')
+            can_edit = (request_type == 'internal')
+        elif resolver == 'strategic':
+            # SPG can always edit allocations (they select projects for external cross-util)
+            can_edit = True
 
         metadata = {
             'resolver': resolver,
@@ -242,11 +261,9 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
             'cross_util_request_id': template_metadata.get('cross_util_request_id'),
             'cross_util_type': template_metadata.get('cross_util_type'),
             'fiscal_year': template_metadata.get('fiscal_year'),
-            'proposal_currency': template_metadata.get('proposal_currency'),
-            'amount_display_unit': template_metadata.get('amount_display_unit'),
-            # 'donors' resolver: HODs cannot edit, they just approve/reject
-            # 'source' and 'strategic': Can edit allocations
-            'can_edit_allocations': resolver in ('source', 'strategic'),
+            'currency_unit': template_metadata.get('amount_display_unit'),
+            # Conditional allocation editing based on resolver and cross_util_type
+            'can_edit_allocations': can_edit,
         }
 
         if extra_metadata:
