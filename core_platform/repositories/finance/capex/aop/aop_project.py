@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from core_platform.entities.finance.capex import AOPProject, AOPProjectYear
+from core_platform.utils.search import build_tokenized_search
 from core_platform.entities.core.department import Department
 from core_platform.repositories.base_repository import BaseRepository
 
@@ -175,16 +176,24 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         if priority:
             stmt = stmt.where(AOPProject.priority == priority)
 
-        # Search functionality
+        # Search functionality - tokenized multi-word search
         if search:
-            search_term = f"%{search}%"
-            stmt = stmt.where(
-                or_(
-                    AOPProject.name.ilike(search_term),
-                    AOPProject.description.ilike(search_term),
-                    AOPProject.project_no.ilike(search_term)
-                )
+            # Join with Department table for department name/code search
+            stmt = stmt.outerjoin(Department, AOPProject.department_id == Department.id)
+
+            search_filter = build_tokenized_search(
+                search_term=search,
+                columns=[
+                    AOPProject.name,
+                    AOPProject.description,
+                    AOPProject.project_no,
+                    Department.name,
+                    Department.code
+                ],
+                match_all=True
             )
+            if search_filter is not None:
+                stmt = stmt.where(search_filter)
 
         # Fiscal year filter - join with AOPProjectYear
         if fiscal_year is not None:
@@ -423,6 +432,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             },
             "fiscal_years": fiscal_years,
             "current_fiscal_year": current_fiscal_year,
+            "current_fiscal_year_display": f"FY{current_fiscal_year}",
             "time_ranges": [],  # Empty for now - can be added later
             "summary": {
                 "total_projects": total_projects,

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.entities.core import BusinessRole
 from core_platform.entities.playbook import RoleMap
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.search import build_tokenized_search
 
 
 class BusinessRoleRepository(BaseRepository[BusinessRole]):
@@ -208,14 +209,13 @@ class BusinessRoleRepository(BaseRepository[BusinessRole]):
             conditions.append(BusinessRole.scope == scope)
 
         if search:
-            search_term = f"%{search}%"
-            conditions.append(
-                or_(
-                    BusinessRole.name.ilike(search_term),
-                    BusinessRole.code.ilike(search_term),
-                    BusinessRole.description.ilike(search_term)
-                )
+            search_filter = build_tokenized_search(
+                search_term=search,
+                columns=[BusinessRole.name, BusinessRole.code, BusinessRole.description],
+                match_all=True
             )
+            if search_filter is not None:
+                conditions.append(search_filter)
 
         # Count query
         count_stmt = select(func.count(BusinessRole.id)).where(and_(*conditions))

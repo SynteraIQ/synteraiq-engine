@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import array
 
 from core_platform.entities.knowledge.chunk import Chunk
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.search import build_tokenized_search
 
 class ChunkRepository(BaseRepository[Chunk]):
     """Repository for chunk data operations with vector search capabilities"""
@@ -253,14 +254,20 @@ class ChunkRepository(BaseRepository[Chunk]):
         Returns:
             List of matching chunks
         """
+        # Build tokenized search for text column
+        search_filter = build_tokenized_search(
+            search_term=query_text,
+            columns=[Chunk.text],
+            match_all=True
+        )
+
+        base_conditions = [Chunk.knowledge_item.has(workspace_id=workspace_id)]
+        if search_filter is not None:
+            base_conditions.append(search_filter)
+
         stmt = select(Chunk).join(
             Chunk.knowledge_item
-        ).where(
-            and_(
-                Chunk.knowledge_item.has(workspace_id=workspace_id),
-                Chunk.text.ilike(f"%{query_text}%")
-            )
-        )
+        ).where(and_(*base_conditions))
         
         # Add knowledge item filter if provided
         if knowledge_item_ids:

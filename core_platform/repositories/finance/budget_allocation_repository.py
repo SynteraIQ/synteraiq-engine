@@ -17,6 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 from core_platform.repositories.base_repository import BaseRepository
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.entities.core.department import Department
+from core_platform.utils.search import build_tokenized_search
 
 logger = logging.getLogger(__name__)
 
@@ -305,13 +306,13 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         departments = list(dept_result.scalars().all())
 
         if not departments:
-            # Create single allocation without department
+            # Create single allocation without department (using "Other" to match standard categories)
             allocation = BudgetAllocation(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 fiscal_year=fiscal_year,
                 budget_type="capex",
-                category="General",
+                category="Other",
                 total_budget=total_budget,
                 allocated_amount=Decimal("0"),
                 currency="INR",
@@ -872,15 +873,15 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             Department, BudgetAllocation.department_id == Department.id
         ).where(and_(*filters))
 
-        # Add search filter (searches project_no, project_name, department_name)
+        # Add search filter (searches project_no, project_name, department_name) - tokenized
         if search:
-            search_term = f"%{search.lower()}%"
-            search_conditions = or_(
-                AOPProject.project_no.ilike(search_term),
-                AOPProject.name.ilike(search_term),
-                Department.name.ilike(search_term),
+            search_filter = build_tokenized_search(
+                search_term=search,
+                columns=[AOPProject.project_no, AOPProject.name, Department.name],
+                match_all=True
             )
-            stmt = stmt.where(search_conditions)
+            if search_filter is not None:
+                stmt = stmt.where(search_filter)
 
         # Eager load relationships to avoid lazy loading in async context
         stmt = stmt.options(
@@ -896,13 +897,13 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         ).where(and_(*filters))
 
         if search:
-            search_term = f"%{search.lower()}%"
-            search_conditions = or_(
-                AOPProject.project_no.ilike(search_term),
-                AOPProject.name.ilike(search_term),
-                Department.name.ilike(search_term),
+            search_filter = build_tokenized_search(
+                search_term=search,
+                columns=[AOPProject.project_no, AOPProject.name, Department.name],
+                match_all=True
             )
-            count_base = count_base.where(search_conditions)
+            if search_filter is not None:
+                count_base = count_base.where(search_filter)
 
         count_stmt = select(func.count()).select_from(count_base.subquery())
         count_result = await self.session.execute(count_stmt)

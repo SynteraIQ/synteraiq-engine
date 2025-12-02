@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload, joinedload
 from core_platform.entities.knowledge.knowledge_item import KnowledgeItem
 from core_platform.entities.enums import KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.search import build_tokenized_search
 
 class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
     """Repository for knowledge item data operations"""
@@ -123,16 +124,16 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
             if topic_conditions:
                 stmt = stmt.where(or_(*topic_conditions))
 
-        # Add search query filtering
+        # Add search query filtering - tokenized multi-word search
         if search_query:
-            search_pattern = f"%{search_query}%"
-            stmt = stmt.where(
-                or_(
-                    KnowledgeItem.title.ilike(search_pattern),
-                    KnowledgeItem.summary.ilike(search_pattern),
-                    func.array_to_string(KnowledgeItem.tags, ',').ilike(search_pattern)
-                )
+            # Build tokenized search for text columns
+            search_filter = build_tokenized_search(
+                search_term=search_query,
+                columns=[KnowledgeItem.title, KnowledgeItem.summary],
+                match_all=True
             )
+            if search_filter is not None:
+                stmt = stmt.where(search_filter)
 
         stmt = stmt.order_by(desc(KnowledgeItem.created_at))
         stmt = stmt.limit(limit).offset(offset)
@@ -166,19 +167,21 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         Returns:
             List of matching knowledge items
         """
-        search_pattern = f"%{search_term}%"
-        
-        stmt = select(KnowledgeItem).where(
-            and_(
-                KnowledgeItem.workspace_id == workspace_id,
-                KnowledgeItem.deleted_at.is_(None),
-                or_(
-                    KnowledgeItem.title.ilike(search_pattern),
-                    KnowledgeItem.summary.ilike(search_pattern),
-                    KnowledgeItem.tags.op('?')(search_term)  # JSONB contains
-                )
-            )
+        # Build tokenized search for text columns
+        search_filter = build_tokenized_search(
+            search_term=search_term,
+            columns=[KnowledgeItem.title, KnowledgeItem.summary],
+            match_all=True
         )
+
+        base_conditions = [
+            KnowledgeItem.workspace_id == workspace_id,
+            KnowledgeItem.deleted_at.is_(None)
+        ]
+        if search_filter is not None:
+            base_conditions.append(search_filter)
+
+        stmt = select(KnowledgeItem).where(and_(*base_conditions))
         
         if status_filter:
             stmt = stmt.where(KnowledgeItem.status == status_filter)
@@ -544,16 +547,15 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
             if topic_conditions:
                 stmt = stmt.where(or_(*topic_conditions))
 
-        # Add search query filtering
+        # Add search query filtering - tokenized multi-word search
         if search_query:
-            search_pattern = f"%{search_query}%"
-            stmt = stmt.where(
-                or_(
-                    KnowledgeItem.title.ilike(search_pattern),
-                    KnowledgeItem.summary.ilike(search_pattern),
-                    func.array_to_string(KnowledgeItem.tags, ',').ilike(search_pattern)
-                )
+            search_filter = build_tokenized_search(
+                search_term=search_query,
+                columns=[KnowledgeItem.title, KnowledgeItem.summary],
+                match_all=True
             )
+            if search_filter is not None:
+                stmt = stmt.where(search_filter)
 
         result = await self.session.execute(stmt)
         return result.scalar() or 0

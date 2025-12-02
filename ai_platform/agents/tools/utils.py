@@ -225,20 +225,19 @@ def _normalize_year(year_str: str) -> Optional[int]:
 
 def get_current_fiscal_year() -> int:
     """
-    Get the current fiscal year.
+    Get the current fiscal year based on Indian fiscal year (April to March).
+
+    Uses the canonical implementation from core_platform.utils.fiscal_year.
 
     Fiscal year runs April to March:
-    - Jan-Mar 2025 → FY2025 (ending)
-    - Apr-Dec 2025 → FY2026 (starting)
-    """
-    from datetime import datetime
-    now = datetime.utcnow()
+    - Jan-Mar 2025 → FY2025
+    - Apr-Dec 2025 → FY2026
 
-    # If we're in Jan-Mar, we're in the fiscal year that started previous calendar year
-    if now.month <= 3:
-        return now.year
-    else:
-        return now.year + 1
+    Returns:
+        int: Current fiscal year (e.g., 2026 for FY2026)
+    """
+    from core_platform.utils.fiscal_year import get_current_fiscal_year as _get_current_fiscal_year
+    return _get_current_fiscal_year()
 
 
 def project_to_summary(project: Any) -> Dict[str, Any]:

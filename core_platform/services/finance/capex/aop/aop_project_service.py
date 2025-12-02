@@ -106,17 +106,20 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
             # Get or create department if not provided
             if 'department_id' not in project_data or not project_data['department_id']:
-                from core_platform.services.core import DepartmentService
-                dept_service = DepartmentService(self.session)
-
-                # Use provided department name or default to 'General'
-                dept_name = project_data.get('department', 'General')
-                department = await dept_service.get_or_create_by_name(
-                    account_id=account_id,
-                    department_name=dept_name,
-                    user_id=user_id
-                )
-                project_data['department_id'] = department.id
+                # Only create department if department name is explicitly provided
+                dept_name = project_data.get('department')
+                if dept_name and dept_name.strip():
+                    from core_platform.services.core import DepartmentService
+                    dept_service = DepartmentService(self.session)
+                    department = await dept_service.get_or_create_by_name(
+                        account_id=account_id,
+                        department_name=dept_name.strip(),
+                        user_id=user_id
+                    )
+                    project_data['department_id'] = department.id
+                else:
+                    # Allow None department - no hardcoded fallback
+                    project_data['department_id'] = None
 
             # Always auto-generate project_no (caller should not provide it)
             project_no = await self._generate_project_no(
