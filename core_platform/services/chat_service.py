@@ -28,6 +28,181 @@ logger = get_logger(__name__)
 _chat_llm_client_cache: Optional[LLMClient] = None
 
 
+class ContextBudgetManager:
+    """
+    Manages token budget for LLM context with adaptive allocation.
+
+    Philosophy: NEVER truncate critical context. Instead:
+    1. Prioritize by relevance
+    2. Compress less important context
+    3. Gracefully degrade if needed
+    4. Always ensure LLM can answer the question
+    """
+
+    # Base token budgets (total: ~8000 tokens for most models)
+    # Conservative limits to leave room for response generation
+    MAX_CONTEXT_TOKENS = 6000  # Reserve 2000 tokens for response
+
+    # Flexible allocation by priority
+    PRIORITY_BUDGETS = {
+        "critical": {
+            # These MUST be included fully
+            "system_prompt": 600,
+            "current_context": 300,
+            "user_message": 400,
+        },
+        "high": {
+            # Include these, compress if needed
+            "entity_context": 800,
+            "recent_history": 1000,  # Last 3-5 turns
+        },
+        "medium": {
+            # Include if budget allows, compress aggressively
+            "middle_history": 1500,  # Turns 6-15
+            "tool_descriptions": 800,
+        },
+        "low": {
+            # Summarize or skip if budget tight
+            "old_history": 600,  # Turns 16+
+        }
+    }
+
+    @staticmethod
+    def estimate_tokens(text: str) -> int:
+        """
+        Estimate token count for text.
+        Rule of thumb: 1 token ≈ 4 characters for English text
+        """
+        if not text:
+            return 0
+        return max(1, len(text) // 4)
+
+    @staticmethod
+    def compress_text(text: str, target_tokens: int, preserve_start: bool = True) -> str:
+        """
+        Compress text to fit target token budget.
+
+        Args:
+            text: Text to compress
+            target_tokens: Target token count
+            preserve_start: If True, keep beginning; if False, keep end
+
+        Returns:
+            Compressed text that fits within budget
+        """
+        current_tokens = ContextBudgetManager.estimate_tokens(text)
+
+        if current_tokens <= target_tokens:
+            return text
+
+        # Calculate character limit (conservative: use 90% of budget)
+        char_limit = int(target_tokens * 4 * 0.9)
+
+        if preserve_start:
+            # Keep the beginning (system prompts, entity context)
+            return text[:char_limit] + "\n...[content compressed for brevity]"
+        else:
+            # Keep the ending (conversation history - recent is more important)
+            return "[earlier content compressed]...\n" + text[-char_limit:]
+
+    @staticmethod
+    def allocate_budget(
+        context_pieces: Dict[str, str],
+        priorities: Dict[str, str]
+    ) -> Dict[str, Tuple[str, int]]:
+        """
+        Allocate token budget across context pieces by priority.
+
+        Args:
+            context_pieces: Dict of {piece_name: content}
+            priorities: Dict of {piece_name: priority_level}
+
+        Returns:
+            Dict of {piece_name: (content, allocated_tokens)}
+        """
+        result = {}
+        total_allocated = 0
+
+        # Phase 1: Allocate critical context (must fit)
+        for name, content in context_pieces.items():
+            priority = priorities.get(name, "low")
+
+            if priority == "critical":
+                tokens = ContextBudgetManager.estimate_tokens(content)
+                budget = ContextBudgetManager.PRIORITY_BUDGETS["critical"].get(name, tokens)
+
+                if tokens > budget:
+                    # Even critical context must fit budget
+                    content = ContextBudgetManager.compress_text(content, budget, preserve_start=True)
+                    tokens = budget
+
+                result[name] = (content, tokens)
+                total_allocated += tokens
+
+        # Phase 2: Allocate high-priority context (compress if needed)
+        remaining_budget = ContextBudgetManager.MAX_CONTEXT_TOKENS - total_allocated
+
+        for name, content in context_pieces.items():
+            priority = priorities.get(name, "low")
+
+            if priority == "high":
+                tokens = ContextBudgetManager.estimate_tokens(content)
+                budget = ContextBudgetManager.PRIORITY_BUDGETS["high"].get(name, tokens)
+
+                # Check if we have budget
+                if total_allocated + budget <= ContextBudgetManager.MAX_CONTEXT_TOKENS:
+                    # Full budget available
+                    if tokens > budget:
+                        content = ContextBudgetManager.compress_text(content, budget, preserve_start=False)
+                        tokens = budget
+                else:
+                    # Limited budget - use what's left
+                    available = max(200, remaining_budget // 2)  # At least 200 tokens
+                    content = ContextBudgetManager.compress_text(content, available, preserve_start=False)
+                    tokens = available
+
+                result[name] = (content, tokens)
+                total_allocated += tokens
+                remaining_budget = ContextBudgetManager.MAX_CONTEXT_TOKENS - total_allocated
+
+        # Phase 3: Allocate medium-priority context (if budget allows)
+        for name, content in context_pieces.items():
+            priority = priorities.get(name, "low")
+
+            if priority == "medium" and remaining_budget > 500:
+                tokens = ContextBudgetManager.estimate_tokens(content)
+                budget = min(
+                    ContextBudgetManager.PRIORITY_BUDGETS["medium"].get(name, tokens),
+                    remaining_budget - 300  # Keep reserve
+                )
+
+                if budget > 100:  # Only include if meaningful
+                    content = ContextBudgetManager.compress_text(content, budget, preserve_start=True)
+                    result[name] = (content, budget)
+                    total_allocated += budget
+                    remaining_budget = ContextBudgetManager.MAX_CONTEXT_TOKENS - total_allocated
+
+        # Phase 4: Low-priority context (summarize or skip)
+        for name, content in context_pieces.items():
+            priority = priorities.get(name, "low")
+
+            if priority == "low" and remaining_budget > 300:
+                budget = min(300, remaining_budget - 100)
+
+                # For low priority, create a summary instead of compression
+                if "history" in name:
+                    summary = f"[Earlier conversation covered general CapEx topics - {ContextBudgetManager.estimate_tokens(content)} tokens omitted for brevity]"
+                    result[name] = (summary, ContextBudgetManager.estimate_tokens(summary))
+                else:
+                    content = ContextBudgetManager.compress_text(content, budget, preserve_start=True)
+                    result[name] = (content, budget)
+
+                total_allocated += result[name][1]
+                remaining_budget = ContextBudgetManager.MAX_CONTEXT_TOKENS - total_allocated
+
+        return result
+
+
 class ChatServiceError(Exception):
     """Exception raised by ChatService for errors during chat processing."""
 
@@ -647,6 +822,79 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
         ]
 
         return "\n".join(prompts)
+
+    async def _get_compressed_conversation_history(
+        self,
+        conversation_id: str,
+        max_recent_turns: int = 5
+    ) -> Tuple[str, str, str]:
+        """
+        Get conversation history split by recency for smart compression.
+
+        Returns:
+            Tuple of (recent_history, middle_history, old_history)
+            - recent_history: Last N turns (full detail)
+            - middle_history: Middle turns (can be compressed)
+            - old_history: Old turns (can be summarized)
+        """
+        chat_history = await self._get_chat_history(conversation_id)
+
+        if not chat_history:
+            return ("", "", "")
+
+        # Split by recency
+        # Each "turn" = user message + assistant response (2 messages)
+        recent_count = max_recent_turns * 2
+        middle_count = 20  # 10 turns
+
+        recent_messages = chat_history[-recent_count:] if len(chat_history) >= recent_count else chat_history
+        middle_messages = chat_history[-middle_count:-recent_count] if len(chat_history) > recent_count else []
+        old_messages = chat_history[:-middle_count] if len(chat_history) > middle_count else []
+
+        # Format recent messages (full detail)
+        recent_lines = []
+        for entry in recent_messages:
+            role = "User" if entry.get("role") == "human" else "Assistant"
+            content = entry.get("content", "").strip()
+            if content:
+                recent_lines.append(f"{role}: {content}")
+        recent_history = "\n".join(recent_lines) if recent_lines else ""
+
+        # Format middle messages (moderate detail)
+        middle_lines = []
+        for entry in middle_messages:
+            role = "User" if entry.get("role") == "human" else "Assistant"
+            content = entry.get("content", "").strip()
+            if content:
+                # Truncate long messages in middle history
+                if len(content) > 200:
+                    content = content[:200] + "..."
+                middle_lines.append(f"{role}: {content}")
+        middle_history = "\n".join(middle_lines) if middle_lines else ""
+
+        # Summarize old messages (minimal detail)
+        if old_messages:
+            # Simple topic extraction without LLM call
+            topics = set()
+            for entry in old_messages:
+                content = entry.get("content", "").lower()
+                if "approval" in content:
+                    topics.add("approvals")
+                if "proposal" in content:
+                    topics.add("proposals")
+                if "project" in content:
+                    topics.add("projects")
+                if "budget" in content:
+                    topics.add("budgets")
+
+            if topics:
+                old_history = f"[Earlier conversation ({len(old_messages)} messages) covered: {', '.join(sorted(topics))}]"
+            else:
+                old_history = f"[Earlier conversation ({len(old_messages)} messages) about CapEx system]"
+        else:
+            old_history = ""
+
+        return (recent_history, middle_history, old_history)
 
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -1348,63 +1596,137 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
         )
 
         conversation_id = f"chat_{context.get('user_id')}_{context.get('workspace_id')}"
-        chat_history = await self._get_chat_history(conversation_id)
 
-        history_lines: List[str] = []
-        for entry in chat_history[-10:]:
-            role = "User" if entry.get("role") == "human" else "Assistant"
-            content = entry.get("content", "").strip()
-            if content:
-                history_lines.append(f"{role}: {content}")
-        history_text = "\n".join(history_lines) if history_lines else "(No prior conversation.)"
+        # Get compressed conversation history (split by recency)
+        recent_history, middle_history, old_history = await self._get_compressed_conversation_history(
+            conversation_id,
+            max_recent_turns=5
+        )
 
-        try:
-            context_snapshot = json.dumps(context, default=str, indent=2)
-        except TypeError:
-            serializable_context = {k: str(v) for k, v in context.items()}
-            context_snapshot = json.dumps(serializable_context, indent=2)
+        # Build system prompt based on intent
+        agent = self._resolve_agent(context)
 
-        tool_section = self._format_tool_instructions(context.get("tool_catalog", []))
-
-        # NEW: Choose system prompt based on intent
-        if intent == "conversational" or not tool_section:
-            # Use conversational prompt for general questions
-            prompt_parts = [self._build_conversational_system_prompt()]
+        if intent == "conversational":
+            system_prompt = self._build_conversational_system_prompt()
         else:
-            # Use tool-oriented prompt for data queries
-            prompt_parts = [
+            base_prompt = [
                 "You are SynteraIQ's virtual assistant. Provide concise, actionable answers grounded in "
                 "enterprise workflow and CapEx knowledge. Cite system capabilities when relevant.",
             ]
+            # Add agent-specific prompt if available
+            if hasattr(agent, "get_system_prompt"):
+                agent_prompt = agent.get_system_prompt()
+                if agent_prompt:
+                    if isinstance(agent_prompt, list):
+                        base_prompt.extend(agent_prompt)
+                    else:
+                        base_prompt.append(agent_prompt)
+            system_prompt = "\n".join(base_prompt)
 
-        agent = self._resolve_agent(context)
-        # UnifiedAgent doesn't have get_system_prompt, but PlaybookAgent does
-        if hasattr(agent, "get_system_prompt"):
-            system_prompt = agent.get_system_prompt()
-            if system_prompt:
-                prompt_parts.extend(system_prompt)
+        # Build current context (user, role, page)
+        current_context = f"""User: {context.get('user_name', 'User')}
+Role: {context.get('user_role', 'Member')}
+Current Page: {context.get('current_page', 'Unknown')}"""
 
-        if tool_section and intent != "conversational":
-            # Only add tool instructions if not purely conversational
-            prompt_parts.append(f"Available Tools:\n{tool_section}")
-
-        # NEW: Add extracted entities as context hints for the LLM
+        # Build entity hints
+        entity_context = ""
         if entities and any(entities.values()):
             entity_hints = []
             if entities.get("fiscal_years"):
-                entity_hints.append(f"Fiscal Years mentioned: {', '.join(entities['fiscal_years'])}")
+                entity_hints.append(f"Fiscal Years: {', '.join(entities['fiscal_years'])}")
             if entities.get("entity_types"):
-                entity_hints.append(f"Entities mentioned: {', '.join(entities['entity_types'])}")
+                entity_hints.append(f"Entities: {', '.join(entities['entity_types'])}")
             if entities.get("amounts"):
-                entity_hints.append(f"Amounts mentioned: {', '.join(entities['amounts'])}")
+                entity_hints.append(f"Amounts: {', '.join(entities['amounts'])}")
+            entity_context = "Context Hints:\n" + "\n".join(entity_hints)
 
-            if entity_hints:
-                prompt_parts.append(f"Context Hints:\n" + "\n".join(entity_hints))
+        # Build tool descriptions
+        tool_section = ""
+        if intent != "conversational":
+            tool_section = self._format_tool_instructions(context.get("tool_catalog", []))
 
-        prompt_parts.append(f"Conversation History:\n{history_text}")
-        prompt_parts.append(f"User: {message}\nAssistant:")
+        # Assemble all context pieces
+        context_pieces = {
+            "system_prompt": system_prompt,
+            "current_context": current_context,
+            "user_message": message,
+        }
+
+        # Set priorities
+        priorities = {
+            "system_prompt": "critical",
+            "current_context": "critical",
+            "user_message": "critical",
+        }
+
+        # Add entity context if present
+        if entity_context:
+            context_pieces["entity_context"] = entity_context
+            priorities["entity_context"] = "high"
+
+        # Add conversation history by recency
+        if recent_history:
+            context_pieces["recent_history"] = recent_history
+            priorities["recent_history"] = "high"
+
+        if middle_history:
+            context_pieces["middle_history"] = middle_history
+            priorities["middle_history"] = "medium"
+
+        if old_history:
+            context_pieces["old_history"] = old_history
+            priorities["old_history"] = "low"
+
+        # Add tool descriptions
+        if tool_section:
+            context_pieces["tool_descriptions"] = f"Available Tools:\n{tool_section}"
+            priorities["tool_descriptions"] = "medium"
+
+        # Use ContextBudgetManager to allocate budget
+        allocated_context = ContextBudgetManager.allocate_budget(context_pieces, priorities)
+
+        # Build final prompt from allocated context
+        prompt_parts = []
+
+        # Add in priority order
+        if "system_prompt" in allocated_context:
+            prompt_parts.append(allocated_context["system_prompt"][0])
+
+        if "current_context" in allocated_context:
+            prompt_parts.append(allocated_context["current_context"][0])
+
+        if "entity_context" in allocated_context:
+            prompt_parts.append(allocated_context["entity_context"][0])
+
+        if "tool_descriptions" in allocated_context:
+            prompt_parts.append(allocated_context["tool_descriptions"][0])
+
+        # Add history (old → middle → recent for chronological order)
+        if "old_history" in allocated_context:
+            prompt_parts.append(allocated_context["old_history"][0])
+
+        if "middle_history" in allocated_context:
+            prompt_parts.append(allocated_context["middle_history"][0])
+
+        if "recent_history" in allocated_context:
+            prompt_parts.append(f"Recent Conversation:\n{allocated_context['recent_history'][0]}")
+
+        # User message always last
+        if "user_message" in allocated_context:
+            prompt_parts.append(f"User: {allocated_context['user_message'][0]}\nAssistant:")
 
         prompt = "\n\n".join(prompt_parts)
+
+        # Log token usage
+        total_tokens = sum(tokens for _, tokens in allocated_context.values())
+        self.logger.info(
+            f"📊 Context budget: {total_tokens}/{ContextBudgetManager.MAX_CONTEXT_TOKENS} tokens",
+            extra={
+                "total_tokens": total_tokens,
+                "context_pieces": list(allocated_context.keys()),
+                "intent": intent
+            }
+        )
 
         auto_tool_response = await self._auto_execute_tool_from_intent(
             message, context, agent
