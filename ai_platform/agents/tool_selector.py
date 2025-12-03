@@ -106,6 +106,12 @@ class ToolSelector:
         # Get accessible tools for this context
         available_tools = await self._registry.list_accessible_tool_instances(context)
 
+        # Quick optimization: Try pattern matching for obvious queries (skip LLM)
+        pattern_match = self._try_pattern_match(message, available_tools)
+        if pattern_match:
+            logger.info("🚀 Fast path: Pattern-matched tool selection (skipped LLM)")
+            return pattern_match
+
         if not available_tools:
             logger.warning("No accessible tools found for context", extra={
                 "user_id": str(context.user_id),
@@ -369,6 +375,49 @@ class ToolSelector:
                 }
             )
             return None
+
+    def _try_pattern_match(
+        self,
+        message: str,
+        available_tools: List[BaseTool]
+    ) -> Optional[Tuple[BaseTool, Dict[str, Any], float]]:
+        """
+        Try to match message to tool using simple patterns (fast path, skips LLM).
+
+        Returns:
+            (tool, payload, confidence) if matched, None otherwise
+        """
+        message_lower = message.lower().strip()
+
+        # Common patterns that can skip LLM
+        patterns = [
+            # AOP projects
+            (r"(?:show|list|get|display)\s+(?:aop\s+)?projects?", "list_aop_projects", {}),
+            (r"(?:show|list)\s+(?:all\s+)?projects?", "list_aop_projects", {}),
+
+            # Proposals
+            (r"(?:show|list|get)\s+(?:my\s+)?proposals?", "list_proposals", {}),
+            (r"(?:show|list)\s+pending\s+proposals?", "list_proposals", {"status": "pending_approval"}),
+
+            # Approvals
+            (r"(?:my|show)\s+approvals?", "list_approvals", {"my_approvals": True}),
+            (r"pending\s+approvals?", "list_approvals", {"my_approvals": True}),
+
+            # Budget summary
+            (r"(?:show|get)\s+budget\s+summary", "get_budget_summary", {}),
+            (r"budget\s+overview", "get_budget_summary", {}),
+        ]
+
+        import re
+        for pattern, tool_name, base_payload in patterns:
+            if re.search(pattern, message_lower):
+                # Find the tool
+                tool = next((t for t in available_tools if t.name == tool_name), None)
+                if tool:
+                    logger.info(f"Pattern matched: '{pattern}' → {tool_name}")
+                    return (tool, base_payload, 0.9)  # High confidence for pattern match
+
+        return None
 
     def _determine_tool_choice(self, message: str) -> str:
         """
