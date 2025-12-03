@@ -201,6 +201,69 @@ class ChatService(BaseService):
 
         return "\n".join(instructions)
 
+    async def _detect_message_intent(
+        self,
+        message: str,
+        session: Optional[Any] = None
+    ) -> str:
+        """
+        Detect if message needs tools or can be handled conversationally.
+
+        Returns:
+            "conversational" - Simple question, no tools needed
+            "tool_needed" - Likely needs data/computation from tools
+            "unclear" - Not sure, use auto mode
+        """
+        # Simple heuristics for intent detection
+        conversational_patterns = [
+            "what is", "what are", "explain", "how does", "how do",
+            "tell me about", "describe", "why", "when", "can you explain",
+            "help me understand", "what does", "what's the difference"
+        ]
+
+        tool_patterns = [
+            "show me", "get", "find", "search", "calculate",
+            "how much", "how many", "list", "compare", "display",
+            "fetch", "retrieve", "look up", "give me", "pull up"
+        ]
+
+        message_lower = message.lower()
+
+        # Check for conversational patterns
+        if any(pattern in message_lower for pattern in conversational_patterns):
+            # Check if it's also asking for data
+            if not any(pattern in message_lower for pattern in tool_patterns):
+                return "conversational"
+
+        # Check for tool patterns
+        if any(pattern in message_lower for pattern in tool_patterns):
+            return "tool_needed"
+
+        return "unclear"  # Use auto mode
+
+    def _build_conversational_system_prompt(self, session: Optional[Any] = None) -> str:
+        """Build a natural conversational system prompt without rigid tool requirements."""
+
+        prompts = [
+            "You are a helpful AI assistant for a capital expenditure (CapEx) management system.",
+            "You can answer questions about budgets, proposals, projects, and financial planning.",
+            "",
+            "Key Capabilities:",
+            "- Answer general questions about CapEx concepts and processes",
+            "- Explain budget allocations, approval workflows, and project tracking",
+            "- Provide insights about fiscal years and financial planning",
+            "- Help users understand the system features and capabilities",
+            "",
+            "Guidelines:",
+            "- Respond naturally and conversationally",
+            "- If you need to retrieve specific data, you can use available tools",
+            "- If the user asks a general question, answer directly without using tools",
+            "- Be helpful, clear, and concise",
+            "- Use simple language and avoid jargon when possible",
+        ]
+
+        return "\n".join(prompts)
+
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
         return "ChatService"
@@ -876,7 +939,7 @@ class ChatService(BaseService):
         message: str,
         context: Dict[str, Any]
     ) -> ChatResponse:
-        """Process message using the shared LLM gateway client."""
+        """Process message using the shared LLM gateway client with natural conversation support."""
 
         self.logger.debug(
             "🔎 CHAT: Evaluating playbook agent before invoking LLM",
@@ -884,6 +947,16 @@ class ChatService(BaseService):
                 "user_id": context.get("user_id"),
                 "workspace_id": context.get("workspace_id"),
                 "playbook_id": context.get("playbook_id"),
+            }
+        )
+
+        # NEW: Detect message intent to determine response mode
+        intent = await self._detect_message_intent(message)
+        self.logger.info(
+            f"💡 CHAT: Detected intent '{intent}' for message",
+            extra={
+                "intent": intent,
+                "message_preview": message[:100]
             }
         )
 
@@ -906,10 +979,16 @@ class ChatService(BaseService):
 
         tool_section = self._format_tool_instructions(context.get("tool_catalog", []))
 
-        prompt_parts = [
-            "You are SynteraIQ's virtual assistant. Provide concise, actionable answers grounded in "
-            "enterprise workflow and CapEx knowledge. Cite system capabilities when relevant.",
-        ]
+        # NEW: Choose system prompt based on intent
+        if intent == "conversational" or not tool_section:
+            # Use conversational prompt for general questions
+            prompt_parts = [self._build_conversational_system_prompt()]
+        else:
+            # Use tool-oriented prompt for data queries
+            prompt_parts = [
+                "You are SynteraIQ's virtual assistant. Provide concise, actionable answers grounded in "
+                "enterprise workflow and CapEx knowledge. Cite system capabilities when relevant.",
+            ]
 
         agent = self._resolve_agent(context)
         # UnifiedAgent doesn't have get_system_prompt, but PlaybookAgent does
@@ -918,7 +997,8 @@ class ChatService(BaseService):
             if system_prompt:
                 prompt_parts.extend(system_prompt)
 
-        if tool_section:
+        if tool_section and intent != "conversational":
+            # Only add tool instructions if not purely conversational
             prompt_parts.append(f"Available Tools:\n{tool_section}")
 
         prompt_parts.append(f"Conversation History:\n{history_text}")
@@ -952,16 +1032,21 @@ class ChatService(BaseService):
             }
         )
 
+        # NEW: Add tool_choice and response_mode based on detected intent
+        llm_context = {
+            "max_tokens": 900,
+            "temperature": 0.3,
+            "tool_choice": "auto",  # Let LLM decide whether to use tools
+            "response_mode": "natural" if intent == "conversational" else "auto"
+        }
+
         llm_request = LLMExecutorRequest(
             task_type="conversation",
             prompt=prompt,
             conversation_id=conversation_id,
             user_id=str(context.get("user_id")) if context.get("user_id") else None,
             cache_enabled=False,
-            context={
-                "max_tokens": 900,
-                "temperature": 0.3
-            }
+            context=llm_context
         )
 
         try:

@@ -115,16 +115,23 @@ class OpenAIProvider(BaseLLMProvider):
             if request.stop:
                 params["stop"] = request.stop
 
-            # Function calling
+            # Function calling with flexible tool usage control
             if request.functions:
-                params["functions"] = request.functions
-                # Force function call if requested in metadata, otherwise auto
-                if request.metadata.get("force_function_call", False):
-                    # Force the first function to be called
-                    if request.functions:
-                        params["function_call"] = {"name": request.functions[0]["name"]}
+                # Use new tools format (preferred over deprecated functions parameter)
+                params["tools"] = [{"type": "function", "function": f} for f in request.functions]
+
+                # Determine tool choice behavior from request.tool_choice or metadata
+                tool_choice = request.tool_choice or request.metadata.get("tool_choice", "auto")
+
+                if tool_choice == "required":
+                    # Force tool usage (replaces old force_function_call=True behavior)
+                    params["tool_choice"] = "required"
+                elif tool_choice == "none":
+                    # Disable tools for this call - allow pure natural response
+                    params.pop("tools", None)
                 else:
-                    params["function_call"] = "auto"
+                    # Let LLM decide (default) - most flexible mode
+                    params["tool_choice"] = "auto"
 
             # Response format (JSON mode)
             if request.response_format:
@@ -137,9 +144,18 @@ class OpenAIProvider(BaseLLMProvider):
             choice = response.choices[0]
             content = choice.message.content or ""
 
-            # Handle function calling
+            # Handle function calling - support both old function_call and new tool_calls format
             function_call = None
-            if choice.message.function_call:
+            if hasattr(choice.message, 'tool_calls') and choice.message.tool_calls:
+                # New tools format - take first tool call
+                from ..types import FunctionCall
+                tool_call = choice.message.tool_calls[0]
+                function_call = FunctionCall(
+                    name=tool_call.function.name,
+                    arguments=json.loads(tool_call.function.arguments)
+                )
+            elif hasattr(choice.message, 'function_call') and choice.message.function_call:
+                # Old function_call format (backward compatibility)
                 from ..types import FunctionCall
                 function_call = FunctionCall(
                     name=choice.message.function_call.name,

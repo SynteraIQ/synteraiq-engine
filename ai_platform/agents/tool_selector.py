@@ -168,8 +168,8 @@ class ToolSelector:
                 LLMMessage(role="user", content=message)
             ]
 
-            # Use direct LLM request with function calling
-            # Force function call by using tools API (newer, more reliable)
+            # Use direct LLM request with optional function calling
+            # NEW: Use "auto" tool_choice instead of forced - LLM can respond naturally if no tool is appropriate
             from ai_platform.llm_gateway.types import LLMRequest
             llm_request = LLMRequest(
                 messages=messages,
@@ -177,7 +177,9 @@ class ToolSelector:
                 temperature=0.1,  # Low temperature for consistent tool selection
                 functions=[function_schema],
                 max_tokens=500,
-                metadata={"force_function_call": True}  # Signal to force function call
+                tool_choice="auto",  # Let LLM decide - more flexible than forcing
+                response_mode="auto",  # Allow both structured and natural responses
+                metadata={"allow_no_tool": True}  # Allow responding without tool selection
             )
 
             # Execute via router directly to get function call response
@@ -231,23 +233,23 @@ class ToolSelector:
                     "tokens": response.usage,
                 }
             else:
-                # No function call - this shouldn't happen if we forced it
-                logger.warning(
-                    "🔍 TOOL_SELECTOR: No function call in response (expected when forced)",
+                # NEW: No function call - LLM chose not to use a tool (this is now expected behavior)
+                logger.info(
+                    "💬 TOOL_SELECTOR: LLM chose not to use a tool - responding naturally",
                     extra={
-                        "content": response.content,
+                        "content_preview": response.content[:200] if response.content else None,
                         "finish_reason": getattr(response, "finish_reason", None),
                     }
                 )
-                # No function call - LLM chose not to select a tool
+                # No function call - LLM chose to respond conversationally
                 result = {
                     "success": True,
                     "content": response.content,
                     "parsed": {
-                        "tool_name": None,
+                        "tool_name": None,  # No tool selected
                         "payload": {},
                         "confidence": 0.0,
-                        "reasoning": "No tool selected - function call not returned"
+                        "reasoning": response.content or "LLM chose to respond naturally without tools"
                     },
                     "model": response.model,
                     "provider": response.provider,
