@@ -281,6 +281,149 @@ class ChatService(BaseService):
 
         return entities
 
+    def _is_approval_query(self, message_lower: str, entities: Dict[str, Any]) -> bool:
+        """
+        Detect if this is an approval-related query that needs tool execution.
+
+        Approval queries contain:
+        - Keywords: "approval", "approvals", "approve"
+        - Context: "my", "pending", "awaiting", "assigned to me", "queue", "inbox"
+
+        Examples:
+        - "What are my pending approvals?" → True
+        - "Show me approvals" → True
+        - "Pending approvals for me" → True
+        - "What is an approval?" → False (definition, not data query)
+        """
+        # Check for approval keywords
+        approval_keywords = ["approval", "approvals", "approve"]
+        has_approval = any(kw in message_lower for kw in approval_keywords)
+
+        if not has_approval:
+            return False
+
+        # Check if it's a definition question (conversational)
+        definition_patterns = [
+            "what is an approval",
+            "what are approvals",
+            "explain approval",
+            "define approval",
+            "approval process",  # Process explanation
+            "how does approval work",
+            "approval workflow"  # Workflow explanation
+        ]
+
+        if any(pattern in message_lower for pattern in definition_patterns):
+            # Exception: "how to approve" is a data query (needs to show approval UI)
+            if "how to approve" in message_lower or "how do i approve" in message_lower:
+                return True
+            return False
+
+        # Check for data query indicators
+        data_query_indicators = [
+            "my", "pending", "awaiting", "assigned", "queue", "inbox",
+            "show", "list", "get", "find", "display", "fetch",
+            "how many", "how much", "count"
+        ]
+
+        has_data_query = any(indicator in message_lower for indicator in data_query_indicators)
+
+        # Also check if entity extraction found "approval" entity type
+        if "approval" in entities.get("entity_types", []):
+            return True
+
+        return has_data_query
+
+    def _is_proposal_query(self, message_lower: str, entities: Dict[str, Any]) -> bool:
+        """
+        Detect if this is a proposal-related data query.
+
+        Examples:
+        - "Show me proposals" → True
+        - "Pending proposals" → True
+        - "What is a proposal?" → False (definition)
+        """
+        proposal_keywords = ["proposal", "proposals", "capex request"]
+        has_proposal = any(kw in message_lower for kw in proposal_keywords)
+
+        if not has_proposal:
+            return False
+
+        # Check for definition patterns
+        definition_patterns = [
+            "what is a proposal",
+            "what are proposals",
+            "explain proposal",
+            "define proposal"
+        ]
+
+        if any(pattern in message_lower for pattern in definition_patterns):
+            return False
+
+        # Check for data query indicators
+        data_query_indicators = [
+            "my", "pending", "show", "list", "get", "find", "display",
+            "status", "approved", "rejected", "draft", "submitted",
+            "how many", "count"
+        ]
+
+        has_data_query = any(indicator in message_lower for indicator in data_query_indicators)
+
+        # Check entity detection
+        if "proposal" in entities.get("entity_types", []):
+            return True
+
+        # Check for fiscal year mentions (strongly indicates data query)
+        if entities.get("fiscal_years"):
+            return True
+
+        return has_data_query
+
+    def _is_project_query(self, message_lower: str, entities: Dict[str, Any]) -> bool:
+        """
+        Detect if this is a project-related data query.
+
+        Examples:
+        - "Show me projects for FY2026" → True
+        - "List active projects" → True
+        - "What is a project?" → False (definition)
+        """
+        project_keywords = ["project", "projects"]
+        has_project = any(kw in message_lower for kw in project_keywords)
+
+        if not has_project:
+            return False
+
+        # Check for definition patterns
+        definition_patterns = [
+            "what is a project",
+            "what are projects",
+            "explain project",
+            "define project"
+        ]
+
+        if any(pattern in message_lower for pattern in definition_patterns):
+            return False
+
+        # Check for data query indicators
+        data_query_indicators = [
+            "show", "list", "get", "find", "display",
+            "active", "completed", "pending", "budget",
+            "how many", "count", "for fy", "fiscal year"
+        ]
+
+        has_data_query = any(indicator in message_lower for indicator in data_query_indicators)
+
+        # Check entity detection
+        if "project" in entities.get("entity_types", []):
+            return True
+
+        # Check for fiscal year mentions
+        if entities.get("fiscal_years"):
+            return True
+
+        return has_data_query
+
     async def _classify_intent_with_llm(
         self,
         message: str,
@@ -364,6 +507,31 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
 
         # Extract entities first
         entities = self._extract_entities(message)
+
+        # ═══════════════════════════════════════════════════════════════
+        # HIGH-PRIORITY RULES: These override general patterns
+        # ═══════════════════════════════════════════════════════════════
+        # These rules ensure that specific entity queries (approvals, proposals, projects)
+        # always reach the tool selector, even if they contain conversational language
+
+        # Rule 1: Approval queries ALWAYS need tools (they query database)
+        if self._is_approval_query(message_lower, entities):
+            self.logger.info("Intent: tool_needed (approval query detected)")
+            return "tool_needed"
+
+        # Rule 2: Proposal queries with specific filters ALWAYS need tools
+        if self._is_proposal_query(message_lower, entities):
+            self.logger.info("Intent: tool_needed (proposal query detected)")
+            return "tool_needed"
+
+        # Rule 3: Project queries with specific filters ALWAYS need tools
+        if self._is_project_query(message_lower, entities):
+            self.logger.info("Intent: tool_needed (project query detected)")
+            return "tool_needed"
+
+        # ═══════════════════════════════════════════════════════════════
+        # GENERAL PATTERN MATCHING: Fallback logic for non-specific queries
+        # ═══════════════════════════════════════════════════════════════
 
         # Domain-specific CapEx patterns for common queries
         capex_conversational_patterns = {
