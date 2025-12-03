@@ -64,10 +64,14 @@ class ListAOPProjectsTool(BaseTool):
         self._department_service = department_service
 
     async def run(self, payload: ListAOPProjectsInput, context: ToolContext) -> ListAOPProjectsOutput:
+        from ai_platform.utils.logging import get_logger
+        logger = get_logger(__name__)
+
         department_id = payload.department_id
 
         # Resolve department_name to department_id if needed
         if department_id is None and payload.department_name:
+            logger.info(f"🔍 Resolving department name: '{payload.department_name}'")
             dept_result = await self._department_service.list_departments_with_result(
                 account_id=context.account_id,
                 workspace_id=context.workspace_id,
@@ -75,10 +79,18 @@ class ListAOPProjectsTool(BaseTool):
             )
             if dept_result.success and dept_result.data:
                 dept_name_lower = payload.department_name.lower()
-                for dept in dept_result.data.get("items", []):
-                    if dept.get("name", "").lower() == dept_name_lower or dept_name_lower in dept.get("name", "").lower():
+                departments = dept_result.data.get("items", [])
+                logger.info(f"📋 Found {len(departments)} departments: {[d.get('name') for d in departments]}")
+                for dept in departments:
+                    dept_name = dept.get("name", "")
+                    if dept_name.lower() == dept_name_lower or dept_name_lower in dept_name.lower():
                         department_id = UUID(dept.get("id"))
+                        logger.info(f"✅ Matched department '{dept_name}' with ID: {department_id}")
                         break
+                if not department_id:
+                    logger.warning(f"❌ No department matched for '{payload.department_name}'")
+
+        logger.info(f"🔧 Calling list_projects with department_id={department_id}, search={payload.search_term}, fiscal_year={payload.fiscal_year}")
 
         result = await self._aop_service.list_projects(
             account_id=context.account_id,
