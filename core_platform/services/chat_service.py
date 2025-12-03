@@ -201,45 +201,261 @@ class ChatService(BaseService):
 
         return "\n".join(instructions)
 
+    def _extract_entities(self, message: str) -> Dict[str, Any]:
+        """
+        Extract key entities from the message (fiscal years, amounts, departments, etc.).
+
+        Returns:
+            Dictionary with extracted entities:
+            - fiscal_years: List of FY identifiers (e.g., ["FY2026", "FY2027"])
+            - amounts: List of budget amounts mentioned
+            - departments: List of department mentions
+            - entity_types: Types of entities mentioned (project, proposal, budget, etc.)
+        """
+        import re
+
+        entities = {
+            "fiscal_years": [],
+            "amounts": [],
+            "departments": [],
+            "entity_types": [],
+            "date_ranges": []
+        }
+
+        message_lower = message.lower()
+
+        # Extract fiscal years: FY2026, FY 2026, fiscal year 2026, 2026-27, etc.
+        fy_patterns = [
+            r'\bfy\s*(\d{4})\b',           # FY2026, FY 2026
+            r'\bfiscal\s*year\s*(\d{4})\b', # fiscal year 2026
+            r'\b(\d{4})-(\d{2,4})\b',      # 2026-27, 2026-2027
+            r'\bfy(\d{2})\b'               # FY26
+        ]
+
+        for pattern in fy_patterns:
+            matches = re.finditer(pattern, message_lower)
+            for match in matches:
+                if len(match.groups()) == 1:
+                    year = match.group(1)
+                    if len(year) == 2:
+                        year = f"20{year}"
+                    entities["fiscal_years"].append(f"FY{year}")
+                elif len(match.groups()) == 2:
+                    # Handle range: 2026-27
+                    start_year = match.group(1)
+                    end_year = match.group(2)
+                    if len(end_year) == 2:
+                        end_year = start_year[:2] + end_year
+                    entities["fiscal_years"].extend([f"FY{start_year}", f"FY{end_year}"])
+
+        # Extract amounts: $1M, 1 million, 1000000, 1.5M, etc.
+        amount_patterns = [
+            r'\$\s*(\d+(?:\.\d+)?)\s*([kmb]?)',           # $1M, $1.5M, $1000
+            r'\b(\d+(?:\.\d+)?)\s*(million|lakh|crore)\b', # 1 million, 5 lakh
+            r'\b(\d{1,3}(?:,\d{3})+(?:\.\d+)?)\b'         # 1,000,000
+        ]
+
+        for pattern in amount_patterns:
+            matches = re.finditer(pattern, message_lower)
+            for match in matches:
+                entities["amounts"].append(match.group(0))
+
+        # Extract entity types
+        entity_type_keywords = {
+            "project": ["project", "projects"],
+            "proposal": ["proposal", "proposals", "capex request"],
+            "budget": ["budget", "budgets", "allocation", "allocations"],
+            "department": ["department", "dept", "division"],
+            "approval": ["approval", "approvals", "workflow"],
+            "aop": ["aop", "annual operating plan"]
+        }
+
+        for entity_type, keywords in entity_type_keywords.items():
+            if any(keyword in message_lower for keyword in keywords):
+                entities["entity_types"].append(entity_type)
+
+        # Remove duplicates
+        entities["fiscal_years"] = list(set(entities["fiscal_years"]))
+        entities["amounts"] = list(set(entities["amounts"]))
+        entities["entity_types"] = list(set(entities["entity_types"]))
+
+        return entities
+
+    async def _classify_intent_with_llm(
+        self,
+        message: str,
+        entities: Dict[str, Any]
+    ) -> str:
+        """
+        Use LLM to classify message intent when pattern matching is unclear.
+        Uses a fast, cheap model (gpt-3.5-turbo) for quick classification.
+
+        Returns:
+            "conversational" or "tool_needed"
+        """
+        classification_prompt = f"""You are an intent classifier for a CapEx management system.
+
+Classify the following user message as either "conversational" or "tool_needed":
+
+- "conversational": User is asking for definitions, explanations, or general information that doesn't require database queries
+- "tool_needed": User wants specific data, calculations, or information that requires database access
+
+User message: "{message}"
+
+Detected entities:
+- Fiscal years: {entities.get('fiscal_years', [])}
+- Entity types: {entities.get('entity_types', [])}
+- Amounts: {entities.get('amounts', [])}
+
+Respond with ONLY the classification label: "conversational" or "tool_needed"
+"""
+
+        try:
+            from ai_platform.llm_gateway.types import LLMRequest
+
+            llm_request = LLMRequest(
+                prompt=classification_prompt,
+                model="gpt-3.5-turbo",  # Fast and cheap
+                temperature=0.0,  # Deterministic
+                max_tokens=10,
+                metadata={"intent_classification": True}
+            )
+
+            # Use the LLM gateway router
+            from ai_platform.llm_gateway.router import LLMRouter
+            router = LLMRouter()
+            response = await router.route(llm_request)
+
+            classification = response.content.strip().lower()
+
+            if "tool_needed" in classification or "tool" in classification:
+                return "tool_needed"
+            elif "conversational" in classification:
+                return "conversational"
+            else:
+                # Default to unclear if LLM gives unexpected response
+                return "unclear"
+
+        except Exception as e:
+            self.logger.warning(f"LLM intent classification failed: {e}, defaulting to unclear")
+            return "unclear"
+
     async def _detect_message_intent(
         self,
         message: str,
-        session: Optional[Any] = None
+        session: Optional[Any] = None,
+        use_llm_fallback: bool = True
     ) -> str:
         """
         Detect if message needs tools or can be handled conversationally.
+        Uses hybrid approach: pattern matching + entity extraction + optional LLM classification.
+
+        Args:
+            message: User's message
+            session: Optional chat session context
+            use_llm_fallback: If True, use LLM to classify unclear intents (default: True)
 
         Returns:
             "conversational" - Simple question, no tools needed
             "tool_needed" - Likely needs data/computation from tools
             "unclear" - Not sure, use auto mode
         """
-        # Simple heuristics for intent detection
-        conversational_patterns = [
-            "what is", "what are", "explain", "how does", "how do",
-            "tell me about", "describe", "why", "when", "can you explain",
-            "help me understand", "what does", "what's the difference"
-        ]
-
-        tool_patterns = [
-            "show me", "get", "find", "search", "calculate",
-            "how much", "how many", "list", "compare", "display",
-            "fetch", "retrieve", "look up", "give me", "pull up"
-        ]
-
         message_lower = message.lower()
 
-        # Check for conversational patterns
-        if any(pattern in message_lower for pattern in conversational_patterns):
-            # Check if it's also asking for data
-            if not any(pattern in message_lower for pattern in tool_patterns):
-                return "conversational"
+        # Extract entities first
+        entities = self._extract_entities(message)
 
-        # Check for tool patterns
-        if any(pattern in message_lower for pattern in tool_patterns):
+        # Domain-specific CapEx patterns for common queries
+        capex_conversational_patterns = {
+            # Definitions and explanations
+            "what is": ["what is", "what are", "what does"],
+            "how does": ["how does", "how do", "how can"],
+            "explain": ["explain", "describe", "tell me about"],
+            "difference": ["difference between", "what's the difference"],
+            "help": ["help me understand", "can you explain"],
+
+            # Process questions
+            "process": ["what is the process", "how to", "steps to", "procedure for"],
+            "workflow": ["workflow for", "approval process", "how to approve"],
+        }
+
+        capex_tool_patterns = {
+            # Data retrieval
+            "show": ["show me", "display", "view", "see"],
+            "get": ["get", "fetch", "retrieve", "pull up"],
+            "find": ["find", "search", "look up", "locate"],
+            "list": ["list", "show all", "give me all"],
+
+            # Analysis and computation
+            "calculate": ["calculate", "compute", "sum", "total"],
+            "compare": ["compare", "comparison", "versus", "vs"],
+            "analyze": ["analyze", "analysis", "breakdown"],
+
+            # Specific data queries
+            "how much": ["how much", "how many", "what is the total", "what's the amount"],
+            "status": ["status of", "progress of", "state of"],
+            "pending": ["pending", "awaiting", "waiting for"],
+        }
+
+        # Check for domain-specific conversational patterns
+        is_conversational = False
+        for category, patterns in capex_conversational_patterns.items():
+            if any(pattern in message_lower for pattern in patterns):
+                is_conversational = True
+                break
+
+        # Check for domain-specific tool patterns
+        is_tool_needed = False
+        for category, patterns in capex_tool_patterns.items():
+            if any(pattern in message_lower for pattern in patterns):
+                is_tool_needed = True
+                break
+
+        # Entity-based intent detection
+        has_specific_entities = (
+            len(entities["fiscal_years"]) > 0 or
+            len(entities["amounts"]) > 0 or
+            len(entities["entity_types"]) > 0
+        )
+
+        # Decision logic with priority
+        # 1. If asking for specific data (entities + tool patterns) -> tool_needed
+        if has_specific_entities and is_tool_needed:
+            self.logger.info(
+                f"Intent: tool_needed (entities detected: {entities['entity_types']}, FYs: {entities['fiscal_years']})"
+            )
             return "tool_needed"
 
-        return "unclear"  # Use auto mode
+        # 2. If conversational patterns without specific entities -> conversational
+        if is_conversational and not has_specific_entities:
+            self.logger.info("Intent: conversational (definition/explanation query)")
+            return "conversational"
+
+        # 3. If tool patterns detected -> tool_needed
+        if is_tool_needed:
+            self.logger.info("Intent: tool_needed (data retrieval pattern detected)")
+            return "tool_needed"
+
+        # 4. If conversational patterns but also has entities -> use LLM to decide
+        if is_conversational and has_specific_entities and use_llm_fallback:
+            self.logger.info("Intent: unclear (conversational + entities) - using LLM classifier")
+            llm_intent = await self._classify_intent_with_llm(message, entities)
+            if llm_intent in ("conversational", "tool_needed"):
+                self.logger.info(f"LLM classified as: {llm_intent}")
+                return llm_intent
+            return "unclear"
+
+        # 5. No clear pattern -> use LLM classifier if enabled
+        if use_llm_fallback:
+            self.logger.info("Intent: unclear (no pattern match) - using LLM classifier")
+            llm_intent = await self._classify_intent_with_llm(message, entities)
+            if llm_intent in ("conversational", "tool_needed"):
+                self.logger.info(f"LLM classified as: {llm_intent}")
+                return llm_intent
+
+        # Final fallback
+        self.logger.info("Intent: unclear (no pattern match, LLM inconclusive)")
+        return "unclear"
 
     def _build_conversational_system_prompt(self, session: Optional[Any] = None) -> str:
         """Build a natural conversational system prompt without rigid tool requirements."""
@@ -950,13 +1166,16 @@ class ChatService(BaseService):
             }
         )
 
-        # NEW: Detect message intent to determine response mode
+        # NEW: Detect message intent and extract entities
         intent = await self._detect_message_intent(message)
+        entities = self._extract_entities(message)
+
         self.logger.info(
             f"💡 CHAT: Detected intent '{intent}' for message",
             extra={
                 "intent": intent,
-                "message_preview": message[:100]
+                "message_preview": message[:100],
+                "entities": entities
             }
         )
 
@@ -1000,6 +1219,19 @@ class ChatService(BaseService):
         if tool_section and intent != "conversational":
             # Only add tool instructions if not purely conversational
             prompt_parts.append(f"Available Tools:\n{tool_section}")
+
+        # NEW: Add extracted entities as context hints for the LLM
+        if entities and any(entities.values()):
+            entity_hints = []
+            if entities.get("fiscal_years"):
+                entity_hints.append(f"Fiscal Years mentioned: {', '.join(entities['fiscal_years'])}")
+            if entities.get("entity_types"):
+                entity_hints.append(f"Entities mentioned: {', '.join(entities['entity_types'])}")
+            if entities.get("amounts"):
+                entity_hints.append(f"Amounts mentioned: {', '.join(entities['amounts'])}")
+
+            if entity_hints:
+                prompt_parts.append(f"Context Hints:\n" + "\n".join(entity_hints))
 
         prompt_parts.append(f"Conversation History:\n{history_text}")
         prompt_parts.append(f"User: {message}\nAssistant:")
