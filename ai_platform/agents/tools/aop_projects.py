@@ -64,7 +64,7 @@ class ListAOPProjectsTool(BaseTool):
         self._department_service = department_service
 
     async def run(self, payload: ListAOPProjectsInput, context: ToolContext) -> ListAOPProjectsOutput:
-        from ai_platform.utils.logging import get_logger
+        from core_platform.utils.logging import get_logger
         logger = get_logger(__name__)
 
         department_id = payload.department_id
