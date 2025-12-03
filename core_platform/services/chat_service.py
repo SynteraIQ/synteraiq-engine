@@ -7,7 +7,7 @@ Provides context-aware responses for business workflows and data queries.
 
 import json
 import logging
-from typing import Any, AsyncGenerator, Dict, List, Optional, Type
+from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple, Type
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
