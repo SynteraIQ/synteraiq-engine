@@ -390,13 +390,11 @@ class ToolSelector:
         message_lower = message.lower().strip()
 
         # Common patterns that can skip LLM
+        # NOTE: Only use patterns for simple, exact queries
+        # Semantic queries like "highest budgeted project" should go to LLM
+        # because they require understanding sorting/filtering logic
         patterns = [
-            # Top/best queries (limit=1) - flexible to handle "highest budgeted project", "top performing project", etc.
-            (r"(?:what is|show|get)\s+(?:the\s+)?(?:top|best|highest)(?:\s+\w+)?\s+project", "list_aop_projects", {"limit": 1}),
-            (r"(?:top|best|highest)(?:\s+\w+)?\s+project", "list_aop_projects", {"limit": 1}),
-            (r"(?:top|best|highest)\s+(?:\d+\s+)?projects?", "list_aop_projects", {"limit": 1}),
-
-            # AOP projects
+            # AOP projects (simple listing)
             (r"(?:show|list|get|display)\s+(?:aop\s+)?projects?", "list_aop_projects", {}),
             (r"(?:show|list)\s+(?:all\s+)?projects?", "list_aop_projects", {}),
 
