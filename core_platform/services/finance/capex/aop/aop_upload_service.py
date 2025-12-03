@@ -695,18 +695,35 @@ class AOPUploadService(BaseService):
     async def _parse_excel(self, content: bytes) -> List[Dict[str, Any]]:
         """Parse Excel file content with intelligent header detection"""
         try:
+            # Determine which sheet to read
+            # Try "workings" sheet first (standard AOP template), fallback to first sheet
+            xl_file = pd.ExcelFile(io.BytesIO(content))
+            sheet_name = None
+
+            # Check if "workings" sheet exists (case-insensitive)
+            for sn in xl_file.sheet_names:
+                if sn.lower() == 'workings':
+                    sheet_name = sn
+                    logger.info(f"Found 'workings' sheet: {sn}")
+                    break
+
+            # Fallback to first sheet if "workings" not found
+            if sheet_name is None:
+                sheet_name = 0
+                logger.info("'workings' sheet not found, using first sheet")
+
             # Read raw Excel without header assumption
-            df_raw = pd.read_excel(io.BytesIO(content), sheet_name=0, header=None)
+            df_raw = pd.read_excel(io.BytesIO(content), sheet_name=sheet_name, header=None)
 
             # Find header row
             header_row_idx = self._find_header_row(df_raw)
 
             if header_row_idx is None:
                 logger.warning("Could not detect header row, using default parsing")
-                df = pd.read_excel(io.BytesIO(content), sheet_name=0)
+                df = pd.read_excel(io.BytesIO(content), sheet_name=sheet_name)
             else:
                 logger.info(f"Detected header at row {header_row_idx + 1}")
-                df = pd.read_excel(io.BytesIO(content), sheet_name=0, header=header_row_idx)
+                df = pd.read_excel(io.BytesIO(content), sheet_name=sheet_name, header=header_row_idx)
 
             # Clean and process
             # Sanitize column headers to handle newlines, extra spaces, duplicate suffixes
@@ -1238,7 +1255,8 @@ class AOPUploadService(BaseService):
         estimate_keywords = [kw.upper() for kw in self.YEAR_PATTERNS.get('estimate', [])]
         likely_keywords = [kw.upper() for kw in self.YEAR_PATTERNS.get('likely', [])]
         # Phase 2: Support allocated/reserved columns (source of truth from Excel)
-        allocated_keywords = ['ALLOCATED', 'PREVIOUSLY APPROVED', 'APPROVED VALUE']
+        # Note: 'PREVIOUSLY APPROVED' removed - we skip those columns entirely (handled by approved_keywords check)
+        allocated_keywords = ['ALLOCATED', 'APPROVED VALUE']
         reserved_keywords = ['RESERVED', 'PENDING', 'LOCKED']
 
         # First pass: Use regex patterns from config to extract years
@@ -1301,14 +1319,16 @@ class AOPUploadService(BaseService):
                 continue
 
             # Determine field type based on column name
-            # Phase 2: Check allocated/reserved first (source of truth from Excel)
+            # SKIP "Previously Approved" columns entirely (user requirement - all years start with allocated_amount=0)
+            if any(kw in key_upper for kw in approved_keywords):
+                logger.info(f"Skipping 'Previously Approved' column: '{key}' for FY{fiscal_year}")
+                continue  # Don't process this column
+
+            # Phase 2: Check allocated/reserved (source of truth from Excel)
             if any(kw in key_upper for kw in allocated_keywords):
                 field_type = 'allocated_amount'
             elif any(kw in key_upper for kw in reserved_keywords):
                 field_type = 'reserved_amount'
-            # Check approved (since "Previously Approved Value for FY2024" contains both approved and "Value for")
-            elif any(kw in key_upper for kw in approved_keywords):
-                field_type = 'approved'
             elif any(kw in key_upper for kw in actuals_keywords):
                 # Check if both actuals and likely keywords present
                 if any(kw in key_upper for kw in likely_keywords):
@@ -1347,16 +1367,8 @@ class AOPUploadService(BaseService):
                 # Store the amount in the appropriate field
                 if field_type == 'allocated_amount':
                     years[fiscal_year]['allocated_amount'] = amount
-                    # Also set approved if not already set (for backward compatibility)
-                    if years[fiscal_year]['approved'] == 0:
-                        years[fiscal_year]['approved'] = amount
                 elif field_type == 'reserved_amount':
                     years[fiscal_year]['reserved_amount'] = amount
-                elif field_type == 'approved':
-                    years[fiscal_year]['approved'] = amount
-                    # If allocated_amount not set, use approved as allocated (for historical years)
-                    if years[fiscal_year]['allocated_amount'] == 0:
-                        years[fiscal_year]['allocated_amount'] = amount
                 elif field_type == 'actuals_till_date':
                     years[fiscal_year]['actuals_till_date'] = amount
                 elif field_type == 'estimate':
