@@ -20,12 +20,24 @@ from .utils import format_inr
 
 
 class ListAOPProjectsInput(ToolInput):
-    search_term: Optional[str] = None
-    fiscal_year: Optional[int] = None
-    department_id: Optional[UUID] = None
-    department_name: Optional[str] = None
-    limit: int = 20
-    offset: int = 0
+    search_term: Optional[str] = Field(
+        None,
+        description="Search term to filter projects by name or description"
+    )
+    fiscal_year: Optional[int] = Field(
+        None,
+        description="Filter projects by fiscal year (e.g., 2026 for FY2026)"
+    )
+    department_id: Optional[UUID] = Field(
+        None,
+        description="Department UUID (use department_name instead if you only have the name)"
+    )
+    department_name: Optional[str] = Field(
+        None,
+        description="Department name to filter by (e.g., 'TOPS', 'HR', 'IT'). Use this when user specifies department."
+    )
+    limit: int = Field(20, description="Maximum number of projects to return")
+    offset: int = Field(0, description="Number of projects to skip (for pagination)")
 
 
 class ListAOPProjectsOutput(ToolOutput):
@@ -38,7 +50,11 @@ class ListAOPProjectsTool(BaseTool):
     """Return CapEx AOP projects."""
 
     name = "list_aop_projects"
-    description = "List CapEx AOP projects with optional search and filters."
+    description = (
+        "List CapEx AOP projects with optional search and filters. "
+        "Supports filtering by department_name (e.g., 'TOPS', 'HR', 'IT'), fiscal_year, and search_term. "
+        "When user asks for projects 'in department X' or 'for department X', use department_name parameter."
+    )
     required_permissions: tuple[str, ...] = ()
     input_model = ListAOPProjectsInput
     output_model = ListAOPProjectsOutput
