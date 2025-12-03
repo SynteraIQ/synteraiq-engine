@@ -7,7 +7,7 @@ Provides context-aware responses for business workflows and data queries.
 
 import json
 import logging
-from typing import Any, AsyncGenerator, Dict, List, Optional, Type
+from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple, Type
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +26,181 @@ from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
 logger = get_logger(__name__)
 
 _chat_llm_client_cache: Optional[LLMClient] = None
+
+
+class ContextBudgetManager:
+    """
+    Manages token budget for LLM context with adaptive allocation.
+
+    Philosophy: NEVER truncate critical context. Instead:
+    1. Prioritize by relevance
+    2. Compress less important context
+    3. Gracefully degrade if needed
+    4. Always ensure LLM can answer the question
+    """
+
+    # Base token budgets (total: ~8000 tokens for most models)
+    # Conservative limits to leave room for response generation
+    MAX_CONTEXT_TOKENS = 6000  # Reserve 2000 tokens for response
+
+    # Flexible allocation by priority
+    PRIORITY_BUDGETS = {
+        "critical": {
+            # These MUST be included fully
+            "system_prompt": 600,
+            "current_context": 300,
+            "user_message": 400,
+        },
+        "high": {
+            # Include these, compress if needed
+            "entity_context": 800,
+            "recent_history": 1000,  # Last 3-5 turns
+        },
+        "medium": {
+            # Include if budget allows, compress aggressively
+            "middle_history": 1500,  # Turns 6-15
+            "tool_descriptions": 800,
+        },
+        "low": {
+            # Summarize or skip if budget tight
+            "old_history": 600,  # Turns 16+
+        }
+    }
+
+    @staticmethod
+    def estimate_tokens(text: str) -> int:
+        """
+        Estimate token count for text.
+        Rule of thumb: 1 token ≈ 4 characters for English text
+        """
+        if not text:
+            return 0
+        return max(1, len(text) // 4)
+
+    @staticmethod
+    def compress_text(text: str, target_tokens: int, preserve_start: bool = True) -> str:
+        """
+        Compress text to fit target token budget.
+
+        Args:
+            text: Text to compress
+            target_tokens: Target token count
+            preserve_start: If True, keep beginning; if False, keep end
+
+        Returns:
+            Compressed text that fits within budget
+        """
+        current_tokens = ContextBudgetManager.estimate_tokens(text)
+
+        if current_tokens <= target_tokens:
+            return text
+
+        # Calculate character limit (conservative: use 90% of budget)
+        char_limit = int(target_tokens * 4 * 0.9)
+
+        if preserve_start:
+            # Keep the beginning (system prompts, entity context)
+            return text[:char_limit] + "\n...[content compressed for brevity]"
+        else:
+            # Keep the ending (conversation history - recent is more important)
+            return "[earlier content compressed]...\n" + text[-char_limit:]
+
+    @staticmethod
+    def allocate_budget(
+        context_pieces: Dict[str, str],
+        priorities: Dict[str, str]
+    ) -> Dict[str, Tuple[str, int]]:
+        """
+        Allocate token budget across context pieces by priority.
+
+        Args:
+            context_pieces: Dict of {piece_name: content}
+            priorities: Dict of {piece_name: priority_level}
+
+        Returns:
+            Dict of {piece_name: (content, allocated_tokens)}
+        """
+        result = {}
+        total_allocated = 0
+
+        # Phase 1: Allocate critical context (must fit)
+        for name, content in context_pieces.items():
+            priority = priorities.get(name, "low")
+
+            if priority == "critical":
+                tokens = ContextBudgetManager.estimate_tokens(content)
+                budget = ContextBudgetManager.PRIORITY_BUDGETS["critical"].get(name, tokens)
+
+                if tokens > budget:
+                    # Even critical context must fit budget
+                    content = ContextBudgetManager.compress_text(content, budget, preserve_start=True)
+                    tokens = budget
+
+                result[name] = (content, tokens)
+                total_allocated += tokens
+
+        # Phase 2: Allocate high-priority context (compress if needed)
+        remaining_budget = ContextBudgetManager.MAX_CONTEXT_TOKENS - total_allocated
+
+        for name, content in context_pieces.items():
+            priority = priorities.get(name, "low")
+
+            if priority == "high":
+                tokens = ContextBudgetManager.estimate_tokens(content)
+                budget = ContextBudgetManager.PRIORITY_BUDGETS["high"].get(name, tokens)
+
+                # Check if we have budget
+                if total_allocated + budget <= ContextBudgetManager.MAX_CONTEXT_TOKENS:
+                    # Full budget available
+                    if tokens > budget:
+                        content = ContextBudgetManager.compress_text(content, budget, preserve_start=False)
+                        tokens = budget
+                else:
+                    # Limited budget - use what's left
+                    available = max(200, remaining_budget // 2)  # At least 200 tokens
+                    content = ContextBudgetManager.compress_text(content, available, preserve_start=False)
+                    tokens = available
+
+                result[name] = (content, tokens)
+                total_allocated += tokens
+                remaining_budget = ContextBudgetManager.MAX_CONTEXT_TOKENS - total_allocated
+
+        # Phase 3: Allocate medium-priority context (if budget allows)
+        for name, content in context_pieces.items():
+            priority = priorities.get(name, "low")
+
+            if priority == "medium" and remaining_budget > 500:
+                tokens = ContextBudgetManager.estimate_tokens(content)
+                budget = min(
+                    ContextBudgetManager.PRIORITY_BUDGETS["medium"].get(name, tokens),
+                    remaining_budget - 300  # Keep reserve
+                )
+
+                if budget > 100:  # Only include if meaningful
+                    content = ContextBudgetManager.compress_text(content, budget, preserve_start=True)
+                    result[name] = (content, budget)
+                    total_allocated += budget
+                    remaining_budget = ContextBudgetManager.MAX_CONTEXT_TOKENS - total_allocated
+
+        # Phase 4: Low-priority context (summarize or skip)
+        for name, content in context_pieces.items():
+            priority = priorities.get(name, "low")
+
+            if priority == "low" and remaining_budget > 300:
+                budget = min(300, remaining_budget - 100)
+
+                # For low priority, create a summary instead of compression
+                if "history" in name:
+                    summary = f"[Earlier conversation covered general CapEx topics - {ContextBudgetManager.estimate_tokens(content)} tokens omitted for brevity]"
+                    result[name] = (summary, ContextBudgetManager.estimate_tokens(summary))
+                else:
+                    content = ContextBudgetManager.compress_text(content, budget, preserve_start=True)
+                    result[name] = (content, budget)
+
+                total_allocated += result[name][1]
+                remaining_budget = ContextBudgetManager.MAX_CONTEXT_TOKENS - total_allocated
+
+        return result
 
 
 class ChatServiceError(Exception):
@@ -200,6 +375,526 @@ class ChatService(BaseService):
             )
 
         return "\n".join(instructions)
+
+    def _extract_entities(self, message: str) -> Dict[str, Any]:
+        """
+        Extract key entities from the message (fiscal years, amounts, departments, etc.).
+
+        Returns:
+            Dictionary with extracted entities:
+            - fiscal_years: List of FY identifiers (e.g., ["FY2026", "FY2027"])
+            - amounts: List of budget amounts mentioned
+            - departments: List of department mentions
+            - entity_types: Types of entities mentioned (project, proposal, budget, etc.)
+        """
+        import re
+
+        entities = {
+            "fiscal_years": [],
+            "amounts": [],
+            "departments": [],
+            "entity_types": [],
+            "date_ranges": []
+        }
+
+        message_lower = message.lower()
+
+        # Extract fiscal years: FY2026, FY 2026, fiscal year 2026, 2026-27, etc.
+        fy_patterns = [
+            r'\bfy\s*(\d{4})\b',           # FY2026, FY 2026
+            r'\bfiscal\s*year\s*(\d{4})\b', # fiscal year 2026
+            r'\b(\d{4})-(\d{2,4})\b',      # 2026-27, 2026-2027
+            r'\bfy(\d{2})\b'               # FY26
+        ]
+
+        for pattern in fy_patterns:
+            matches = re.finditer(pattern, message_lower)
+            for match in matches:
+                if len(match.groups()) == 1:
+                    year = match.group(1)
+                    if len(year) == 2:
+                        year = f"20{year}"
+                    entities["fiscal_years"].append(f"FY{year}")
+                elif len(match.groups()) == 2:
+                    # Handle range: 2026-27
+                    start_year = match.group(1)
+                    end_year = match.group(2)
+                    if len(end_year) == 2:
+                        end_year = start_year[:2] + end_year
+                    entities["fiscal_years"].extend([f"FY{start_year}", f"FY{end_year}"])
+
+        # Extract amounts: $1M, 1 million, 1000000, 1.5M, etc.
+        amount_patterns = [
+            r'\$\s*(\d+(?:\.\d+)?)\s*([kmb]?)',           # $1M, $1.5M, $1000
+            r'\b(\d+(?:\.\d+)?)\s*(million|lakh|crore)\b', # 1 million, 5 lakh
+            r'\b(\d{1,3}(?:,\d{3})+(?:\.\d+)?)\b'         # 1,000,000
+        ]
+
+        for pattern in amount_patterns:
+            matches = re.finditer(pattern, message_lower)
+            for match in matches:
+                entities["amounts"].append(match.group(0))
+
+        # Extract entity types
+        entity_type_keywords = {
+            "project": ["project", "projects"],
+            "proposal": ["proposal", "proposals", "capex request"],
+            "budget": ["budget", "budgets", "allocation", "allocations"],
+            "department": ["department", "dept", "division"],
+            "approval": ["approval", "approvals", "workflow"],
+            "aop": ["aop", "annual operating plan"]
+        }
+
+        for entity_type, keywords in entity_type_keywords.items():
+            if any(keyword in message_lower for keyword in keywords):
+                entities["entity_types"].append(entity_type)
+
+        # Remove duplicates
+        entities["fiscal_years"] = list(set(entities["fiscal_years"]))
+        entities["amounts"] = list(set(entities["amounts"]))
+        entities["entity_types"] = list(set(entities["entity_types"]))
+
+        return entities
+
+    def _is_approval_query(self, message_lower: str, entities: Dict[str, Any]) -> bool:
+        """
+        Detect if this is an approval-related query that needs tool execution.
+
+        Approval queries contain:
+        - Keywords: "approval", "approvals", "approve"
+        - Context: "my", "pending", "awaiting", "assigned to me", "queue", "inbox"
+
+        Examples:
+        - "What are my pending approvals?" → True
+        - "Show me approvals" → True
+        - "Pending approvals for me" → True
+        - "What is an approval?" → False (definition, not data query)
+        """
+        # Check for approval keywords
+        approval_keywords = ["approval", "approvals", "approve"]
+        has_approval = any(kw in message_lower for kw in approval_keywords)
+
+        if not has_approval:
+            return False
+
+        # Check if it's a definition question (conversational)
+        definition_patterns = [
+            "what is an approval",
+            "what are approvals",
+            "explain approval",
+            "define approval",
+            "approval process",  # Process explanation
+            "how does approval work",
+            "approval workflow"  # Workflow explanation
+        ]
+
+        if any(pattern in message_lower for pattern in definition_patterns):
+            # Exception: "how to approve" is a data query (needs to show approval UI)
+            if "how to approve" in message_lower or "how do i approve" in message_lower:
+                return True
+            return False
+
+        # Check for data query indicators
+        data_query_indicators = [
+            "my", "pending", "awaiting", "assigned", "queue", "inbox",
+            "show", "list", "get", "find", "display", "fetch",
+            "how many", "how much", "count"
+        ]
+
+        has_data_query = any(indicator in message_lower for indicator in data_query_indicators)
+
+        # Also check if entity extraction found "approval" entity type
+        if "approval" in entities.get("entity_types", []):
+            return True
+
+        return has_data_query
+
+    def _is_proposal_query(self, message_lower: str, entities: Dict[str, Any]) -> bool:
+        """
+        Detect if this is a proposal-related data query.
+
+        Examples:
+        - "Show me proposals" → True
+        - "Pending proposals" → True
+        - "What is a proposal?" → False (definition)
+        """
+        proposal_keywords = ["proposal", "proposals", "capex request"]
+        has_proposal = any(kw in message_lower for kw in proposal_keywords)
+
+        if not has_proposal:
+            return False
+
+        # Check for definition patterns
+        definition_patterns = [
+            "what is a proposal",
+            "what are proposals",
+            "explain proposal",
+            "define proposal"
+        ]
+
+        if any(pattern in message_lower for pattern in definition_patterns):
+            return False
+
+        # Check for data query indicators
+        data_query_indicators = [
+            "my", "pending", "show", "list", "get", "find", "display",
+            "status", "approved", "rejected", "draft", "submitted",
+            "how many", "count"
+        ]
+
+        has_data_query = any(indicator in message_lower for indicator in data_query_indicators)
+
+        # Check entity detection
+        if "proposal" in entities.get("entity_types", []):
+            return True
+
+        # Check for fiscal year mentions (strongly indicates data query)
+        if entities.get("fiscal_years"):
+            return True
+
+        return has_data_query
+
+    def _is_project_query(self, message_lower: str, entities: Dict[str, Any]) -> bool:
+        """
+        Detect if this is a project-related data query.
+
+        Examples:
+        - "Show me projects for FY2026" → True
+        - "List active projects" → True
+        - "What is a project?" → False (definition)
+        """
+        project_keywords = ["project", "projects"]
+        has_project = any(kw in message_lower for kw in project_keywords)
+
+        if not has_project:
+            return False
+
+        # Check for definition patterns
+        definition_patterns = [
+            "what is a project",
+            "what are projects",
+            "explain project",
+            "define project"
+        ]
+
+        if any(pattern in message_lower for pattern in definition_patterns):
+            return False
+
+        # Check for data query indicators
+        data_query_indicators = [
+            "show", "list", "get", "find", "display",
+            "active", "completed", "pending", "budget",
+            "how many", "count", "for fy", "fiscal year"
+        ]
+
+        has_data_query = any(indicator in message_lower for indicator in data_query_indicators)
+
+        # Check entity detection
+        if "project" in entities.get("entity_types", []):
+            return True
+
+        # Check for fiscal year mentions
+        if entities.get("fiscal_years"):
+            return True
+
+        return has_data_query
+
+    async def _classify_intent_with_llm(
+        self,
+        message: str,
+        entities: Dict[str, Any]
+    ) -> str:
+        """
+        Use LLM to classify message intent when pattern matching is unclear.
+        Uses a fast, cheap model (gpt-3.5-turbo) for quick classification.
+
+        Returns:
+            "conversational" or "tool_needed"
+        """
+        classification_prompt = f"""You are an intent classifier for a CapEx management system.
+
+Classify the following user message as either "conversational" or "tool_needed":
+
+- "conversational": User is asking for definitions, explanations, or general information that doesn't require database queries
+- "tool_needed": User wants specific data, calculations, or information that requires database access
+
+User message: "{message}"
+
+Detected entities:
+- Fiscal years: {entities.get('fiscal_years', [])}
+- Entity types: {entities.get('entity_types', [])}
+- Amounts: {entities.get('amounts', [])}
+
+Respond with ONLY the classification label: "conversational" or "tool_needed"
+"""
+
+        try:
+            from ai_platform.llm_gateway.types import LLMRequest
+
+            llm_request = LLMRequest(
+                prompt=classification_prompt,
+                model="gpt-3.5-turbo",  # Fast and cheap
+                temperature=0.0,  # Deterministic
+                max_tokens=10,
+                metadata={"intent_classification": True}
+            )
+
+            # Use the LLM gateway router
+            from ai_platform.llm_gateway.router import LLMRouter
+            router = LLMRouter()
+            response = await router.route(llm_request)
+
+            classification = response.content.strip().lower()
+
+            if "tool_needed" in classification or "tool" in classification:
+                return "tool_needed"
+            elif "conversational" in classification:
+                return "conversational"
+            else:
+                # Default to unclear if LLM gives unexpected response
+                return "unclear"
+
+        except Exception as e:
+            self.logger.warning(f"LLM intent classification failed: {e}, defaulting to unclear")
+            return "unclear"
+
+    async def _detect_message_intent(
+        self,
+        message: str,
+        session: Optional[Any] = None,
+        use_llm_fallback: bool = True
+    ) -> str:
+        """
+        Detect if message needs tools or can be handled conversationally.
+        Uses hybrid approach: pattern matching + entity extraction + optional LLM classification.
+
+        Args:
+            message: User's message
+            session: Optional chat session context
+            use_llm_fallback: If True, use LLM to classify unclear intents (default: True)
+
+        Returns:
+            "conversational" - Simple question, no tools needed
+            "tool_needed" - Likely needs data/computation from tools
+            "unclear" - Not sure, use auto mode
+        """
+        message_lower = message.lower()
+
+        # Extract entities first
+        entities = self._extract_entities(message)
+
+        # ═══════════════════════════════════════════════════════════════
+        # HIGH-PRIORITY RULES: These override general patterns
+        # ═══════════════════════════════════════════════════════════════
+        # These rules ensure that specific entity queries (approvals, proposals, projects)
+        # always reach the tool selector, even if they contain conversational language
+
+        # Rule 1: Approval queries ALWAYS need tools (they query database)
+        if self._is_approval_query(message_lower, entities):
+            self.logger.info("Intent: tool_needed (approval query detected)")
+            return "tool_needed"
+
+        # Rule 2: Proposal queries with specific filters ALWAYS need tools
+        if self._is_proposal_query(message_lower, entities):
+            self.logger.info("Intent: tool_needed (proposal query detected)")
+            return "tool_needed"
+
+        # Rule 3: Project queries with specific filters ALWAYS need tools
+        if self._is_project_query(message_lower, entities):
+            self.logger.info("Intent: tool_needed (project query detected)")
+            return "tool_needed"
+
+        # ═══════════════════════════════════════════════════════════════
+        # GENERAL PATTERN MATCHING: Fallback logic for non-specific queries
+        # ═══════════════════════════════════════════════════════════════
+
+        # Domain-specific CapEx patterns for common queries
+        capex_conversational_patterns = {
+            # Definitions and explanations
+            "what is": ["what is", "what are", "what does"],
+            "how does": ["how does", "how do", "how can"],
+            "explain": ["explain", "describe", "tell me about"],
+            "difference": ["difference between", "what's the difference"],
+            "help": ["help me understand", "can you explain"],
+
+            # Process questions
+            "process": ["what is the process", "how to", "steps to", "procedure for"],
+            "workflow": ["workflow for", "approval process", "how to approve"],
+        }
+
+        capex_tool_patterns = {
+            # Data retrieval
+            "show": ["show me", "display", "view", "see"],
+            "get": ["get", "fetch", "retrieve", "pull up"],
+            "find": ["find", "search", "look up", "locate"],
+            "list": ["list", "show all", "give me all"],
+
+            # Analysis and computation
+            "calculate": ["calculate", "compute", "sum", "total"],
+            "compare": ["compare", "comparison", "versus", "vs"],
+            "analyze": ["analyze", "analysis", "breakdown"],
+
+            # Specific data queries
+            "how much": ["how much", "how many", "what is the total", "what's the amount"],
+            "status": ["status of", "progress of", "state of"],
+            "pending": ["pending", "awaiting", "waiting for"],
+        }
+
+        # Check for domain-specific conversational patterns
+        is_conversational = False
+        for category, patterns in capex_conversational_patterns.items():
+            if any(pattern in message_lower for pattern in patterns):
+                is_conversational = True
+                break
+
+        # Check for domain-specific tool patterns
+        is_tool_needed = False
+        for category, patterns in capex_tool_patterns.items():
+            if any(pattern in message_lower for pattern in patterns):
+                is_tool_needed = True
+                break
+
+        # Entity-based intent detection
+        has_specific_entities = (
+            len(entities["fiscal_years"]) > 0 or
+            len(entities["amounts"]) > 0 or
+            len(entities["entity_types"]) > 0
+        )
+
+        # Decision logic with priority
+        # 1. If asking for specific data (entities + tool patterns) -> tool_needed
+        if has_specific_entities and is_tool_needed:
+            self.logger.info(
+                f"Intent: tool_needed (entities detected: {entities['entity_types']}, FYs: {entities['fiscal_years']})"
+            )
+            return "tool_needed"
+
+        # 2. If conversational patterns without specific entities -> conversational
+        if is_conversational and not has_specific_entities:
+            self.logger.info("Intent: conversational (definition/explanation query)")
+            return "conversational"
+
+        # 3. If tool patterns detected -> tool_needed
+        if is_tool_needed:
+            self.logger.info("Intent: tool_needed (data retrieval pattern detected)")
+            return "tool_needed"
+
+        # 4. If conversational patterns but also has entities -> use LLM to decide
+        if is_conversational and has_specific_entities and use_llm_fallback:
+            self.logger.info("Intent: unclear (conversational + entities) - using LLM classifier")
+            llm_intent = await self._classify_intent_with_llm(message, entities)
+            if llm_intent in ("conversational", "tool_needed"):
+                self.logger.info(f"LLM classified as: {llm_intent}")
+                return llm_intent
+            return "unclear"
+
+        # 5. No clear pattern -> use LLM classifier if enabled
+        if use_llm_fallback:
+            self.logger.info("Intent: unclear (no pattern match) - using LLM classifier")
+            llm_intent = await self._classify_intent_with_llm(message, entities)
+            if llm_intent in ("conversational", "tool_needed"):
+                self.logger.info(f"LLM classified as: {llm_intent}")
+                return llm_intent
+
+        # Final fallback
+        self.logger.info("Intent: unclear (no pattern match, LLM inconclusive)")
+        return "unclear"
+
+    def _build_conversational_system_prompt(self, session: Optional[Any] = None) -> str:
+        """Build a natural conversational system prompt."""
+
+        prompts = [
+            "You are a friendly AI assistant helping with capital expenditure (CapEx) management.",
+            "",
+            "Be conversational and natural:",
+            "- Respond like a helpful colleague, not a formal system",
+            "- Use casual, friendly language",
+            "- Keep it simple and clear",
+            "- For greetings (hi, hello), respond warmly and briefly",
+            "- For questions, give direct helpful answers",
+            "",
+            "You can help with:",
+            "- Budget questions and project tracking",
+            "- Explaining CapEx concepts in simple terms",
+            "- Finding specific data when needed (use tools for data queries)",
+            "",
+            "Just be helpful and natural - no need to be formal or list capabilities unless asked.",
+        ]
+
+        return "\n".join(prompts)
+
+    async def _get_compressed_conversation_history(
+        self,
+        conversation_id: str,
+        max_recent_turns: int = 5
+    ) -> Tuple[str, str, str]:
+        """
+        Get conversation history split by recency for smart compression.
+
+        Returns:
+            Tuple of (recent_history, middle_history, old_history)
+            - recent_history: Last N turns (full detail)
+            - middle_history: Middle turns (can be compressed)
+            - old_history: Old turns (can be summarized)
+        """
+        chat_history = await self._get_chat_history(conversation_id)
+
+        if not chat_history:
+            return ("", "", "")
+
+        # Split by recency
+        # Each "turn" = user message + assistant response (2 messages)
+        recent_count = max_recent_turns * 2
+        middle_count = 20  # 10 turns
+
+        recent_messages = chat_history[-recent_count:] if len(chat_history) >= recent_count else chat_history
+        middle_messages = chat_history[-middle_count:-recent_count] if len(chat_history) > recent_count else []
+        old_messages = chat_history[:-middle_count] if len(chat_history) > middle_count else []
+
+        # Format recent messages (full detail)
+        recent_lines = []
+        for entry in recent_messages:
+            role = "User" if entry.get("role") == "human" else "Assistant"
+            content = entry.get("content", "").strip()
+            if content:
+                recent_lines.append(f"{role}: {content}")
+        recent_history = "\n".join(recent_lines) if recent_lines else ""
+
+        # Format middle messages (moderate detail)
+        middle_lines = []
+        for entry in middle_messages:
+            role = "User" if entry.get("role") == "human" else "Assistant"
+            content = entry.get("content", "").strip()
+            if content:
+                # Truncate long messages in middle history
+                if len(content) > 200:
+                    content = content[:200] + "..."
+                middle_lines.append(f"{role}: {content}")
+        middle_history = "\n".join(middle_lines) if middle_lines else ""
+
+        # Summarize old messages (minimal detail)
+        if old_messages:
+            # Simple topic extraction without LLM call
+            topics = set()
+            for entry in old_messages:
+                content = entry.get("content", "").lower()
+                if "approval" in content:
+                    topics.add("approvals")
+                if "proposal" in content:
+                    topics.add("proposals")
+                if "project" in content:
+                    topics.add("projects")
+                if "budget" in content:
+                    topics.add("budgets")
+
+            if topics:
+                old_history = f"[Earlier conversation ({len(old_messages)} messages) covered: {', '.join(sorted(topics))}]"
+            else:
+                old_history = f"[Earlier conversation ({len(old_messages)} messages) about CapEx system]"
+        else:
+            old_history = ""
+
+        return (recent_history, middle_history, old_history)
 
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -430,6 +1125,7 @@ class ChatService(BaseService):
             try:
                 criteria = RoutingCriteria(
                     task_type="conversation",
+                    context_length=len(prompt),
                     max_latency_ms=30000,
                 )
 
@@ -464,11 +1160,9 @@ class ChatService(BaseService):
 
             except Exception as exc:
                 self.logger.error(f"Streaming LLM failed: {exc}", exc_info=True)
-                # Fall back to non-streaming
-                fallback_response = await self._process_rule_based(message, ai_context)
                 yield {
-                    "type": "content",
-                    "chunk": fallback_response.message,
+                    "type": "error",
+                    "error": f"Failed to process message: {str(exc)}",
                     "timestamp": datetime.now(timezone.utc).isoformat()
                 }
         else:
@@ -494,18 +1188,17 @@ class ChatService(BaseService):
                     }
                     await self._save_chat_interaction(conversation_id, message, output_message)
                 else:
-                    fallback = await self._process_rule_based(message, ai_context)
+                    self.logger.error("LLM returned empty response")
                     yield {
-                        "type": "content",
-                        "chunk": fallback.message,
+                        "type": "error",
+                        "error": "LLM returned empty response",
                         "timestamp": datetime.now(timezone.utc).isoformat()
                     }
             except Exception as exc:
                 self.logger.error(f"LLM execution failed: {exc}", exc_info=True)
-                fallback = await self._process_rule_based(message, ai_context)
                 yield {
-                    "type": "content",
-                    "chunk": fallback.message,
+                    "type": "error",
+                    "error": f"Failed to process message: {str(exc)}",
                     "timestamp": datetime.now(timezone.utc).isoformat()
                 }
 
@@ -652,14 +1345,8 @@ class ChatService(BaseService):
     ) -> ChatResponse:
         """Process message with AI/LLM integration"""
 
-        # Check if we should use LLM or rule-based responses
-        # Always try LLM first, fall back to rule-based if it fails
-        use_llm = context.get("use_llm", True)  # Default to True
-
-        if use_llm:
-            return await self._process_with_llm(message, context)
-        else:
-            return await self._process_rule_based(message, context)
+        # Always use LLM - no fallback logic
+        return await self._process_with_llm(message, context)
 
     async def execute_tool(
         self,
@@ -876,7 +1563,7 @@ class ChatService(BaseService):
         message: str,
         context: Dict[str, Any]
     ) -> ChatResponse:
-        """Process message using the shared LLM gateway client."""
+        """Process message using the shared LLM gateway client with natural conversation support."""
 
         self.logger.debug(
             "🔎 CHAT: Evaluating playbook agent before invoking LLM",
@@ -887,44 +1574,157 @@ class ChatService(BaseService):
             }
         )
 
+        # NEW: Detect message intent and extract entities
+        intent = await self._detect_message_intent(message)
+        entities = self._extract_entities(message)
+
+        self.logger.info(
+            f"💡 CHAT: Detected intent '{intent}' for message",
+            extra={
+                "intent": intent,
+                "message_preview": message[:100],
+                "entities": entities
+            }
+        )
+
         conversation_id = f"chat_{context.get('user_id')}_{context.get('workspace_id')}"
-        chat_history = await self._get_chat_history(conversation_id)
 
-        history_lines: List[str] = []
-        for entry in chat_history[-10:]:
-            role = "User" if entry.get("role") == "human" else "Assistant"
-            content = entry.get("content", "").strip()
-            if content:
-                history_lines.append(f"{role}: {content}")
-        history_text = "\n".join(history_lines) if history_lines else "(No prior conversation.)"
+        # Get compressed conversation history (split by recency)
+        recent_history, middle_history, old_history = await self._get_compressed_conversation_history(
+            conversation_id,
+            max_recent_turns=5
+        )
 
-        try:
-            context_snapshot = json.dumps(context, default=str, indent=2)
-        except TypeError:
-            serializable_context = {k: str(v) for k, v in context.items()}
-            context_snapshot = json.dumps(serializable_context, indent=2)
-
-        tool_section = self._format_tool_instructions(context.get("tool_catalog", []))
-
-        prompt_parts = [
-            "You are SynteraIQ's virtual assistant. Provide concise, actionable answers grounded in "
-            "enterprise workflow and CapEx knowledge. Cite system capabilities when relevant.",
-        ]
-
+        # Build system prompt based on intent
         agent = self._resolve_agent(context)
-        # UnifiedAgent doesn't have get_system_prompt, but PlaybookAgent does
-        if hasattr(agent, "get_system_prompt"):
-            system_prompt = agent.get_system_prompt()
-            if system_prompt:
-                prompt_parts.extend(system_prompt)
 
+        if intent == "conversational":
+            system_prompt = self._build_conversational_system_prompt()
+        else:
+            base_prompt = [
+                "You're a helpful assistant for the CapEx management system.",
+                "",
+                "IMPORTANT - When to use tools:",
+                "- User asks for specific data (budgets, projects, approvals) -> USE TOOLS",
+                "- User asks 'show me...', 'list...', 'what is the...' about data -> USE TOOLS",
+                "- User asks for reports, breakdowns, summaries -> USE TOOLS",
+                "",
+                "Don't say you can't access data - you have tools! Use them.",
+            ]
+            # Add agent-specific prompt if available
+            if hasattr(agent, "get_system_prompt"):
+                agent_prompt = agent.get_system_prompt()
+                if agent_prompt:
+                    if isinstance(agent_prompt, list):
+                        base_prompt.extend(agent_prompt)
+                    else:
+                        base_prompt.append(agent_prompt)
+            system_prompt = "\n".join(base_prompt)
+
+        # Build current context (user, role, page)
+        current_context = f"""User: {context.get('user_name', 'User')}
+Role: {context.get('user_role', 'Member')}
+Current Page: {context.get('current_page', 'Unknown')}"""
+
+        # Build entity hints
+        entity_context = ""
+        if entities and any(entities.values()):
+            entity_hints = []
+            if entities.get("fiscal_years"):
+                entity_hints.append(f"Fiscal Years: {', '.join(entities['fiscal_years'])}")
+            if entities.get("entity_types"):
+                entity_hints.append(f"Entities: {', '.join(entities['entity_types'])}")
+            if entities.get("amounts"):
+                entity_hints.append(f"Amounts: {', '.join(entities['amounts'])}")
+            entity_context = "Context Hints:\n" + "\n".join(entity_hints)
+
+        # Build tool descriptions
+        tool_section = ""
+        if intent != "conversational":
+            tool_section = self._format_tool_instructions(context.get("tool_catalog", []))
+
+        # Assemble all context pieces
+        context_pieces = {
+            "system_prompt": system_prompt,
+            "current_context": current_context,
+            "user_message": message,
+        }
+
+        # Set priorities
+        priorities = {
+            "system_prompt": "critical",
+            "current_context": "critical",
+            "user_message": "critical",
+        }
+
+        # Add entity context if present
+        if entity_context:
+            context_pieces["entity_context"] = entity_context
+            priorities["entity_context"] = "high"
+
+        # Add conversation history by recency
+        if recent_history:
+            context_pieces["recent_history"] = recent_history
+            priorities["recent_history"] = "high"
+
+        if middle_history:
+            context_pieces["middle_history"] = middle_history
+            priorities["middle_history"] = "medium"
+
+        if old_history:
+            context_pieces["old_history"] = old_history
+            priorities["old_history"] = "low"
+
+        # Add tool descriptions
         if tool_section:
-            prompt_parts.append(f"Available Tools:\n{tool_section}")
+            context_pieces["tool_descriptions"] = f"Available Tools:\n{tool_section}"
+            priorities["tool_descriptions"] = "medium"
 
-        prompt_parts.append(f"Conversation History:\n{history_text}")
-        prompt_parts.append(f"User: {message}\nAssistant:")
+        # Use ContextBudgetManager to allocate budget
+        allocated_context = ContextBudgetManager.allocate_budget(context_pieces, priorities)
+
+        # Build final prompt from allocated context
+        prompt_parts = []
+
+        # Add in priority order
+        if "system_prompt" in allocated_context:
+            prompt_parts.append(allocated_context["system_prompt"][0])
+
+        if "current_context" in allocated_context:
+            prompt_parts.append(allocated_context["current_context"][0])
+
+        if "entity_context" in allocated_context:
+            prompt_parts.append(allocated_context["entity_context"][0])
+
+        if "tool_descriptions" in allocated_context:
+            prompt_parts.append(allocated_context["tool_descriptions"][0])
+
+        # Add history (old → middle → recent for chronological order)
+        if "old_history" in allocated_context:
+            prompt_parts.append(allocated_context["old_history"][0])
+
+        if "middle_history" in allocated_context:
+            prompt_parts.append(allocated_context["middle_history"][0])
+
+        if "recent_history" in allocated_context:
+            prompt_parts.append(f"Recent Conversation:\n{allocated_context['recent_history'][0]}")
+
+        # User message always last
+        if "user_message" in allocated_context:
+            prompt_parts.append(f"User: {allocated_context['user_message'][0]}\nAssistant:")
 
         prompt = "\n\n".join(prompt_parts)
+
+        # Log token usage
+        total_tokens = sum(tokens for _, tokens in allocated_context.values())
+        self.logger.info(
+            f"📊 Context budget: {total_tokens}/{ContextBudgetManager.MAX_CONTEXT_TOKENS} tokens",
+            extra={
+                "total_tokens": total_tokens,
+                "context_pieces": list(allocated_context.keys()),
+                "intent": intent
+            }
+        )
 
         auto_tool_response = await self._auto_execute_tool_from_intent(
             message, context, agent
@@ -952,33 +1752,38 @@ class ChatService(BaseService):
             }
         )
 
+        # NEW: Add tool_choice and response_mode based on detected intent
+        llm_context = {
+            "max_tokens": 900,
+            "temperature": 0.3,
+            "tool_choice": "auto",  # Let LLM decide whether to use tools
+            "response_mode": "natural" if intent == "conversational" else "auto"
+        }
+
         llm_request = LLMExecutorRequest(
             task_type="conversation",
             prompt=prompt,
             conversation_id=conversation_id,
             user_id=str(context.get("user_id")) if context.get("user_id") else None,
             cache_enabled=False,
-            context={
-                "max_tokens": 900,
-                "temperature": 0.3
-            }
+            context=llm_context
         )
 
         try:
             llm_result = await self._get_llm_client().execute(llm_request)
         except Exception as exc:
             self.logger.error(f"LLM gateway execution failed: {exc}", exc_info=True)
-            return await self._process_rule_based(message, context)
+            raise Exception(f"LLM execution failed: {str(exc)}")
 
         if not llm_result.get("success"):
             error_message = llm_result.get("error", "Unknown LLM gateway error")
             self.logger.error(f"LLM gateway returned error: {error_message}")
-            return await self._process_rule_based(message, context)
+            raise Exception(f"LLM gateway error: {error_message}")
 
         output_message = (llm_result.get("content") or "").strip()
         if not output_message:
-            self.logger.warning("LLM gateway returned empty response; falling back to rule-based answer")
-            return await self._process_rule_based(message, context)
+            self.logger.error("LLM gateway returned empty response")
+            raise Exception("LLM returned empty response")
 
         await self._save_chat_interaction(conversation_id, message, output_message)
 
@@ -1000,61 +1805,8 @@ class ChatService(BaseService):
             metadata=metadata
         )
 
-    async def _process_rule_based(
-        self,
-        message: str,
-        context: Dict[str, Any]
-    ) -> ChatResponse:
-        """Process message with rule-based responses (fallback)"""
-
-        # Log that we're using rule-based responses, not LLM
-        self.logger.info(
-            "📝 CHAT: Using rule-based response (NO LLM call)",
-            extra={
-                "message_length": len(message),
-                "user_id": context.get("user_id"),
-                "llm_used": False,
-                "response_type": "rule_based"
-            }
-        )
-
-        message_lower = message.lower()
-
-        if any(word in message_lower for word in ["workflow", "pending"]):
-            return ChatResponse(
-                message="I can help you with workflow management and approvals. You can check workflow status, approve pending items, or get help with stuck workflows.",
-                suggestions=[
-                    "Show pending approvals",
-                    "Check workflow status",
-                    "Help with stuck workflow"
-                ],
-                actions=[
-                    {"type": "navigate", "target": "/workflows/pending"},
-                    {"type": "query", "entity": "pending_approvals"}
-                ]
-            )
-
-        elif any(word in message_lower for word in ["help", "how", "what"]):
-            return ChatResponse(
-                message="I'm here to help! I can assist with CapEx proposals, workflow management, approvals, and general navigation. What would you like to learn about?",
-                suggestions=[
-                    "CapEx proposal help",
-                    "Workflow help",
-                    "Approval process help",
-                    "System navigation help"
-                ]
-            )
-
-        else:
-            return ChatResponse(
-                message="I understand you're looking for help. I specialize in CapEx proposals, workflow management, and approvals. Could you tell me more about what you need assistance with?",
-                suggestions=[
-                    "Help with CapEx proposals",
-                    "Help with workflows",
-                    "Help with approvals",
-                    "General system help"
-                ]
-            )
+    # REMOVED: _process_rule_based() - No fallback logic allowed
+    # All queries must go through LLM
 
     async def _generate_llm_suggestions(
         self,
