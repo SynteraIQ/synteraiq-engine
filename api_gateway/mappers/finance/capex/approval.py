@@ -192,7 +192,10 @@ class ApprovalMapper(BaseDisplayMapper):
                 "payback_roi": proposal_dict.get("payback_roi"),
                 "notes_for_approval": proposal_dict.get("notes_for_approval"),
                 "attachment_count": request_data.get("attachment_count", 0),
-                "has_attachments": request_data.get("attachment_count", 0) > 0
+                "has_attachments": request_data.get("attachment_count", 0) > 0,
+                "cross_util_type": proposal_dict.get("cross_util_type"),
+                "budget_shortfall": proposal_dict.get("budget_shortfall"),
+                "budget_shortfall_display": proposal_dict.get("budget_shortfall_display")
             }
             # Enrich with standardized monetary metadata
             proposal_details.update(
@@ -260,7 +263,10 @@ class ApprovalMapper(BaseDisplayMapper):
                     "payback_roi": pd.get("payback_roi"),
                     "notes_for_approval": pd.get("notes_for_approval"),
                     "attachment_count": pd.get("attachment_count", request_data.get("attachment_count", 0)),
-                    "has_attachments": pd.get("attachment_count", request_data.get("attachment_count", 0)) > 0
+                    "has_attachments": pd.get("attachment_count", request_data.get("attachment_count", 0)) > 0,
+                    "cross_util_type": pd.get("cross_util_type"),
+                    "budget_shortfall": pd.get("budget_shortfall"),
+                    "budget_shortfall_display": pd.get("budget_shortfall_display")
                 }
                 currency_unit = pd.get("budget_requested_currency_unit") or pd.get("currency") or "Lacs"
                 if pd.get("budget_requested_abs") is not None:
@@ -335,7 +341,10 @@ class ApprovalMapper(BaseDisplayMapper):
                     "payback_roi": None,
                     "notes_for_approval": None,
                     "attachment_count": 0,
-                    "has_attachments": False
+                    "has_attachments": False,
+                    "cross_util_type": None,
+                    "budget_shortfall": None,
+                    "budget_shortfall_display": None
                 }
                 proposal_details.update(
                     ApprovalMapper.build_amount_fields(

@@ -66,5 +66,40 @@ class Playbook(BaseEntity, StandardEntityMixin):
 
     workspace = relationship("Workspace", lazy="joined")
 
+    @property
+    def current_fiscal_year(self) -> int:
+        """
+        Get current fiscal year for this playbook.
+        Uses backend utility to calculate based on Indian fiscal year (April-March).
+        """
+        from core_platform.utils.fiscal_year import get_current_fiscal_year
+        return get_current_fiscal_year()
+
+    @property
+    def current_fiscal_year_display(self) -> str:
+        """
+        Get formatted display string for current fiscal year.
+        Returns format: "FY2026"
+        """
+        return f"FY{self.current_fiscal_year}"
+
+    @property
+    def fiscal_years(self) -> list[int]:
+        """
+        Get list of fiscal years for this playbook.
+        Returns a range around current fiscal year: [current-2, current-1, current, current+1, current+2]
+
+        This provides a 5-year window for budget planning and historical analysis.
+        Example: If current FY is 2026, returns [2024, 2025, 2026, 2027, 2028]
+        """
+        current_fy = self.current_fiscal_year
+        return [
+            current_fy - 2,
+            current_fy - 1,
+            current_fy,
+            current_fy + 1,
+            current_fy + 2
+        ]
+
     def __repr__(self) -> str:
         return f"<Playbook(code={self.code}, name={self.name}, workspace={self.workspace_id})>"

@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from core_platform.entities.finance.capex import AOPUploadHistory
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.search import build_tokenized_search
 
 
 class AOPUploadHistoryRepository(BaseRepository[AOPUploadHistory]):
@@ -264,15 +265,18 @@ class AOPUploadHistoryRepository(BaseRepository[AOPUploadHistory]):
             query = query.where(AOPUploadHistory.status == status)
 
         if search_term:
-            search_pattern = f"%{search_term}%"
-            query = query.where(
-                or_(
-                    AOPUploadHistory.filename.ilike(search_pattern),
-                    AOPUploadHistory.original_filename.ilike(search_pattern),
-                    AOPUploadHistory.processing_notes.ilike(search_pattern),
-                    AOPUploadHistory.message.ilike(search_pattern)
-                )
+            search_filter = build_tokenized_search(
+                search_term=search_term,
+                columns=[
+                    AOPUploadHistory.filename,
+                    AOPUploadHistory.original_filename,
+                    AOPUploadHistory.processing_notes,
+                    AOPUploadHistory.message
+                ],
+                match_all=True
             )
+            if search_filter is not None:
+                query = query.where(search_filter)
 
         # Count total before pagination
         count_query = select(func.count()).select_from(query.subquery())

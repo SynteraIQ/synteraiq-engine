@@ -352,6 +352,112 @@ async def get_projects_with_available_budget(
     )
 
 
+@router.get("/projects/available-grouped", summary="Get projects with available budget grouped by department")
+async def get_projects_with_available_budget_grouped(
+    playbook_slug: str,
+    fiscal_year: int = Query(..., description="Fiscal year"),
+    department_id: Optional[UUID] = Query(None, description="Filter by department (None = all departments)"),
+    min_available: float = Query(0, description="Minimum available budget"),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get AOP projects with available budget, grouped by department.
+
+    Used for cross-utilization allocation UI:
+    - Initiator/Source HOD: Single department (filtered)
+    - SPG: All departments (grouped)
+
+    Automatically excludes projects with zero available budget.
+
+    Returns:
+        {
+            "departments": [
+                {
+                    "id": "dept-uuid",
+                    "name": "Marketing",
+                    "code": "MKT",
+                    "total_available": 500000,
+                    "total_available_display": "₹5.0L",
+                    "projects": [...]
+                }
+            ]
+        }
+    """
+    handler = ServiceHandler(session, current_user)
+
+    logger.info(
+        f"Fetching grouped projects with available budget\n"
+        f"  Fiscal Year: {fiscal_year}\n"
+        f"  Department: {department_id or 'All'}\n"
+        f"  Min Available: {current_user.currency_symbol}{min_available}"
+    )
+
+    from core_platform.services.finance.capex import AOPProjectService
+    from collections import defaultdict
+
+    # Use service to get projects with budget (same as /projects/available endpoint)
+    result = await handler.execute_service(
+        service_class=AOPProjectService,
+        method_name="get_projects_with_budget",
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        fiscal_year=fiscal_year,
+        department_id=department_id,
+        min_available=min_available
+    )
+
+    if not result.success:
+        return handler.error_response(
+            message=result.message,
+            code="FETCH_ERROR"
+        )
+
+    # Group projects by department
+    projects_list = result.data if isinstance(result.data, list) else []
+    dept_groups = defaultdict(list)
+
+    for project in projects_list:
+        dept_id = project.get('department_id')
+        if dept_id:
+            dept_groups[dept_id].append(project)
+
+    # Build grouped response
+    departments = []
+    for dept_id, dept_projects in dept_groups.items():
+        if not dept_projects:
+            continue
+
+        # Use first project's department info (all projects in group have same department)
+        first_project = dept_projects[0]
+        dept_name = first_project.get('department_name', 'Unknown')
+        dept_code = first_project.get('department_code', '')
+
+        # Calculate total available for department
+        total_available = sum(p.get('available_budget', 0) for p in dept_projects)
+        total_available_display = f"{current_user.currency_symbol}{total_available:,.1f}L"
+
+        departments.append({
+            "id": dept_id,
+            "name": dept_name,
+            "code": dept_code,
+            "total_available": total_available,
+            "total_available_display": total_available_display,
+            "projects": dept_projects
+        })
+
+    # Sort departments by name
+    departments.sort(key=lambda d: d['name'])
+
+    total_depts = len(departments)
+    total_projects = sum(len(d['projects']) for d in departments)
+
+    return handler.success_response(
+        data={"departments": departments},
+        message=f"Retrieved {total_projects} projects from {total_depts} department(s) with available budget"
+    )
+
+
 # ========== Project Budget Info Endpoint ==========
 
 @router.get("/project-budget", summary="Get project budget information")

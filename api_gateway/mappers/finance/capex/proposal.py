@@ -377,6 +377,12 @@ class CapExProposalMapper(BaseDisplayMapper):
                 proposal.cross_util_request.current_selections.get('selections') if hasattr(proposal, 'cross_util_request') and proposal.cross_util_request and proposal.cross_util_request.current_selections and isinstance(proposal.cross_util_request.current_selections, dict) else None,
                 currency_unit
             ),
+            budget_shortfall=float(proposal.budget_shortfall) if hasattr(proposal, 'budget_shortfall') and proposal.budget_shortfall else None,
+            budget_shortfall_display=CapExProposalMapper.format_currency(
+                float(proposal.budget_shortfall) if proposal.budget_shortfall else None,
+                "INR",
+                value_is_display_unit=True
+            ) if hasattr(proposal, 'budget_shortfall') and proposal.budget_shortfall else None,
 
             # Additional flags
             has_attachments=enriched_data.get('attachment_count', 0) > 0,
@@ -454,6 +460,10 @@ class CapExProposalMapper(BaseDisplayMapper):
             'updated_at': proposal.updated_at.isoformat() if proposal.updated_at else None,
             'created_by': str(proposal.created_by) if proposal.created_by else None,
             'updated_by': str(proposal.updated_by) if proposal.updated_by else None,
+
+            # Cross-utilization
+            'cross_util_type': proposal.cross_util_type if hasattr(proposal, 'cross_util_type') else None,
+            'budget_shortfall': float(proposal.budget_shortfall) if hasattr(proposal, 'budget_shortfall') and proposal.budget_shortfall else None,
         }
         base.update(
             CapExProposalMapper.build_amount_fields(
@@ -469,6 +479,13 @@ class CapExProposalMapper(BaseDisplayMapper):
                 currency_unit,
             )
         )
+        # Add budget_shortfall_display if shortfall exists
+        if base.get('budget_shortfall') is not None:
+            base['budget_shortfall_display'] = CapExProposalMapper.format_currency(
+                float(base['budget_shortfall']),
+                "INR",
+                value_is_display_unit=True
+            )
         base['currency'] = currency_unit
         return base
 

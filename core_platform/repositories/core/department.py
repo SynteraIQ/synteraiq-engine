@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload, joinedload
 from core_platform.entities.core.department import Department
 from core_platform.entities.core.user import User
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.search import build_tokenized_search
 
 
 class DepartmentRepository(BaseRepository[Department]):
@@ -116,14 +117,13 @@ class DepartmentRepository(BaseRepository[Department]):
             base_stmt = base_stmt.where(Department.id == department_id)
 
         if search:
-            search_term = f"%{search.lower()}%"
-            base_stmt = base_stmt.where(
-                or_(
-                    func.lower(Department.name).like(search_term),
-                    func.lower(Department.code).like(search_term),
-                    func.lower(Department.description).like(search_term)
-                )
+            search_filter = build_tokenized_search(
+                search_term=search,
+                columns=[Department.name, Department.code, Department.description],
+                match_all=True
             )
+            if search_filter is not None:
+                base_stmt = base_stmt.where(search_filter)
 
         # Get total count
         count_stmt = select(func.count()).select_from(base_stmt.subquery())

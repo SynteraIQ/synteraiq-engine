@@ -26,6 +26,7 @@ from core_platform.constants import (
     StepStatus
 )
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.search import build_tokenized_search
 
 class WorkflowRunRepository(BaseRepository[WorkflowRun]):
     """Repository for workflow run operations."""
@@ -662,14 +663,15 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         # Build base query
         stmt = select(WorkflowRun).where(and_(*filters))
 
-        # Text search
+        # Text search - tokenized multi-word search
         if search_term:
-            stmt = stmt.where(
-                or_(
-                    WorkflowRun.current_step.ilike(f"%{search_term}%"),
-                    WorkflowRun.status.ilike(f"%{search_term}%")
-                )
+            search_filter = build_tokenized_search(
+                search_term=search_term,
+                columns=[WorkflowRun.current_step, WorkflowRun.status],
+                match_all=True
             )
+            if search_filter is not None:
+                stmt = stmt.where(search_filter)
 
         # Count total
         count_stmt = select(func.count()).select_from(stmt.subquery())

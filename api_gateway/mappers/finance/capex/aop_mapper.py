@@ -589,18 +589,16 @@ class AOPMapper(BaseDisplayMapper):
             successful = entity.projects_created + entity.projects_updated
             success_rate = (successful / total_projects) * 100
 
-        # Extract fiscal year (default to current fiscal year from utility)
-        from core_platform.utils.fiscal_year import get_current_fiscal_year
-        fiscal_year = str(get_current_fiscal_year())  # Use backend utility for current FY
-        if entity.processing_notes and "FY:" in entity.processing_notes:
-            try:
-                fy_start = entity.processing_notes.index("FY:") + 3
-                fy_end = entity.processing_notes.index(".", fy_start) if "." in entity.processing_notes[fy_start:] else len(entity.processing_notes)
-                fy_value = entity.processing_notes[fy_start:fy_end].strip()
-                if fy_value and fy_value != "Not specified":
-                    fiscal_year = fy_value
-            except:
-                pass
+        # Get fiscal year from database columns (stored at upload time)
+        # Format: fiscal_year = 2026, fiscal_year_display = "FY2026"
+        fiscal_year = str(entity.fiscal_year) if entity.fiscal_year else None
+        fiscal_year_display = entity.fiscal_year_display if entity.fiscal_year_display else None
+
+        # Fallback for old records without fiscal year columns (backward compatibility)
+        if not fiscal_year:
+            from core_platform.utils.fiscal_year import get_current_fiscal_year
+            fiscal_year = str(get_current_fiscal_year())
+            fiscal_year_display = f"FY{fiscal_year}"
 
         # Get status semantic
         has_errors = getattr(entity, 'error_count', 0) > 0
@@ -638,9 +636,9 @@ class AOPMapper(BaseDisplayMapper):
             file_size=entity.file_size,
             file_size_display=cls.format_file_size(entity.file_size),
 
-            # Upload metadata
+            # Upload metadata (from database columns)
             fiscal_year=fiscal_year,
-            fiscal_year_display=cls.get_fiscal_year_display(fiscal_year),
+            fiscal_year_display=fiscal_year_display,
 
             # Processing statistics
             projects_created=entity.projects_created,

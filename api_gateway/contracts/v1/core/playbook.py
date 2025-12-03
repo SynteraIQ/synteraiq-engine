@@ -99,6 +99,9 @@ class PlaybookResponse(BaseModel):
     workspace_id: Optional[UUID]
     department_id: Optional[UUID]
     manifest: Dict[str, Any]
+    current_fiscal_year: int = Field(..., description="Current fiscal year (e.g., 2026)")
+    current_fiscal_year_display: str = Field(..., description="Formatted fiscal year (e.g., 'FY2026')")
+    fiscal_years: list[int] = Field(..., description="List of fiscal years (e.g., [2024, 2025, 2026, 2027, 2028])")
     created_at: datetime
     updated_at: datetime
     created_by: Optional[UUID]
@@ -122,6 +125,9 @@ class PlaybookListItem(BaseModel):
     workspace_id: Optional[UUID]
     department_id: Optional[UUID]
     manifest: Optional[dict] = None  # NEW: Include manifest for navigation/routing
+    current_fiscal_year: int = Field(..., description="Current fiscal year (e.g., 2026)")
+    current_fiscal_year_display: str = Field(..., description="Formatted fiscal year (e.g., 'FY2026')")
+    fiscal_years: list[int] = Field(..., description="List of fiscal years (e.g., [2024, 2025, 2026, 2027, 2028])")
     created_at: datetime
     updated_at: datetime
 

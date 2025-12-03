@@ -106,17 +106,20 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
             # Get or create department if not provided
             if 'department_id' not in project_data or not project_data['department_id']:
-                from core_platform.services.core import DepartmentService
-                dept_service = DepartmentService(self.session)
-
-                # Use provided department name or default to 'General'
-                dept_name = project_data.get('department', 'General')
-                department = await dept_service.get_or_create_by_name(
-                    account_id=account_id,
-                    department_name=dept_name,
-                    user_id=user_id
-                )
-                project_data['department_id'] = department.id
+                # Only create department if department name is explicitly provided
+                dept_name = project_data.get('department')
+                if dept_name and dept_name.strip():
+                    from core_platform.services.core import DepartmentService
+                    dept_service = DepartmentService(self.session)
+                    department = await dept_service.get_or_create_by_name(
+                        account_id=account_id,
+                        department_name=dept_name.strip(),
+                        user_id=user_id
+                    )
+                    project_data['department_id'] = department.id
+                else:
+                    # Allow None department - no hardcoded fallback
+                    project_data['department_id'] = None
 
             # Always auto-generate project_no (caller should not provide it)
             project_no = await self._generate_project_no(
@@ -1256,7 +1259,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     "project_name": project.name,
                     "project_no": project.project_no,
                     "department_id": str(project_dept_id),
-                    "department_name": getattr(project, 'department_name', None),
+                    "department_name": project.department_entity.name if project.department_entity else None,
+                    "department_code": project.department_entity.code if project.department_entity else None,
                     "available_budget": float(project_available),  # Actual available (planned - allocated - reserved - spent)
                     "allocated_budget": float(project_allocated),  # Amount already allocated to proposals
                     "reserved_budget": float(project_reserved)  # Amount reserved by pending proposals
