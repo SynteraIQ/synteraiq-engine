@@ -36,10 +36,11 @@ class OpenAIProvider(BaseLLMProvider):
             ModelSize.LARGE: "gpt-4o",                   # Best
         }
 
-        # Default model - use gpt-3.5-turbo which is widely available
+        # Default model - use gpt-4o-mini (best cost/performance balance)
+        # gpt-4o-mini: 128K context, $0.15/$0.60 per 1M tokens (70% cheaper than gpt-3.5-turbo)
         self.default_model = self.config.get(
             "default_model",
-            "gpt-3.5-turbo"
+            "gpt-4o-mini"
         )
 
         # Embedding model
@@ -410,16 +411,24 @@ class OpenAIProvider(BaseLLMProvider):
             raise ProviderError(f"OpenAI embedding error: {e}")
 
     def estimate_cost(self, input_tokens: int, output_tokens: int, model: str = None) -> float:
-        """Estimate cost for OpenAI models (as of March 2024)"""
+        """Estimate cost for OpenAI models (as of January 2025)"""
         model = model or self.default_model
 
-        # Pricing per 1M tokens (approximate as of 2024)
+        # Pricing per 1M tokens (as of January 2025)
+        # Source: https://openai.com/api/pricing/
         pricing = {
-            "gpt-3.5-turbo": {"input": 0.5, "output": 1.5},
+            # Legacy models
+            "gpt-3.5-turbo": {"input": 0.50, "output": 1.50},
             "gpt-4": {"input": 30.0, "output": 60.0},
-            "gpt-4o": {"input": 5.0, "output": 15.0},
-            "gpt-4o-mini": {"input": 0.15, "output": 0.6},
             "gpt-4-turbo": {"input": 10.0, "output": 30.0},
+
+            # Current generation (GPT-4o family) - Recommended
+            "gpt-4o": {"input": 2.50, "output": 10.0},        # Latest, most capable
+            "gpt-4o-mini": {"input": 0.15, "output": 0.60},   # Best cost/performance (Default)
+
+            # Batch pricing (50% discount if using batch API)
+            "gpt-4o-batch": {"input": 1.25, "output": 5.0},
+            "gpt-4o-mini-batch": {"input": 0.075, "output": 0.30},
         }
 
         # Find matching model
