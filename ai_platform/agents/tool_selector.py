@@ -199,7 +199,10 @@ class ToolSelector:
                 LLMMessage(role="user", content=message)
             ]
 
-            # Use direct LLM request with required function calling for data queries
+            # Determine tool choice strategy based on message intent
+            tool_choice_strategy = self._determine_tool_choice(message)
+
+            # Use direct LLM request with adaptive tool choice
             from ai_platform.llm_gateway.types import LLMRequest
             llm_request = LLMRequest(
                 messages=messages,
@@ -207,9 +210,9 @@ class ToolSelector:
                 temperature=0.1,  # Low temperature for consistent tool selection
                 functions=[function_schema],
                 max_tokens=500,
-                tool_choice="required",  # Require tool selection - user is asking for data
-                response_mode="structured",  # Expect structured tool response
-                metadata={"allow_no_tool": False}  # Must select a tool
+                tool_choice=tool_choice_strategy,  # Adaptive: auto/required based on message
+                response_mode="structured" if tool_choice_strategy == "required" else "auto",
+                metadata={"allow_no_tool": tool_choice_strategy != "required"}
             )
 
             # Execute via router directly to get function call response
@@ -367,6 +370,32 @@ class ToolSelector:
             )
             return None
 
+    def _determine_tool_choice(self, message: str) -> str:
+        """
+        Determine tool choice strategy based on message intent.
+
+        Returns:
+            "required" for data queries (show, list, get, find)
+            "auto" for other queries (LLM decides)
+        """
+        message_lower = message.lower().strip()
+
+        # Data query keywords that require tools
+        data_keywords = [
+            "show", "list", "get", "find", "search", "display",
+            "fetch", "retrieve", "give me", "show me",
+            "what are", "which", "how many", "count",
+            "budget", "project", "proposal", "approval",
+            "department", "fiscal year", "fy"
+        ]
+
+        # Check if message contains data query keywords
+        if any(keyword in message_lower for keyword in data_keywords):
+            return "required"  # Data query - must use tool
+
+        # Default to auto - let LLM decide
+        return "auto"
+
     def _build_selection_prompt(
         self,
         tool_descriptions: List[Dict[str, Any]],
@@ -449,34 +478,14 @@ If conversation history is provided above, USE IT to understand context:
    - "compare 2024 vs 2025" or "2024-2025" → fiscal_years: [2024, 2025]
    - **If NO fiscal year mentioned** → DO NOT include fiscal_year param (system defaults to FY{current_fy})
 
-## Common Patterns
-- "show budget", "budget summary", "department budget summary" (no specific dept) → get_budget_summary (shows ALL departments)
-- "budget for [specific department name]", "[department] budget" → get_department_budget (requires department_name)
-- "compare 2024 vs 2025" → compare_fiscal_years
-- "top spenders" → get_top_budget_consumers
-- "project X details" → get_project_budget (if about budget) or list_aop_projects (if general)
-- "create proposal" → create_proposal
+## Important Distinctions
+**Proposals vs Approvals**:
+- Proposals = CapEx spending requests (created by users)
+- Approvals = workflow tasks assigned to approvers (actionable items in approval queue)
 
-## IMPORTANT: Proposals vs Approvals (MUST distinguish carefully)
-**Proposals** are CapEx spending requests. **Approvals** are workflow tasks assigned to approvers.
-
-### Use list_proposals for:
-- "show proposals", "list proposals", "all proposals" → list_proposals
-- "pending proposals", "proposals pending approval" → list_proposals with status="pending_approval"
-- "draft proposals" → list_proposals with status="draft"
-- "approved proposals" → list_proposals with status="approved"
-- "my proposals", "proposals I created" → list_proposals with created_by_me=true
-- "show me the proposals" → list_proposals
-
-### Use list_approvals for:
-- "my approvals", "my pending approvals", "approvals assigned to me" → list_approvals with my_approvals=true
-- "what needs my approval", "what do I need to approve" → list_approvals with my_approvals=true
-- "pending approvals" (without "proposals") → list_approvals with my_approvals=true
-- "approval queue", "approval inbox" → list_approvals with my_approvals=true
-
-## Tool Selection Rules
-- get_budget_summary: Use for OVERALL budget view across ALL departments. No department_name needed.
-- get_department_budget: Use ONLY when a SPECIFIC department name is mentioned (e.g., "IT budget", "Engineering budget")
+**Budget Queries**:
+- Overall/summary queries → Use tools that show ALL entities
+- Specific entity queries → Use tools that filter by specific names (department, project, etc.)
 
 ## Response
 Return JSON with:
@@ -544,42 +553,27 @@ Example: {{"tool_name": "get_budget_summary", "payload": {{}}, "confidence": 0.9
 
         This is a post-processing safety net - if the LLM didn't extract
         fiscal years correctly but we detected them, add them to payload.
+
+        Uses dynamic detection instead of hardcoded tool lists.
         """
         if not extracted_years:
             return payload
 
-        # Tools that accept fiscal_years (list) for comparisons
-        multi_year_tools = {"compare_fiscal_years"}
-
-        # Tools that accept fiscal_year (single int)
-        single_year_tools = {
-            "get_budget_summary",
-            "get_department_budget",
-            "get_project_budget",
-            "get_workspace_budget_summary",
-            "get_aop_project_status_summary",
-            "list_aop_projects",
-            "get_top_budget_consumers",
-            "get_category_distribution",
-            "get_budget_health",
-        }
-
-        if tool_name in multi_year_tools:
-            # If fiscal_years not set or empty, use extracted years
-            if not payload.get("fiscal_years"):
-                payload["fiscal_years"] = extracted_years
-                logger.debug(
-                    f"Enriched payload with fiscal_years: {extracted_years}",
-                    extra={"tool_name": tool_name}
-                )
-        elif tool_name in single_year_tools:
-            # If fiscal_year not set, use first extracted year
-            if not payload.get("fiscal_year") and extracted_years:
-                payload["fiscal_year"] = extracted_years[0]
-                logger.debug(
-                    f"Enriched payload with fiscal_year: {extracted_years[0]}",
-                    extra={"tool_name": tool_name}
-                )
+        # Check payload structure to determine parameter type (instead of hardcoding tool names)
+        # If payload has fiscal_years key (plural), use all extracted years
+        if "fiscal_years" in payload and not payload.get("fiscal_years"):
+            payload["fiscal_years"] = extracted_years
+            logger.debug(
+                f"Enriched payload with fiscal_years: {extracted_years}",
+                extra={"tool_name": tool_name}
+            )
+        # If payload has fiscal_year key (singular), use first extracted year
+        elif "fiscal_year" in payload and not payload.get("fiscal_year") and extracted_years:
+            payload["fiscal_year"] = extracted_years[0]
+            logger.debug(
+                f"Enriched payload with fiscal_year: {extracted_years[0]}",
+                extra={"tool_name": tool_name}
+            )
 
         return payload
 
