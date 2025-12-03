@@ -391,6 +391,10 @@ class ToolSelector:
 
         # Common patterns that can skip LLM
         patterns = [
+            # Top/best queries (limit=1)
+            (r"(?:what is|show|get)\s+(?:the\s+)?(?:top|best|highest)\s+project", "list_aop_projects", {"limit": 1}),
+            (r"(?:top|best|highest)\s+(?:\d+\s+)?projects?", "list_aop_projects", {"limit": 1}),
+
             # AOP projects
             (r"(?:show|list|get|display)\s+(?:aop\s+)?projects?", "list_aop_projects", {}),
             (r"(?:show|list)\s+(?:all\s+)?projects?", "list_aop_projects", {}),
