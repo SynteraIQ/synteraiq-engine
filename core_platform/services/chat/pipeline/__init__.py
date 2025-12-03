@@ -7,15 +7,12 @@ testable pipeline architecture.
 
 from __future__ import annotations
 
-# Pipeline components will be imported here as they are created
-# from .entity_extractor import EntityExtractor
-# from .intent_classifier import IntentClassifier
-# from .context_builder import ContextBuilder
-# from .message_processor import MessageProcessor
+from .entity_extractor import EntityExtractor
+from .intent_classifier import IntentClassifier
+from .context_builder import ContextBuilder
 
 __all__ = [
-    # "EntityExtractor",
-    # "IntentClassifier",
-    # "ContextBuilder",
-    # "MessageProcessor",
+    "EntityExtractor",
+    "IntentClassifier",
+    "ContextBuilder",
 ]
