@@ -51,9 +51,13 @@ class ListAOPProjectsTool(BaseTool):
 
     name = "list_aop_projects"
     description = (
-        "List CapEx AOP projects with optional search and filters. "
-        "Supports filtering by department_name (e.g., 'TOPS', 'HR', 'IT'), fiscal_year, and search_term. "
-        "When user asks for projects 'in department X' or 'for department X', use department_name parameter."
+        "List CapEx AOP projects with optional filters. "
+        "IMPORTANT: When user mentions a department name (e.g., 'projects in TOPS', 'TOPS department', 'for HR'), "
+        "you MUST set department_name parameter. "
+        "Examples: "
+        "- 'list projects in TOPS' -> set department_name='TOPS' "
+        "- 'show me HR projects' -> set department_name='HR' "
+        "- 'projects for IT department' -> set department_name='IT'"
     )
     required_permissions: tuple[str, ...] = ()
     input_model = ListAOPProjectsInput
@@ -66,6 +70,8 @@ class ListAOPProjectsTool(BaseTool):
     async def run(self, payload: ListAOPProjectsInput, context: ToolContext) -> ListAOPProjectsOutput:
         from core_platform.utils.logging import get_logger
         logger = get_logger(__name__)
+
+        logger.info(f"🎯 Tool called with: department_name={payload.department_name}, department_id={payload.department_id}, search={payload.search_term}, fiscal_year={payload.fiscal_year}")
 
         department_id = payload.department_id
 
