@@ -375,8 +375,13 @@ class CapExWorkflowResolutionService:
                         "applies_to": level_data.get('applies_to'),
                         "conditional": bool(level_data.get('when') and level_data.get('when') != 'always'),
                         # Cross-util metadata for UI (Approve & Allocate dialog)
-                        # 'donors' resolver: HODs cannot edit, they just approve/reject
-                        "can_edit_allocations": resolver in ('source', 'strategic'),
+                        # - Source HOD: Can edit allocations ONLY for INTERNAL cross-util
+                        # - SPG (strategic): Can ALWAYS edit allocations
+                        # - Donor HODs: Can NEVER edit allocations
+                        "can_edit_allocations": (
+                            resolver == 'strategic' or
+                            (resolver == 'source' and cross_util_metadata.get('cross_util_type') == 'internal')
+                        ),
                         **cross_util_metadata  # Spread is_cross_util_step, cross_util_request_id, etc.
                     }
                 )

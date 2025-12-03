@@ -397,9 +397,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     )
                     return
 
-                # For cross-util, calculate shortfall (informational only, don't block reservation)
-                if is_cross_util and available_amount_abs < proposal_amount_abs:
-                    shortfall_abs = proposal_amount_abs - available_amount_abs
+                # For cross-util, always calculate shortfall (informational only, don't block reservation)
+                if is_cross_util:
+                    shortfall_abs = max(Decimal("0"), proposal_amount_abs - available_amount_abs)
                     # Convert shortfall back to account currency unit for storage
                     shortfall = self._convert_from_absolute_rupees(
                         shortfall_abs,
@@ -413,6 +413,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                             "full_amount": str(proposal_amount),
                             "available_in_aop_abs": str(available_amount_abs),
                             "shortfall": str(shortfall),
+                            "shortfall_abs": str(shortfall_abs),
                             "currency": proposal.currency or "Lacs",
                         },
                     )

@@ -166,7 +166,7 @@ class DataAgent(BaseAgent):
                 requesting_entity_type="CapExProposal",
                 requesting_entity_id=UUID(proposal_id),
                 requesting_department_id=UUID(requesting_department_id) if requesting_department_id else proposal.department_id,
-                requested_amount=proposal.amount,
+                requested_amount=proposal.budget_shortfall or proposal.amount,  # Use shortfall if available, otherwise full amount
                 justification=proposal.justification or "Budget reallocation for proposal",
                 account_id=proposal.account_id,
                 workspace_id=proposal.workspace_id,

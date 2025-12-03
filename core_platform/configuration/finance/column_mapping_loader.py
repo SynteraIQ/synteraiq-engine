@@ -52,11 +52,12 @@ class ColumnMappingLoader:
             Dictionary containing the column mapping configuration
         """
         cache_key = f"{account_id}_{config_name}" if account_id else config_name
-        
-        # Check cache first
-        if cache_key in self._cache:
-            return self._cache[cache_key]
-        
+
+        # CACHING DISABLED - Always load fresh config to pick up changes immediately
+        # TODO: Re-enable caching in production with proper cache invalidation
+        # if cache_key in self._cache:
+        #     return self._cache[cache_key]
+
         config = None
         
         # 1. Try to load account-specific config from database
@@ -80,9 +81,9 @@ class ColumnMappingLoader:
                 # Return hardcoded default if no config file found
                 config = self._get_default_config()
                 logger.warning(f"Using hardcoded default config for {config_name}")
-        
-        # Cache the loaded config
-        self._cache[cache_key] = config
+
+        # CACHING DISABLED - Don't store in cache
+        # self._cache[cache_key] = config
         return config
     
     async def _load_from_database(self, account_id: UUID, config_name: str) -> Optional[Dict]:

@@ -1259,7 +1259,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     "project_name": project.name,
                     "project_no": project.project_no,
                     "department_id": str(project_dept_id),
-                    "department_name": getattr(project, 'department_name', None),
+                    "department_name": project.department_entity.name if project.department_entity else None,
+                    "department_code": project.department_entity.code if project.department_entity else None,
                     "available_budget": float(project_available),  # Actual available (planned - allocated - reserved - spent)
                     "allocated_budget": float(project_allocated),  # Amount already allocated to proposals
                     "reserved_budget": float(project_reserved)  # Amount reserved by pending proposals

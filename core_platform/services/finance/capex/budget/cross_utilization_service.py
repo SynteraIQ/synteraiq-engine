@@ -217,19 +217,26 @@ class CrossUtilizationService:
             f"{requesting_entity_type} needs ₹{requested_amount:,.0f}"
         )
 
-        # Initialize selections if provided
+        # Initialize selections if provided (ONLY for internal cross-util)
+        # External cross-util should NOT have initiator selections (source dept has no budget)
         if initiator_selections and currency_unit:
-            from core_platform.services.finance.capex.budget.selection_update_service import SelectionUpdateService
-            selection_service = SelectionUpdateService(self.session)
-            await selection_service.initialize_selections(
-                request_id=request.id,
-                initiator_selections=initiator_selections,
-                currency_unit=currency_unit,
-                initiated_by=initiated_by
-            )
-            logger.info(
-                f"✅ Initialized {len(initiator_selections)} selections for request {request.id}"
-        )
+            if request_type == 'external':
+                logger.warning(
+                    f"⚠️  Ignoring initiator selections for EXTERNAL cross-util request {request.id}. "
+                    f"External requests should not have initiator selections (source dept has no budget)."
+                )
+            else:
+                from core_platform.services.finance.capex.budget.selection_update_service import SelectionUpdateService
+                selection_service = SelectionUpdateService(self.session)
+                await selection_service.initialize_selections(
+                    request_id=request.id,
+                    initiator_selections=initiator_selections,
+                    currency_unit=currency_unit,
+                    initiated_by=initiated_by
+                )
+                logger.info(
+                    f"✅ Initialized {len(initiator_selections)} selections for INTERNAL request {request.id}"
+                )
 
         return request
 
