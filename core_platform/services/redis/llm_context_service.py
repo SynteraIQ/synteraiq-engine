@@ -143,8 +143,8 @@ class LLMContextService:
         self.key_config = get_key_config()
         
         # Configuration
-        self.max_context_pairs = 5  # Number of req/res pairs to keep
-        self.max_context_tokens = 4000  # Max tokens in context
+        self.max_context_pairs = 10  # Number of req/res pairs to keep (increased from 5 to 10 for better context)
+        self.max_context_tokens = 8000  # Max tokens in context (increased from 4000 to accommodate more history)
         self.context_ttl = 3600  # 1 hour TTL for contexts
         self.response_ttl = 7200  # 2 hours TTL for responses
         self.tool_result_ttl = 1800  # 30 minutes TTL for tool results

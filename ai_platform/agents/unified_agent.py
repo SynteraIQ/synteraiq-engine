@@ -73,7 +73,9 @@ class UnifiedAgent:
 
         # Use LLM-based tool selection (provider-agnostic via LLM Gateway)
         # Future: Route through MCP Gateway → MCP Server → Agents
-        conversation_id = f"unified_{user_id}_{account_id}"
+        # Per-user, per-workspace conversation (or account-level if workspace_id is None)
+        workspace_scope = str(workspace_id) if workspace_id else "account"
+        conversation_id = f"user_{user_id}_ws_{workspace_scope}"
         selection_result = await self._tool_selector.select_tool(
             message=message,
             context=context,

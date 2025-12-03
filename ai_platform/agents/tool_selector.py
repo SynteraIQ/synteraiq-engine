@@ -164,6 +164,7 @@ class ToolSelector:
 
             # Fetch recent conversation history for context
             history_messages = []
+            context_cache_available = True
             if conversation_id:
                 try:
                     from core_platform.services.redis import LLMContextService
@@ -172,8 +173,9 @@ class ToolSelector:
                     conv_context = await context_service.get_conversation_context(conversation_id)
 
                     if conv_context and conv_context.get("messages"):
-                        # Get last 4 messages (2 turns: user + assistant pairs)
-                        recent_msgs = conv_context["messages"][-4:]
+                        # Get last 12 messages (6 pairs) for better context retention
+                        # Increased from 4 to support follow-up queries across longer conversations
+                        recent_msgs = conv_context["messages"][-12:]
                         for msg in recent_msgs:
                             role = "user" if msg.get("role") == "human" else "assistant"
                             content = msg.get("content", "").strip()
@@ -184,7 +186,11 @@ class ToolSelector:
                     if history_messages:
                         logger.info(f"📚 Added {len(history_messages)} history messages for context")
                 except Exception as e:
-                    logger.warning(f"Failed to fetch conversation history for tool selection: {e}")
+                    context_cache_available = False
+                    logger.warning(
+                        f"⚠️ Context cache unavailable - tool selection will proceed with limited context",
+                        extra={"error": str(e), "conversation_id": conversation_id}
+                    )
 
             # Build messages for function calling with history
             messages = [
