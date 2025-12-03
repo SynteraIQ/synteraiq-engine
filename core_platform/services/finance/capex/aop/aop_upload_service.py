@@ -1277,7 +1277,9 @@ class AOPUploadService(BaseService):
             ) and 'FY' not in key_upper and not any(str(year) in key_upper for year in range(year_range_start, year_range_end + 1))
 
             if is_total or is_main_cost_column:
-                logger.debug(f"Skipping column '{key}' - identified as total/cost column, not year-specific")
+                # Only log for "Bal" columns to reduce noise
+                if 'BAL' in key_upper or 'BALANCE' in key_upper:
+                    logger.info(f"SKIP TOTAL/COST: '{key}' (is_total={is_total}, is_main_cost={is_main_cost_column})")
                 continue
 
             # Try regex patterns from config first (most specific)
@@ -1409,21 +1411,6 @@ class AOPUploadService(BaseService):
                 f"No year-specific columns found, using default for FY{default_fiscal_year} "
                 f"(user-selected: {user_selected_fiscal_year}) with total_budget: ₹{total_budget:,.2f}"
             )
-        else:
-            # Check if all planned values are zero but total_budget is not
-            total_planned = sum(y.get('planned', Decimal('0')) for y in years.values())
-            if total_planned == 0 and total_budget > 0:
-                logger.warning(
-                    f"⚠ Year allocations extracted but all planned values are zero! "
-                    f"Total budget from 'cost' column: ₹{total_budget:,.2f}. "
-                    f"This might indicate column name mismatch. "
-                    f"Distributing total_budget to first year as planned."
-                )
-                # Distribute total_budget to the first (earliest) fiscal year
-                if years:
-                    first_year = min(years.keys())
-                    years[first_year]['planned'] = total_budget
-                    logger.info(f"Set planned amount for FY{first_year} to total_budget: ₹{total_budget:,.2f}")
 
         # Ensure all years have required fields and upload_unit
         for year_key, year_data in years.items():
