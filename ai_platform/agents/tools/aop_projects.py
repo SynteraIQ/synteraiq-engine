@@ -78,14 +78,16 @@ class ListAOPProjectsTool(BaseTool):
         # Resolve department_name to department_id if needed
         if department_id is None and payload.department_name:
             logger.info(f"🔍 Resolving department name: '{payload.department_name}'")
+            logger.info(f"   Using account_id={context.account_id}, workspace_id={context.workspace_id}")
             dept_result = await self._department_service.list_departments_with_result(
                 account_id=context.account_id,
                 workspace_id=context.workspace_id,
                 search_term=payload.department_name,
             )
+            logger.info(f"   Department search result: success={dept_result.success}, data={dept_result.data}")
             if dept_result.success and dept_result.data:
                 dept_name_lower = payload.department_name.lower()
-                departments = dept_result.data.get("items", [])
+                departments = dept_result.data.get("departments", [])  # Changed from "items" to "departments"
                 logger.info(f"📋 Found {len(departments)} departments: {[d.get('name') for d in departments]}")
                 for dept in departments:
                     dept_name = dept.get("name", "")

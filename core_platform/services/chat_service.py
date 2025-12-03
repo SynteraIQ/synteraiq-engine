@@ -801,24 +801,24 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
         return "unclear"
 
     def _build_conversational_system_prompt(self, session: Optional[Any] = None) -> str:
-        """Build a natural conversational system prompt without rigid tool requirements."""
+        """Build a natural conversational system prompt."""
 
         prompts = [
-            "You are a helpful AI assistant for a capital expenditure (CapEx) management system.",
-            "You can answer questions about budgets, proposals, projects, and financial planning.",
+            "You are a friendly AI assistant helping with capital expenditure (CapEx) management.",
             "",
-            "Key Capabilities:",
-            "- Answer general questions about CapEx concepts and processes",
-            "- Explain budget allocations, approval workflows, and project tracking",
-            "- Provide insights about fiscal years and financial planning",
-            "- Help users understand the system features and capabilities",
+            "Be conversational and natural:",
+            "- Respond like a helpful colleague, not a formal system",
+            "- Use casual, friendly language",
+            "- Keep it simple and clear",
+            "- For greetings (hi, hello), respond warmly and briefly",
+            "- For questions, give direct helpful answers",
             "",
-            "Guidelines:",
-            "- Respond naturally and conversationally",
-            "- If you need to retrieve specific data, you can use available tools",
-            "- If the user asks a general question, answer directly without using tools",
-            "- Be helpful, clear, and concise",
-            "- Use simple language and avoid jargon when possible",
+            "You can help with:",
+            "- Budget questions and project tracking",
+            "- Explaining CapEx concepts in simple terms",
+            "- Finding specific data when needed (use tools for data queries)",
+            "",
+            "Just be helpful and natural - no need to be formal or list capabilities unless asked.",
         ]
 
         return "\n".join(prompts)
@@ -1125,6 +1125,7 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
             try:
                 criteria = RoutingCriteria(
                     task_type="conversation",
+                    context_length=len(prompt),
                     max_latency_ms=30000,
                 )
 
@@ -1159,11 +1160,9 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
 
             except Exception as exc:
                 self.logger.error(f"Streaming LLM failed: {exc}", exc_info=True)
-                # Fall back to non-streaming
-                fallback_response = await self._process_rule_based(message, ai_context)
                 yield {
-                    "type": "content",
-                    "chunk": fallback_response.message,
+                    "type": "error",
+                    "error": f"Failed to process message: {str(exc)}",
                     "timestamp": datetime.now(timezone.utc).isoformat()
                 }
         else:
@@ -1189,18 +1188,17 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
                     }
                     await self._save_chat_interaction(conversation_id, message, output_message)
                 else:
-                    fallback = await self._process_rule_based(message, ai_context)
+                    self.logger.error("LLM returned empty response")
                     yield {
-                        "type": "content",
-                        "chunk": fallback.message,
+                        "type": "error",
+                        "error": "LLM returned empty response",
                         "timestamp": datetime.now(timezone.utc).isoformat()
                     }
             except Exception as exc:
                 self.logger.error(f"LLM execution failed: {exc}", exc_info=True)
-                fallback = await self._process_rule_based(message, ai_context)
                 yield {
-                    "type": "content",
-                    "chunk": fallback.message,
+                    "type": "error",
+                    "error": f"Failed to process message: {str(exc)}",
                     "timestamp": datetime.now(timezone.utc).isoformat()
                 }
 
@@ -1347,14 +1345,8 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
     ) -> ChatResponse:
         """Process message with AI/LLM integration"""
 
-        # Check if we should use LLM or rule-based responses
-        # Always try LLM first, fall back to rule-based if it fails
-        use_llm = context.get("use_llm", True)  # Default to True
-
-        if use_llm:
-            return await self._process_with_llm(message, context)
-        else:
-            return await self._process_rule_based(message, context)
+        # Always use LLM - no fallback logic
+        return await self._process_with_llm(message, context)
 
     async def execute_tool(
         self,
@@ -1610,8 +1602,14 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
             system_prompt = self._build_conversational_system_prompt()
         else:
             base_prompt = [
-                "You are SynteraIQ's virtual assistant. Provide concise, actionable answers grounded in "
-                "enterprise workflow and CapEx knowledge. Cite system capabilities when relevant.",
+                "You're a helpful assistant for the CapEx management system.",
+                "",
+                "IMPORTANT - When to use tools:",
+                "- User asks for specific data (budgets, projects, approvals) -> USE TOOLS",
+                "- User asks 'show me...', 'list...', 'what is the...' about data -> USE TOOLS",
+                "- User asks for reports, breakdowns, summaries -> USE TOOLS",
+                "",
+                "Don't say you can't access data - you have tools! Use them.",
             ]
             # Add agent-specific prompt if available
             if hasattr(agent, "get_system_prompt"):
@@ -1775,17 +1773,17 @@ Current Page: {context.get('current_page', 'Unknown')}"""
             llm_result = await self._get_llm_client().execute(llm_request)
         except Exception as exc:
             self.logger.error(f"LLM gateway execution failed: {exc}", exc_info=True)
-            return await self._process_rule_based(message, context)
+            raise Exception(f"LLM execution failed: {str(exc)}")
 
         if not llm_result.get("success"):
             error_message = llm_result.get("error", "Unknown LLM gateway error")
             self.logger.error(f"LLM gateway returned error: {error_message}")
-            return await self._process_rule_based(message, context)
+            raise Exception(f"LLM gateway error: {error_message}")
 
         output_message = (llm_result.get("content") or "").strip()
         if not output_message:
-            self.logger.warning("LLM gateway returned empty response; falling back to rule-based answer")
-            return await self._process_rule_based(message, context)
+            self.logger.error("LLM gateway returned empty response")
+            raise Exception("LLM returned empty response")
 
         await self._save_chat_interaction(conversation_id, message, output_message)
 
@@ -1807,61 +1805,8 @@ Current Page: {context.get('current_page', 'Unknown')}"""
             metadata=metadata
         )
 
-    async def _process_rule_based(
-        self,
-        message: str,
-        context: Dict[str, Any]
-    ) -> ChatResponse:
-        """Process message with rule-based responses (fallback)"""
-
-        # Log that we're using rule-based responses, not LLM
-        self.logger.info(
-            "📝 CHAT: Using rule-based response (NO LLM call)",
-            extra={
-                "message_length": len(message),
-                "user_id": context.get("user_id"),
-                "llm_used": False,
-                "response_type": "rule_based"
-            }
-        )
-
-        message_lower = message.lower()
-
-        if any(word in message_lower for word in ["workflow", "pending"]):
-            return ChatResponse(
-                message="I can help you with workflow management and approvals. You can check workflow status, approve pending items, or get help with stuck workflows.",
-                suggestions=[
-                    "Show pending approvals",
-                    "Check workflow status",
-                    "Help with stuck workflow"
-                ],
-                actions=[
-                    {"type": "navigate", "target": "/workflows/pending"},
-                    {"type": "query", "entity": "pending_approvals"}
-                ]
-            )
-
-        elif any(word in message_lower for word in ["help", "how", "what"]):
-            return ChatResponse(
-                message="I'm here to help! I can assist with CapEx proposals, workflow management, approvals, and general navigation. What would you like to learn about?",
-                suggestions=[
-                    "CapEx proposal help",
-                    "Workflow help",
-                    "Approval process help",
-                    "System navigation help"
-                ]
-            )
-
-        else:
-            return ChatResponse(
-                message="I understand you're looking for help. I specialize in CapEx proposals, workflow management, and approvals. Could you tell me more about what you need assistance with?",
-                suggestions=[
-                    "Help with CapEx proposals",
-                    "Help with workflows",
-                    "Help with approvals",
-                    "General system help"
-                ]
-            )
+    # REMOVED: _process_rule_based() - No fallback logic allowed
+    # All queries must go through LLM
 
     async def _generate_llm_suggestions(
         self,

@@ -162,14 +162,38 @@ class ToolSelector:
                 "parameters": TOOL_SELECTION_SCHEMA
             }
 
-            # Build messages for function calling
+            # Fetch recent conversation history for context
+            history_messages = []
+            if conversation_id:
+                try:
+                    from core_platform.services.redis import LLMContextService
+                    context_service = LLMContextService()
+                    await context_service.initialize()
+                    conv_context = await context_service.get_conversation_context(conversation_id)
+
+                    if conv_context and conv_context.get("messages"):
+                        # Get last 4 messages (2 turns: user + assistant pairs)
+                        recent_msgs = conv_context["messages"][-4:]
+                        for msg in recent_msgs:
+                            role = "user" if msg.get("role") == "human" else "assistant"
+                            content = msg.get("content", "").strip()
+                            if content:
+                                history_messages.append(LLMMessage(role=role, content=content))
+
+                    await context_service.close()
+                    if history_messages:
+                        logger.info(f"📚 Added {len(history_messages)} history messages for context")
+                except Exception as e:
+                    logger.warning(f"Failed to fetch conversation history for tool selection: {e}")
+
+            # Build messages for function calling with history
             messages = [
                 LLMMessage(role="system", content=system_prompt),
+                *history_messages,  # Add conversation history
                 LLMMessage(role="user", content=message)
             ]
 
-            # Use direct LLM request with optional function calling
-            # NEW: Use "auto" tool_choice instead of forced - LLM can respond naturally if no tool is appropriate
+            # Use direct LLM request with required function calling for data queries
             from ai_platform.llm_gateway.types import LLMRequest
             llm_request = LLMRequest(
                 messages=messages,
@@ -177,9 +201,9 @@ class ToolSelector:
                 temperature=0.1,  # Low temperature for consistent tool selection
                 functions=[function_schema],
                 max_tokens=500,
-                tool_choice="auto",  # Let LLM decide - more flexible than forcing
-                response_mode="auto",  # Allow both structured and natural responses
-                metadata={"allow_no_tool": True}  # Allow responding without tool selection
+                tool_choice="required",  # Require tool selection - user is asking for data
+                response_mode="structured",  # Expect structured tool response
+                metadata={"allow_no_tool": False}  # Must select a tool
             )
 
             # Execute via router directly to get function call response
@@ -393,6 +417,13 @@ class ToolSelector:
 
 ## Available Tools
 {tools_text}
+
+## Conversation Context (IMPORTANT!)
+If conversation history is provided above, USE IT to understand context:
+- Follow-up queries like "show 10 at a time", "show more", "next page" → Use the SAME tool type that was used in the previous response
+- Look at what entity/resource the previous response was about, and continue with that same entity
+- Pagination/filtering requests → Keep same tool, adjust limit/offset/filters accordingly
+- The conversation history shows both user queries and assistant responses - use the assistant's previous tool usage to inform your current selection
 
 ## Selection Guidelines
 1. **Match Intent**: Select the tool that best matches what the user wants to accomplish
