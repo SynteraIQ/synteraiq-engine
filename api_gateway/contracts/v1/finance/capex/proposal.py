@@ -1358,6 +1358,14 @@ class ProposalListItemResponse(BaseResponse):
         None,
         description="Project selections for internal cross-utilization"
     )
+    budget_shortfall: Optional[float] = Field(
+        None,
+        description="Budget shortfall amount (raw value in currency units)"
+    )
+    budget_shortfall_display: Optional[str] = Field(
+        None,
+        description="Formatted budget shortfall for display"
+    )
 
     class Config:
         title = "Proposal List Item"

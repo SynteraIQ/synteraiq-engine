@@ -7,6 +7,7 @@ Simple template cloning - no matrix loading, all info in the template.
 
 from typing import List, Dict, Any, Optional
 from decimal import Decimal
+from uuid import UUID
 import logging
 
 from core_platform.entities.workflow.steps import ApprovalStep, ApprovalChainStep
@@ -158,6 +159,13 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
             if not requesting_dept_id:
                 raise ValueError("requesting_department_id required for 'source' resolver")
 
+            # Get department name for display
+            from core_platform.repositories.core.department import DepartmentRepository
+            dept_repo = DepartmentRepository(context.session)
+            department = await dept_repo.get_by_id(UUID(requesting_dept_id) if isinstance(requesting_dept_id, str) else requesting_dept_id)
+            dept_name = department.name if department else "Department"
+            dept_code = department.code if department else "DEPT"
+
             # Clone the template
             step = ApprovalStep(
                 id=f"approval_{template_assignment.role_code.lower()}_requesting",
@@ -175,13 +183,15 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                     resolver='source',
                     amount=amount,
                     extra_metadata={
-                        'department_id': str(requesting_dept_id)
+                        'department_id': str(requesting_dept_id),
+                        'department_code': dept_code,
+                        'department_name': dept_name
                     },
                     workflow_context=context.workflow_context
                 )
             )
 
-            logger.info(f"✅ Created approval step for 'source' resolver")
+            logger.info(f"✅ Created approval step for 'source' resolver ({dept_name})")
             return [step]
 
         elif resolver in ('strategic', 'account'):
