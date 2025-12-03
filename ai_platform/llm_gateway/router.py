@@ -639,9 +639,11 @@ class IntelligentRouter:
         try:
             # Execute request
             response = await provider.chat(request)
-            
-            # JSON self-healing if needed
-            if request.response_format or criteria.structured_output:
+
+            # JSON self-healing only for structured mode (skip for natural conversations)
+            # NEW: Check response_mode to allow natural text responses without JSON enforcement
+            response_mode = request.response_mode or request.metadata.get("response_mode", "auto")
+            if response_mode != "natural" and (request.response_format or criteria.structured_output):
                 response = await self._ensure_valid_json(
                     provider, request, response
                 )

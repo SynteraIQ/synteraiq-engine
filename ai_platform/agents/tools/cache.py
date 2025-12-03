@@ -19,7 +19,7 @@ CACHEABLE_TOOLS = {
     "list_workspace_projects": {"include_user_scope": False},
     "list_budget_movements": {"include_user_scope": False},
     "get_aop_project_status_summary": {"include_user_scope": False},
-    "list_aop_projects": {"include_user_scope": False},
+    # "list_aop_projects": {"include_user_scope": False},  # TEMPORARILY DISABLED for debugging
     "get_aop_upload_history": {"include_user_scope": False},
     "list_proposals": {"include_user_scope": True},
     "list_approvals": {"include_user_scope": True},

@@ -20,12 +20,24 @@ from .utils import format_inr
 
 
 class ListAOPProjectsInput(ToolInput):
-    search_term: Optional[str] = None
-    fiscal_year: Optional[int] = None
-    department_id: Optional[UUID] = None
-    department_name: Optional[str] = None
-    limit: int = 20
-    offset: int = 0
+    search_term: Optional[str] = Field(
+        None,
+        description="Search term to filter projects by name or description"
+    )
+    fiscal_year: Optional[int] = Field(
+        None,
+        description="Filter projects by fiscal year (e.g., 2026 for FY2026)"
+    )
+    department_id: Optional[UUID] = Field(
+        None,
+        description="Department UUID (use department_name instead if you only have the name)"
+    )
+    department_name: Optional[str] = Field(
+        None,
+        description="Department name to filter by (e.g., 'TOPS', 'HR', 'IT'). Use this when user specifies department."
+    )
+    limit: int = Field(20, description="Maximum number of projects to return")
+    offset: int = Field(0, description="Number of projects to skip (for pagination)")
 
 
 class ListAOPProjectsOutput(ToolOutput):
@@ -38,7 +50,15 @@ class ListAOPProjectsTool(BaseTool):
     """Return CapEx AOP projects."""
 
     name = "list_aop_projects"
-    description = "List CapEx AOP projects with optional search and filters."
+    description = (
+        "List CapEx AOP projects with optional filters. "
+        "IMPORTANT: When user mentions a department name (e.g., 'projects in TOPS', 'TOPS department', 'for HR'), "
+        "you MUST set department_name parameter. "
+        "Examples: "
+        "- 'list projects in TOPS' -> set department_name='TOPS' "
+        "- 'show me HR projects' -> set department_name='HR' "
+        "- 'projects for IT department' -> set department_name='IT'"
+    )
     required_permissions: tuple[str, ...] = ()
     input_model = ListAOPProjectsInput
     output_model = ListAOPProjectsOutput
@@ -48,21 +68,37 @@ class ListAOPProjectsTool(BaseTool):
         self._department_service = department_service
 
     async def run(self, payload: ListAOPProjectsInput, context: ToolContext) -> ListAOPProjectsOutput:
+        from core_platform.utils.logging import get_logger
+        logger = get_logger(__name__)
+
+        logger.info(f"🎯 Tool called with: department_name={payload.department_name}, department_id={payload.department_id}, search={payload.search_term}, fiscal_year={payload.fiscal_year}")
+
         department_id = payload.department_id
 
         # Resolve department_name to department_id if needed
         if department_id is None and payload.department_name:
+            logger.info(f"🔍 Resolving department name: '{payload.department_name}'")
+            logger.info(f"   Using account_id={context.account_id}, workspace_id={context.workspace_id}")
             dept_result = await self._department_service.list_departments_with_result(
                 account_id=context.account_id,
                 workspace_id=context.workspace_id,
                 search_term=payload.department_name,
             )
+            logger.info(f"   Department search result: success={dept_result.success}, data={dept_result.data}")
             if dept_result.success and dept_result.data:
                 dept_name_lower = payload.department_name.lower()
-                for dept in dept_result.data.get("items", []):
-                    if dept.get("name", "").lower() == dept_name_lower or dept_name_lower in dept.get("name", "").lower():
+                departments = dept_result.data.get("departments", [])  # Changed from "items" to "departments"
+                logger.info(f"📋 Found {len(departments)} departments: {[d.get('name') for d in departments]}")
+                for dept in departments:
+                    dept_name = dept.get("name", "")
+                    if dept_name.lower() == dept_name_lower or dept_name_lower in dept_name.lower():
                         department_id = UUID(dept.get("id"))
+                        logger.info(f"✅ Matched department '{dept_name}' with ID: {department_id}")
                         break
+                if not department_id:
+                    logger.warning(f"❌ No department matched for '{payload.department_name}'")
+
+        logger.info(f"🔧 Calling list_projects with department_id={department_id}, search={payload.search_term}, fiscal_year={payload.fiscal_year}")
 
         result = await self._aop_service.list_projects(
             account_id=context.account_id,
