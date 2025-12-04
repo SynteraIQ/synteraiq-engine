@@ -397,9 +397,19 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     )
                     return
 
-                # For cross-util, always calculate shortfall (informational only, don't block reservation)
+                # Always calculate shortfall for budgeted proposals
+                shortfall_abs = max(Decimal("0"), proposal_amount_abs - available_amount_abs)
+                
+                # If shortfall exists, cross-util type MUST be selected
+                if shortfall_abs > 0 and (not proposal.cross_util_type or proposal.cross_util_type == 'none'):
+                    shortfall_display = self._convert_from_absolute_rupees(shortfall_abs, proposal.currency or "Lacs")
+                    raise ValidationException(
+                        f"Budget shortfall of {shortfall_display} {proposal.currency or 'Lacs'} detected. "
+                        f"You must select Cross-Utilization type (Internal or External) to cover the shortfall."
+                    )
+                
+                # For cross-util, store shortfall for tracking
                 if is_cross_util:
-                    shortfall_abs = max(Decimal("0"), proposal_amount_abs - available_amount_abs)
                     # Convert shortfall back to account currency unit for storage
                     shortfall = self._convert_from_absolute_rupees(
                         shortfall_abs,
