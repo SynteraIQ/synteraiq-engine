@@ -1049,7 +1049,7 @@ class DepartmentService(BaseService):
                 page=1,
                 page_size=limit,
                 search=search_term,
-                is_active=True,
+                is_active=None,  # Don't filter by active status - show all departments
                 parent_id=parent_department_id
             )
 

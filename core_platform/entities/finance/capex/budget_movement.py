@@ -30,6 +30,7 @@ class CapExBudgetMovement(BaseEntity):
     - Transfer In: Recipient department receives budget (cross-util)
     - Adjust: Manual adjustments
     - Spend: Actual spending recorded
+    - Sync from AOP: Budget allocation synced from AOP project (audit only, amount=0)
 
     Provides complete AOP-level budget visibility.
     """
@@ -60,7 +61,7 @@ class CapExBudgetMovement(BaseEntity):
         index=True,
         comment="Type of budget movement"
     )
-    # Values: 'create', 'submit', 'reserve', 'release', 'allocate', 'transfer_out', 'transfer_in', 'adjust', 'spend'
+    # Values: 'create', 'submit', 'reserve', 'release', 'allocate', 'transfer_out', 'transfer_in', 'adjust', 'spend', 'sync_from_aop'
 
     # From/To Entities (Polymorphic)
     from_entity_type: Mapped[Optional[str]] = mapped_column(
@@ -249,11 +250,11 @@ class CapExBudgetMovement(BaseEntity):
         
         # Check constraints
         CheckConstraint(
-            "movement_type IN ('create', 'submit', 'reserve', 'release', 'allocate', 'transfer_out', 'transfer_in', 'adjust', 'spend')",
+            "movement_type IN ('create', 'submit', 'reserve', 'release', 'allocate', 'transfer_out', 'transfer_in', 'adjust', 'spend', 'sync_from_aop')",
             name="chk_budget_movement_type"
         ),
         CheckConstraint(
-            "amount > 0",
+            "amount >= 0",
             name="chk_budget_movement_positive_amount"
         ),
     )

@@ -68,6 +68,13 @@ class LLMRequest:
     stream: bool = False
     user_id: Optional[str] = None
     request_id: Optional[str] = None
+
+    # Tool usage control - allows LLM to decide whether to use tools
+    tool_choice: str = "auto"  # "auto" | "none" | "required"
+
+    # Response mode - controls whether to allow natural text responses or enforce structure
+    response_mode: str = "auto"  # "natural" | "structured" | "auto"
+
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def to_messages(self) -> List[LLMMessage]:

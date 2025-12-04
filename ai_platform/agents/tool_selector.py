@@ -106,6 +106,12 @@ class ToolSelector:
         # Get accessible tools for this context
         available_tools = await self._registry.list_accessible_tool_instances(context)
 
+        # Quick optimization: Try pattern matching for obvious queries (skip LLM)
+        pattern_match = self._try_pattern_match(message, available_tools)
+        if pattern_match:
+            logger.info("🚀 Fast path: Pattern-matched tool selection (skipped LLM)")
+            return pattern_match
+
         if not available_tools:
             logger.warning("No accessible tools found for context", extra={
                 "user_id": str(context.user_id),
@@ -162,14 +168,47 @@ class ToolSelector:
                 "parameters": TOOL_SELECTION_SCHEMA
             }
 
-            # Build messages for function calling
+            # Fetch recent conversation history for context
+            history_messages = []
+            context_cache_available = True
+            if conversation_id:
+                try:
+                    from core_platform.services.redis import LLMContextService
+                    context_service = LLMContextService()
+                    await context_service.initialize()
+                    conv_context = await context_service.get_conversation_context(conversation_id)
+
+                    if conv_context and conv_context.get("messages"):
+                        # Get last 12 messages (6 pairs) for better context retention
+                        # Increased from 4 to support follow-up queries across longer conversations
+                        recent_msgs = conv_context["messages"][-12:]
+                        for msg in recent_msgs:
+                            role = "user" if msg.get("role") == "human" else "assistant"
+                            content = msg.get("content", "").strip()
+                            if content:
+                                history_messages.append(LLMMessage(role=role, content=content))
+
+                    await context_service.close()
+                    if history_messages:
+                        logger.info(f"📚 Added {len(history_messages)} history messages for context")
+                except Exception as e:
+                    context_cache_available = False
+                    logger.warning(
+                        f"⚠️ Context cache unavailable - tool selection will proceed with limited context",
+                        extra={"error": str(e), "conversation_id": conversation_id}
+                    )
+
+            # Build messages for function calling with history
             messages = [
                 LLMMessage(role="system", content=system_prompt),
+                *history_messages,  # Add conversation history
                 LLMMessage(role="user", content=message)
             ]
 
-            # Use direct LLM request with function calling
-            # Force function call by using tools API (newer, more reliable)
+            # Determine tool choice strategy based on message intent
+            tool_choice_strategy = self._determine_tool_choice(message)
+
+            # Use direct LLM request with adaptive tool choice
             from ai_platform.llm_gateway.types import LLMRequest
             llm_request = LLMRequest(
                 messages=messages,
@@ -177,7 +216,9 @@ class ToolSelector:
                 temperature=0.1,  # Low temperature for consistent tool selection
                 functions=[function_schema],
                 max_tokens=500,
-                metadata={"force_function_call": True}  # Signal to force function call
+                tool_choice=tool_choice_strategy,  # Adaptive: auto/required based on message
+                response_mode="structured" if tool_choice_strategy == "required" else "auto",
+                metadata={"allow_no_tool": tool_choice_strategy != "required"}
             )
 
             # Execute via router directly to get function call response
@@ -231,23 +272,23 @@ class ToolSelector:
                     "tokens": response.usage,
                 }
             else:
-                # No function call - this shouldn't happen if we forced it
-                logger.warning(
-                    "🔍 TOOL_SELECTOR: No function call in response (expected when forced)",
+                # NEW: No function call - LLM chose not to use a tool (this is now expected behavior)
+                logger.info(
+                    "💬 TOOL_SELECTOR: LLM chose not to use a tool - responding naturally",
                     extra={
-                        "content": response.content,
+                        "content_preview": response.content[:200] if response.content else None,
                         "finish_reason": getattr(response, "finish_reason", None),
                     }
                 )
-                # No function call - LLM chose not to select a tool
+                # No function call - LLM chose to respond conversationally
                 result = {
                     "success": True,
                     "content": response.content,
                     "parsed": {
-                        "tool_name": None,
+                        "tool_name": None,  # No tool selected
                         "payload": {},
                         "confidence": 0.0,
-                        "reasoning": "No tool selected - function call not returned"
+                        "reasoning": response.content or "LLM chose to respond naturally without tools"
                     },
                     "model": response.model,
                     "provider": response.provider,
@@ -335,6 +376,78 @@ class ToolSelector:
             )
             return None
 
+    def _try_pattern_match(
+        self,
+        message: str,
+        available_tools: List[BaseTool]
+    ) -> Optional[Tuple[BaseTool, Dict[str, Any], float]]:
+        """
+        Try to match message to tool using simple patterns (fast path, skips LLM).
+
+        Returns:
+            (tool, payload, confidence) if matched, None otherwise
+        """
+        message_lower = message.lower().strip()
+
+        # Common patterns that can skip LLM
+        # NOTE: Only use patterns for simple, exact queries
+        # Semantic queries like "highest budgeted project" should go to LLM
+        # because they require understanding sorting/filtering logic
+        patterns = [
+            # AOP projects (simple listing)
+            (r"(?:show|list|get|display)\s+(?:aop\s+)?projects?", "list_aop_projects", {}),
+            (r"(?:show|list)\s+(?:all\s+)?projects?", "list_aop_projects", {}),
+
+            # Proposals
+            (r"(?:show|list|get)\s+(?:my\s+)?proposals?", "list_proposals", {}),
+            (r"(?:show|list)\s+pending\s+proposals?", "list_proposals", {"status": "pending_approval"}),
+
+            # Approvals
+            (r"(?:my|show)\s+approvals?", "list_approvals", {"my_approvals": True}),
+            (r"pending\s+approvals?", "list_approvals", {"my_approvals": True}),
+
+            # Budget summary
+            (r"(?:show|get)\s+budget\s+summary", "get_budget_summary", {}),
+            (r"budget\s+overview", "get_budget_summary", {}),
+        ]
+
+        import re
+        for pattern, tool_name, base_payload in patterns:
+            if re.search(pattern, message_lower):
+                # Find the tool
+                tool = next((t for t in available_tools if t.name == tool_name), None)
+                if tool:
+                    logger.info(f"Pattern matched: '{pattern}' → {tool_name}")
+                    return (tool, base_payload, 0.9)  # High confidence for pattern match
+
+        return None
+
+    def _determine_tool_choice(self, message: str) -> str:
+        """
+        Determine tool choice strategy based on message intent.
+
+        Returns:
+            "required" for data queries (show, list, get, find)
+            "auto" for other queries (LLM decides)
+        """
+        message_lower = message.lower().strip()
+
+        # Data query keywords that require tools
+        data_keywords = [
+            "show", "list", "get", "find", "search", "display",
+            "fetch", "retrieve", "give me", "show me",
+            "what are", "which", "how many", "count",
+            "budget", "project", "proposal", "approval",
+            "department", "fiscal year", "fy"
+        ]
+
+        # Check if message contains data query keywords
+        if any(keyword in message_lower for keyword in data_keywords):
+            return "required"  # Data query - must use tool
+
+        # Default to auto - let LLM decide
+        return "auto"
+
     def _build_selection_prompt(
         self,
         tool_descriptions: List[Dict[str, Any]],
@@ -392,6 +505,13 @@ class ToolSelector:
 ## Available Tools
 {tools_text}
 
+## Conversation Context (IMPORTANT!)
+If conversation history is provided above, USE IT to understand context:
+- Follow-up queries like "show 10 at a time", "show more", "next page" → Use the SAME tool type that was used in the previous response
+- Look at what entity/resource the previous response was about, and continue with that same entity
+- Pagination/filtering requests → Keep same tool, adjust limit/offset/filters accordingly
+- The conversation history shows both user queries and assistant responses - use the assistant's previous tool usage to inform your current selection
+
 ## Selection Guidelines
 1. **Match Intent**: Select the tool that best matches what the user wants to accomplish
 2. **Extract Parameters**: Pull values from the message (names, dates, amounts, statuses)
@@ -410,34 +530,14 @@ class ToolSelector:
    - "compare 2024 vs 2025" or "2024-2025" → fiscal_years: [2024, 2025]
    - **If NO fiscal year mentioned** → DO NOT include fiscal_year param (system defaults to FY{current_fy})
 
-## Common Patterns
-- "show budget", "budget summary", "department budget summary" (no specific dept) → get_budget_summary (shows ALL departments)
-- "budget for [specific department name]", "[department] budget" → get_department_budget (requires department_name)
-- "compare 2024 vs 2025" → compare_fiscal_years
-- "top spenders" → get_top_budget_consumers
-- "project X details" → get_project_budget (if about budget) or list_aop_projects (if general)
-- "create proposal" → create_proposal
+## Important Distinctions
+**Proposals vs Approvals**:
+- Proposals = CapEx spending requests (created by users)
+- Approvals = workflow tasks assigned to approvers (actionable items in approval queue)
 
-## IMPORTANT: Proposals vs Approvals (MUST distinguish carefully)
-**Proposals** are CapEx spending requests. **Approvals** are workflow tasks assigned to approvers.
-
-### Use list_proposals for:
-- "show proposals", "list proposals", "all proposals" → list_proposals
-- "pending proposals", "proposals pending approval" → list_proposals with status="pending_approval"
-- "draft proposals" → list_proposals with status="draft"
-- "approved proposals" → list_proposals with status="approved"
-- "my proposals", "proposals I created" → list_proposals with created_by_me=true
-- "show me the proposals" → list_proposals
-
-### Use list_approvals for:
-- "my approvals", "my pending approvals", "approvals assigned to me" → list_approvals with my_approvals=true
-- "what needs my approval", "what do I need to approve" → list_approvals with my_approvals=true
-- "pending approvals" (without "proposals") → list_approvals with my_approvals=true
-- "approval queue", "approval inbox" → list_approvals with my_approvals=true
-
-## Tool Selection Rules
-- get_budget_summary: Use for OVERALL budget view across ALL departments. No department_name needed.
-- get_department_budget: Use ONLY when a SPECIFIC department name is mentioned (e.g., "IT budget", "Engineering budget")
+**Budget Queries**:
+- Overall/summary queries → Use tools that show ALL entities
+- Specific entity queries → Use tools that filter by specific names (department, project, etc.)
 
 ## Response
 Return JSON with:
@@ -505,42 +605,27 @@ Example: {{"tool_name": "get_budget_summary", "payload": {{}}, "confidence": 0.9
 
         This is a post-processing safety net - if the LLM didn't extract
         fiscal years correctly but we detected them, add them to payload.
+
+        Uses dynamic detection instead of hardcoded tool lists.
         """
         if not extracted_years:
             return payload
 
-        # Tools that accept fiscal_years (list) for comparisons
-        multi_year_tools = {"compare_fiscal_years"}
-
-        # Tools that accept fiscal_year (single int)
-        single_year_tools = {
-            "get_budget_summary",
-            "get_department_budget",
-            "get_project_budget",
-            "get_workspace_budget_summary",
-            "get_aop_project_status_summary",
-            "list_aop_projects",
-            "get_top_budget_consumers",
-            "get_category_distribution",
-            "get_budget_health",
-        }
-
-        if tool_name in multi_year_tools:
-            # If fiscal_years not set or empty, use extracted years
-            if not payload.get("fiscal_years"):
-                payload["fiscal_years"] = extracted_years
-                logger.debug(
-                    f"Enriched payload with fiscal_years: {extracted_years}",
-                    extra={"tool_name": tool_name}
-                )
-        elif tool_name in single_year_tools:
-            # If fiscal_year not set, use first extracted year
-            if not payload.get("fiscal_year") and extracted_years:
-                payload["fiscal_year"] = extracted_years[0]
-                logger.debug(
-                    f"Enriched payload with fiscal_year: {extracted_years[0]}",
-                    extra={"tool_name": tool_name}
-                )
+        # Check payload structure to determine parameter type (instead of hardcoding tool names)
+        # If payload has fiscal_years key (plural), use all extracted years
+        if "fiscal_years" in payload and not payload.get("fiscal_years"):
+            payload["fiscal_years"] = extracted_years
+            logger.debug(
+                f"Enriched payload with fiscal_years: {extracted_years}",
+                extra={"tool_name": tool_name}
+            )
+        # If payload has fiscal_year key (singular), use first extracted year
+        elif "fiscal_year" in payload and not payload.get("fiscal_year") and extracted_years:
+            payload["fiscal_year"] = extracted_years[0]
+            logger.debug(
+                f"Enriched payload with fiscal_year: {extracted_years[0]}",
+                extra={"tool_name": tool_name}
+            )
 
         return payload
 

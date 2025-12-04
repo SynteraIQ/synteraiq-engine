@@ -133,13 +133,12 @@
     "cost": {
       "aliases": [
         "Cost", "Budget", "Total Cost", "COST", "cost",
-        "Amount", "Total Budget", "Project Cost", "Value",
+        "Amount", "Total Budget", "Project Cost",
         "Capital Cost", "CAPEX", "Investment", "Total Amount",
         "Budget (INR)", "Budget (Rs)", "Budget Rs", "Budget Amount",
-        "Total Value", "Project Value", "Estimated Cost", "Estimate",
+        "Total Value", "Estimated Cost", "Estimate",
         "Expenditure", "Expense", "Outlay", "Allocation",
-        "Sanctioned Amount", "Approved Budget", "Total", "Total Investment",
-        "Bal Project Value"
+        "Sanctioned Amount", "Approved Budget", "Total Investment"
       ],
       "required": false,
       "type": "decimal",
@@ -239,7 +238,7 @@
       "FY {short_year} actual likely"
     ],
     "field_types": {
-      "planned": ["PLANNED", "PLAN", "BUDGET", "BUDGETED", "ALLOCATION", "Value for"],
+      "planned": ["PLANNED", "PLAN", "BUDGETED", "ALLOCATION"],
       "approved": ["APPROVED", "APPROVAL", "SANCTIONED", "AUTHORIZED", "Previously Approved"],
       "actuals": ["ACTUAL", "ACTUALS", "SPENT", "EXPENDITURE", "REALIZED", "actual likely"],
       "estimate": ["ESTIMATE", "EST", "FORECAST", "PROJECTED", "Estimated"],
