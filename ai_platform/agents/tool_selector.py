@@ -394,6 +394,12 @@ class ToolSelector:
         # Semantic queries like "highest budgeted project" should go to LLM
         # because they require understanding sorting/filtering logic
         patterns = [
+            # Standalone keywords and common typos (most flexible)
+            (r"^approvals?$", "list_approvals", {}),  # Show ALL approvals by default
+            (r"^proposals?$", "list_proposals", {}),
+            (r"^projects?$", "list_aop_projects", {}),
+            (r"^(?:pending|pendin)$", "list_approvals", {}),  # Show ALL pending, not just mine
+
             # AOP projects (simple listing)
             (r"(?:show|list|get|display)\s+(?:aop\s+)?projects?", "list_aop_projects", {}),
             (r"(?:show|list)\s+(?:all\s+)?projects?", "list_aop_projects", {}),
@@ -402,9 +408,11 @@ class ToolSelector:
             (r"(?:show|list|get)\s+(?:my\s+)?proposals?", "list_proposals", {}),
             (r"(?:show|list)\s+pending\s+proposals?", "list_proposals", {"status": "pending_approval"}),
 
-            # Approvals
-            (r"(?:my|show)\s+approvals?", "list_approvals", {"my_approvals": True}),
-            (r"pending\s+approvals?", "list_approvals", {"my_approvals": True}),
+            # Approvals - default to ALL unless "my" is specified
+            (r"\bmy\s+approvals?", "list_approvals", {"my_approvals": True}),  # Only set when "my" is mentioned
+            (r"(?:show|list|get)\s+approvals?", "list_approvals", {}),  # Default: ALL approvals
+            (r"(?:pending|pendin)\s+approvals?", "list_approvals", {}),  # Pending = ALL pending
+            (r"approvals?\s+(?:pending|pendin)", "list_approvals", {}),
 
             # Budget summary
             (r"(?:show|get)\s+budget\s+summary", "get_budget_summary", {}),
@@ -517,7 +525,8 @@ If conversation history is provided above, USE IT to understand context:
 2. **Extract Parameters**: Pull values from the message (names, dates, amounts, statuses)
 3. **Map Status Terms**:
    - "pending" → "pending_approval"
-   - "my approvals" → set my_approvals=true
+   - "my approvals" → set my_approvals=true (ONLY when "my" is explicitly mentioned)
+   - "approvals" or "pending approvals" → DO NOT set my_approvals (show ALL by default)
    - "my proposals" → set created_by_me=true
 4. **Handle Ambiguity**: If multiple tools could work, prefer the more specific one
 5. **Fiscal Year Parsing** (IMPORTANT - extract as 4-digit years):

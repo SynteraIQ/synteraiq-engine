@@ -353,12 +353,17 @@ class ListProposalsTool(BaseTool):
         # If dynamic components exist, return minimal intro text
         if result.get("dynamic_components"):
             total = result.get("total", len(result.get("items", [])))
-            return f"Here are {total} proposal{'s' if total != 1 else ''} matching your criteria:"
+            if total == 0:
+                return "You don't have any proposals yet. Would you like to create one?"
+            elif total == 1:
+                return "I found 1 proposal for you:"
+            else:
+                return f"You have {total} proposals:"
 
         # Fallback: full text for clients without component support
         items = result.get("items") if isinstance(result, dict) else None
         if not items:
-            return "No proposals found matching your criteria. You can create a new proposal or adjust your filters."
+            return "I couldn't find any proposals. Would you like to create a new one?"
 
         total = result.get("total", len(items))
 
@@ -372,7 +377,7 @@ class ListProposalsTool(BaseTool):
             total_amount += amount
 
         lines = [
-            f"Found {total} Proposal{'s' if total != 1 else ''}",
+            f"I found {total} proposal{'s' if total != 1 else ''} for you:",
             "",
         ]
 
@@ -486,12 +491,15 @@ class GetProposalDetailTool(BaseTool):
         if result.get("dynamic_components"):
             raw = result.get("proposal") if isinstance(result, dict) else {}
             number = raw.get("proposal_no") or raw.get("id", "N/A") if raw else "N/A"
+            name = raw.get("name", "")
+            if name:
+                return f"Here's proposal {number} - {name}:"
             return f"Here are the details for proposal {number}:"
 
         # Fallback: full text for clients without component support
         raw = result.get("proposal") if isinstance(result, dict) else None
         if not raw or not isinstance(raw, dict):
-            return "I couldn't retrieve the details for that proposal."
+            return "I couldn't find that proposal. Please check the proposal number and try again."
 
         # At this point `raw` is a ProposalListItemResponse dict from CapExProposalMapper.to_list_item_response
         number = raw.get("proposal_no") or raw.get("id", "N/A")

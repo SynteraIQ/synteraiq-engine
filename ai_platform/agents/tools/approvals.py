@@ -150,13 +150,18 @@ class ListApprovalsTool(BaseTool):
         # If dynamic components exist, return minimal intro text
         if result.get("dynamic_components"):
             total = result.get("total", len(result.get("items", [])))
-            return f"Here are {total} approval{'s' if total != 1 else ''} pending your review:"
+            if total == 0:
+                return "You don't have any pending approvals. You're all caught up!"
+            elif total == 1:
+                return "You have 1 approval waiting for your review:"
+            else:
+                return f"You have {total} approvals waiting for your review:"
 
         # Fallback: full text for clients without component support
         items = result.get("items") if isinstance(result, dict) else None
 
         if not items:
-            return "No pending approvals found. You're all caught up!"
+            return "You don't have any pending approvals. You're all caught up!"
 
         total = result.get("total", len(items))
 
@@ -168,7 +173,7 @@ class ListApprovalsTool(BaseTool):
             total_value += amount
 
         lines = [
-            f"{total} Approval{'s' if total != 1 else ''} Pending Your Review",
+            f"You have {total} approval{'s' if total != 1 else ''} waiting for your review:",
             "",
         ]
 
