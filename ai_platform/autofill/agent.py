@@ -535,6 +535,7 @@ Summarize the following narrative into key proposal details.
 Extract the following fields:
 {instruction_text}
 If a value cannot be determined, use null.
+Return a JSON object with only these fields.
 
 Narrative:
 {content}
@@ -576,6 +577,7 @@ Narrative:
         async def _process_chunk(idx: int, chunk: str) -> Dict[str, Any]:
             async with sem:
                 formatted_prompt = extraction_prompt.template.format(document_content=chunk)
+                formatted_prompt = "Return a JSON object with only the extracted fields.\n\n" + formatted_prompt
                 extraction_function = {
                     "name": "extract_proposal_fields",
                     "description": "Extract CapEx proposal fields from document content",
