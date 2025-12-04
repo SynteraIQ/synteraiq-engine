@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import json
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -207,6 +208,7 @@ class AutofillAgent(AutofillAgentPort):
         # Chunking thresholds for large documents (LLM-friendly)
         self.chunk_size = 3000  # fallback character chunks
         self.max_chunks = 50    # soft cap for large docs
+        self.chunk_concurrency = 5  # limit parallel LLM calls per document
 
     def _schema_for_field(self, field_config: Dict[str, Any]) -> Dict[str, Any]:
         field_type = (field_config or {}).get("type", "string")
@@ -568,26 +570,35 @@ Narrative:
         merged: Dict[str, Any] = {}
         conflicts: set[str] = set()
 
-        for idx, chunk in enumerate(chunks):
-            formatted_prompt = extraction_prompt.template.format(document_content=chunk)
+        # Process chunks in parallel with bounded concurrency
+        sem = asyncio.Semaphore(self.chunk_concurrency)
 
-            extraction_function = {
-                "name": "extract_proposal_fields",
-                "description": "Extract CapEx proposal fields from document content",
-                "parameters": schema,
-            }
+        async def _process_chunk(idx: int, chunk: str) -> Dict[str, Any]:
+            async with sem:
+                formatted_prompt = extraction_prompt.template.format(document_content=chunk)
+                extraction_function = {
+                    "name": "extract_proposal_fields",
+                    "description": "Extract CapEx proposal fields from document content",
+                    "parameters": schema,
+                }
+                llm_request = LLMRequest(
+                    prompt=formatted_prompt,
+                    functions=[extraction_function],
+                    temperature=extraction_prompt.temperature or 0.1,
+                    max_tokens=4000,
+                    response_format={"type": "json_object"},
+                    metadata={"chunk_index": idx},
+                )
+                response = await self.llm_client.complete(llm_request)
+                return self._extract_parsed_result(response, filename)
 
-            llm_request = LLMRequest(
-                prompt=formatted_prompt,
-                functions=[extraction_function],
-                temperature=extraction_prompt.temperature or 0.1,
-                max_tokens=4000,
-                response_format={"type": "json_object"},
-                metadata={"chunk_index": idx},
-            )
-
-            response = await self.llm_client.complete(llm_request)
-            parsed = self._extract_parsed_result(response, filename)
+        tasks = [asyncio.create_task(_process_chunk(idx, chunk)) for idx, chunk in enumerate(chunks)]
+        for idx, task in enumerate(tasks):
+            try:
+                parsed = await task
+            except Exception as exc:
+                logger.warning(f"Chunk {idx} failed for {filename}: {exc}")
+                parsed = {}
             merged, new_conflicts = self._merge_extractions(merged, parsed)
             conflicts.update(new_conflicts)
 

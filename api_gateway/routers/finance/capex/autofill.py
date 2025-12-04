@@ -285,11 +285,25 @@ async def autofill(
         raw_budget = extracted_data.get('budget_requested')
         logger.debug(f"💵 Raw estimated_cost: {raw_estimated}, budget_requested: {raw_budget}")
 
-        estimated_cost = raw_estimated or raw_budget or 0
-        # Check for both string and numeric -1, and any negative values
-        if estimated_cost and (estimated_cost == -1 or estimated_cost == '-1' or estimated_cost < 0):
-            logger.info(f"💵 Filtering out invalid cost value: {estimated_cost}, setting to 0")
-            estimated_cost = 0
+        estimated_cost = raw_estimated or raw_budget
+        # Coerce to float where possible
+        if isinstance(estimated_cost, (int, float)):
+            est_val = float(estimated_cost)
+        elif isinstance(estimated_cost, str):
+            try:
+                est_val = float(estimated_cost.replace(",", ""))
+            except ValueError:
+                est_val = None
+        else:
+            est_val = None
+
+        # Check for invalid/negative values
+        if est_val is None or est_val < 0 or est_val == -1:
+            if estimated_cost is not None:
+                logger.info(f"💵 Filtering out invalid cost value: {estimated_cost}, setting to 0")
+            est_val = 0.0
+
+        estimated_cost = est_val
         currency = clean_string_field(extracted_data.get('currency')) or 'INR'
         timeline = clean_string_field(extracted_data.get('timeline'))
         vendor = clean_string_field(extracted_data.get('vendor') or extracted_data.get('vendor_name'))
