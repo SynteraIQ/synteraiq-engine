@@ -394,29 +394,36 @@ class ToolSelector:
         # Semantic queries like "highest budgeted project" should go to LLM
         # because they require understanding sorting/filtering logic
         patterns = [
-            # Standalone keywords and common typos (most flexible)
-            (r"^approvals?$", "list_approvals", {}),  # Show ALL approvals by default
-            (r"^proposals?$", "list_proposals", {}),
-            (r"^projects?$", "list_aop_projects", {}),
-            (r"^(?:pending|pendin)$", "list_approvals", {}),  # Show ALL pending, not just mine
+            # MOST SPECIFIC FIRST - "my" patterns must come before general patterns
 
-            # AOP projects (simple listing)
+            # My approvals (explicit user filter)
+            (r"\bmy\s+approvals?", "list_approvals", {"my_approvals": True}),
+
+            # Pending proposals (specific status)
+            (r"(?:show|list)\s+pending\s+proposals?", "list_proposals", {"status": "pending_approval"}),
+
+            # AOP projects (specific entity type)
             (r"(?:show|list|get|display)\s+(?:aop\s+)?projects?", "list_aop_projects", {}),
             (r"(?:show|list)\s+(?:all\s+)?projects?", "list_aop_projects", {}),
 
-            # Proposals
-            (r"(?:show|list|get)\s+(?:my\s+)?proposals?", "list_proposals", {}),
-            (r"(?:show|list)\s+pending\s+proposals?", "list_proposals", {"status": "pending_approval"}),
-
-            # Approvals - default to ALL unless "my" is specified
-            (r"\bmy\s+approvals?", "list_approvals", {"my_approvals": True}),  # Only set when "my" is mentioned
-            (r"(?:show|list|get)\s+approvals?", "list_approvals", {}),  # Default: ALL approvals
-            (r"(?:pending|pendin)\s+approvals?", "list_approvals", {}),  # Pending = ALL pending
+            # Approvals with verbs (general - show ALL by default)
+            (r"(?:show|list|get)\s+approvals?", "list_approvals", {}),
+            (r"(?:pending|pendin)\s+approvals?", "list_approvals", {}),
             (r"approvals?\s+(?:pending|pendin)", "list_approvals", {}),
 
-            # Budget summary
+            # Proposals with verbs (general)
+            (r"(?:show|list|get)\s+proposals?", "list_proposals", {}),
+
+            # Budget summary (specific)
             (r"(?:show|get)\s+budget\s+summary", "get_budget_summary", {}),
             (r"budget\s+overview", "get_budget_summary", {}),
+
+            # LEAST SPECIFIC LAST - standalone keywords
+            (r"^approvals?$", "list_approvals", {}),
+            (r"^proposals?$", "list_proposals", {}),
+            (r"^projects?$", "list_aop_projects", {}),
+            (r"^(?:pending|pendin)$", "list_approvals", {}),
+            (r"^budget$", "get_budget_summary", {}),
         ]
 
         import re
