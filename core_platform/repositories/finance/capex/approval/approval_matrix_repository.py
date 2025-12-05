@@ -123,15 +123,21 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         logger = logging.getLogger(__name__)
 
         # STEP 1: Filter by requires_cross_util FIRST (before category)
-        # If matrix specifies requires_cross_util, it must match proposal's cross-util status
-        if "requires_cross_util" in matrix_conditions:
-            expected_requires_cross = matrix_conditions["requires_cross_util"]
-            proposal_requires_cross = proposal_conditions.get("requires_cross_util", False)
-            if proposal_requires_cross != expected_requires_cross:
-                logger.info(f"  ❌ requires_cross_util: {proposal_requires_cross} != {expected_requires_cross} [FAST FAIL - CROSS-UTIL FILTER]")
-                return False
-            logger.info(f"  ✅ requires_cross_util: {proposal_requires_cross} == {expected_requires_cross} [CROSS-UTIL FILTER PASSED]")
-        # If matrix doesn't specify requires_cross_util, it matches both cross-util and regular proposals
+        # Default matrix's requires_cross_util to False if not specified (assume regular proposal matrices)
+        # This ensures regular budgeted matrices only match regular proposals, not cross-util
+        matrix_requires_cross = matrix_conditions.get("requires_cross_util", False)
+        proposal_requires_cross = proposal_conditions.get("requires_cross_util", False)
+
+        if proposal_requires_cross != matrix_requires_cross:
+            logger.info(
+                f"  ❌ requires_cross_util: proposal={proposal_requires_cross} != matrix={matrix_requires_cross} "
+                f"[FAST FAIL - CROSS-UTIL FILTER]"
+            )
+            return False
+        logger.info(
+            f"  ✅ requires_cross_util: proposal={proposal_requires_cross} == matrix={matrix_requires_cross} "
+            f"[CROSS-UTIL FILTER PASSED]"
+        )
 
         # STEP 2: Check category (after cross-util filter)
         if "category" in matrix_conditions:

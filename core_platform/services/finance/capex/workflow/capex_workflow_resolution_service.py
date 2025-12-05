@@ -375,12 +375,12 @@ class CapExWorkflowResolutionService:
                         "applies_to": level_data.get('applies_to'),
                         "conditional": bool(level_data.get('when') and level_data.get('when') != 'always'),
                         # Cross-util metadata for UI (Approve & Allocate dialog)
+                        # - SPG (strategic): Can ALWAYS edit allocations (regardless of workflow type)
                         # - Source HOD: Can edit allocations ONLY for INTERNAL cross-util
-                        # - SPG (strategic): Can ALWAYS edit allocations
                         # - Donor HODs: Can NEVER edit allocations
                         "can_edit_allocations": (
                             resolver == 'strategic' or
-                            (resolver == 'source' and cross_util_metadata.get('cross_util_type') == 'internal')
+                            (is_cross_util and resolver == 'source' and cross_util_metadata.get('cross_util_type') == 'internal')
                         ),
                         **cross_util_metadata  # Spread is_cross_util_step, cross_util_request_id, etc.
                     }
@@ -480,8 +480,9 @@ class CapExWorkflowResolutionService:
                             # CRITICAL: Add department_id for permission resolution (used for "source" and "donors" resolvers)
                             'department_id': str(proposal.department_id) if proposal.department_id else None,
                             # Cross-util metadata for UI (Approve & Allocate dialog)
-                            # 'source' and 'strategic' resolvers can edit allocations
-                            'can_edit_allocations': resolver in ('source', 'strategic'),
+                            # - SPG (strategic): Can ALWAYS edit allocations (regardless of workflow type)
+                            # - Source HOD: Can edit allocations ONLY for INTERNAL cross-util
+                            'can_edit_allocations': resolver == 'strategic' or (is_cross_util and resolver == 'source'),
                             **cross_util_metadata  # Spread is_cross_util_step, cross_util_request_id, etc.
                         }
                     )

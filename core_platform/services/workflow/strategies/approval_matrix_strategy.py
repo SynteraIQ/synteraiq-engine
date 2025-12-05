@@ -247,18 +247,20 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         template_metadata = template.metadata or {}
 
         # Determine if step allows allocation editing based on resolver and cross-util type
+        # - SPG (strategic): Can ALWAYS edit allocations (regardless of workflow type)
         # - Source HOD: Can edit allocations ONLY for INTERNAL cross-util (initiator already selected projects)
-        # - SPG (strategic): Can ALWAYS edit allocations (they select departments/projects)
         # - Donor HODs: Can NEVER edit allocations (they just approve/reject)
         can_edit = False
-        if resolver == 'source':
+        is_cross_util_step = template_metadata.get('is_cross_util_step', False)
+
+        if resolver == 'strategic':
+            # SPG can always edit allocations (regardless of cross-util or regular workflow)
+            can_edit = True
+        elif is_cross_util_step and resolver == 'source':
             # Source HOD can only edit allocations for INTERNAL cross-util
             # For EXTERNAL, they just approve the request (no allocations exist yet)
             request_type = template_metadata.get('cross_util_type') or template_metadata.get('request_type')
             can_edit = (request_type == 'internal')
-        elif resolver == 'strategic':
-            # SPG can always edit allocations (they select projects for external cross-util)
-            can_edit = True
 
         metadata = {
             'resolver': resolver,
