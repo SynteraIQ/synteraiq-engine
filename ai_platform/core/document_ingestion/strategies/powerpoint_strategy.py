@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from io import BytesIO
 from typing import Optional
 
@@ -12,6 +13,8 @@ except ImportError:
 from ..models import DocumentType, ExtractionMethod
 from .base import ExtractionResult, ExtractionStrategy
 
+logger = logging.getLogger(__name__)
+
 
 class PowerPointExtractionStrategy(ExtractionStrategy):
     def extract(self, file: UploadFile, content_bytes: bytes) -> Optional[ExtractionResult]:
@@ -19,25 +22,56 @@ class PowerPointExtractionStrategy(ExtractionStrategy):
         content_type = (file.content_type or "").lower()
 
         # Check if file is PowerPoint format
+        # Support both .pptx extension and various PowerPoint MIME types
         is_powerpoint = (
             filename.endswith(".pptx") or
-            "presentationml.presentation" in content_type
+            filename.endswith(".ppt") or
+            "presentationml" in content_type or
+            "ms-powerpoint" in content_type or
+            content_type == "application/vnd.ms-powerpoint" or
+            content_type == "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         )
 
         if not is_powerpoint:
+            logger.debug(
+                f"File {file.filename} not recognized as PowerPoint. "
+                f"Filename ends with .pptx: {filename.endswith('.pptx')}, "
+                f"Content type: {file.content_type}"
+            )
             return None
 
         if not content_bytes:
+            logger.warning(f"PowerPoint file {file.filename} has no content bytes")
             return None
 
         if Presentation is None:
-            # python-pptx not installed
-            return None
+            # python-pptx not installed - log error but still try to indicate it's PPTX
+            logger.error(
+                f"python-pptx library not installed. Cannot extract from {file.filename}. "
+                f"Please install: pip install python-pptx"
+            )
+            # Return a result indicating it's PPTX even if we can't extract
+            # This prevents "unsupported format" error
+            return ExtractionResult(
+                text=f"[PowerPoint file detected but python-pptx library not installed]",
+                extraction_method=ExtractionMethod.POWERPOINT_PARSER,
+                document_type=DocumentType.PPTX,
+            )
 
         # Extract text from all slides
         slide_texts = []
         try:
             presentation = Presentation(BytesIO(content_bytes))
+
+            # Check if presentation has any slides
+            if not presentation.slides:
+                logger.warning(f"PowerPoint file {file.filename} has no slides")
+                # Still return a result to indicate it's a supported format
+                return ExtractionResult(
+                    text="[Empty presentation - no slides found]",
+                    extraction_method=ExtractionMethod.POWERPOINT_PARSER,
+                    document_type=DocumentType.PPTX,
+                )
 
             for slide_idx, slide in enumerate(presentation.slides, start=1):
                 slide_content = []
@@ -91,12 +125,28 @@ class PowerPointExtractionStrategy(ExtractionStrategy):
                 if len(slide_content) > 1:  # More than just the slide header
                     slide_texts.append("\n".join(slide_content))
 
-        except Exception:
-            # If extraction fails, return None to allow fallback
-            return None
+        except Exception as e:
+            # Log the error for debugging
+            logger.error(
+                f"Failed to extract text from PowerPoint file {file.filename}: {e}",
+                exc_info=True
+            )
+            # If we recognized it as PPTX but extraction failed, still return a result
+            # to indicate it's a supported format (even if extraction failed)
+            return ExtractionResult(
+                text=f"[PowerPoint extraction failed: {str(e)}]",
+                extraction_method=ExtractionMethod.POWERPOINT_PARSER,
+                document_type=DocumentType.PPTX,
+            )
 
+        # If no text was extracted but file is valid PPTX, return minimal result
         if not slide_texts:
-            return None
+            logger.warning(f"PowerPoint file {file.filename} has no extractable text")
+            return ExtractionResult(
+                text="[PowerPoint file with no extractable text content]",
+                extraction_method=ExtractionMethod.POWERPOINT_PARSER,
+                document_type=DocumentType.PPTX,
+            )
 
         text_value = "\n\n".join(slide_texts)
         return ExtractionResult(

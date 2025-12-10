@@ -1,0 +1,12 @@
+{
+  "name": "synteraiq-mcp-bridge",
+  "version": "1.0.0",
+  "description": "WebSocket bridge for connecting Claude Desktop to SynteraIQ MCP Gateway",
+  "main": "mcp-websocket-bridge.js",
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "scripts": {
+    "bridge": "node mcp-websocket-bridge.js"
+  }
+}
