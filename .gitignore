@@ -421,7 +421,11 @@ Thumbs.db
 
 logs/
 
+# Ignore public static files directory, but allow public API routers
 public/
+!api_gateway/routers/public/
+!api_gateway/contracts/v1/public/
+!core_platform/services/public/
 tests/Capex FY26 - Master 05052025_Lacs.xlsx
 tests/Copy of Capex FY26 - Master 05052025_Lacs.xlsx
 tests/~$Copy of Capex FY26 - Master 05052025_Lacs.xlsx

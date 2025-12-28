@@ -116,6 +116,8 @@ from api_gateway.routers.workflow.signals import router as workflow_signals_rout
 # Other routers
 from api_gateway.routers.chat import router as chat_router
 from api_gateway.routers.health import router as health_router
+from api_gateway.routers.public.chat import router as public_chat_router
+from api_gateway.routers.public.assistant_chat import router as assistant_chat_router
 
 # Settings removed - reading directly from environment
 
@@ -533,6 +535,15 @@ for subdir in ["uploads", "storage", "assets"]:
 app.mount("/public", StaticFiles(directory=public_dir), name="public")
 logger.info("Static files mounted at /public")
 
+# Mount static widget files
+static_dir = Path(__file__).resolve().parent.parent / "public" / "static"
+if not static_dir.exists():
+    static_dir.mkdir(parents=True, exist_ok=True)
+    logger.info(f"Created {static_dir} directory for static files")
+
+app.mount("/static", StaticFiles(directory=static_dir), name="static")
+logger.info("Static widget files mounted at /static")
+
 # Import response models from contracts
 from api_gateway.contracts.v1.root import RootResponse, LegacyHealthResponse
 
@@ -643,6 +654,10 @@ app.include_router(microsoft_router, prefix=API_V1_STR, tags=["Connect IQ - Micr
 # Other routers
 # Analytics router removed - will implement insights properly later
 app.include_router(chat_router,       prefix=API_V1_STR, tags=["Chat"])
+
+# Public routers (no authentication required, rate-limited)
+app.include_router(public_chat_router, prefix=f"{API_V1_STR}/public", tags=["Public Chat"])
+app.include_router(assistant_chat_router, prefix=f"{API_V1_STR}", tags=["Assistant Chat"])
 
 
 # ----------------------------------------------------------------------------
