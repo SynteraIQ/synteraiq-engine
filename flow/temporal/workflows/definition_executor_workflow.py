@@ -885,9 +885,23 @@ class DefinitionExecutorWorkflow:
                             "actor_id": actor_id
                         }
                     )
+                    # Set started_at to decided_at for rejected steps - this is when execution actually began
+                    decided_at = None
+                    if decision_obj and hasattr(decision_obj, 'decided_at') and decision_obj.decided_at:
+                        decided_at = decision_obj.decided_at
+                        # Convert to naive datetime if needed
+                        if hasattr(decided_at, 'replace'):
+                            decided_at = decided_at.replace(tzinfo=None) if decided_at.tzinfo else decided_at
+                        else:
+                            # If it's a string, parse it
+                            from datetime import datetime
+                            if isinstance(decided_at, str):
+                                decided_at = datetime.fromisoformat(decided_at.replace('Z', '+00:00')).replace(tzinfo=None)
+
                     await self._update_step_status(
                         step_id=step.id,
                         status="rejected",
+                        started_at=decided_at if decided_at else step_end_time.replace(tzinfo=None),
                         completed_at=step_end_time.replace(tzinfo=None),
                         result={"decision": "rejected", "actor_id": actor_id}
                     )

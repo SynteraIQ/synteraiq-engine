@@ -165,13 +165,16 @@ async def execute_regular_step(
         )
 
     # Record step start in database
+    # For approval steps, record_step_started will skip setting started_at
+    # (it will be set when approval decision is made)
     step_started_result = await workflow.execute_activity(
         "record_step_started",
         args=[{
             "workflow_run_id": str(workflow_run_id),
             "step_id": step.id,
             "started_at": workflow.now().isoformat(),
-            "timeout_hours": step.timeout_seconds / 3600 if step.timeout_seconds else None
+            "timeout_hours": step.timeout_seconds / 3600 if step.timeout_seconds else None,
+            "step_type": step.type.value  # Pass step_type to help record_step_started identify approval steps
         }],
         task_queue=ACTIVITY_TASK_QUEUE,
         start_to_close_timeout=timedelta(seconds=30)

@@ -140,6 +140,17 @@ class StepRunMapper(BaseDisplayMapper):
             status_style = cls.get_status_style("waiting")
             normalized_status = "completed"  # retain completed for downstream logic
 
+        # Assigned On - when step became available
+        # For approval steps: Use created_at (when step became available, before decision is made)
+        # For automation steps: Use started_at if available (same time as execution start), otherwise created_at
+        is_approval_step = step_run.step_type == "approval"
+        if is_approval_step:
+            # Approval step: assigned_on = when step became available (created_at)
+            assigned_on_timestamp = step_run.created_at
+        else:
+            # Automation step: assigned_on = started_at (same time as execution start)
+            assigned_on_timestamp = step_run.started_at if hasattr(step_run, 'started_at') and step_run.started_at else step_run.created_at
+
         return {
             # Core fields
             'id': str(step_run.id),  # StepRun UUID (database primary key) - use this for API calls
@@ -183,8 +194,8 @@ class StepRunMapper(BaseDisplayMapper):
             'created_at': step_run.created_at.isoformat() if step_run.created_at else None,
             'updated_at': step_run.updated_at.isoformat() if step_run.updated_at else None,
 
-            # Assigned On - when step became available (for pending: created_at, for started: started_at)
-            'assigned_on': (step_run.started_at if hasattr(step_run, 'started_at') and step_run.started_at else step_run.created_at).isoformat() if step_run.created_at else None,
+            # Assigned On - when step became available
+            'assigned_on': assigned_on_timestamp.isoformat() if assigned_on_timestamp else None,
 
             # Timestamps - Display formatted (using cls to access inherited methods with timezone)
             'started_at_display': cls.format_display_date(step_run.started_at, format_style="us", account_timezone=account_timezone) if hasattr(step_run, 'started_at') and step_run.started_at else None,
@@ -193,8 +204,8 @@ class StepRunMapper(BaseDisplayMapper):
             'completed_at_relative': cls.format_relative_time(step_run.completed_at, account_timezone=account_timezone) if hasattr(step_run, 'completed_at') and step_run.completed_at else None,
             'created_at_display': cls.format_display_date(step_run.created_at, format_style="us", account_timezone=account_timezone) if step_run.created_at else None,
             'updated_at_display': cls.format_display_date(step_run.updated_at, format_style="us", account_timezone=account_timezone) if step_run.updated_at else None,
-            'assigned_on_display': cls.format_display_date((step_run.started_at if hasattr(step_run, 'started_at') and step_run.started_at else step_run.created_at), format_style="us", account_timezone=account_timezone) if step_run.created_at else None,
-            'assigned_on_relative': cls.format_relative_time((step_run.started_at if hasattr(step_run, 'started_at') and step_run.started_at else step_run.created_at), account_timezone=account_timezone) if step_run.created_at else None,
+            'assigned_on_display': cls.format_display_date(assigned_on_timestamp, format_style="us", account_timezone=account_timezone) if assigned_on_timestamp else None,
+            'assigned_on_relative': cls.format_relative_time(assigned_on_timestamp, account_timezone=account_timezone) if assigned_on_timestamp else None,
 
             # Permissions (computed based on current user and step assignment)
             'can_approve': can_approve,

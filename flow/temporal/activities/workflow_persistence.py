@@ -583,8 +583,17 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
             status_changed = new_status != previous_status
             existing_step_run.status = new_status
 
+            # For approval steps, don't set started_at here - it will be set when approval decision is made
+            # For automation steps, set started_at when processing begins
             if not existing_step_run.started_at:
-                existing_step_run.started_at = started_at
+                # Check if this is an approval step
+                is_approval_step = False
+                if step_config and hasattr(step_config, 'type'):
+                    is_approval_step = step_config.type == "approval"
+
+                if not is_approval_step:
+                    # Only set started_at for non-approval steps
+                    existing_step_run.started_at = started_at
 
             existing_step_run.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
