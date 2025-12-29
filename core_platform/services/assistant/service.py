@@ -24,6 +24,8 @@ except ImportError as e:
 
 from .retrieval.base import RetrievalAdapter, RetrievalChunk
 from .retrieval.google_file_search import GoogleFileSearchAdapter
+from .retrieval.rag_adapter import RAGRetrievalAdapter
+from .retrieval.rag_adapter import RAGRetrievalAdapter
 
 
 def _is_config_available() -> tuple[bool, Optional[Any]]:
@@ -138,13 +140,71 @@ class AssistantService:
         Initialize assistant service.
 
         Args:
-            retrieval_adapter: Retrieval adapter to use (defaults to GoogleFileSearchAdapter)
+            retrieval_adapter: Retrieval adapter to use. If None, selected based on environment variables:
+                - PINECONE_API_KEY set → RAG (Pinecone + OpenAI embeddings)
+                - GEMINI_API_KEY set (no PINECONE_API_KEY) → Google File Search
+                - Neither set → Auto-detect (tries RAG first, then Google File Search)
         """
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
 
-        # Use provided adapter or default to Google File Search
+        # Use provided adapter or select based on environment variables
         if retrieval_adapter is None:
-            retrieval_adapter = GoogleFileSearchAdapter()
+            import os
+
+            # Check environment variables to determine which adapter to use
+            pinecone_api_key = os.getenv("PINECONE_API_KEY")
+            gemini_api_key = os.getenv("GEMINI_API_KEY")
+
+            if pinecone_api_key:
+                # PINECONE_API_KEY is set - use RAG adapter
+                from .retrieval.rag_adapter import RAGRetrievalAdapter
+                rag_adapter = RAGRetrievalAdapter()
+
+                if rag_adapter.is_available():
+                    retrieval_adapter = rag_adapter
+                    self.logger.info(
+                        "Using RAG retrieval adapter (Pinecone + OpenAI embeddings)",
+                        extra={"selected_by": "PINECONE_API_KEY env var"}
+                    )
+                else:
+                    # RAG not available despite API key - log warning and fallback
+                    self.logger.warning(
+                        "PINECONE_API_KEY is set but RAG adapter is not available. "
+                        "Check PINECONE_ENVIRONMENT and OPENAI_API_KEY. Falling back to Google File Search.",
+                        extra={"pinecone_api_key_set": bool(pinecone_api_key)}
+                    )
+                    if gemini_api_key:
+                        retrieval_adapter = GoogleFileSearchAdapter()
+                        self.logger.info("Using Google File Search adapter (fallback)")
+                    else:
+                        # No adapters available
+                        retrieval_adapter = GoogleFileSearchAdapter()  # Will fail gracefully if not configured
+                        self.logger.warning("No retrieval adapters available - Google File Search may not work")
+            elif gemini_api_key:
+                # GEMINI_API_KEY is set but no PINECONE_API_KEY - use Google File Search
+                retrieval_adapter = GoogleFileSearchAdapter()
+                self.logger.info(
+                    "Using Google File Search adapter",
+                    extra={"selected_by": "GEMINI_API_KEY env var (PINECONE_API_KEY not set)"}
+                )
+            else:
+                # Neither API key is set - try RAG first (might have other config), then Google
+                from .retrieval.rag_adapter import RAGRetrievalAdapter
+                rag_adapter = RAGRetrievalAdapter()
+
+                if rag_adapter.is_available():
+                    retrieval_adapter = rag_adapter
+                    self.logger.info(
+                        "Using RAG retrieval adapter (auto-detected, no env vars set)",
+                        extra={"selected_by": "auto-detection"}
+                    )
+                else:
+                    retrieval_adapter = GoogleFileSearchAdapter()
+                    self.logger.warning(
+                        "No PINECONE_API_KEY or GEMINI_API_KEY set. "
+                        "Trying Google File Search adapter (may not work without GEMINI_API_KEY)",
+                        extra={"selected_by": "fallback"}
+                    )
 
         self.retrieval_adapter = retrieval_adapter
         self._gemini_client = None
@@ -251,12 +311,20 @@ class AssistantService:
                         query=message,
                         max_results=10
                     )
-                    # Format chunks as citations
-                    citations = _format_citations(retrieval_result.chunks)
+                    # Format chunks as citations (filter out corrupted chunks)
+                    valid_chunks = [
+                        chunk for chunk in retrieval_result.chunks
+                        if chunk.snippet and len(chunk.snippet.strip()) > 10
+                        and not (chunk.snippet.count('0') > len(chunk.snippet) * 0.5)  # Filter out mostly zeros
+                    ]
+                    citations = _format_citations(valid_chunks)
                     self.logger.debug(
-                        f"Retrieved {len(retrieval_result.chunks)} chunks",
+                        f"Retrieved {len(retrieval_result.chunks)} chunks, {len(valid_chunks)} valid after filtering",
                         extra={"trace_id": trace_id, "query": message[:50]}
                     )
+                    # Update retrieval_result with filtered chunks
+                    if len(valid_chunks) < len(retrieval_result.chunks):
+                        retrieval_result.chunks = valid_chunks
                 except Exception as e:
                     self.logger.warning(
                         f"Retrieval failed: {e}",
@@ -266,7 +334,28 @@ class AssistantService:
                     # Continue without retrieval - will generate response without KB context
 
             # Step 2: Generate grounded response
-            if self._gemini_client:
+            # If using RAG adapter, prefer LLM gateway (OpenAI/Claude) over Gemini
+            # If using Google File Search, use Gemini (it has built-in File Search integration)
+            use_llm_gateway = (
+                isinstance(self.retrieval_adapter, RAGRetrievalAdapter)
+                and retrieval_result
+                and len(retrieval_result.chunks) > 0
+            )
+
+            if use_llm_gateway:
+                # Use LLM gateway when RAG provides context (more flexible, can use OpenAI/Claude)
+                self.logger.debug(
+                    "Using LLM gateway for response generation (RAG context available)",
+                    extra={"trace_id": trace_id, "chunks_count": len(retrieval_result.chunks)}
+                )
+                response_text = await self._fallback_to_llm_gateway(
+                    message=message,
+                    conversation_history=conversation_history,
+                    retrieval_result=retrieval_result,
+                    trace_id=trace_id
+                )
+            elif self._gemini_client:
+                # Use Gemini when using Google File Search or when RAG has no results
                 response_text = await self._generate_grounded_response(
                     message=message,
                     conversation_history=conversation_history,
@@ -369,10 +458,16 @@ class AssistantService:
             "max_output_tokens": 1000,
         }
 
+        # Import gemini_config at method level (needed for both File Search and fallback paths)
+        try:
+            from api_gateway.config import gemini_config
+        except (ImportError, ValueError) as e:
+            self.logger.warning(f"Gemini config not available: {e}")
+            gemini_config = None
+
         try:
             # Use new google.genai package with File Search support
-            if isinstance(self.retrieval_adapter, GoogleFileSearchAdapter):
-                from api_gateway.config import gemini_config
+            if isinstance(self.retrieval_adapter, GoogleFileSearchAdapter) and gemini_config:
 
                 if gemini_config.file_search_store_name:
                     # Resolve store name using the retrieval adapter's method
@@ -530,6 +625,7 @@ class AssistantService:
                         return await self._fallback_to_llm_gateway(
                             message=message,
                             conversation_history=conversation_history,
+                            retrieval_result=retrieval_result,
                             trace_id=trace_id
                         )
 
@@ -550,7 +646,21 @@ class AssistantService:
 
                     return reply_text
 
-            # Fallback: Use SDK without File Search (for non-File Search adapters)
+            # Fallback: Use SDK without File Search (for non-File Search adapters or when File Search not configured)
+            # Only proceed if we have Gemini client and config
+            if not self._gemini_client or not gemini_config:
+                # No Gemini available - fallback to LLM gateway
+                self.logger.warning(
+                    "Gemini client or config not available, falling back to LLM gateway",
+                    extra={"trace_id": trace_id}
+                )
+                return await self._fallback_to_llm_gateway(
+                    message=message,
+                    conversation_history=conversation_history,
+                    retrieval_result=retrieval_result,
+                    trace_id=trace_id
+                )
+
             # Build contents from conversation history
             contents = []
             for msg in chat_history[-5:]:  # Last 5 messages for context
@@ -570,18 +680,117 @@ class AssistantService:
             model_name = gemini_config.gemini_model.replace('models/', '') if gemini_config.gemini_model.startswith('models/') else gemini_config.gemini_model
 
             # Generate response using new SDK
-            response = await asyncio.to_thread(
-                self._gemini_client.models.generate_content,
-                model=model_name,
-                contents=contents,
-                config=genai.types.GenerateContentConfig(
-                    temperature=generation_config.get("temperature", 0.7),
-                    top_p=generation_config.get("top_p", 0.95),
-                    top_k=generation_config.get("top_k", 40),
-                    max_output_tokens=generation_config.get("max_output_tokens", 1000),
-                ),
-                system_instruction=BEEZOPS_SYSTEM_PROMPT
-            )
+            # Note: System instruction is already included in chat_history (lines 357-364)
+            # but we're only taking last 5 messages, so we need to prepend it
+            # Build full contents with system instruction first
+            system_contents = [
+                {
+                    "role": "user",
+                    "parts": [{"text": BEEZOPS_SYSTEM_PROMPT}]
+                },
+                {
+                    "role": "model",
+                    "parts": [{"text": "Understood. I will answer questions using only the provided knowledge base context."}]
+                }
+            ]
+
+            # Combine system instruction with conversation contents
+            full_contents = system_contents + contents
+
+            # Use REST API directly to avoid SDK retry mechanism issues with threading
+            # This is more reliable than using the SDK's generate_content from a thread executor
+            import httpx
+
+            api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            headers = {
+                "Content-Type": "application/json",
+                "x-goog-api-key": gemini_config.gemini_api_key
+            }
+
+            payload = {
+                "contents": full_contents,
+                "generationConfig": {
+                    "temperature": generation_config.get("temperature", 0.7),
+                    "topP": generation_config.get("top_p", 0.95),
+                    "topK": generation_config.get("top_k", 40),
+                    "maxOutputTokens": generation_config.get("max_output_tokens", 1000),
+                }
+            }
+
+            # Retry logic with exponential backoff
+            max_retries = 3
+            base_delay = 1.0
+            last_error = None
+
+            for attempt in range(max_retries):
+                async with httpx.AsyncClient(timeout=30.0) as http_client:
+                    try:
+                        response_obj = await http_client.post(
+                            api_url,
+                            headers=headers,
+                            json=payload
+                        )
+                        response_obj.raise_for_status()
+                        response_data = response_obj.json()
+                        break  # Success
+                    except httpx.HTTPStatusError as e:
+                        if e.response.status_code == 429:  # Rate limit
+                            if attempt < max_retries - 1:
+                                delay = base_delay * (2 ** attempt) + random.uniform(0, 1)
+                                self.logger.warning(
+                                    f"Gemini API rate limit (attempt {attempt + 1}/{max_retries}), retrying in {delay:.1f}s",
+                                    extra={"trace_id": trace_id}
+                                )
+                                await asyncio.sleep(delay)
+                                last_error = e
+                                continue
+                        # Non-retryable error or max retries reached
+                        self.logger.error(
+                            f"Gemini API error: {e.response.status_code} - {e.response.text}",
+                            extra={"trace_id": trace_id}
+                        )
+                        raise
+                    except (httpx.TimeoutException, httpx.ConnectError) as e:
+                        if attempt < max_retries - 1:
+                            delay = base_delay * (2 ** attempt)
+                            self.logger.warning(
+                                f"Gemini API timeout/connection error (attempt {attempt + 1}/{max_retries}), retrying in {delay:.1f}s",
+                                extra={"trace_id": trace_id}
+                            )
+                            await asyncio.sleep(delay)
+                            last_error = e
+                            continue
+                        raise
+                    except Exception as e:
+                        self.logger.error(f"Unexpected error calling Gemini API: {e}", exc_info=True, extra={"trace_id": trace_id})
+                        raise
+            else:
+                # All retries exhausted
+                if last_error:
+                    raise last_error
+                raise Exception("Failed to call Gemini API after retries")
+
+            # Parse response
+            if "candidates" in response_data and len(response_data["candidates"]) > 0:
+                candidate = response_data["candidates"][0]
+                if "content" in candidate and "parts" in candidate["content"]:
+                    parts = candidate["content"]["parts"]
+                    if parts and len(parts) > 0 and "text" in parts[0]:
+                        reply_text = parts[0]["text"].strip()
+                    else:
+                        reply_text = "I'm sorry, I couldn't generate a response."
+                else:
+                    reply_text = "I'm sorry, I couldn't generate a response."
+            else:
+                reply_text = "I'm sorry, I couldn't generate a response."
+
+            # Create a simple response object for compatibility
+            class SimpleResponse:
+                def __init__(self, text):
+                    self.text = text
+                    self.candidates = []
+
+            response = SimpleResponse(reply_text)
 
             # Extract text from response
             if hasattr(response, 'text') and response.text:
@@ -623,14 +832,17 @@ class AssistantService:
         self,
         message: str,
         conversation_history: List[Dict[str, str]],
+        retrieval_result: Optional[Any] = None,
         trace_id: Optional[str] = None
     ) -> str:
         """
-        Fallback to LLM gateway when Gemini API fails.
+        Use LLM gateway for response generation (OpenAI/Claude/etc).
+        Can be used as primary method when RAG provides context, or as fallback when Gemini fails.
 
         Args:
             message: User message
             conversation_history: Conversation history
+            retrieval_result: Optional retrieval result with RAG context
             trace_id: Optional trace ID
 
         Returns:
@@ -642,12 +854,26 @@ class AssistantService:
             # Create LLM client
             llm_client = LLMClient()
 
-            # Build prompt from conversation history
+            # Build prompt with RAG context if available
             prompt_parts = [BEEZOPS_SYSTEM_PROMPT]
+
+            # Add RAG context if available
+            if retrieval_result and retrieval_result.chunks:
+                prompt_parts.append("\n## Knowledge Base Context:")
+                for i, chunk in enumerate(retrieval_result.chunks[:5], 1):  # Top 5 chunks
+                    prompt_parts.append(f"\n[Source {i}: {chunk.title}]")
+                    prompt_parts.append(chunk.snippet[:300])  # Limit snippet length
+                prompt_parts.append("\n## Instructions:")
+                prompt_parts.append("Use the knowledge base context above to answer the user's question.")
+                prompt_parts.append("If the context doesn't contain the answer, use your general knowledge about BeezOps.")
+
+            # Add conversation history
+            prompt_parts.append("\n## Conversation History:")
             for msg in conversation_history[-5:]:
                 role_label = "User" if msg["role"] == "user" else "Assistant"
                 prompt_parts.append(f"{role_label}: {msg['content']}")
-            prompt_parts.append(f"User: {message}")
+
+            prompt_parts.append(f"\nUser: {message}")
             prompt_parts.append("Assistant:")
 
             request = LLMExecutorRequest(
