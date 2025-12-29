@@ -8,6 +8,7 @@ Uses pluggable retrieval adapters for knowledge base grounding.
 import logging
 import asyncio
 import uuid
+import random
 from typing import Dict, Any, Optional, List, Tuple
 from datetime import datetime, timezone
 
@@ -419,99 +420,127 @@ class AssistantService:
                         }
                     }
 
-                    async with httpx.AsyncClient() as http_client:
-                        response_obj = await http_client.post(
-                            f"{api_url}?key={gemini_config.gemini_api_key}",
-                            headers={"Content-Type": "application/json"},
-                            json=payload,
-                            timeout=60.0
-                        )
+                    # Retry logic with exponential backoff for rate limits
+                    max_retries = 3
+                    base_delay = 1.0  # Start with 1 second
+                    last_error = None
+                    response_data = None
+                    response_obj = None
 
-                        if response_obj.status_code != 200:
-                            error_text = response_obj.text
-                            self.logger.error(
-                                f"Gemini API error in response generation: {response_obj.status_code} - {error_text}",
-                                extra={
-                                    "status_code": response_obj.status_code,
-                                    "store_name": resolved_store_name,
-                                    "model": model_name,
-                                    "trace_id": trace_id
-                                }
-                            )
-                            # Try to parse error message
+                    for attempt in range(max_retries):
+                        async with httpx.AsyncClient() as http_client:
                             try:
-                                error_data = response_obj.json()
-                                error_obj = error_data.get("error", {})
-                                error_message = error_obj.get("message", error_text)
-                                status = error_obj.get("status", "")
+                                response_obj = await http_client.post(
+                                    f"{api_url}?key={gemini_config.gemini_api_key}",
+                                    headers={"Content-Type": "application/json"},
+                                    json=payload,
+                                    timeout=60.0
+                                )
 
-                                # Handle rate limit errors (429) gracefully
-                                if response_obj.status_code == 429 or status == "RESOURCE_EXHAUSTED":
+                                if response_obj.status_code == 200:
+                                    # Success - parse and break out of retry loop
+                                    response_data = response_obj.json()
+                                    break
+
+                                # Handle errors
+                                error_text = response_obj.text
+                                error_data = None
+                                error_message = error_text
+                                status = ""
+
+                                try:
+                                    error_data = response_obj.json()
+                                    error_obj = error_data.get("error", {})
+                                    error_message = error_obj.get("message", error_text)
+                                    status = error_obj.get("status", "")
+                                except:
+                                    pass
+
+                                # Check if it's a rate limit error
+                                is_rate_limit = response_obj.status_code == 429 or status == "RESOURCE_EXHAUSTED"
+
+                                if is_rate_limit and attempt < max_retries - 1:
                                     # Extract retry delay if available
                                     retry_delay = None
-                                    details = error_obj.get("details", [])
-                                    for detail in details:
-                                        if detail.get("@type") == "type.googleapis.com/google.rpc.RetryInfo":
-                                            retry_info = detail.get("retryDelay", "")
-                                            if retry_info:
-                                                try:
-                                                    retry_delay = int(float(retry_info.replace("s", "")))
-                                                except:
-                                                    pass
+                                    if error_data:
+                                        details = error_data.get("error", {}).get("details", [])
+                                        for detail in details:
+                                            if detail.get("@type") == "type.googleapis.com/google.rpc.RetryInfo":
+                                                retry_info = detail.get("retryDelay", "")
+                                                if retry_info:
+                                                    try:
+                                                        retry_delay = int(float(retry_info.replace("s", "")))
+                                                    except:
+                                                        pass
+
+                                    # Use provided retry delay or exponential backoff
+                                    delay = retry_delay if retry_delay else (base_delay * (2 ** attempt) + random.uniform(0, 1))
 
                                     self.logger.warning(
-                                        f"Gemini API rate limit exceeded for response generation",
+                                        f"Gemini API rate limit exceeded (attempt {attempt + 1}/{max_retries}), retrying in {delay:.1f}s",
                                         extra={
-                                            "retry_delay_seconds": retry_delay,
+                                            "retry_delay_seconds": delay,
+                                            "attempt": attempt + 1,
+                                            "max_retries": max_retries,
                                             "model": model_name,
                                             "trace_id": trace_id
                                         }
                                     )
 
-                                    # Return a user-friendly message instead of crashing
-                                    user_message = (
-                                        "I'm currently experiencing high demand. "
-                                        "Please try again in a moment, or use the chat mode for now."
+                                    await asyncio.sleep(delay)
+                                    last_error = None
+                                    continue
+
+                                # Non-retryable error or max retries reached
+                                last_error = ValueError(f"Gemini API error: {error_message}")
+                                if not is_rate_limit:
+                                    # Non-rate-limit error - don't retry
+                                    break
+
+                            except httpx.TimeoutException as e:
+                                last_error = ValueError(f"Gemini API timeout: {str(e)}")
+                                if attempt < max_retries - 1:
+                                    delay = base_delay * (2 ** attempt)
+                                    self.logger.warning(
+                                        f"Gemini API timeout (attempt {attempt + 1}/{max_retries}), retrying in {delay:.1f}s",
+                                        extra={"attempt": attempt + 1, "trace_id": trace_id}
                                     )
-                                    if retry_delay:
-                                        user_message += f" (Please wait about {retry_delay} seconds)"
+                                    await asyncio.sleep(delay)
+                                    continue
+                                break
+                            except Exception as e:
+                                last_error = ValueError(f"Gemini API request failed: {str(e)}")
+                                if attempt < max_retries - 1:
+                                    delay = base_delay * (2 ** attempt)
+                                    await asyncio.sleep(delay)
+                                    continue
+                                break
 
-                                    return user_message
+                    # Check if we have a successful response
+                    if response_data is None:
+                        # All retries exhausted or non-retryable error - fallback to LLM gateway
+                        self.logger.warning(
+                            f"Gemini API failed after {max_retries} attempts, falling back to LLM gateway",
+                            extra={
+                                "model": model_name,
+                                "trace_id": trace_id,
+                                "last_error": str(last_error) if last_error else "Unknown"
+                            }
+                        )
+                        return await self._fallback_to_llm_gateway(
+                            message=message,
+                            conversation_history=conversation_history,
+                            trace_id=trace_id
+                        )
 
-                                raise ValueError(f"Gemini API error: {error_message}")
-                            except ValueError:
-                                raise
-                            except:
-                                raise ValueError(f"Gemini API error: {response_obj.status_code} - {error_text}")
-
-                        response_data = response_obj.json()
-
-                        # Extract text from response
-                        if "candidates" in response_data and len(response_data["candidates"]) > 0:
-                            candidate = response_data["candidates"][0]
-                            if "content" in candidate and "parts" in candidate["content"]:
-                                parts = candidate["content"]["parts"]
-                                if parts and "text" in parts[0]:
-                                    reply_text = parts[0]["text"].strip()
-                                else:
-                                    reply_text = "I'm sorry, I couldn't generate a response."
-                            else:
-                                reply_text = "I'm sorry, I couldn't generate a response."
-                        else:
-                            reply_text = "I'm sorry, I couldn't generate a response."
-
-                    response = type('Response', (), {'text': reply_text, 'candidates': response_data.get('candidates', [])})()
-
+                    # Process successful response
                     # Extract text from response
-                    if hasattr(response, 'text') and response.text:
-                        reply_text = response.text.strip()
-                    elif hasattr(response, 'candidates') and response.candidates:
-                        # Extract from candidates
-                        candidate = response.candidates[0]
-                        if hasattr(candidate, 'content') and hasattr(candidate.content, 'parts'):
-                            parts = candidate.content.parts
-                            if parts and hasattr(parts[0], 'text'):
-                                reply_text = parts[0].text.strip()
+                    if "candidates" in response_data and len(response_data["candidates"]) > 0:
+                        candidate = response_data["candidates"][0]
+                        if "content" in candidate and "parts" in candidate["content"]:
+                            parts = candidate["content"]["parts"]
+                            if parts and "text" in parts[0]:
+                                reply_text = parts[0]["text"].strip()
                             else:
                                 reply_text = "I'm sorry, I couldn't generate a response."
                         else:
@@ -588,5 +617,92 @@ class AssistantService:
             return (
                 "I'm sorry, but I encountered an error while processing your question. "
                 "Please try again or contact support for assistance."
+            )
+
+    async def _fallback_to_llm_gateway(
+        self,
+        message: str,
+        conversation_history: List[Dict[str, str]],
+        trace_id: Optional[str] = None
+    ) -> str:
+        """
+        Fallback to LLM gateway when Gemini API fails.
+
+        Args:
+            message: User message
+            conversation_history: Conversation history
+            trace_id: Optional trace ID
+
+        Returns:
+            Generated response text
+        """
+        try:
+            from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
+
+            # Create LLM client
+            llm_client = LLMClient()
+
+            # Build prompt from conversation history
+            prompt_parts = [BEEZOPS_SYSTEM_PROMPT]
+            for msg in conversation_history[-5:]:
+                role_label = "User" if msg["role"] == "user" else "Assistant"
+                prompt_parts.append(f"{role_label}: {msg['content']}")
+            prompt_parts.append(f"User: {message}")
+            prompt_parts.append("Assistant:")
+
+            request = LLMExecutorRequest(
+                task_type="conversation",
+                prompt="\n\n".join(prompt_parts),
+                context={
+                    "temperature": 0.7,
+                    "max_tokens": 1000
+                },
+                cache_enabled=False
+            )
+
+            # Execute via LLM gateway
+            result = await llm_client.execute(request)
+
+            if result.get("success") and result.get("content"):
+                response_text = result["content"].strip()
+                self.logger.info(
+                    "Successfully used LLM gateway fallback",
+                    extra={
+                        "trace_id": trace_id,
+                        "provider": result.get("provider", "unknown"),
+                        "model": result.get("model", "unknown")
+                    }
+                )
+                return response_text
+            else:
+                error_msg = result.get("error", "Unknown LLM gateway error")
+                self.logger.error(
+                    f"LLM gateway fallback failed: {error_msg}",
+                    extra={"trace_id": trace_id}
+                )
+                return (
+                    "I'm sorry, but I'm experiencing technical difficulties. "
+                    "Please try again in a moment or contact support for assistance."
+                )
+
+        except ImportError:
+            self.logger.error(
+                "LLM gateway not available for fallback",
+                extra={"trace_id": trace_id},
+                exc_info=True
+            )
+            return (
+                "I'm sorry, but I'm experiencing technical difficulties. "
+                "Please try again in a moment or contact support for assistance."
+            )
+        except Exception as e:
+            self.logger.error(
+                f"LLM gateway fallback error: {e}",
+                extra={"trace_id": trace_id},
+                exc_info=True
+            )
+            return (
+                "I'm sorry, but I'm experiencing technical difficulties. "
+                "Please try again in a moment or contact support for assistance."
             )
 
