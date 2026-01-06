@@ -114,26 +114,22 @@ async def get_current_user(
                 first_result = result.first()
                 workspace_id = first_result[0] if first_result else None
 
-                # If no membership, check if user is account admin and get default workspace
+                # If no membership, get the default/only workspace for the account (ChatGPT-style: one workspace per account)
                 if not workspace_id:
-                    roles = payload.get("roles", [])
-                    is_account_admin = any(role in ['account-admin', 'super-admin'] for role in roles)
+                    # Get the default workspace for the account (usually the first/oldest, or the only one)
+                    stmt = select(Workspace.id).where(
+                        Workspace.account_id == account_id
+                    ).order_by(Workspace.created_at).limit(1)
 
-                    if is_account_admin:
-                        # Get the default workspace for the account (usually the first/oldest)
-                        stmt = select(Workspace.id).where(
-                            Workspace.account_id == account_id
-                        ).order_by(Workspace.created_at).limit(1)
+                    result = await session.execute(stmt)
+                    first_result = result.first()
+                    workspace_id = first_result[0] if first_result else None
 
-                        result = await session.execute(stmt)
-                        first_result = result.first()
-                        workspace_id = first_result[0] if first_result else None
-
-                        # Log warning if account has no workspaces
-                        if not workspace_id:
-                            from core_platform.utils.logging import get_logger
-                            logger = get_logger(__name__)
-                            logger.warning(f"Account {account_id} has no workspaces. Consider creating a default workspace during account setup.")
+                    # Log warning if account has no workspaces
+                    if not workspace_id:
+                        from core_platform.utils.logging import get_logger
+                        logger = get_logger(__name__)
+                        logger.warning(f"Account {account_id} has no workspaces. Consider creating a default workspace during account setup.")
 
             except Exception as e:
                 # If workspace lookup fails, continue without workspace_id

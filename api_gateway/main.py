@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -112,6 +112,9 @@ from api_gateway.routers.workflow.react_flow import router as react_flow_router
 from api_gateway.routers.workflow.builder import router as workflow_builder_router
 # from api_gateway.routers.workflow.approvals import router as workflow_approvals_router  # REMOVED - redundant
 from api_gateway.routers.workflow.signals import router as workflow_signals_router
+
+# Apps routers
+from api_gateway.routers.apps import workspace_apps_router
 
 # Other routers
 from api_gateway.routers.chat import router as chat_router
@@ -363,7 +366,7 @@ approvals, budgets, and workflows.
 # IMPORTANT: Order matters! Middleware is processed in reverse order of addition
 # ----------------------------------------------------------------------------
 
-# 0. ASGI ERROR HANDLING - Catch client disconnection errors
+# 1. ASGI ERROR HANDLING - Catch client disconnection errors
 @app.middleware("http")
 async def handle_asgi_errors(request: Request, call_next):
     """Handle ASGI protocol errors gracefully."""
@@ -383,7 +386,7 @@ async def handle_asgi_errors(request: Request, call_next):
         # Re-raise other exceptions
         raise
 
-# 1. SECURITY HEADERS - Applied first (outermost layer) to ensure all responses have them
+# 2. SECURITY HEADERS - Applied first (outermost layer) to ensure all responses have them
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     """Add security headers to all responses."""
@@ -416,7 +419,7 @@ async def security_headers(request: Request, call_next):
 
     return response
 
-# 2. REQUEST SIZE LIMITING
+# 3. REQUEST SIZE LIMITING
 @app.middleware("http")
 async def limit_request_size(request: Request, call_next):
     """Limit request body size to prevent abuse."""
@@ -499,7 +502,7 @@ enable_cors = os.getenv("ENABLE_CORS", "false").lower() == "true"
 
 if enable_cors:
     # Development CORS settings
-    allowed_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:3001").split(",")
+    allowed_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3002").split(",")
 
     app.add_middleware(
         CORSMiddleware,
@@ -512,6 +515,24 @@ if enable_cors:
     logger.warning("⚠️  CORS middleware enabled - should only be used for local development")
 else:
     logger.info("✅ CORS handling delegated to nginx/proxy layer (production mode)")
+
+    # Handle OPTIONS preflight requests when CORS middleware is disabled
+    # This must be registered LAST so it executes FIRST (outermost middleware)
+    @app.middleware("http")
+    async def handle_options_requests(request: Request, call_next):
+        """Handle OPTIONS preflight requests before they reach route handlers.
+
+        This middleware handles CORS preflight OPTIONS requests when CORS middleware
+        is disabled (production mode where proxy handles CORS). It prevents OPTIONS
+        requests from triggering authentication dependencies.
+        """
+        if request.method == "OPTIONS":
+            # Return 204 No Content for OPTIONS requests
+            # This allows the proxy/nginx layer to handle CORS headers
+            return Response(status_code=204)
+
+        response = await call_next(request)
+        return response
 
 
 # ----------------------------------------------------------------------------
@@ -650,6 +671,9 @@ app.include_router(workflow_signals_router,    prefix=API_V1_STR, tags=["Workflo
 from api_gateway.routers.connect import integrations_router, microsoft_router
 app.include_router(integrations_router, prefix=API_V1_STR, tags=["Connect IQ"])
 app.include_router(microsoft_router, prefix=API_V1_STR, tags=["Connect IQ - Microsoft 365"])
+
+# Apps routers (ChatGPT-style workspace apps)
+app.include_router(workspace_apps_router, prefix=API_V1_STR, tags=["Workspace Apps"])
 
 # Other routers
 # Analytics router removed - will implement insights properly later

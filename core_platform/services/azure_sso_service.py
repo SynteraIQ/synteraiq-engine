@@ -135,7 +135,7 @@ class AzureSSOConfig:
                 details={"error_type": "http_error", "status_code": e.response.status_code, "service": "azure_jwks"}
             )
         except Exception as e:
-            logger.error(f"Unexpected error while fetching Azure JWKS keys: {str(e)}", exc_info=True)   
+            logger.error(f"Unexpected error while fetching Azure JWKS keys: {str(e)}", exc_info=True)
             if self._jwks_cache:
                 logger.warning("Using expired JWKS cache due to unexpected error")
                 return self._jwks_cache
@@ -577,30 +577,52 @@ class AzureSSOService(BaseService):
             # If not, run account setup to assign Account Admin role
             logger.info(f"[SSO] Checking if existing user {email} has roles assigned")
 
-            user_role_count_stmt = select(func.count()).select_from(UserRole).where(
-                UserRole.user_id == user.id,
-                UserRole.account_id == user.account_id
-            )
-            role_count_result = await session.execute(user_role_count_stmt)
-            user_role_count = role_count_result.scalar() or 0
+            # Get user's account via membership
+            memberships = await self._account_membership_repo.list_accounts_for_user(user.id)
+            if not memberships:
+                logger.error(f"[SSO] User {email} has no account memberships!")
+                return user
+            else:
+                user_account_id = memberships[0].account_id
 
-            logger.info(f"[SSO] User {email} has {user_role_count} roles assigned")
+                user_role_count_stmt = select(func.count()).select_from(UserRole).where(
+                    UserRole.user_id == user.id,
+                    UserRole.account_id == user_account_id
+                )
+                role_count_result = await session.execute(user_role_count_stmt)
+                user_role_count = role_count_result.scalar() or 0
 
-            if user_role_count == 0:
-                # User has no roles - run account setup
-                logger.warning(f"[SSO] Existing user {email} has NO roles - running account setup")
+                logger.info(f"[SSO] User {email} has {user_role_count} roles assigned")
 
+                if user_role_count == 0:
+                    # User has no roles - run account setup
+                    logger.warning(f"[SSO] Existing user {email} has NO roles - running account setup")
+
+                    try:
+                        # Get account entity for slug
+                        account = await self._account_repo.get_by_id(user_account_id)
+
+                        await self._account_service.complete_account_setup(
+                            account_id=user_account_id,
+                            user_id=user.id,
+                            company_name=account.name if account else email.split("@")[1],
+                            slug=account.slug if account else email.split("@")[1].replace(".", "-")
+                        )
+                        logger.info(f"[SSO] ✅ Account setup completed for existing user {email}")
+                    except Exception as setup_error:
+                        logger.error(f"[SSO] ❌ Failed to run account setup: {setup_error}", exc_info=True)
+                        # Continue anyway - user can be assigned roles manually
+
+                # Ensure playbooks are seeded for existing users (OAuth signin)
+                # Since seeding is idempotent, safe to call on every signin
                 try:
-                    await self._account_service.complete_account_setup(
-                        account_id=user.account_id,
-                        user_id=user.id,
-                        company_name=user.account.name if user.account else email.split("@")[1],
-                        slug=user.account.slug if user.account else email.split("@")[1].replace(".", "-")
+                    await self._account_service.ensure_playbooks_seeded(
+                        account_id=user_account_id,
+                        user_id=user.id
                     )
-                    logger.info(f"[SSO] ✅ Account setup completed for existing user {email}")
-                except Exception as setup_error:
-                    logger.error(f"[SSO] ❌ Failed to run account setup: {setup_error}", exc_info=True)
-                    # Continue anyway - user can be assigned roles manually
+                except Exception as e:
+                    logger.warning(f"Failed to seed playbooks for existing user {email}: {e}")
+                    # Continue - authentication succeeds even if seeding fails
 
             return user
 
@@ -637,7 +659,8 @@ class AzureSSOService(BaseService):
                     first_name=user_details.get("first_name"),
                     last_name=user_details.get("last_name"),
                     user_settings=sso_settings,  # Pass Azure SSO metadata
-                    is_sso=True  # SSO flow - allow existing users
+                    is_sso=True,  # SSO flow - allow existing users
+                    auto_seed_playbooks=True  # Auto-seed playbooks for OAuth signups
                 )
 
                 logger.info(f"[SSO] Account and user created via AccountService")
@@ -774,7 +797,7 @@ class AzureSSOService(BaseService):
                 logger.info("Microsoft 365 provider not found. Auto-seeding during Azure SSO signup...")
 
                 # Automatically seed the Microsoft 365 provider
-                from scripts.connect_iq.seed_microsoft_provider import ensure_microsoft_provider_exists
+                from core_platform.services.connect_iq.core.provider_utils import ensure_microsoft_provider_exists
                 provider = await ensure_microsoft_provider_exists(self.session)
 
                 logger.info(f"✅ Microsoft 365 provider auto-created (ID: {provider.id}) during Azure SSO signup")

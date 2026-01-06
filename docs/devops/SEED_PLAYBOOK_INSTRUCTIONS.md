@@ -1,13 +1,28 @@
-# How to Seed CapExIQ Playbook - Step by Step
+# How to Seed Playbooks - Step by Step
 
-**Date:** October 27, 2025
+**Date:** January 2025
 **Status:** Ready to Execute ✅
 
 ---
 
 ## 🎯 Objective
 
-Seed the native "CapEx Intelligence" playbook for your GMR account.
+Seed native playbooks (CapEx Intelligence, Knowledge Assistant) for your account.
+
+---
+
+## 🔄 Automatic Seeding for OAuth Users
+
+**OAuth Signups (Microsoft/Google):**
+- ✅ Playbooks are automatically seeded on account creation
+- ✅ Playbooks are verified/seeded on every signin (idempotent - safe)
+- ✅ No manual intervention required
+
+**Regular Signups (email/password):**
+- ❌ Playbooks are NOT automatically seeded
+- ✅ Manual seeding required (see methods below)
+
+**Note:** Seeding is idempotent - calling it multiple times won't create duplicates. It will create missing playbooks or update existing ones if the version changes.
 
 ---
 

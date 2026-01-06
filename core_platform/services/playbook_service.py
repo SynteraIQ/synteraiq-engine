@@ -602,6 +602,14 @@ class PlaybookService:
                 "version": "1.0.0",
                 "description": "AI-powered capital expenditure proposal management with intelligent approvals, cross-utilization, and budget tracking",
                 "manifest": self._get_capex_manifest()
+            },
+            {
+                "code": "knowledge-iq",
+                "name": "Knowledge Assistant",
+                "domain": "knowledge",
+                "version": "1.0.0",
+                "description": "AI-governed organizational knowledge base and document intelligence with semantic search, Q&A, and document management",
+                "manifest": self._get_knowledge_manifest()
             }
         ]
 
@@ -764,5 +772,111 @@ class PlaybookService:
                 "ai_insights": True,
                 "approval_matrix": True,
                 "budget_tracking": True
+            }
+        }
+
+    def _get_knowledge_manifest(self) -> Dict[str, Any]:
+        """
+        Get Knowledge Assistant playbook manifest.
+
+        Configuration for KnowledgeIQ playbook including:
+        - Navigation structure
+        - Document management
+        - Q&A capabilities
+        - Search and retrieval
+        """
+        return {
+            # Navigation Configuration
+            "navigation": {
+                "route_base": "knowledge",
+                "icon": "book-open",
+                "slug": "knowledge",
+                "color": "#2563eb",  # Blue
+                "tabs": [
+                    {"id": "base", "label": "Knowledge Base", "route": "", "description": "View all documents"},
+                    {"id": "upload", "label": "Upload", "route": "upload", "description": "Upload & manage documents"},
+                    {"id": "ask", "label": "Ask", "route": "ask", "description": "Ask questions"}
+                ]
+            },
+
+            # Workflow Definitions
+            "workflows": [
+                {
+                    "code": "document_ingestion",
+                    "name": "Document Ingestion",
+                    "version": "1.0.0",
+                    "is_default": True,
+                    "triggers": ["document.uploaded"],
+                    "description": "Process uploaded documents through chunking, embedding, and vector storage"
+                },
+                {
+                    "code": "document_review",
+                    "name": "Document Review",
+                    "version": "1.0.0",
+                    "triggers": ["document.ingested"],
+                    "description": "Review and approve documents for publication"
+                }
+            ],
+
+            # Business Roles (for document management)
+            "business_roles": [
+                {
+                    "code": "KNOWLEDGE_ADMIN",
+                    "name": "Knowledge Administrator",
+                    "category": "management",
+                    "scope": "workspace",
+                    "description": "Manages knowledge base content and settings"
+                },
+                {
+                    "code": "KNOWLEDGE_EDITOR",
+                    "name": "Knowledge Editor",
+                    "category": "content",
+                    "scope": "workspace",
+                    "description": "Reviews and approves documents"
+                },
+                {
+                    "code": "KNOWLEDGE_USER",
+                    "name": "Knowledge User",
+                    "category": "user",
+                    "scope": "workspace",
+                    "description": "Can search and ask questions from knowledge base"
+                }
+            ],
+
+            # Entities managed by this playbook
+            "entities": [
+                "knowledge_item",
+                "knowledge_chunk",
+                "knowledge_citation",
+                "document_review",
+                "document_tag",
+                "document_topic"
+            ],
+
+            # AI Agents Configuration
+            "agents": [
+                {
+                    "id": "knowledge_assistant",
+                    "name": "Knowledge Assistant",
+                    "model": "gpt-4",
+                    "purpose": "Help users find information and answer questions from the knowledge base",
+                    "capabilities": [
+                        "semantic_search",
+                        "question_answering",
+                        "document_summarization",
+                        "citation_generation",
+                        "knowledge_discovery"
+                    ]
+                }
+            ],
+
+            # Feature Flags
+            "features": {
+                "document_upload": True,
+                "semantic_search": True,
+                "question_answering": True,
+                "document_review": True,
+                "citation_tracking": True,
+                "knowledge_graph": True
             }
         }

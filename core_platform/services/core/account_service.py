@@ -470,23 +470,24 @@ class AccountService(BaseService):
                     role_service = RoleService(session)
                     user_role_service = UserRoleService(session)
 
-                    # Create Account Admin role with ALL permissions
+                    # Seed ChatGPT-style roles: Owner, Admin, Member
                     try:
-                        admin_role = await role_service.create_or_update_account_admin_role(
+                        seeded_roles = await role_service.seed_chatgpt_style_roles(
                             account_id=account_id,
                             created_by=user_id
                         )
-                        logger.info(f"Account Admin role created: {admin_role.id}")
+                        logger.info(f"✅ Seeded ChatGPT-style roles: {list(seeded_roles.keys())}")
                     except Exception as role_error:
-                        logger.error(f"Failed to create admin role: {role_error}", exc_info=True)
+                        logger.error(f"Failed to seed ChatGPT-style roles: {role_error}", exc_info=True)
                         # FastAPI handles rollback automatically on exceptions
                         raise
 
-                    # Assign Account Admin role to the first user
+                    # Assign Owner role to the first user (full access)
+                    owner_role = seeded_roles["Owner"]
                     try:
                         assign_result = await user_role_service.assign_role(
                             user_id=user_id,
-                            role_id=admin_role.id,
+                            role_id=owner_role.id,
                             account_id=account_id,
                             assigned_by=user_id  # Self-assigned during bootstrap
                         )
@@ -494,14 +495,14 @@ class AccountService(BaseService):
                         if assign_result.success:
                             admin_info["admin_user_id"] = str(user_id)
                             admin_info["admin_assigned"] = True
-                            admin_info["admin_role_id"] = str(admin_role.id)
+                            admin_info["admin_role_id"] = str(owner_role.id)
                             has_admin_role = True
-                            logger.info(f"✅ First user {user_id} assigned Account Admin role")
+                            logger.info(f"✅ First user {user_id} assigned Owner role (full access)")
                         else:
-                            logger.error(f"❌ Failed to assign admin role: {assign_result.message}")
+                            logger.error(f"❌ Failed to assign Owner role: {assign_result.message}")
 
                     except Exception as e:
-                        logger.error(f"❌ Exception assigning admin role: {e}", exc_info=True)
+                        logger.error(f"❌ Exception assigning Owner role: {e}", exc_info=True)
                 else:
                     # Not the first user - no automatic role assignment
                     logger.info(f"[ACCOUNT_SETUP] User {user_id} is not the first user - no automatic admin role")
@@ -520,6 +521,53 @@ class AccountService(BaseService):
                 }
                 has_admin_role = any(role.slug == "account-admin" for role in existing_user_roles)
 
+
+            # Ensure default workspace exists (ChatGPT-style: one workspace per account)
+            from core_platform.repositories.core.workspace import WorkspaceRepository
+            from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+            from core_platform.entities.core.workspace import Workspace
+
+            workspace_repo = WorkspaceRepository(session)
+            workspace_membership_repo = WorkspaceMembershipRepository(session)
+
+            # Check if workspace exists for this account
+            existing_workspaces = await workspace_repo.find_many(
+                filters={'account_id': account_id},
+                limit=1
+            )
+
+            default_workspace = existing_workspaces[0] if existing_workspaces else None
+
+            if not default_workspace:
+                # Create default workspace
+                logger.info(f"Creating default workspace for account {account_id}")
+                default_workspace = await workspace_repo.create(
+                    account_id=account_id,
+                    name="Default Workspace",
+                    slug="default",
+                    description="Default workspace",
+                    is_default=True,
+                    type="department",
+                    created_by=user_id
+                )
+                logger.info(f"✅ Created default workspace {default_workspace.id}")
+            else:
+                logger.info(f"Default workspace already exists: {default_workspace.id}")
+
+            # Ensure user is added to the default workspace
+            existing_membership = await workspace_membership_repo.get(
+                workspace_id=default_workspace.id,
+                user_id=user_id
+            )
+
+            if not existing_membership:
+                await workspace_membership_repo.add_user_to_workspace(
+                    workspace_id=default_workspace.id,
+                    user_id=user_id,
+                    role="member",
+                    created_by=user_id
+                )
+                logger.info(f"✅ Added user {user_id} to default workspace {default_workspace.id}")
 
             # Commit the transaction
             logger.info(f"Account setup completed: {setup_account_id}")
@@ -678,6 +726,7 @@ class AccountService(BaseService):
         language: Optional[str] = None,
         user_settings: Optional[Dict[str, Any]] = None,  # For SSO/external auth metadata
         is_sso: bool = False,  # True if called from SSO flow
+        auto_seed_playbooks: bool = False,  # True to auto-seed playbooks (OAuth signups)
     ) -> Dict[str, Any]:
         """
         Complete signup and setup in one operation.
@@ -716,6 +765,10 @@ class AccountService(BaseService):
                 slug=slug
             )
 
+            # Step 3: Auto-seed playbooks if requested (for OAuth signups)
+            if auto_seed_playbooks:
+                await self._seed_playbooks_for_account(account_id, user_id)
+
             # Return the setup result which includes the fully activated account
             return setup_result
 
@@ -723,6 +776,61 @@ class AccountService(BaseService):
             logger.error(f"Complete signup failed for {email}: {e}", exc_info=True)
             # FastAPI handles rollback automatically on exceptions
             raise
+
+    async def ensure_playbooks_seeded(
+        self,
+        account_id: UUID,
+        user_id: UUID
+    ) -> None:
+        """
+        Ensure native playbooks are seeded for an account (idempotent).
+        Safe to call on every OAuth authentication (signup and signin).
+
+        Errors are logged but do not fail the calling operation.
+
+        Args:
+            account_id: Account ID
+            user_id: User ID (for audit trail)
+        """
+        await self._seed_playbooks_for_account(account_id, user_id)
+
+    async def _seed_playbooks_for_account(
+        self,
+        account_id: UUID,
+        user_id: UUID
+    ) -> None:
+        """
+        Seed native playbooks for an account.
+        Called automatically for OAuth signups and signins.
+
+        Errors are logged but do not fail account creation/authentication.
+
+        Args:
+            account_id: Account ID
+            user_id: User ID (for audit trail)
+        """
+        try:
+            from core_platform.services.playbook_service import PlaybookService
+
+            playbook_service = PlaybookService(self.session)
+            result = await playbook_service.seed_native_playbooks(
+                account_id=account_id,
+                user_id=user_id
+            )
+
+            if result.success:
+                logger.info(f"Auto-seeded playbooks for account {account_id}")
+            else:
+                logger.warning(f"Playbook seeding returned non-success for account {account_id}: {result.message}")
+
+        except Exception as e:
+            # Log error but don't fail account creation/authentication
+            logger.error(
+                f"Failed to auto-seed playbooks for account {account_id}: {e}",
+                exc_info=True
+            )
+            # Operation continues successfully
+
  # ========================================================================
     # HELPER METHODS
     # ========================================================================

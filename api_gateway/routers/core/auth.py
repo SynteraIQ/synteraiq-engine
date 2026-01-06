@@ -7,10 +7,11 @@ All database operations through service layer.
 
 import logging
 from typing import Any, Dict, Optional
-from fastapi import Query
 from uuid import UUID
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Query, status
+from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +39,7 @@ from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.audit import AuditAction, audit_logger
 from api_gateway.validators.core import AuthValidator
 from core_platform.db.async_session import get_async_session
+from core_platform.config import settings
 
 from core_platform.services.auth_service import AuthService
 from core_platform.services.core.user_service import UserService
@@ -789,14 +791,14 @@ async def azure_sso_callback(
     except AuthenticationException as e:
         error_code = getattr(e, 'code', 'AUTHENTICATION_FAILED')
         error_details = getattr(e, 'details', {})
-        
+
         if error_code in ("AZURE_CONNECTION_TIMEOUT", "AZURE_NETWORK_ERROR", "AZURE_SERVICE_ERROR", "AZURE_SERVICE_UNAVAILABLE"):
             http_status = status.HTTP_503_SERVICE_UNAVAILABLE
             logger.warning(
                 f"Azure SSO service unavailable: {error_code} - {str(e)}",
                 extra={"error_code": error_code, "error_details": error_details, "request_id": request_id}
             )
-            
+
             # Audit service unavailable
             audit_logger.log_authentication(
                 success=False,
@@ -805,7 +807,7 @@ async def azure_sso_callback(
                 user_agent=user_agent,
                 error=f"{error_code}: {str(e)}"
             )
-            
+
             raise HTTPException(
                 status_code=http_status,
                 detail={
@@ -822,7 +824,7 @@ async def azure_sso_callback(
                 f"Azure SSO authentication error: {error_code} - {str(e)}",
                 extra={"error_code": error_code, "error_details": error_details, "request_id": request_id}
             )
-            
+
             audit_logger.log_authentication(
                 success=False,
                 email=request_body.user_info.email,
@@ -830,7 +832,7 @@ async def azure_sso_callback(
                 user_agent=user_agent,
                 error=f"{error_code}: {str(e)}"
             )
-            
+
             raise HTTPException(
                 status_code=http_status,
                 detail={
@@ -846,7 +848,7 @@ async def azure_sso_callback(
             exc_info=True,
             extra={"request_id": request_id, "ip": client_ip}
         )
-        
+
         # Audit unexpected error
         audit_logger.log_authentication(
             success=False,
@@ -855,7 +857,7 @@ async def azure_sso_callback(
             user_agent=user_agent,
             error=f"Unexpected error: {str(e)}"
         )
-        
+
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
@@ -865,5 +867,489 @@ async def azure_sso_callback(
                 "retry_after": 60
             }
         )
+
+
+# ============================================================================
+# Google OAuth Authentication Endpoints (Redirect-based flow)
+# ============================================================================
+
+@router.get(
+    "/google/login",
+    summary="Google OAuth login",
+    description="Initiate Google OAuth authentication flow. Redirects user to Google for authentication.",
+    responses={
+        302: {"description": "Redirect to Google OAuth"},
+        503: {"description": "Google OAuth not configured"}
+    }
+)
+@limiter.limit("10 per minute")
+async def google_oauth_login(
+    request: Request,
+    redirect_to: str = Query(..., description="Frontend URL to redirect to after authentication"),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
+) -> RedirectResponse:
+    """
+    Initiate Google OAuth authentication flow.
+
+    Redirects user to Google OAuth login page. After authentication,
+    Google redirects to /auth/google/callback which then redirects
+    to the frontend with tokens.
+    """
+    try:
+        from core_platform.services.connect_iq.mcp.google_oauth_handler import (
+            GoogleOAuthHandler,
+            GoogleOAuthError
+        )
+
+        oauth_handler = GoogleOAuthHandler()
+
+        if not oauth_handler.is_configured():
+            logger.error("Google OAuth login attempted but Google OAuth is not configured")
+            # Redirect to frontend with error
+            error_url = f"{redirect_to}?error={urlencode({'message': 'Google OAuth is not configured'})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Generate OAuth authorization URL
+        result = oauth_handler.initiate_auth_flow(redirect_to)
+
+        logger.info(
+            f"Google OAuth login initiated (redirect_to: {redirect_to})",
+            extra={"request_id": request_id, "ip": client_ip}
+        )
+
+        # Redirect to Google OAuth
+        return RedirectResponse(url=result["authorization_url"], status_code=302)
+
+    except GoogleOAuthError as e:
+        logger.error(f"Google OAuth error: {e}", extra={"request_id": request_id})
+        error_url = f"{redirect_to}?error={urlencode({'message': str(e)})}"
+        return RedirectResponse(url=error_url, status_code=302)
+    except Exception as e:
+        logger.error(f"Unexpected error initiating Google OAuth: {e}", extra={"request_id": request_id}, exc_info=True)
+        error_url = f"{redirect_to}?error={urlencode({'message': 'Failed to initiate Google login'})}"
+        return RedirectResponse(url=error_url, status_code=302)
+
+
+@router.get(
+    "/google/callback",
+    summary="Google OAuth callback",
+    description="Handle Google OAuth callback. Exchanges authorization code for tokens, creates/authenticates user, and redirects to frontend with tokens.",
+    responses={
+        302: {"description": "Redirect to frontend with tokens or error"},
+        400: {"description": "Invalid authorization code or state"},
+        503: {"description": "Google OAuth not configured"}
+    }
+)
+@limiter.limit("10 per minute")
+async def google_oauth_callback(
+    request: Request,
+    code: str = Query(..., description="Authorization code from Google"),
+    state: str = Query(..., description="State parameter for validation"),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
+    session: AsyncSession = Depends(get_async_session)
+) -> RedirectResponse:
+    """
+    Handle Google OAuth callback.
+
+    Exchanges authorization code for Google tokens, validates user,
+    creates/authenticates user, and redirects to frontend with app tokens.
+    """
+    try:
+        from core_platform.services.connect_iq.mcp.google_oauth_handler import (
+            GoogleOAuthHandler,
+            GoogleOAuthStateError,
+            GoogleOAuthTokenError
+        )
+        from core_platform.services.google_sso_service import GoogleSSOService
+
+        oauth_handler = GoogleOAuthHandler()
+
+        if not oauth_handler.is_configured():
+            logger.error("Google OAuth callback attempted but Google OAuth is not configured")
+            error_url = f"{settings.FRONTEND_BASE_URL or 'http://localhost:3002'}/auth/login?error={urlencode({'message': 'Google OAuth is not configured'})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Decode state to get redirect_to
+        try:
+            state_data = oauth_handler.decode_auth_state(state)
+            redirect_to_raw = state_data.get("redirect_to", "/")
+
+            # Ensure redirect_to is a full URL (not relative path)
+            if redirect_to_raw.startswith("http://") or redirect_to_raw.startswith("https://"):
+                redirect_to = redirect_to_raw
+            else:
+                # Relative path - prepend frontend base URL
+                frontend_base = settings.FRONTEND_BASE_URL or "http://localhost:3002"
+                redirect_to = f"{frontend_base}{redirect_to_raw}" if redirect_to_raw.startswith("/") else f"{frontend_base}/{redirect_to_raw}"
+        except GoogleOAuthStateError as e:
+            logger.error(f"Invalid Google OAuth state: {e}", extra={"request_id": request_id})
+            error_url = f"{settings.FRONTEND_BASE_URL or 'http://localhost:3002'}/auth/login?error={urlencode({'message': 'Invalid OAuth state'})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Exchange authorization code for tokens
+        try:
+            token_response = await oauth_handler.exchange_code_for_tokens(code)
+            access_token = token_response["access_token"]
+        except GoogleOAuthTokenError as e:
+            logger.error(f"Google token exchange failed: {e}", extra={"request_id": request_id})
+            error_url = f"{redirect_to}?error={urlencode({'message': 'Failed to exchange authorization code'})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Get user info from Google
+        try:
+            google_user_info = await oauth_handler.get_user_info(access_token)
+        except Exception as e:
+            logger.error(f"Failed to get Google user info: {e}", extra={"request_id": request_id})
+            error_url = f"{redirect_to}?error={urlencode({'message': 'Failed to get user information'})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Verify token and create/authenticate user
+        google_sso_service = GoogleSSOService(session)
+        auth_result = await google_sso_service.verify_google_token_and_get_user(
+            session=session,
+            google_token=access_token,
+            user_info=google_user_info
+        )
+
+        if not auth_result.get("success"):
+            logger.warning(f"Google SSO verification failed: {auth_result.get('error')}")
+            error_url = f"{redirect_to}?error={urlencode({'message': auth_result.get('error', 'Authentication failed')})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Audit successful login
+        # Convert to string first (handles asyncpg UUID, Python UUID, or string), then to UUID
+        user_id = UUID(str(auth_result["user"]["id"]))
+        account_id = UUID(str(auth_result["account"]["id"]))
+
+        audit_logger.log(
+            action=AuditAction.AUTH_LOGIN,
+            user_id=user_id,
+            account_id=account_id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "email": google_user_info.get("email"),
+                "account_slug": auth_result["account"].get("slug"),
+                "method": "google_oauth"
+            }
+        )
+
+        # Build redirect URL with tokens
+        app_access_token = auth_result["access_token"]
+        app_refresh_token = auth_result.get("refresh_token", "")
+
+        redirect_params = {
+            "access_token": app_access_token,
+            "refresh_token": app_refresh_token,
+            "redirect_to": redirect_to  # Preserve original redirect
+        }
+        redirect_url = f"{redirect_to}?{urlencode(redirect_params)}"
+
+        logger.info(
+            f"Google OAuth authentication successful for: {google_user_info.get('email')}",
+            extra={"request_id": request_id, "ip": client_ip}
+        )
+
+        return RedirectResponse(url=redirect_url, status_code=302)
+
+    except GoogleOAuthStateError as e:
+        logger.error(f"Google OAuth state error: {e}", extra={"request_id": request_id})
+        error_url = f"{settings.FRONTEND_BASE_URL or 'http://localhost:3002'}/auth/login?error={urlencode({'message': 'Invalid OAuth state'})}"
+        return RedirectResponse(url=error_url, status_code=302)
+    except GoogleOAuthTokenError as e:
+        logger.error(f"Google OAuth token error: {e}", extra={"request_id": request_id})
+        error_url = f"{settings.FRONTEND_BASE_URL or 'http://localhost:3002'}/auth/login?error={urlencode({'message': 'OAuth token exchange failed'})}"
+        return RedirectResponse(url=error_url, status_code=302)
+    except Exception as e:
+        logger.error(
+            f"Unexpected error in Google OAuth callback: {e}",
+            extra={"request_id": request_id},
+            exc_info=True
+        )
+        error_url = f"{settings.FRONTEND_BASE_URL or 'http://localhost:3002'}/auth/login?error={urlencode({'message': 'Authentication failed'})}"
+        return RedirectResponse(url=error_url, status_code=302)
+
+
+# ============================================================================
+# Microsoft OAuth Authentication Endpoints (Redirect-based flow)
+# ============================================================================
+
+@router.get(
+    "/microsoft/login",
+    summary="Microsoft OAuth login",
+    description="Initiate Microsoft OAuth authentication flow. Redirects user to Microsoft for authentication.",
+    responses={
+        302: {"description": "Redirect to Microsoft OAuth"},
+        503: {"description": "Microsoft OAuth not configured"}
+    }
+)
+@limiter.limit("10 per minute")
+async def microsoft_oauth_login(
+    request: Request,
+    redirect_to: str = Query(..., description="Frontend URL to redirect to after authentication"),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
+) -> RedirectResponse:
+    """
+    Initiate Microsoft OAuth authentication flow.
+
+    Redirects user to Microsoft OAuth login page. After authentication,
+    Microsoft redirects to /auth/microsoft/callback which then redirects
+    to the frontend with tokens.
+    """
+    try:
+        from core_platform.services.connect_iq.mcp.oauth_handler import (
+            MicrosoftOAuthHandler,
+            OAuthStateError
+        )
+
+        oauth_handler = MicrosoftOAuthHandler()
+
+        if not oauth_handler.is_configured():
+            logger.error("Microsoft OAuth login attempted but Microsoft OAuth is not configured")
+            error_url = f"{redirect_to}?error={urlencode({'message': 'Microsoft OAuth is not configured'})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Generate OAuth authorization URL with auth state
+        state = oauth_handler.generate_auth_state(redirect_to)
+
+        # Build authorization URL
+        scopes = ["openid", "profile", "email", "User.Read", "offline_access"]
+        params = {
+            "client_id": oauth_handler.client_id,
+            "response_type": "code",
+            "redirect_uri": oauth_handler.redirect_uri,
+            "scope": " ".join(scopes),
+            "state": state,
+            "prompt": "select_account",
+            "response_mode": "query",
+        }
+        authorization_url = f"{oauth_handler.authorize_endpoint}?{urlencode(params)}"
+
+        logger.info(
+            f"Microsoft OAuth login initiated (redirect_to: {redirect_to})",
+            extra={"request_id": request_id, "ip": client_ip}
+        )
+
+        # Redirect to Microsoft OAuth
+        return RedirectResponse(url=authorization_url, status_code=302)
+
+    except OAuthStateError as e:
+        logger.error(f"Microsoft OAuth state error: {e}", extra={"request_id": request_id})
+        error_url = f"{redirect_to}?error={urlencode({'message': str(e)})}"
+        return RedirectResponse(url=error_url, status_code=302)
+    except Exception as e:
+        logger.error(f"Unexpected error initiating Microsoft OAuth: {e}", extra={"request_id": request_id}, exc_info=True)
+        error_url = f"{redirect_to}?error={urlencode({'message': 'Failed to initiate Microsoft login'})}"
+        return RedirectResponse(url=error_url, status_code=302)
+
+
+@router.get(
+    "/microsoft/callback",
+    summary="Microsoft OAuth callback",
+    description="Handle Microsoft OAuth callback. Exchanges authorization code for tokens, creates/authenticates user, and redirects to frontend with tokens.",
+    responses={
+        302: {"description": "Redirect to frontend with tokens or error"},
+        400: {"description": "Invalid authorization code or state"},
+        503: {"description": "Microsoft OAuth not configured"}
+    }
+)
+@limiter.limit("10 per minute")
+async def microsoft_oauth_callback(
+    request: Request,
+    code: str = Query(..., description="Authorization code from Microsoft"),
+    state: str = Query(..., description="State parameter for validation"),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
+    session: AsyncSession = Depends(get_async_session)
+) -> RedirectResponse:
+    """
+    Handle Microsoft OAuth callback.
+
+    Exchanges authorization code for Microsoft tokens, validates user,
+    creates/authenticates user, and redirects to frontend with app tokens.
+    """
+    try:
+        from core_platform.services.connect_iq.mcp.oauth_handler import (
+            MicrosoftOAuthHandler,
+            OAuthStateError,
+            OAuthTokenError
+        )
+        from core_platform.services.azure_sso_service import AzureSSOService
+        import httpx
+
+        oauth_handler = MicrosoftOAuthHandler()
+
+        if not oauth_handler.is_configured():
+            logger.error("Microsoft OAuth callback attempted but Microsoft OAuth is not configured")
+            error_url = f"{settings.FRONTEND_BASE_URL or 'http://localhost:3002'}/auth/login?error={urlencode({'message': 'Microsoft OAuth is not configured'})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Decode state to get redirect_to
+        try:
+            state_data = oauth_handler.decode_auth_state(state)
+            redirect_to_raw = state_data.get("redirect_to", "/")
+
+            # Ensure redirect_to is a full URL (not relative path)
+            if redirect_to_raw.startswith("http://") or redirect_to_raw.startswith("https://"):
+                redirect_to = redirect_to_raw
+            else:
+                # Relative path - prepend frontend base URL
+                frontend_base = settings.FRONTEND_BASE_URL or "http://localhost:3002"
+                redirect_to = f"{frontend_base}{redirect_to_raw}" if redirect_to_raw.startswith("/") else f"{frontend_base}/{redirect_to_raw}"
+        except OAuthStateError as e:
+            logger.error(f"Invalid Microsoft OAuth state: {e}", extra={"request_id": request_id})
+            error_url = f"{settings.FRONTEND_BASE_URL or 'http://localhost:3002'}/auth/login?error={urlencode({'message': 'Invalid OAuth state'})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Exchange authorization code for tokens
+        try:
+            token_data = {
+                "client_id": oauth_handler.client_id,
+                "client_secret": oauth_handler.client_secret,
+                "code": code,
+                "redirect_uri": oauth_handler.redirect_uri,
+                "grant_type": "authorization_code",
+            }
+
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(
+                    oauth_handler.token_endpoint,
+                    data=token_data,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"}
+                )
+
+                if response.status_code != 200:
+                    error_data = response.json() if response.text else {}
+                    error_msg = error_data.get("error_description", response.text)
+                    raise OAuthTokenError(f"Token exchange failed: {error_msg}")
+
+                token_response = response.json()
+                microsoft_access_token = token_response["access_token"]
+                microsoft_id_token = token_response.get("id_token")
+        except OAuthTokenError as e:
+            logger.error(f"Microsoft token exchange failed: {e}", extra={"request_id": request_id})
+            error_url = f"{redirect_to}?error={urlencode({'message': 'Failed to exchange authorization code'})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Get user info from Microsoft Graph
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                graph_response = await client.get(
+                    "https://graph.microsoft.com/v1.0/me",
+                    headers={"Authorization": f"Bearer {microsoft_access_token}"}
+                )
+                if graph_response.status_code != 200:
+                    raise Exception(f"Failed to get user info: {graph_response.status_code}")
+                microsoft_user_info = graph_response.json()
+        except Exception as e:
+            logger.error(f"Failed to get Microsoft user info: {e}", extra={"request_id": request_id})
+            error_url = f"{redirect_to}?error={urlencode({'message': 'Failed to get user information'})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Verify token and create/authenticate user using AzureSSOService
+        azure_sso_service = AzureSSOService(session)
+
+        # Prepare user_info dict for AzureSSOService
+        # Extract tenant ID from ID token if available
+        tenant_id = None
+        if microsoft_id_token:
+            try:
+                from jose import jwt
+                from jose.utils import base64url_decode
+                import json
+                # Decode without verification to extract claims (similar to AzureSSOService)
+                token_parts = microsoft_id_token.split('.')
+                if len(token_parts) == 3:
+                    payload = token_parts[1]
+                    payload += '=' * (4 - len(payload) % 4)
+                    decoded_payload = base64url_decode(payload.encode())
+                    unverified_claims = json.loads(decoded_payload.decode())
+                    tenant_id = unverified_claims.get("tid") or unverified_claims.get("tenant_id")
+            except Exception:
+                pass
+
+        user_info_dict = {
+            "email": microsoft_user_info.get("mail") or microsoft_user_info.get("userPrincipalName"),
+            "name": microsoft_user_info.get("displayName"),
+            "id": microsoft_user_info.get("id"),
+            "tenantId": tenant_id  # Extract from ID token if available
+        }
+
+        # Use ID token if available for validation, otherwise use access token
+        token_to_validate = microsoft_id_token if microsoft_id_token else microsoft_access_token
+
+        # Validate token and get/create user
+        auth_result = await azure_sso_service.verify_azure_token_and_get_user(
+            session=session,
+            azure_token=token_to_validate,
+            user_info=user_info_dict
+        )
+
+        if not auth_result.get("success") or not auth_result.get("user_exists"):
+            logger.warning(f"Microsoft OAuth verification failed: {auth_result.get('error')}")
+            error_url = f"{redirect_to}?error={urlencode({'message': auth_result.get('error', 'Authentication failed')})}"
+            return RedirectResponse(url=error_url, status_code=302)
+
+        # Audit successful login
+        # Convert to string first (handles asyncpg UUID, Python UUID, or string), then to UUID
+        user_id = UUID(str(auth_result["user"]["id"]))
+        account_id = UUID(str(auth_result["account"]["id"]))
+
+        audit_logger.log(
+            action=AuditAction.AUTH_LOGIN,
+            user_id=user_id,
+            account_id=account_id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "email": user_info_dict.get("email"),
+                "account_slug": auth_result["account"].get("slug"),
+                "method": "microsoft_oauth"
+            }
+        )
+
+        # Build redirect URL with tokens
+        app_access_token = auth_result["access_token"]
+        app_refresh_token = auth_result.get("refresh_token", "")
+
+        redirect_params = {
+            "access_token": app_access_token,
+            "refresh_token": app_refresh_token,
+            "redirect_to": redirect_to
+        }
+        redirect_url = f"{redirect_to}?{urlencode(redirect_params)}"
+
+        logger.info(
+            f"Microsoft OAuth authentication successful for: {user_info_dict.get('email')}",
+            extra={"request_id": request_id, "ip": client_ip}
+        )
+
+        return RedirectResponse(url=redirect_url, status_code=302)
+
+    except OAuthStateError as e:
+        logger.error(f"Microsoft OAuth state error: {e}", extra={"request_id": request_id})
+        error_url = f"{settings.FRONTEND_BASE_URL or 'http://localhost:3002'}/auth/login?error={urlencode({'message': 'Invalid OAuth state'})}"
+        return RedirectResponse(url=error_url, status_code=302)
+    except OAuthTokenError as e:
+        logger.error(f"Microsoft OAuth token error: {e}", extra={"request_id": request_id})
+        error_url = f"{settings.FRONTEND_BASE_URL or 'http://localhost:3002'}/auth/login?error={urlencode({'message': 'OAuth token exchange failed'})}"
+        return RedirectResponse(url=error_url, status_code=302)
+    except Exception as e:
+        logger.error(
+            f"Unexpected error in Microsoft OAuth callback: {e}",
+            extra={"request_id": request_id},
+            exc_info=True
+        )
+        error_url = f"{settings.FRONTEND_BASE_URL or 'http://localhost:3002'}/auth/login?error={urlencode({'message': 'Authentication failed'})}"
+        return RedirectResponse(url=error_url, status_code=302)
 
 

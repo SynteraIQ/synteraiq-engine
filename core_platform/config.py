@@ -47,7 +47,7 @@ class Settings(BaseSettings):
             except:
                 return ["http://localhost:3000", "http://localhost:8000"]
         return origins
-    
+
     @property
     def CORS_ALLOW_ORIGINS(self) -> List[str]:
         """Get CORS origins from environment or use defaults."""
@@ -58,7 +58,7 @@ class Settings(BaseSettings):
             except:
                 return ["http://localhost:3000", "http://localhost:8000"]
         return origins
-    
+
     @property
     def TRUSTED_HOSTS(self) -> List[str]:
         """Get trusted hosts from environment or use defaults."""
@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     SENDGRID_API_KEY: str = os.getenv("SENDGRID_API_KEY", "")
     FROM_EMAIL: str = os.getenv("FROM_EMAIL", "no-reply@synteraiq.com")
     FROM_NAME: str = os.getenv("FROM_NAME", "SynteraIQ")
-    
+
     # SMTP fallback (for development)
     SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com")
     SMTP_PORT: int = 587
@@ -99,7 +99,7 @@ class Settings(BaseSettings):
     REDIS_MAX_CONNECTIONS: int = int(os.getenv("REDIS_MAX_CONNECTIONS", "20"))
     REDIS_SOCKET_TIMEOUT: int = int(os.getenv("REDIS_SOCKET_TIMEOUT", "5"))
     REDIS_SOCKET_CONNECT_TIMEOUT: int = int(os.getenv("REDIS_SOCKET_CONNECT_TIMEOUT", "5"))
-    
+
     # Cache Configuration
     CACHE_DEFAULT_TTL: int = int(os.getenv("CACHE_DEFAULT_TTL", "3600"))  # 1 hour
     CACHE_SESSION_TTL: int = int(os.getenv("CACHE_SESSION_TTL", "86400"))  # 24 hours
@@ -121,25 +121,35 @@ class Settings(BaseSettings):
 
     # Connect IQ Integration Platform
     CONNECT_IQ_ENABLED: bool = os.getenv("CONNECT_IQ_ENABLED", "true").lower() == "true"
-    
+
     # Microsoft OAuth for Authentication (uses same Azure credentials as SSO)
     # For authentication, we use the same callback as Azure SSO
     MICROSOFT_CLIENT_ID: Optional[str] = os.getenv("MICROSOFT_CLIENT_ID", os.getenv("AZURE_CLIENT_ID"))
     MICROSOFT_CLIENT_SECRET: Optional[str] = os.getenv("MICROSOFT_CLIENT_SECRET", os.getenv("AZURE_CLIENT_SECRET"))
     MICROSOFT_TENANT_ID: Optional[str] = os.getenv("MICROSOFT_TENANT_ID", os.getenv("AZURE_TENANT_ID"))
-    MICROSOFT_REDIRECT_URI: str = os.getenv("MICROSOFT_REDIRECT_URI", "http://localhost:8000/api/v1/auth/azure/callback")  # Same as Azure SSO for authentication
-    
+    MICROSOFT_REDIRECT_URI: str = os.getenv("MICROSOFT_REDIRECT_URI", "http://localhost:8000/api/v1/auth/microsoft/callback")
+
+    # Google OAuth Configuration (for authentication)
+    GOOGLE_CLIENT_ID: Optional[str] = os.getenv("GOOGLE_CLIENT_ID")
+    GOOGLE_CLIENT_SECRET: Optional[str] = os.getenv("GOOGLE_CLIENT_SECRET")
+    GOOGLE_REDIRECT_URI: str = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/api/v1/auth/google/callback")
+
     # Token encryption for Connect IQ (use Fernet key)
     INTEGRATION_TOKEN_ENCRYPTION_KEY: str = os.getenv("INTEGRATION_TOKEN_ENCRYPTION_KEY", "")
-    
+
     # Redis token cache TTL for integrations
     INTEGRATION_ACCESS_TOKEN_TTL: int = int(os.getenv("INTEGRATION_ACCESS_TOKEN_TTL", "3300"))  # 55 minutes
-    
+
     # Azure Email Integration (via Microsoft Graph)
     AZURE_EMAIL_ENABLED: bool = os.getenv("AZURE_EMAIL_ENABLED", "false").lower() == "true"
     AZURE_EMAIL_FROM_ADDRESS: str = os.getenv("AZURE_EMAIL_FROM_ADDRESS", "no-reply@synteraiq.com")
 
-    FRONTEND_BASE_URL: Optional[str] = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
+    # HighLevel Agency Provisioning
+    # SynteraIQ's agency account token - used to provision sub-accounts/locations for workspaces
+    GHL_AGENCY_TOKEN: Optional[str] = os.getenv("GHL_AGENCY_TOKEN")
+    GHL_AGENCY_API_BASE: str = os.getenv("GHL_AGENCY_API_BASE", "https://services.leadconnectorhq.com")
+
+    FRONTEND_BASE_URL: Optional[str] = os.getenv("FRONTEND_BASE_URL", "http://localhost:3002")
 
     # AWS (optional)
     AWS_ACCESS_KEY_ID: Optional[str] = None

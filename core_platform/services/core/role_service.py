@@ -1588,6 +1588,76 @@ class RoleService(BaseService):
             logger.error(f"Error creating/updating Admin role: {e}", exc_info=True)
             raise
 
+    async def seed_chatgpt_style_roles(
+        self,
+        account_id: UUID,
+        created_by: Optional[UUID] = None
+    ) -> Dict[str, Role]:
+        """
+        Seed ChatGPT-style roles: Owner, Admin, Member.
+
+        - Owner: Full access (system.admin - all permissions)
+        - Admin: Manage workspace settings, apps, view users/roles (workspace.update, user.read, role.read)
+        - Member: Read-only workspace capabilities (workspace.read)
+
+        Args:
+            account_id: Account ID to seed roles for
+            created_by: User ID creating the roles
+
+        Returns:
+            Dict mapping role names to Role objects
+        """
+        logger.info(f"Seeding ChatGPT-style roles (Owner/Admin/Member) for account {account_id}")
+
+        roles = {}
+
+        # Owner: Full access
+        owner_permissions = ["system.admin"]
+        roles["Owner"] = await self.create_or_update_role_with_populated_permissions(
+            account_id=account_id,
+            role_name="Owner",
+            permissions=owner_permissions,
+            description="Full access - all permissions including member management and billing",
+            created_by=created_by,
+            is_system=False
+        )
+        logger.info(f"✅ Created/updated Owner role: {roles['Owner'].id}")
+
+        # Admin: Manage workspace settings, apps, view users/roles
+        admin_permissions = [
+            "workspace.update",
+            "workspace.read",
+            "user.read",
+            "role.read",
+            # Note: App permissions will be added later when apps framework is implemented
+        ]
+        roles["Admin"] = await self.create_or_update_role_with_populated_permissions(
+            account_id=account_id,
+            role_name="Admin",
+            permissions=admin_permissions,
+            description="Manage workspace settings and apps, view users and roles",
+            created_by=created_by,
+            is_system=False
+        )
+        logger.info(f"✅ Created/updated Admin role: {roles['Admin'].id}")
+
+        # Member: Read-only workspace capabilities
+        member_permissions = [
+            "workspace.read",
+            # Note: App usage permissions will be added later when apps framework is implemented
+        ]
+        roles["Member"] = await self.create_or_update_role_with_populated_permissions(
+            account_id=account_id,
+            role_name="Member",
+            permissions=member_permissions,
+            description="Read-only workspace capabilities and app usage",
+            created_by=created_by,
+            is_system=False
+        )
+        logger.info(f"✅ Created/updated Member role: {roles['Member'].id}")
+
+        return roles
+
     async def create_or_update_account_viewer_role(
         self,
         account_id: UUID,
