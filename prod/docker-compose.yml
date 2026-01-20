@@ -105,12 +105,13 @@ services:
 
     container_name: synteraiq_engine
     ports:
-      - "5001:5001"
+      - "${API_PORT:-5001}:${API_PORT:-5001}"
     depends_on:
       - postgres
       - temporal
       - redis
     environment:
+      API_PORT: ${API_PORT:-5001}
       # Match .env.example database environment variables
       DATABASE_URL: "postgresql://doadmin:AVNS_7Y6tPnUdEVVOt2UFSFx@db-postgresql-sfo2-01246-do-user-24163332-0.e.db.ondigitalocean.com:25060/defaultdb"
       DB_HOST: "db-postgresql-sfo2-01246-do-user-24163332-0.e.db.ondigitalocean.com"
@@ -146,7 +147,7 @@ services:
     image: ghcr.io/synteraiq/worker:1.0.0
     container_name: synteraiq-temporal-worker
     environment:
-      - API_HOST=engineapi:5001
+      - API_HOST=engineapi:${API_PORT:-5001}
       - TEMPORAL_HOST=temporal:7233
     depends_on:
       - temporal

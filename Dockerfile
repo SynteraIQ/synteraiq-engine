@@ -93,12 +93,12 @@ RUN chmod +x /app/entrypoint.sh && \
     fi
 # Switch to non-root user
 USER appuser
-# Expose the correct port (from CLAUDE.md: port 5001)
+# Expose default port (can be overridden at runtime via API_PORT)
 EXPOSE 5001
-# Health check with correct port and endpoint
+# Health check (uses API_PORT if provided)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD curl -f http://localhost:5001/health || exit 1
+    CMD sh -c 'curl -fsS "http://localhost:${API_PORT:-5001}/health"'
 # Use dumb-init to handle signals properly
 ENTRYPOINT ["/usr/bin/dumb-init", "--", "/app/entrypoint.sh"]
-# Default command from CLAUDE.md
-CMD ["uvicorn", "api_gateway.main:app", "--host", "0.0.0.0", "--port", "5001", "--workers", "1"]
+# Default command (port configurable via API_PORT)
+CMD ["sh", "-c", "uvicorn api_gateway.main:app --host 0.0.0.0 --port ${API_PORT:-5001} --workers ${UVICORN_WORKERS:-1}"]
