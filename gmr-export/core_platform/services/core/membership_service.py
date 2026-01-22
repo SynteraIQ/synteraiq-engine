@@ -1,0 +1,896 @@
+"""
+Membership management service for account and workspace memberships.
+
+Handles user memberships across accounts and workspaces with role management.
+"""
+
+from __future__ import annotations
+from typing import Optional, List, Dict, Any, Tuple
+from uuid import UUID
+from datetime import datetime, timezone
+
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from core_platform.entities.core.memberships import AccountMembership, WorkspaceMembership
+from core_platform.entities.core.user import User
+from core_platform.entities.core.account import Account
+from core_platform.entities.core.workspace import Workspace
+from core_platform.repositories import AccountMembershipRepository
+from core_platform.repositories import WorkspaceMembershipRepository
+from core_platform.repositories import UserRepository
+from core_platform.repositories import AccountRepository
+from core_platform.repositories import WorkspaceRepository
+from core_platform.exceptions import (
+    DuplicateResourceException,
+    ResourceNotFoundException,
+    ValidationException,
+    DatabaseException
+)
+from core_platform.services.error_codes import (
+    ErrorCode,
+    get_error_metadata
+)
+from core_platform.utils.database import TransactionManager, with_retry
+from core_platform.utils.logging import get_logger, LogContext, log_timing
+from core_platform.utils.transaction import transactional, TransactionMode
+# Removed deprecated audit_decorator imports - use @audit_event from core_platform.services.audit if needed
+from ..base_service import BaseService
+from ..interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.services.audit.event_store_service import EventStoreService
+
+logger = get_logger(__name__)
+
+
+class MembershipService(BaseService):
+    """
+    Unified membership management service.
+
+    Features:
+    - Account membership management
+    - Workspace membership management
+    - Role-based access control
+    - Bulk membership operations
+    - Membership transfers
+    - Full audit trail
+    """
+
+    def __init__(
+        self,
+        session: Optional[AsyncSession] = None,
+        current_user_id: Optional[UUID] = None,
+        request_id: Optional[str] = None
+    ):
+        """
+        Initialize membership service.
+
+        Args:
+            session: Async database session
+            current_user_id: ID of the current user
+            request_id: Request ID for tracing
+        """
+        super().__init__(session, current_user_id, request_id)
+        self.session = session
+        self.current_user_id = current_user_id
+        self.request_id = request_id
+        self.log_context = LogContext(
+            service="MembershipService",
+            request_id=request_id,
+            user_id=str(current_user_id) if current_user_id else None
+        )
+
+    def get_service_name(self) -> str:
+        """Get service name for BaseService."""
+        return "MembershipService"
+
+    # ============= Account Membership Methods =============
+
+    # Removed log_timing decorator
+    @with_retry(max_attempts=3)
+    async def add_account_member(
+        self,
+        account_id: UUID,
+        user_id: UUID,
+        *,
+        role: str = "member",
+        permissions: Optional[List[str]] = None,
+        auto_add_to_default_workspace: bool = True
+    ) -> AccountMembership:
+        """
+        Add a user to an account.
+
+        Args:
+            account_id: Account ID
+            user_id: User to add
+            role: Member role (owner, admin, member, viewer)
+            permissions: Additional permissions
+            auto_add_to_default_workspace: Add to default workspace
+
+        Returns:
+            Created membership
+
+        Raises:
+            ResourceNotFoundException: Account or user not found
+            DuplicateResourceException: User already a member
+            ValidationException: Invalid role or permissions
+        """
+        with self.log_context:
+            logger.info(f"Adding user {user_id} to account {account_id} as {role}")
+
+            # Validate role
+            valid_roles = ["owner", "admin", "member", "viewer"]
+            if role not in valid_roles:
+                error_metadata = get_error_metadata(
+                    ErrorCode.VALIDATION_ERROR,
+                    context={'role': role, 'valid_roles': valid_roles},
+                    details=f"Invalid role: {role}. Must be one of {valid_roles}"
+                )
+                logger.warning(
+                    f"Invalid membership role provided",
+                    extra=error_metadata
+                )
+                raise ValidationException(f"Invalid role: {role}. Must be one of {valid_roles}")
+
+            async with TransactionManager(self.session).transaction("add_account_member"):
+                # Verify account exists
+                account_repo = AccountRepository(self.session)
+                account = await account_repo.get_by_id(account_id)
+                if not account:
+                    error_metadata = get_error_metadata(
+                        ErrorCode.NOT_FOUND,
+                        context={'resource_type': 'account', 'account_id': str(account_id)}
+                    )
+                    logger.warning(
+                        f"Account not found for membership",
+                        extra=error_metadata
+                    )
+                    raise ResourceNotFoundException(f"Account {account_id} not found")
+
+                # Verify user exists
+                user_repo = UserRepository(self.session)
+                user = await user_repo.get_by_id(user_id)
+                if not user:
+                    error_metadata = get_error_metadata(
+                        ErrorCode.USER_NOT_FOUND,
+                        context={'user_id': str(user_id)}
+                    )
+                    logger.warning(
+                        f"User not found for membership",
+                        extra=error_metadata
+                    )
+                    raise ResourceNotFoundException(f"User {user_id} not found")
+
+                # Check if user already has an account (users can only belong to one account)
+                account_membership_repo = AccountMembershipRepository(self.session)
+                existing_memberships = await account_membership_repo.list_accounts_for_user(user_id)
+                for membership in existing_memberships:
+                    if membership.account_id != account_id:
+                        error_metadata = get_error_metadata(
+                            ErrorCode.USER_ALREADY_MEMBER,
+                            context={
+                                'user_id': str(user_id),
+                                'existing_account_id': str(membership.account_id),
+                                'requested_account_id': str(account_id)
+                            },
+                            details=f"User already belongs to account {membership.account_id}"
+                        )
+                        logger.warning(
+                            f"User already has account membership",
+                            extra=error_metadata
+                        )
+                        raise ValidationException(
+                            f"User {user_id} already belongs to another account"
+                        )
+
+                # Add membership
+                membership_repo = AccountMembershipRepository(self.session)
+
+                try:
+                    membership = await membership_repo.upsert(
+                        account_id=account_id,
+                        user_id=user_id,
+                        status="active",
+                        role_hint=role
+                    )
+
+                    # Add to default workspace if requested
+                    if auto_add_to_default_workspace:
+                        # Try to find default workspace using repository (clean architecture)
+                        workspace_repo = WorkspaceRepository(self.session)
+                        # Try to get default workspace first
+                        workspaces = await workspace_repo.find_many(
+                            filters={'account_id': account_id, 'is_default': True}
+                        )
+                        default_workspace = workspaces[0] if workspaces else None
+
+                        # Fallback to any workspace
+                        if not default_workspace:
+                            all_workspaces = await workspace_repo.find_many(
+                                filters={'account_id': account_id}
+                            )
+                            default_workspace = all_workspaces[0] if all_workspaces else None
+                        if default_workspace:
+                            await self.add_workspace_member(
+                                workspace_id=default_workspace.id,
+                                user_id=user_id,
+                                role="member"
+                            )
+                            logger.info(
+                                f"Added user {user_id} to workspace {default_workspace.id}"
+                            )
+
+                    # Emit audit event
+                    try:
+                        event_service = EventStoreService(self.session)
+                        await event_service.store_event(
+                            event_type="membership.added",
+                            entity_type="account_membership",
+                            entity_id=membership.id,
+                            account_id=account_id,
+                            payload={
+                                "membership_id": str(membership.id),
+                                "account_id": str(account_id),
+                                "user_id": str(user_id),
+                                "user_email": user.email,
+                                "role": role,
+                                "auto_add_to_workspace": auto_add_to_default_workspace
+                            },
+                            actor_id=self.current_user_id,
+                            metadata={"request_id": self.request_id}
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for account membership: {e}")
+
+                    logger.info(
+                        f"User added to account successfully",
+                        extra={
+                            "account_id": str(account_id),
+                            "user_id": str(user_id),
+                            "role": role
+                        }
+                    )
+
+                    return membership
+
+                except IntegrityError as e:
+                    if "unique" in str(e).lower():
+                        raise DuplicateResourceException(
+                            f"User {user_id} is already a member of account {account_id}"
+                        )
+                    raise DatabaseException(f"Database error adding member: {e}")
+
+    # Removed log_timing decorator
+    async def remove_account_member(
+        self,
+        account_id: UUID,
+        user_id: UUID,
+        *,
+        reason: Optional[str] = None,
+        remove_from_workspaces: bool = True
+    ) -> bool:
+        """
+        Remove a user from an account.
+
+        Args:
+            account_id: Account ID
+            user_id: User to remove
+            reason: Reason for removal
+            remove_from_workspaces: Also remove from all workspaces
+
+        Returns:
+            True if removed
+
+        Raises:
+            ResourceNotFoundException: Membership not found
+            ValidationException: Cannot remove last owner
+        """
+        with self.log_context:
+            logger.info(f"Removing user {user_id} from account {account_id}")
+
+            # Use injected session (clean architecture)
+            db_session = self.session
+            membership_repo = AccountMembershipRepository(db_session)
+
+            # Check if this is the last owner
+            owners = await membership_repo.get_account_members(
+                account_id=account_id,
+                role="owner"
+            )
+
+            current_membership = None
+            for owner in owners:
+                if owner.user_id == user_id:
+                    current_membership = owner
+                    break
+
+            if current_membership and current_membership.role == "owner" and len(owners) == 1:
+                raise ValidationException(
+                    "Cannot remove the last owner from the account. "
+                    "Transfer ownership first."
+                )
+
+            # Remove from workspaces first if requested
+            if remove_from_workspaces:
+                workspace_membership_repo = WorkspaceMembershipRepository(db_session)
+
+                # Get user's workspace memberships
+                workspace_memberships = await workspace_membership_repo.get_user_workspaces(
+                    user_id=user_id,
+                    account_id=account_id
+                )
+
+                # Remove from each workspace
+                for workspace in workspace_memberships:
+                    await workspace_membership_repo.remove_member(
+                        workspace_id=workspace.id,
+                        user_id=user_id,
+                        reason=reason or "Removed from account"
+                    )
+
+                logger.info(
+                    f"Removed user {user_id} from {len(workspace_memberships)} workspaces"
+                )
+
+            # Remove from account
+            removed = await membership_repo.remove_member(
+                account_id=account_id,
+                user_id=user_id,
+                reason=reason or "Removed by admin"
+            )
+
+            if not removed:
+                raise ResourceNotFoundException(
+                    f"User {user_id} is not a member of account {account_id}"
+                )
+
+            # Clear user's account_id
+            user_repo = UserRepository(db_session)
+            await user_repo.update(
+                user_id,
+                account_id=None,
+                updated_by=self.current_user_id
+            )
+
+            # Commit is handled by get_async_session (auto-commit)
+            logger.info(f"User {user_id} removed from account {account_id}")
+            return True
+
+    # Removed log_timing decorator
+    async def update_account_member_role(
+        self,
+        account_id: UUID,
+        user_id: UUID,
+        *,
+        new_role: str,
+        reason: Optional[str] = None
+    ) -> AccountMembership:
+        """
+        Update a member's role in an account.
+
+        Args:
+            account_id: Account ID
+            user_id: User ID
+            new_role: New role
+            reason: Reason for change
+
+        Returns:
+            Updated membership
+
+        Raises:
+            ResourceNotFoundException: Membership not found
+            ValidationException: Invalid role or cannot change last owner
+        """
+        with self.log_context:
+            logger.info(f"Updating role for user {user_id} in account {account_id} to {new_role}")
+
+            # Use injected session (clean architecture)
+            db_session = self.session
+            membership_repo = AccountMembershipRepository(db_session)
+
+            membership = await membership_repo.update_member_role(
+                account_id=account_id,
+                user_id=user_id,
+                new_role=new_role
+            )
+
+            if not membership:
+                raise ResourceNotFoundException(
+                    f"User {user_id} is not a member of account {account_id}"
+                )
+
+            # Commit is handled by get_async_session (auto-commit)
+            logger.info(
+                f"Member role updated successfully",
+                extra={
+                    "account_id": str(account_id),
+                    "user_id": str(user_id),
+                    "new_role": new_role
+                }
+            )
+
+            return membership
+
+    # ============= Workspace Membership Methods =============
+
+    # Removed log_timing decorator
+    @with_retry(max_attempts=3)
+    async def add_workspace_member(
+        self,
+        workspace_id: UUID,
+        user_id: UUID,
+        *,
+        role: str = "member",
+        permissions: Optional[List[str]] = None
+    ) -> WorkspaceMembership:
+        """
+        Add a user to a workspace.
+
+        Args:
+            workspace_id: Workspace ID
+            user_id: User to add
+            role: Member role (admin, member, viewer)
+            permissions: Additional permissions
+
+        Returns:
+            Created membership
+
+        Raises:
+            ResourceNotFoundException: Workspace or user not found
+            DuplicateResourceException: User already a member
+            ValidationException: User not in workspace's account
+        """
+        with self.log_context:
+            logger.info(f"Adding user {user_id} to workspace {workspace_id} as {role}")
+
+            async with TransactionManager(self.session).transaction("add_workspace_member"):
+                # Verify workspace exists
+                workspace_repo = WorkspaceRepository(self.session)
+                workspace = await workspace_repo.get_by_id(workspace_id)
+                if not workspace:
+                    raise ResourceNotFoundException(f"Workspace {workspace_id} not found")
+
+                # Verify user exists and belongs to the same account
+                user_repo = UserRepository(self.session)
+                user = await user_repo.get_by_id(user_id)
+                if not user:
+                    raise ResourceNotFoundException(f"User {user_id} not found")
+
+                if user.account_id != workspace.account_id:
+                    raise ValidationException(
+                        f"User must belong to the same account as the workspace"
+                    )
+
+                # Add membership
+                membership_repo = WorkspaceMembershipRepository(self.session)
+
+                try:
+                    membership = await membership_repo.add_member(
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        role=role,
+                        permissions=permissions,
+                        added_by=self.current_user_id
+                    )
+
+                    # Emit audit event
+                    try:
+                        event_service = EventStoreService(self.session)
+                        await event_service.store_event(
+                            event_type="workspace.member_added",
+                            entity_type="workspace_membership",
+                            entity_id=membership.id,
+                            account_id=workspace.account_id,
+                            payload={
+                                "membership_id": str(membership.id),
+                                "workspace_id": str(workspace_id),
+                                "workspace_name": workspace.name,
+                                "user_id": str(user_id),
+                                "user_email": user.email,
+                                "role": role
+                            },
+                            actor_id=self.current_user_id,
+                            metadata={"request_id": self.request_id}
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to emit audit event for workspace membership: {e}")
+
+                    logger.info(
+                        f"User added to workspace successfully",
+                        extra={
+                            "workspace_id": str(workspace_id),
+                            "user_id": str(user_id),
+                            "role": role
+                        }
+                    )
+
+                    return membership
+
+                except IntegrityError as e:
+                    # FastAPI handles rollback automatically on exceptions
+                    if "unique" in str(e).lower():
+                        raise DuplicateResourceException(
+                            f"User {user_id} is already a member of workspace {workspace_id}"
+                        )
+                    raise DatabaseException(f"Database error adding member: {e}")
+
+    async def remove_workspace_member(
+        self,
+        workspace_id: UUID,
+        user_id: UUID,
+        *,
+        reason: Optional[str] = None
+    ) -> bool:
+        """
+        Remove a user from a workspace.
+
+        Args:
+            workspace_id: Workspace ID
+            user_id: User to remove
+            reason: Reason for removal
+
+        Returns:
+            True if removed
+
+        Raises:
+            ResourceNotFoundException: Membership not found
+        """
+        with self.log_context:
+            logger.info(f"Removing user {user_id} from workspace {workspace_id}")
+
+            # Use injected session (clean architecture)
+            db_session = self.session
+
+            # Get workspace and user info for audit
+            workspace_repo = WorkspaceRepository(db_session)
+            workspace = await workspace_repo.get_by_id(workspace_id)
+
+            user_repo = UserRepository(db_session)
+            user = await user_repo.get_by_id(user_id)
+
+            membership_repo = WorkspaceMembershipRepository(
+                db_session,
+                current_user_id=self.current_user_id,
+                request_id=self.request_id
+            )
+
+            removed = await membership_repo.remove_member(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                reason=reason or "Removed by admin"
+            )
+
+            if not removed:
+                raise ResourceNotFoundException(
+                    f"User {user_id} is not a member of workspace {workspace_id}"
+                )
+
+            # Commit is handled by get_async_session (auto-commit)
+
+            # Emit audit event
+            if workspace and user:
+                try:
+                    event_service = EventStoreService(db_session)
+                    await event_service.store_event(
+                        event_type="workspace.member_removed",
+                        entity_type="workspace_membership",
+                        entity_id=None,  # Membership was deleted
+                        account_id=workspace.account_id,
+                        payload={
+                            "workspace_id": str(workspace_id),
+                            "workspace_name": workspace.name,
+                            "user_id": str(user_id),
+                            "user_email": user.email,
+                            "reason": reason or "Removed by admin"
+                        },
+                        actor_id=self.current_user_id,
+                        metadata={"request_id": self.request_id}
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to emit audit event for workspace member removal: {e}")
+
+            logger.info(f"User {user_id} removed from workspace {workspace_id}")
+            return True
+
+    # ============= Bulk Operations =============
+
+    # Removed log_timing decorator
+    async def bulk_add_members(
+        self,
+        *,
+        account_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None,
+        user_ids: List[UUID],
+        role: str = "member",
+        skip_errors: bool = True
+    ) -> Dict[str, Any]:
+        """
+        Add multiple users to an account or workspace.
+
+        Args:
+            account_id: Account ID (if adding to account)
+            workspace_id: Workspace ID (if adding to workspace)
+            user_ids: List of user IDs
+            role: Role to assign
+            skip_errors: Continue on errors
+
+        Returns:
+            Summary of results
+        """
+        with self.log_context:
+            if not account_id and not workspace_id:
+                raise ValidationException("Either account_id or workspace_id must be provided")
+
+            if account_id and workspace_id:
+                raise ValidationException("Cannot add to both account and workspace simultaneously")
+
+            logger.info(
+                f"Bulk adding {len(user_ids)} users as {role} to "
+                f"{'account ' + str(account_id) if account_id else 'workspace ' + str(workspace_id)}"
+            )
+
+            results = {
+                "successful": [],
+                "failed": [],
+                "skipped": []
+            }
+
+            for user_id in user_ids:
+                try:
+                    if account_id:
+                        membership = await self.add_account_member(
+                            account_id=account_id,
+                            user_id=user_id,
+                            role=role
+                        )
+                    else:
+                        membership = await self.add_workspace_member(
+                            workspace_id=workspace_id,
+                            user_id=user_id,
+                            role=role
+                        )
+
+                    results["successful"].append({
+                        "user_id": str(user_id),
+                        "membership_id": str(membership.id)
+                    })
+
+                except DuplicateResourceException as e:
+                    results["skipped"].append({
+                        "user_id": str(user_id),
+                        "reason": "Already a member"
+                    })
+
+                except Exception as e:
+                    error_info = {
+                        "user_id": str(user_id),
+                        "error": str(e)
+                    }
+
+                    if skip_errors:
+                        results["failed"].append(error_info)
+                        logger.warning(f"Failed to add user {user_id}: {e}")
+                    else:
+                        results["failed"].append(error_info)
+                        raise
+
+            logger.info(
+                f"Bulk add completed: {len(results['successful'])} successful, "
+                f"{len(results['failed'])} failed, {len(results['skipped'])} skipped"
+            )
+
+            return results
+
+    # Removed log_timing decorator
+    async def transfer_ownership(
+        self,
+        *,
+        account_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None,
+        from_user_id: UUID,
+        to_user_id: UUID,
+        keep_as_member: bool = True
+    ) -> bool:
+        """
+        Transfer ownership of an account or workspace.
+
+        Args:
+            account_id: Account ID (if transferring account)
+            workspace_id: Workspace ID (if transferring workspace)
+            from_user_id: Current owner
+            to_user_id: New owner
+            keep_as_member: Keep previous owner as admin
+
+        Returns:
+            True if transferred
+        """
+        with self.log_context:
+            if not account_id and not workspace_id:
+                raise ValidationException("Either account_id or workspace_id must be provided")
+
+            logger.info(
+                f"Transferring ownership from {from_user_id} to {to_user_id}"
+            )
+
+            # Use injected session (clean architecture)
+            db_session = self.session
+
+            if account_id:
+                membership_repo = AccountMembershipRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+
+                # Update current owner to admin if keeping
+                if keep_as_member:
+                    await membership_repo.update_member_role(
+                        account_id=account_id,
+                        user_id=from_user_id,
+                        new_role="admin"
+                    )
+                else:
+                    await membership_repo.remove_member(
+                        account_id=account_id,
+                        user_id=from_user_id,
+                        reason="Ownership transferred"
+                    )
+
+                # Update new owner
+                await membership_repo.update_member_role(
+                    account_id=account_id,
+                    user_id=to_user_id,
+                    new_role="owner"
+                )
+
+            else:
+                # Workspace ownership is handled through roles
+                workspace_membership_repo = WorkspaceMembershipRepository(db_session)
+
+                # Update roles
+                if keep_as_member:
+                    await workspace_membership_repo.update_member_role(
+                        workspace_id=workspace_id,
+                        user_id=from_user_id,
+                        new_role="admin"
+                    )
+                else:
+                    await workspace_membership_repo.remove_member(
+                        workspace_id=workspace_id,
+                        user_id=from_user_id,
+                        reason="Ownership transferred"
+                    )
+
+                # Make new user admin (workspaces don't have owners)
+                await workspace_membership_repo.update_member_role(
+                    workspace_id=workspace_id,
+                    user_id=to_user_id,
+                    new_role="admin"
+                )
+
+            # Commit is handled by get_async_session (auto-commit)
+            logger.info(f"Ownership transferred successfully")
+            return True
+
+    # ============= Query Methods =============
+
+    async def get_user_memberships(
+        self,
+        user_id: Optional[UUID] = None
+    ) -> Dict[str, Any]:
+        """
+        Get all memberships for a user.
+
+        Args:
+            user_id: User ID (defaults to current user)
+
+        Returns:
+            Dictionary with account and workspace memberships
+        """
+        with self.log_context:
+            if not user_id:
+                user_id = self.current_user_id
+
+            logger.info(f"Getting all memberships for user {user_id}")
+
+            # Use injected session (clean architecture)
+            db_session = self.session
+
+            # Get account memberships
+            account_membership_repo = AccountMembershipRepository(
+                db_session,
+                current_user_id=self.current_user_id,
+                request_id=self.request_id
+            )
+            account_memberships = await account_membership_repo.get_user_accounts(user_id)
+
+            # Get workspace memberships
+            workspace_membership_repo = WorkspaceMembershipRepository(db_session)
+            workspace_memberships = await workspace_membership_repo.get_user_workspaces(user_id)
+
+            result = {
+                "user_id": str(user_id),
+                "account_memberships": [
+                    {
+                        "account_id": str(m.account_id),
+                        "role": m.role,
+                        "joined_at": m.joined_at.isoformat() if m.joined_at else None,
+                        "is_active": m.is_active
+                    }
+                    for m in account_memberships
+                ],
+                "workspace_memberships": [
+                    {
+                        "workspace_id": str(w.id),
+                        "workspace_name": w.name,
+                        "role": None,  # Role would come from membership
+                        "is_active": w.is_active
+                    }
+                    for w in workspace_memberships
+                ]
+            }
+
+            logger.info(
+                f"Found {len(account_memberships)} account memberships "
+                f"and {len(workspace_memberships)} workspace memberships"
+            )
+
+            return result
+
+
+    async def check_membership(
+        self,
+        user_id: UUID,
+        *,
+        account_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Check if a user is a member of an account or workspace.
+
+        Args:
+            user_id: User ID
+            account_id: Account to check
+            workspace_id: Workspace to check
+
+        Returns:
+            Membership details or None
+        """
+        with self.log_context:
+            # Use injected session (clean architecture)
+            db_session = self.session
+
+            if account_id:
+                repo = AccountMembershipRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                membership = await repo.get_membership(account_id, user_id)
+
+                if membership:
+                    return {
+                        "type": "account",
+                        "id": str(account_id),
+                        "role": membership.role,
+                        "is_active": membership.is_active,
+                        "joined_at": membership.joined_at.isoformat() if membership.joined_at else None
+                    }
+
+            if workspace_id:
+                repo = WorkspaceMembershipRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                membership = await repo.get_membership(workspace_id, user_id)
+
+                if membership:
+                    return {
+                        "type": "workspace",
+                        "id": str(workspace_id),
+                        "role": membership.role,
+                        "is_active": membership.is_active,
+                        "joined_at": membership.joined_at.isoformat() if membership.joined_at else None
+                    }
+
+            return None

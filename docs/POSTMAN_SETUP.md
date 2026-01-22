@@ -221,3 +221,4 @@ If you hit rate limits:
 2. Send very long message → Should get 400
 3. Send rapid requests → Should get 429 (rate limit)
 
+

@@ -27,3 +27,4 @@ class AssistantChatResponse(BaseModel):
     text: str = Field(..., description="AI-generated reply")
     citations: List[Citation] = Field(default_factory=list, description="Citations from knowledge base")
 
+

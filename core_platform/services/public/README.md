@@ -52,3 +52,4 @@ The service will automatically:
 - If you encounter issues, check the logs for "used_gemini_kb" to see which path was taken
 - The service maintains conversation history in memory (ephemeral)
 
+

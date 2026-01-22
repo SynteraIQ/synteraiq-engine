@@ -54,3 +54,4 @@ For MVP, you can:
 1. **Quick MVP**: Comment out File Search, use regular Gemini responses
 2. **Full Solution**: Upgrade to `google.genai` package (recommended)
 
+

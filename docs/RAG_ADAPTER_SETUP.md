@@ -249,3 +249,4 @@ For issues or questions:
 3. Test individual components (Pinecone, embeddings)
 4. Review this guide
 
+

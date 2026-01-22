@@ -98,3 +98,4 @@ After upgrading:
 - File Search is now fully supported (was not available in old package)
 - Response format may differ slightly - extraction methods updated accordingly
 
+

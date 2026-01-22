@@ -97,3 +97,4 @@ class RetrievalAdapter(ABC):
         """
         pass
 
+

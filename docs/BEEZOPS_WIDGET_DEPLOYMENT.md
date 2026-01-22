@@ -222,3 +222,4 @@ journalctl -u synteraiq-engine -f
 - [ ] Logging configured
 - [ ] Monitoring set up
 
+

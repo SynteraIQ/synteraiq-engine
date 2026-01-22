@@ -1,0 +1,423 @@
+{
+  "version": "3.0.0",
+  "last_updated": "2025-01-09",
+  "description": "System-wide permission definitions - removed workflow/knowledge/template modules, removed READ permissions (public to authenticated users)",
+  "categories": [
+    {
+      "key": "account",
+      "name": "Account Management",
+      "description": "Account-level operations",
+      "ui_order": 1
+    },
+    {
+      "key": "workspace",
+      "name": "Workspace Management",
+      "description": "Organization and department management (workspaces)",
+      "ui_order": 2
+    },
+    {
+      "key": "user",
+      "name": "User Management",
+      "description": "User operations",
+      "ui_order": 3
+    },
+    {
+      "key": "role",
+      "name": "Role Management",
+      "description": "Platform role and permission management",
+      "ui_order": 4
+    },
+    {
+      "key": "audit",
+      "name": "Audit & Compliance",
+      "description": "Audit trail and compliance",
+      "ui_order": 5
+    },
+    {
+      "key": "system",
+      "name": "System Administration",
+      "description": "System-wide administrative operations",
+      "ui_order": 6
+    },
+    {
+      "key": "playbook",
+      "name": "Playbook Management",
+      "description": "Playbook configuration and management",
+      "ui_order": 7
+    },
+    {
+      "key": "capex",
+      "name": "CapEx Playbook",
+      "description": "Capital expenditure management",
+      "ui_order": 10
+    },
+    {
+      "key": "capex.proposal",
+      "name": "CapEx - Proposals",
+      "description": "CapEx proposal management",
+      "ui_order": 13
+    },
+    {
+      "key": "capex.approval",
+      "name": "CapEx - Approvals",
+      "description": "CapEx approval actions",
+      "ui_order": 14
+    },
+    {
+      "key": "capex.approval_matrix",
+      "name": "CapEx - Approval Matrices",
+      "description": "CapEx approval workflow configuration",
+      "ui_order": 15
+    },
+    {
+      "key": "capex.project",
+      "name": "CapEx - Projects",
+      "description": "CapEx project tracking",
+      "ui_order": 16
+    },
+    {
+      "key": "capex.budget",
+      "name": "CapEx - Budget",
+      "description": "CapEx budget information",
+      "ui_order": 17
+    },
+    {
+      "key": "core.business_role",
+      "name": "Business Roles",
+      "description": "Business role management (CEO, VP, GM, HOD, etc.)",
+      "ui_order": 19
+    },
+    {
+      "key": "budget",
+      "name": "Budget Playbook",
+      "description": "Budget planning and management",
+      "ui_order": 20
+    },
+    {
+      "key": "budget.allocation",
+      "name": "Budget - Allocations",
+      "description": "Department budget allocation management",
+      "ui_order": 21
+    },
+    {
+      "key": "field",
+      "name": "Field Operations Playbook",
+      "description": "Field operations management",
+      "ui_order": 30
+    }
+  ],
+  "permissions": [
+    {
+      "key": "account.create",
+      "name": "Create Account",
+      "description": "Create new accounts",
+      "category": "account",
+      "ui_visible": true,
+      "ui_display_name": "Create New Account"
+    },
+    {
+      "key": "account.read",
+      "name": "View Account",
+      "description": "View account information",
+      "category": "account",
+      "ui_visible": true,
+      "ui_display_name": "View Account Details"
+    },
+    {
+      "key": "account.update",
+      "name": "Update Account",
+      "description": "Update account settings",
+      "category": "account",
+      "ui_visible": true,
+      "ui_display_name": "Edit Account Settings"
+    },
+    {
+      "key": "account.delete",
+      "name": "Delete Account",
+      "description": "Delete accounts",
+      "category": "account",
+      "ui_visible": true,
+      "ui_display_name": "Remove Account"
+    },
+    {
+      "key": "workspace.create",
+      "name": "Create Business Unit",
+      "description": "Create new business units",
+      "category": "workspace",
+      "ui_visible": true,
+      "ui_display_name": "Create New Business Unit"
+    },
+    {
+      "key": "workspace.update",
+      "name": "Update Business Unit",
+      "description": "Update business unit settings",
+      "category": "workspace",
+      "ui_visible": true,
+      "ui_display_name": "Edit Business Unit Settings"
+    },
+    {
+      "key": "workspace.delete",
+      "name": "Delete Business Unit",
+      "description": "Delete business units",
+      "category": "workspace",
+      "ui_visible": true,
+      "ui_display_name": "Remove Business Unit"
+    },
+    {
+      "key": "user.create",
+      "name": "Create User",
+      "description": "Create new users",
+      "category": "user",
+      "ui_visible": true,
+      "ui_display_name": "Add New User"
+    },
+    {
+      "key": "user.update",
+      "name": "Update User",
+      "description": "Update user information",
+      "category": "user",
+      "ui_visible": true,
+      "ui_display_name": "Edit User"
+    },
+    {
+      "key": "user.delete",
+      "name": "Delete User",
+      "description": "Delete users",
+      "category": "user",
+      "ui_visible": true,
+      "ui_display_name": "Remove User"
+    },
+    {
+      "key": "role.create",
+      "name": "Create Role",
+      "description": "Create new platform roles",
+      "category": "role",
+      "ui_visible": true,
+      "ui_display_name": "Create New Role"
+    },
+    {
+      "key": "role.update",
+      "name": "Update Role",
+      "description": "Update platform role settings and permissions",
+      "category": "role",
+      "ui_visible": true,
+      "ui_display_name": "Edit Role"
+    },
+    {
+      "key": "role.delete",
+      "name": "Delete Role",
+      "description": "Delete platform roles",
+      "category": "role",
+      "ui_visible": true,
+      "ui_display_name": "Remove Role"
+    },
+    {
+      "key": "role.assign",
+      "name": "Assign Role",
+      "description": "Assign platform roles to users",
+      "category": "role",
+      "ui_visible": true,
+      "ui_display_name": "Assign Role to Users"
+    },
+    {
+      "key": "system.admin",
+      "name": "System Administrator",
+      "description": "Full system administration access - grants all permissions",
+      "category": "system",
+      "ui_visible": false,
+      "ui_display_name": "System Administrator"
+    },
+    {
+      "key": "playbook.create",
+      "name": "Create Playbooks",
+      "description": "Create custom playbooks",
+      "category": "playbook",
+      "ui_visible": true,
+      "ui_display_name": "Create Custom Playbooks"
+    },
+    {
+      "key": "playbook.update",
+      "name": "Update Playbooks",
+      "description": "Modify playbook configurations",
+      "category": "playbook",
+      "ui_visible": true,
+      "ui_display_name": "Edit Playbooks"
+    },
+    {
+      "key": "playbook.delete",
+      "name": "Delete Playbooks",
+      "description": "Archive or delete playbooks",
+      "category": "playbook",
+      "ui_visible": true,
+      "ui_display_name": "Delete Playbooks"
+    },
+    {
+      "key": "playbook.seed",
+      "name": "Seed Native Playbooks",
+      "description": "Seed native playbook templates (system admin only)",
+      "category": "playbook",
+      "ui_visible": false,
+      "ui_display_name": "Seed Playbooks"
+    },
+    {
+      "key": "audit.read",
+      "name": "View Audit Logs",
+      "description": "View audit trail and logs",
+      "category": "audit",
+      "ui_visible": true,
+      "ui_display_name": "View Audit Trail"
+    },
+    {
+      "key": "audit.export",
+      "name": "Export Audit Data",
+      "description": "Export audit logs and reports",
+      "category": "audit",
+      "ui_visible": true,
+      "ui_display_name": "Export Audit Reports"
+    },
+    {
+      "key": "capex.proposal.create",
+      "name": "Create CapEx Proposal",
+      "description": "Create CapEx proposals",
+      "category": "capex.proposal",
+      "ui_visible": true,
+      "ui_display_name": "Create Proposal"
+    },
+    {
+      "key": "capex.proposal.update",
+      "name": "Update CapEx Proposal",
+      "description": "Edit CapEx proposals",
+      "category": "capex.proposal",
+      "ui_visible": true,
+      "ui_display_name": "Edit Proposal"
+    },
+    {
+      "key": "capex.proposal.delete",
+      "name": "Delete CapEx Proposal",
+      "description": "Delete CapEx proposals",
+      "category": "capex.proposal",
+      "ui_visible": true,
+      "ui_display_name": "Remove Proposal"
+    },
+    {
+      "key": "capex.proposal.submit",
+      "name": "Submit CapEx Proposal",
+      "description": "Submit CapEx proposals for approval",
+      "category": "capex.proposal",
+      "ui_visible": true,
+      "ui_display_name": "Submit for Approval"
+    },
+    {
+      "key": "capex.approval.approve",
+      "name": "Approve/Reject CapEx Proposal",
+      "description": "Approve or reject CapEx proposals (includes both actions)",
+      "category": "capex.approval",
+      "ui_visible": true,
+      "ui_display_name": "Approve/Reject Request"
+    },
+    {
+      "key": "capex.approval_matrix.create",
+      "name": "Create Approval Matrix",
+      "description": "Create new CapEx approval workflow configurations",
+      "category": "capex.approval_matrix",
+      "ui_visible": true,
+      "ui_display_name": "Create Approval Matrix"
+    },
+    {
+      "key": "capex.approval_matrix.update",
+      "name": "Update Approval Matrix",
+      "description": "Edit CapEx approval workflow configurations",
+      "category": "capex.approval_matrix",
+      "ui_visible": true,
+      "ui_display_name": "Edit Approval Matrix"
+    },
+    {
+      "key": "capex.approval_matrix.delete",
+      "name": "Delete Approval Matrix",
+      "description": "Remove CapEx approval workflow configurations",
+      "category": "capex.approval_matrix",
+      "ui_visible": true,
+      "ui_display_name": "Remove Approval Matrix"
+    },
+    {
+      "key": "capex.project.create",
+      "name": "Create CapEx Project",
+      "description": "Create CapEx projects from approved proposals",
+      "category": "capex.project",
+      "ui_visible": true,
+      "ui_display_name": "Create Project"
+    },
+    {
+      "key": "capex.project.update",
+      "name": "Update CapEx Project",
+      "description": "Modify CapEx project information",
+      "category": "capex.project",
+      "ui_visible": true,
+      "ui_display_name": "Edit Project"
+    },
+    {
+      "key": "capex.project.delete",
+      "name": "Delete CapEx Project",
+      "description": "Remove CapEx projects",
+      "category": "capex.project",
+      "ui_visible": true,
+      "ui_display_name": "Remove Project"
+    },
+    {
+      "key": "core.business_role.create",
+      "name": "Create Business Role",
+      "description": "Create new business roles and assign to users",
+      "category": "core.business_role",
+      "ui_visible": true,
+      "ui_display_name": "Create Business Role"
+    },
+    {
+      "key": "core.business_role.update",
+      "name": "Update Business Role",
+      "description": "Edit business roles and update assignments",
+      "category": "core.business_role",
+      "ui_visible": true,
+      "ui_display_name": "Edit Business Role"
+    },
+    {
+      "key": "core.business_role.delete",
+      "name": "Delete Business Role",
+      "description": "Delete business roles and remove assignments",
+      "category": "core.business_role",
+      "ui_visible": true,
+      "ui_display_name": "Remove Business Role"
+    },
+    {
+      "key": "budget.allocation.create",
+      "name": "Create Budget",
+      "description": "Create budget allocations",
+      "category": "budget.allocation",
+      "ui_visible": true,
+      "ui_display_name": "Create Allocation"
+    },
+    {
+      "key": "budget.allocation.update",
+      "name": "Update Budget",
+      "description": "Modify budget allocations",
+      "category": "budget.allocation",
+      "ui_visible": true,
+      "ui_display_name": "Edit Allocation"
+    },
+    {
+      "key": "budget.allocation.delete",
+      "name": "Delete Budget",
+      "description": "Remove budget allocations",
+      "category": "budget.allocation",
+      "ui_visible": true,
+      "ui_display_name": "Remove Allocation"
+    },
+    {
+      "key": "budget.allocation.approve",
+      "name": "Approve Budget",
+      "description": "Approve budget changes",
+      "category": "budget.allocation",
+      "ui_visible": true,
+      "ui_display_name": "Approve Allocation"
+    }
+  ]
+}

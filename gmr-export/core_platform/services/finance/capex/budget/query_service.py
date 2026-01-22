@@ -1,0 +1,1011 @@
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional, Dict, Any, List
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult
+from core_platform.utils.number_formatting import format_number
+from core_platform.utils.fiscal_year import get_current_fiscal_year
+from core_platform.utils.currency_utils import to_absolute
+from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
+from core_platform.repositories.finance.capex import (
+    CapExProposalRepository,
+    AOPProjectRepository,
+    AOPProjectYearRepository,
+    CapExBudgetMovementRepository,
+)
+from core_platform.exceptions import ResourceNotFoundException
+
+logger = logging.getLogger(__name__)
+
+
+def _format_display_unit_amount(value: Decimal, currency: str = "INR") -> str:
+    """Convert amount from display unit to absolute and format for display.
+
+    For INR, amounts are stored in Lakhs. For other currencies, amounts are absolute.
+    Used for allocated/reserved which are stored in display units.
+    """
+    if currency.upper() == "INR":
+        # INR amounts are stored in Lakhs
+        absolute_value = to_absolute(value, "LACS")
+    else:
+        # Other currencies store absolute values
+        absolute_value = value
+    return format_number(absolute_value, "indian")
+
+
+@dataclass
+class BudgetStatus:
+    required: Decimal
+    available: Decimal
+    shortfall: Decimal
+    has_sufficient: bool
+    fiscal_year: int
+    department_id: Optional[UUID]
+
+
+class BudgetQueryService(BaseService):
+    """Read-only CapEx budget queries (allocations, movements, availability)."""
+
+    def __init__(self, session: AsyncSession):
+        super().__init__(session)
+        self._budget_repo = BudgetAllocationRepository(session)
+        self._budget_movement_repo = CapExBudgetMovementRepository(session)
+        self._proposal_repo = CapExProposalRepository(session)
+        self._aop_project_repo = AOPProjectRepository(session)
+        self._aop_year_repo = AOPProjectYearRepository(session)
+
+    def get_service_name(self) -> str:
+        return "BudgetQueryService"
+
+    async def list_budget_allocations(
+        self,
+        *,
+        account_id: UUID,
+        fiscal_year: Optional[int] = None,
+        department_id: Optional[UUID] = None,
+        budget_type: str = "capex",
+        search: Optional[str] = None,
+        page: int = 1,
+        page_size: int = 100,
+        sort_by: str = "department_id",
+        sort_order: str = "asc",
+    ) -> ServiceResult:
+        try:
+            # If fiscal_year is None, fetch ALL years and aggregate by project
+            # If fiscal_year is provided, filter to that specific year (legacy behavior)
+            fetch_all_years = fiscal_year is None
+
+            logger.info(
+                "Fetching budget allocations",
+                extra={
+                    "account_id": str(account_id),
+                    "fiscal_year": fiscal_year,
+                    "fetch_all_years": fetch_all_years,
+                    "department_id": str(department_id) if department_id else None,
+                    "budget_type": budget_type,
+                    "search": search,
+                    "page": page,
+                    "page_size": page_size,
+                },
+            )
+
+            # Fetch ALL allocations matching filters (without fiscal_year filter if fetching all years)
+            all_allocations, _ = await self._budget_repo.list_by_filters(
+                account_id=account_id,
+                fiscal_year=fiscal_year,  # None = all years, specific year = filter
+                budget_type=budget_type,
+                is_active=True,
+                entity_id=department_id,
+                search=search,
+                limit=10000,  # High limit to get all matching records
+                offset=0,
+            )
+
+            if fetch_all_years:
+                # Group allocations by project and aggregate across all fiscal years
+                return await self._aggregate_allocations_by_project(
+                    allocations=all_allocations,
+                    page=page,
+                    page_size=page_size,
+                    sort_by=sort_by,
+                    sort_order=sort_order,
+                )
+            else:
+                # Legacy behavior: return allocations for single fiscal year
+                return self._build_single_year_response(
+                    allocations=all_allocations,
+                    page=page,
+                    page_size=page_size,
+                )
+
+        except Exception as exc:  # pragma: no cover - defensive logging
+            logger.error("Failed to fetch budget allocations", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to fetch budget allocations: {exc}",
+                errors=["FETCH_ERROR"],
+            )
+
+    async def _aggregate_allocations_by_project(
+        self,
+        allocations: List,
+        page: int,
+        page_size: int,
+        sort_by: str,
+        sort_order: str,
+    ) -> ServiceResult:
+        """
+        Aggregate allocations by project across all fiscal years.
+        Returns total budget + per-year breakdown for each project.
+        """
+        from collections import defaultdict
+
+        # Group by project
+        project_data: Dict[str, Dict[str, Any]] = {}
+        all_fiscal_years: set = set()
+
+        for allocation in allocations:
+            project = allocation.aop_project
+            department = allocation.department or (project.department_entity if project else None)
+            project_id = str(allocation.aop_project_id) if allocation.aop_project_id else str(allocation.id)
+            fy = allocation.fiscal_year
+
+            all_fiscal_years.add(fy)
+
+            if project_id not in project_data:
+                project_data[project_id] = {
+                    "id": project_id,
+                    "department_id": str(allocation.department_id) if allocation.department_id else None,
+                    "department_name": department.name if department else "N/A",
+                    "project_no": project.project_no if project else None,
+                    "project_name": project.name if project else "N/A",
+                    "budget_type": allocation.budget_type,
+                    "currency": allocation.currency or "INR",
+                    # Aggregated totals across all years
+                    "total_budget": Decimal("0"),
+                    "total_allocated": Decimal("0"),
+                    "total_reserved": Decimal("0"),
+                    "total_available": Decimal("0"),
+                    # Per-year breakdown
+                    "years": {},
+                }
+
+            # Add to aggregated totals
+            project_data[project_id]["total_budget"] += allocation.total_budget
+            project_data[project_id]["total_allocated"] += allocation.allocated_amount
+            project_data[project_id]["total_reserved"] += allocation.reserved
+            project_data[project_id]["total_available"] += allocation.available_budget
+
+            # Add year-specific data
+            project_data[project_id]["years"][fy] = {
+                "budget": float(allocation.total_budget),
+                "allocated": float(allocation.allocated_amount),
+                "reserved": float(allocation.reserved),
+                "available": float(allocation.available_budget),
+                "budget_display": format_number(allocation.total_budget, "indian"),
+                "allocated_display": _format_display_unit_amount(allocation.allocated_amount, allocation.currency or "INR"),
+                "reserved_display": _format_display_unit_amount(allocation.reserved, allocation.currency or "INR"),
+                "available_display": format_number(allocation.available_budget, "indian"),
+            }
+
+        # Calculate grand totals for summary (all years combined)
+        grand_total_budget = Decimal("0")
+        grand_total_allocated = Decimal("0")
+        grand_total_reserved = Decimal("0")
+        grand_total_available = Decimal("0")
+
+        # Calculate per-FY totals for summary.by_fiscal_year
+        fy_totals: Dict[int, Dict[str, Decimal]] = {
+            fy: {"budget": Decimal("0"), "allocated": Decimal("0"), "reserved": Decimal("0"), "available": Decimal("0")}
+            for fy in all_fiscal_years
+        }
+
+        # Convert to list and add display fields
+        allocations_list: List[Dict[str, Any]] = []
+        for proj_id, data in project_data.items():
+            grand_total_budget += data["total_budget"]
+            grand_total_allocated += data["total_allocated"]
+            grand_total_reserved += data["total_reserved"]
+            grand_total_available += data["total_available"]
+
+            # Accumulate per-FY totals from each project's years
+            for fy, year_data in data["years"].items():
+                if fy in fy_totals:
+                    fy_totals[fy]["budget"] += Decimal(str(year_data["budget"]))
+                    fy_totals[fy]["allocated"] += Decimal(str(year_data["allocated"]))
+                    fy_totals[fy]["reserved"] += Decimal(str(year_data["reserved"]))
+                    fy_totals[fy]["available"] += Decimal(str(year_data["available"]))
+
+            allocations_list.append({
+                "id": data["id"],
+                "department_id": data["department_id"],
+                "department_name": data["department_name"],
+                "project_no": data["project_no"],
+                "project_name": data["project_name"],
+                "budget_type": data["budget_type"],
+                "currency": data["currency"],
+                # Aggregated totals
+                "total_budget": float(data["total_budget"]),
+                "total_allocated": float(data["total_allocated"]),
+                "total_reserved": float(data["total_reserved"]),
+                "total_available": float(data["total_available"]),
+                "total_budget_display": format_number(data["total_budget"], "indian"),
+                "total_allocated_display": _format_display_unit_amount(data["total_allocated"]),
+                "total_reserved_display": _format_display_unit_amount(data["total_reserved"]),
+                "total_available_display": format_number(data["total_available"], "indian"),
+                # Per-year breakdown
+                "years": data["years"],
+            })
+
+        # Build per-FY summary with display values
+        summary_by_fiscal_year: Dict[int, Dict[str, Any]] = {}
+        for fy, totals in fy_totals.items():
+            summary_by_fiscal_year[fy] = {
+                "total_budget": float(totals["budget"]),
+                "total_allocated": float(totals["allocated"]),
+                "total_reserved": float(totals["reserved"]),
+                "total_available": float(totals["available"]),
+                "total_budget_display": format_number(totals["budget"], "indian"),
+                "total_allocated_display": _format_display_unit_amount(totals["allocated"]),
+                "total_reserved_display": _format_display_unit_amount(totals["reserved"]),
+                "total_available_display": format_number(totals["available"], "indian"),
+            }
+
+        # Sort
+        if sort_by in ("project_no", "project_name", "department_name"):
+            allocations_list.sort(
+                key=lambda x: x.get(sort_by) or "",
+                reverse=(sort_order == "desc")
+            )
+        elif sort_by in ("total_budget", "total_allocated", "total_available"):
+            allocations_list.sort(
+                key=lambda x: x.get(sort_by, 0),
+                reverse=(sort_order == "desc")
+            )
+
+        # Paginate
+        total_count = len(allocations_list)
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        paginated = allocations_list[start_idx:end_idx]
+
+        return ServiceResult.success_result(
+            message=f"Retrieved {len(paginated)} budget allocations (aggregated across all years)",
+            data={
+                "allocations": paginated,
+                "total_count": total_count,
+                "fiscal_years": sorted(all_fiscal_years),
+                "summary": {
+                    # All years aggregated
+                    "total_budget": float(grand_total_budget),
+                    "total_allocated": float(grand_total_allocated),
+                    "total_reserved": float(grand_total_reserved),
+                    "total_available": float(grand_total_available),
+                    "total_budget_display": format_number(grand_total_budget, "indian"),
+                    "total_allocated_display": _format_display_unit_amount(grand_total_allocated),
+                    "total_reserved_display": _format_display_unit_amount(grand_total_reserved),
+                    "total_available_display": format_number(grand_total_available, "indian"),
+                    # Per-FY breakdown for summary cards
+                    "by_fiscal_year": summary_by_fiscal_year,
+                },
+            },
+        )
+
+    def _build_single_year_response(
+        self,
+        allocations: List,
+        page: int,
+        page_size: int,
+    ) -> ServiceResult:
+        """Build response for single fiscal year (legacy behavior)."""
+        # Calculate summary from ALL matching allocations
+        total_budget = Decimal("0")
+        total_allocated = Decimal("0")
+        total_reserved = Decimal("0")
+        total_available = Decimal("0")
+
+        for allocation in allocations:
+            total_budget += allocation.total_budget
+            total_allocated += allocation.allocated_amount
+            total_reserved += allocation.reserved
+            total_available += allocation.available_budget
+
+        # Paginate
+        total_count = len(allocations)
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        paginated = allocations[start_idx:end_idx]
+
+        allocations_data: List[Dict[str, Any]] = []
+        for allocation in paginated:
+            project = allocation.aop_project
+            department = allocation.department or (project.department_entity if project else None)
+
+            allocations_data.append(
+                {
+                    "id": str(allocation.id),
+                    "department_id": str(allocation.department_id) if allocation.department_id else None,
+                    "department_name": department.name if department else "N/A",
+                    "aop_project_id": str(allocation.aop_project_id) if allocation.aop_project_id else None,
+                    "aop_project_name": project.name if project else "N/A",
+                    "aop_project_no": project.project_no if project else None,
+                    "fiscal_year": allocation.fiscal_year,
+                    "budget_type": allocation.budget_type,
+                    "total": float(allocation.total_budget),
+                    "allocated_amount": float(allocation.allocated_amount),
+                    "reserved": float(allocation.reserved),
+                    "available_budget": float(allocation.available_budget),
+                    "currency": allocation.currency or "INR",
+                    "total_display": format_number(allocation.total_budget, "indian"),
+                    "allocated_display": _format_display_unit_amount(allocation.allocated_amount, allocation.currency or "INR"),
+                    "reserved_display": _format_display_unit_amount(allocation.reserved, allocation.currency or "INR"),
+                    "available_display": format_number(allocation.available_budget, "indian"),
+                    "allocated_percent": (
+                        float(allocation.allocated_amount) / float(allocation.total_budget) * 100
+                        if allocation.total_budget > 0
+                        else 0
+                    ),
+                    "reserved_percent": (
+                        float(allocation.reserved) / float(allocation.total_budget) * 100
+                        if allocation.total_budget > 0
+                        else 0
+                    ),
+                    "available_percent": (
+                        float(allocation.available_budget) / float(allocation.total_budget) * 100
+                        if allocation.total_budget > 0
+                        else 0
+                    ),
+                }
+            )
+
+        return ServiceResult.success_result(
+            message=f"Retrieved {len(allocations_data)} budget allocations",
+            data={
+                "allocations": allocations_data,
+                "total_count": total_count,
+                "summary": {
+                    "total_budget": float(total_budget),
+                    "total_allocated": float(total_allocated),
+                    "total_reserved": float(total_reserved),
+                    "total_available": float(total_available),
+                    "total_budget_display": format_number(total_budget, "indian"),
+                    "total_allocated_display": _format_display_unit_amount(total_allocated),
+                    "total_reserved_display": _format_display_unit_amount(total_reserved),
+                    "total_available_display": format_number(total_available, "indian"),
+                },
+            },
+        )
+
+    async def get_budget_allocation(
+        self,
+        *,
+        allocation_id: UUID,
+        account_id: UUID,
+    ) -> ServiceResult:
+        try:
+            allocation = await self._budget_repo.get_by_id_with_details(
+                allocation_id=allocation_id,
+                account_id=account_id,
+            )
+
+            if not allocation:
+                return ServiceResult.error_result(
+                    message="Budget allocation not found",
+                    errors=["NOT_FOUND"],
+                )
+
+            project = allocation.aop_project
+            department = allocation.department_entity or (project.department_entity if project else None)
+
+            data = {
+                "id": str(allocation.id),
+                "department_id": str(allocation.department_id) if allocation.department_id else None,
+                "department_name": department.name if department else None,
+                "aop_project_id": str(allocation.aop_project_id) if allocation.aop_project_id else None,
+                "aop_project_name": project.name if project else None,
+                "aop_project_no": project.project_no if project else None,
+                "fiscal_year": allocation.fiscal_year,
+                "budget_type": allocation.budget_type,
+                "total": float(allocation.total),
+                "allocated_amount": float(allocation.allocated_amount),
+                "reserved": float(allocation.reserved),
+                "available_budget": float(allocation.available_budget),
+                "currency": allocation.currency or "INR",
+                "created_at": allocation.created_at.isoformat() if allocation.created_at else None,
+                "updated_at": allocation.updated_at.isoformat() if allocation.updated_at else None,
+            }
+
+            return ServiceResult.success_result(
+                message="Budget allocation retrieved successfully",
+                data=data,
+            )
+
+        except Exception as exc:  # pragma: no cover
+            logger.error("Error fetching budget allocation", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to fetch budget allocation: {exc}",
+                errors=["FETCH_ERROR"],
+            )
+
+    async def list_budget_movements(
+        self,
+        *,
+        account_id: UUID,
+        proposal_id: Optional[UUID] = None,
+        movement_type: Optional[str] = None,
+        fiscal_year: Optional[int] = None,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> ServiceResult:
+        try:
+            movements, total_count = await self._budget_movement_repo.list_movements(
+                account_id=account_id,
+                proposal_id=proposal_id,
+                movement_type=movement_type,
+                fiscal_year=fiscal_year,
+                date_from=start_date,
+                date_to=end_date,
+                sort_by="performed_at",
+                sort_order="desc",
+                limit=limit,
+                offset=offset,
+            )
+
+            movements_data = []
+            for movement in movements:
+                movements_data.append(
+                    {
+                        "id": str(movement.id),
+                        "proposal_id": str(movement.proposal_id),
+                        "proposal_no": movement.proposal.proposal_no if movement.proposal else None,
+                        "movement_type": movement.movement_type,
+                        "from_entity_type": movement.from_entity_type,
+                        "from_entity_id": str(movement.from_entity_id) if movement.from_entity_id else None,
+                        "from_entity_name": movement.from_entity_name,
+                        "to_entity_type": movement.to_entity_type,
+                        "to_entity_id": str(movement.to_entity_id) if movement.to_entity_id else None,
+                        "to_entity_name": movement.to_entity_name,
+                        "amount": float(movement.amount),
+                        "currency": movement.currency,
+                        "fiscal_year": movement.fiscal_year,
+                        "before_allocated": float(movement.before_allocated) if movement.before_allocated else None,
+                        "after_allocated": float(movement.after_allocated) if movement.after_allocated else None,
+                        "before_reserved": float(movement.before_reserved) if movement.before_reserved else None,
+                        "after_reserved": float(movement.after_reserved) if movement.after_reserved else None,
+                        "before_available": float(movement.before_available) if movement.before_available else None,
+                        "after_available": float(movement.after_available) if movement.after_available else None,
+                        "reason": movement.reason,
+                        "context": movement.context,
+                        "performed_by": str(movement.performed_by),
+                        "performed_by_name": movement.performer.full_name if movement.performer else None,
+                        "performed_at": movement.performed_at.isoformat(),
+                    }
+                )
+
+            return ServiceResult.success_result(
+                message="Budget movements retrieved successfully",
+                data={
+                    "movements": movements_data,
+                    "total_count": total_count,
+                    "limit": limit,
+                    "offset": offset,
+                    "has_more": (offset + len(movements)) < total_count,
+                },
+            )
+
+        except Exception as exc:  # pragma: no cover
+            logger.error("Failed to fetch budget movements", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to fetch budget movements: {exc}",
+                errors=["FETCH_ERROR"],
+            )
+
+    async def get_budget_movement(
+        self,
+        *,
+        movement_id: UUID,
+        account_id: UUID,
+    ) -> ServiceResult:
+        try:
+            movement = await self._budget_movement_repo.get_by_id_with_details(
+                movement_id=movement_id,
+                account_id=account_id,
+            )
+
+            if not movement:
+                return ServiceResult.error_result(
+                    message="Budget movement not found",
+                    errors=["NOT_FOUND"],
+                )
+
+            data = {
+                "id": str(movement.id),
+                "proposal_id": str(movement.proposal_id),
+                "proposal_no": movement.proposal.proposal_no if movement.proposal else None,
+                "proposal_name": movement.proposal.name if movement.proposal else None,
+                "movement_type": movement.movement_type,
+                "from_entity_type": movement.from_entity_type,
+                "from_entity_id": str(movement.from_entity_id) if movement.from_entity_id else None,
+                "from_entity_name": movement.from_entity_name,
+                "to_entity_type": movement.to_entity_type,
+                "to_entity_id": str(movement.to_entity_id) if movement.to_entity_id else None,
+                "to_entity_name": movement.to_entity_name,
+                "amount": float(movement.amount),
+                "currency": movement.currency,
+                "fiscal_year": movement.fiscal_year,
+                "before_allocated": float(movement.before_allocated) if movement.before_allocated else None,
+                "after_allocated": float(movement.after_allocated) if movement.after_allocated else None,
+                "before_reserved": float(movement.before_reserved) if movement.before_reserved else None,
+                "after_reserved": float(movement.after_reserved) if movement.after_reserved else None,
+                "before_available": float(movement.before_available) if movement.before_available else None,
+                "after_available": float(movement.after_available) if movement.after_available else None,
+                "reason": movement.reason,
+                "context": movement.context,
+                "performed_by": str(movement.performed_by),
+                "performed_by_name": movement.performer.full_name if movement.performer else None,
+                "performed_by_email": movement.performer.email if movement.performer else None,
+                "performed_at": movement.performed_at.isoformat(),
+            }
+
+            return ServiceResult.success_result(
+                message="Budget movement retrieved successfully",
+                data=data,
+            )
+
+        except Exception as exc:  # pragma: no cover
+            logger.error("Failed to fetch budget movement", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to fetch budget movement: {exc}",
+                errors=["FETCH_ERROR"],
+            )
+
+    async def check_budget_availability(
+        self,
+        *,
+        department_id: UUID,
+        fiscal_year: int,
+        amount: Decimal,
+        aop_project_id: Optional[UUID] = None,
+    ) -> ServiceResult:
+        try:
+            # Use AOPProjectYear as source of truth for budgeted projects
+            # Available = planned - allocated - reserved (excludes actuals)
+            if aop_project_id:
+                # Check budget for specific project
+                available_budget = await self._calculate_project_budget_from_aop(
+                    aop_project_id=aop_project_id,
+                    fiscal_year=fiscal_year,
+                )
+            else:
+                # Check budget across all projects in department
+                available_budget = await self._calculate_department_budget_from_aop(
+                    department_id=department_id,
+                    fiscal_year=fiscal_year,
+                )
+
+            shortfall = max(Decimal("0"), amount - available_budget)
+            has_sufficient = shortfall == 0
+
+            # Format display values using backend formatter (no UI formatting needed)
+            # Pass Decimal directly to preserve precision - format_number now handles Decimal
+            required_display = format_number(amount, "indian")
+            available_display = format_number(available_budget, "indian")
+            shortfall_display = format_number(shortfall, "indian")
+
+            return ServiceResult.success_result(
+                message="Budget check completed",
+                data={
+                    "has_sufficient": has_sufficient,
+                    "required": float(amount),
+                    "required_display": required_display,
+                    "available": float(available_budget),
+                    "available_display": available_display,
+                    "shortfall": float(shortfall),
+                    "shortfall_display": shortfall_display,
+                    "fiscal_year": fiscal_year,
+                    "department_id": str(department_id),
+                },
+            )
+
+        except Exception as exc:  # pragma: no cover
+            logger.error("Budget availability check failed", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Budget check failed: {exc}",
+                errors=["BUDGET_CHECK_ERROR"],
+            )
+
+    async def check_proposal_budget(self, proposal_id: UUID) -> BudgetStatus:
+        proposal = await self._proposal_repo.get_by_id(proposal_id)
+        if not proposal:
+            raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
+
+        required_amount = proposal.amount
+        fiscal_year = proposal.fiscal_year
+
+        if proposal.department_id:
+            available_amount = await self._calculate_department_budget_from_aop(
+                department_id=proposal.department_id,
+                fiscal_year=fiscal_year,
+            )
+        else:
+            logger.warning("Account-level budget check not yet implemented")
+            available_amount = Decimal(0)
+
+        shortfall = max(Decimal(0), required_amount - available_amount)
+
+        return BudgetStatus(
+            required=required_amount,
+            available=available_amount,
+            shortfall=shortfall,
+            has_sufficient=(shortfall == 0),
+            fiscal_year=fiscal_year,
+            department_id=proposal.department_id,
+        )
+
+    async def validate_budget_sufficient(self, proposal_id: UUID) -> bool:
+        status = await self.check_proposal_budget(proposal_id)
+        return status.has_sufficient
+
+    async def find_budget_allocation_by_filters(
+        self,
+        *,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None,
+        fiscal_year: Optional[int] = None,
+        aop_project_id: Optional[UUID] = None,
+        budget_type: Optional[str] = None,
+    ) -> ServiceResult:
+        """
+        Find a budget allocation matching the given filters.
+
+        This method provides a migration path from the old BudgetService.get_budget_allocation()
+        by accepting the same filter parameters.
+
+        Args:
+            account_id: Account ID (required)
+            workspace_id: Workspace ID (optional)
+            department_id: Department ID (optional)
+            fiscal_year: Fiscal year (optional)
+            aop_project_id: AOP Project ID (optional)
+            budget_type: Budget type like 'capex', 'opex' (optional, defaults to 'capex')
+
+        Returns:
+            ServiceResult with budget allocation data or error
+        """
+        try:
+            # Build filter kwargs
+            filter_kwargs = {
+                "account_id": account_id,
+                "is_active": True,
+                "budget_type": budget_type or "capex",
+            }
+
+            if workspace_id is not None:
+                filter_kwargs["workspace_id"] = workspace_id
+            if department_id is not None:
+                filter_kwargs["department_id"] = department_id
+            if fiscal_year is not None:
+                filter_kwargs["fiscal_year"] = fiscal_year
+            if aop_project_id is not None:
+                filter_kwargs["aop_project_id"] = aop_project_id
+
+            # Query for allocation using repository
+            allocations, _ = await self._budget_repo.list_by_filters(
+                **filter_kwargs,
+                limit=1,
+                offset=0,
+            )
+
+            if not allocations:
+                return ServiceResult.not_found_result(
+                    message="Budget allocation not found",
+                    data={"filters": {k: str(v) for k, v in filter_kwargs.items()}}
+                )
+
+            allocation = allocations[0]
+            project = allocation.aop_project
+            department = allocation.department or (project.department_entity if project else None)
+
+            # Return allocation data
+            return ServiceResult.success_result(
+                message="Budget allocation retrieved successfully",
+                data={
+                    "id": str(allocation.id),
+                    "account_id": str(allocation.account_id),
+                    "workspace_id": str(allocation.workspace_id) if allocation.workspace_id else None,
+                    "department_id": str(allocation.department_id) if allocation.department_id else None,
+                    "department_name": department.name if department else None,
+                    "fiscal_year": allocation.fiscal_year,
+                    "budget_type": allocation.budget_type,
+                    "total_budget": float(allocation.total_budget),
+                    "allocated_amount": float(allocation.allocated_amount or 0),
+                    "reserved": float(allocation.reserved or 0),
+                    "available_budget": float(allocation.available_budget),
+                    "currency": allocation.currency or "INR",
+                    "aop_project_id": str(allocation.aop_project_id) if allocation.aop_project_id else None,
+                    "aop_project_name": project.name if project else None,
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to find budget allocation: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to find budget allocation: {exc}",
+                errors=["UNEXPECTED_ERROR", str(exc)]
+            )
+
+    async def find_aop_project_year(
+        self,
+        aop_project_id: UUID,
+        fiscal_year: int,
+    ) -> ServiceResult:
+        """
+        Find AOPProjectYear by project ID and fiscal year.
+
+        This is the source of truth for budgeted proposals.
+
+        Args:
+            aop_project_id: AOP Project ID
+            fiscal_year: Fiscal year
+
+        Returns:
+            ServiceResult with AOPProjectYear data or error
+        """
+        try:
+            aop_year = await self._aop_year_repo.find_by_project_and_year(
+                project_id=aop_project_id,
+                fiscal_year=fiscal_year,
+            )
+
+            if not aop_year:
+                return ServiceResult.not_found_result(
+                    message=f"AOPProjectYear not found for project {aop_project_id} and fiscal year {fiscal_year}",
+                    data={
+                        "aop_project_id": str(aop_project_id),
+                        "fiscal_year": fiscal_year,
+                    }
+                )
+
+            return ServiceResult.success_result(
+                message="AOPProjectYear retrieved successfully",
+                data={
+                    "id": str(aop_year.id),
+                    "project_id": str(aop_year.project_id),
+                    "fiscal_year": aop_year.fiscal_year,
+                    "planned": float(aop_year.planned or 0),
+                    "allocated_amount": float(aop_year.allocated_amount or 0),
+                    "reserved_amount": float(aop_year.reserved_amount or 0),
+                    "available_amount": float(aop_year.available_amount),
+                    "actuals_till_date": float(aop_year.actuals_till_date or 0),
+                    "estimate": float(aop_year.estimate or 0),
+                }
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to find AOPProjectYear: {exc}", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to find AOPProjectYear: {exc}",
+                errors=["UNEXPECTED_ERROR", str(exc)]
+            )
+
+    async def _calculate_department_budget_from_aop(
+        self,
+        *,
+        department_id: UUID,
+        fiscal_year: int,
+    ) -> Decimal:
+        """
+        Calculate available budget for a department from AOPProjectYear (source of truth).
+        Available = planned - allocated - reserved (excludes actuals).
+        """
+        available_budget = await self._aop_year_repo.sum_available_budget(
+            department_id=department_id,
+            fiscal_year=fiscal_year,
+        )
+        return Decimal(str(available_budget))
+
+    async def _calculate_project_budget_from_aop(
+        self,
+        *,
+        aop_project_id: UUID,
+        fiscal_year: int,
+    ) -> Decimal:
+        """
+        Calculate available budget for a specific project from AOPProjectYear (source of truth).
+        Available = planned - allocated - reserved (excludes actuals).
+        """
+        aop_year = await self._aop_year_repo.find_by_project_and_year(
+            project_id=aop_project_id,
+            fiscal_year=fiscal_year,
+        )
+
+        if not aop_year:
+            # Project not found or no budget allocated for this fiscal year
+            return Decimal('0')
+
+        # Use the available_amount property which calculates: planned - allocated - reserved
+        return aop_year.available_amount
+
+    async def get_project_budget_info(
+        self,
+        *,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        fiscal_year: Optional[int] = None,
+        project_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None,
+        category: Optional[str] = None,
+    ) -> ServiceResult:
+        """
+        Get budget information for project(s).
+
+        Returns budget info for:
+        - Single project if project_id is provided
+        - Multiple projects if department_id or category is provided
+
+        Uses AOPProjectYear as source of truth for current fiscal year data.
+        Available = planned - allocated - reserved (excludes actuals).
+
+        Args:
+            account_id: Account UUID
+            workspace_id: Optional workspace UUID
+            fiscal_year: Fiscal year (defaults to current fiscal year)
+            project_id: Single project ID (for single project query)
+            department_id: Department ID (for filtering multiple projects)
+            category: Category filter (for filtering multiple projects)
+
+        Returns:
+            ServiceResult with budget info:
+            - Single project: dict with project_id, total_budget, current_year data
+            - Multiple projects: list of dicts
+        """
+        try:
+            # Default to current fiscal year if not provided
+            if fiscal_year is None:
+                fiscal_year = get_current_fiscal_year()
+
+            # Determine if single or multiple project query
+            if project_id:
+                # Single project query
+                project = await self._aop_project_repo.find_by_id(
+                    project_id=project_id,
+                    account_id=account_id
+                )
+
+                if not project:
+                    return ServiceResult.error_result(
+                        message=f"Project {project_id} not found",
+                        errors=["PROJECT_NOT_FOUND"]
+                    )
+
+                # Check workspace filter if provided
+                if workspace_id and project.workspace_id != workspace_id:
+                    return ServiceResult.error_result(
+                        message="Project not found in specified workspace",
+                        errors=["PROJECT_NOT_FOUND"]
+                    )
+
+                budget_info = await self._build_project_budget_info(
+                    project=project,
+                    fiscal_year=fiscal_year
+                )
+
+                return ServiceResult.success_result(
+                    message="Project budget info retrieved",
+                    data=budget_info
+                )
+
+            else:
+                # Multiple projects query - use repository list method
+                projects = await self._aop_project_repo.list_by_account(
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    dept_id=department_id,
+                    project_type=category,  # category maps to project_type
+                    limit=1000,  # Large limit for now
+                    offset=0
+                )
+
+                budget_info_list = []
+                for project in projects:
+                    budget_info = await self._build_project_budget_info(
+                        project=project,
+                        fiscal_year=fiscal_year
+                    )
+                    budget_info_list.append(budget_info)
+
+                return ServiceResult.success_result(
+                    message=f"Retrieved budget info for {len(budget_info_list)} projects",
+                    data=budget_info_list
+                )
+
+        except Exception as exc:
+            logger.error("Failed to get project budget info", exc_info=True)
+            return ServiceResult.error_result(
+                message=f"Failed to get project budget info: {exc}",
+                errors=["BUDGET_INFO_ERROR"]
+            )
+
+    async def _build_project_budget_info(
+        self,
+        project: Any,  # AOPProject entity
+        fiscal_year: int
+    ) -> Dict[str, Any]:
+        """
+        Build budget info dict for a single project.
+
+        Args:
+            project: AOPProject entity (with years loaded)
+            fiscal_year: Fiscal year to get current year data for
+
+        Returns:
+            Dict with project budget information
+        """
+        # Calculate total budget from all years
+        total_budget = Decimal('0')
+        if project.years:
+            total_budget = sum(
+                Decimal(str(year.planned or 0))
+                for year in project.years
+            )
+
+        # Get current fiscal year data
+        current_year_data = None
+        if project.years:
+            current_year = next(
+                (year for year in project.years if year.fiscal_year == fiscal_year),
+                None
+            )
+
+            if current_year:
+                planned = Decimal(str(current_year.planned or 0))
+                allocated = Decimal(str(current_year.allocated_amount or 0))
+                reserved = Decimal(str(current_year.reserved_amount or 0))
+                available = planned - allocated - reserved
+                committed = allocated + reserved  # Total committed = allocated + reserved
+
+                current_year_data = {
+                    "planned": float(planned),
+                    "planned_display": format_number(planned, "indian"),
+                    "available": float(available),
+                    "available_display": format_number(available, "indian"),
+                    "allocated": float(allocated),
+                    "allocated_display": format_number(allocated, "indian"),
+                    "reserved": float(reserved),
+                    "reserved_display": format_number(reserved, "indian"),
+                    "committed": float(committed),
+                    "committed_display": format_number(committed, "indian"),
+                }
+
+        # If no current year data, return zeros
+        if not current_year_data:
+            current_year_data = {
+                "planned": 0.0,
+                "planned_display": format_number(Decimal('0'), "indian"),
+                "available": 0.0,
+                "available_display": format_number(Decimal('0'), "indian"),
+                "allocated": 0.0,
+                "allocated_display": format_number(Decimal('0'), "indian"),
+                "reserved": 0.0,
+                "reserved_display": format_number(Decimal('0'), "indian"),
+                "committed": 0.0,
+                "committed_display": format_number(Decimal('0'), "indian"),
+            }
+
+        return {
+            "project_id": str(project.id),
+            "total_budget": float(total_budget),
+            "total_budget_display": format_number(total_budget, "indian"),
+            "current_fiscal_year": fiscal_year,
+            "current_year": current_year_data
+        }

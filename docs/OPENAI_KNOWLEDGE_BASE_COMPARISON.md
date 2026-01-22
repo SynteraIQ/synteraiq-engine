@@ -282,3 +282,4 @@ core_platform/services/assistant/retrieval/
 4. Update `AssistantService` to support multiple adapters
 5. Test and deploy
 
+

@@ -1,0 +1,156 @@
+"""
+Approval Router - QUERIES ONLY (Read-Only)
+
+Provides approval listing and detail views for CapEx proposals.
+For approval ACTIONS (approve/reject/hold/release), use Workflow Execution Router.
+
+ENDPOINTS:
+- GET  /approvals/search                 → List approvals with enrichment
+- GET  /approvals/{workflow_run_id}      → Complete approval detail
+
+ACTIONS (Use Workflow Router):
+- POST /workflows/runs/{run_id}/steps/{step_id}/approve → Generic approval
+- POST /workflows/runs/{run_id}/steps/{step_id}/reject  → Generic rejection
+
+ARCHITECTURE:
+- This router: CapEx domain (knows about proposals)
+- Workflow router: Workflow domain (generic actions)
+- Clean separation: Queries vs Actions
+"""
+
+from typing import Dict, Any, List, Optional
+from uuid import UUID
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, Query, Body, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
+from core_platform.db.async_session import get_async_session
+from api_gateway.validators.finance.capex.approval import ApprovalValidator
+from api_gateway.mappers.finance.capex.approval import ApprovalMapper
+from api_gateway.middleware.authorization import PermissionChecker
+from core_platform.middleware.rbac_access_middleware import RBACAccessMiddleware
+from api_gateway.contracts.v1.common.pagination import (
+    PaginationParams,
+    SearchParams,
+    PaginationMeta
+)
+from api_gateway.utils.pagination_helper import build_paginated_response
+
+# Approval queries - orchestrates proposal + workflow data
+from core_platform.services.finance.capex import ApprovalQueryService
+
+router = APIRouter(prefix="/playbooks/{playbook_slug}/approvals", tags=["Approvals"])
+
+
+# ============================================================================
+# REMOVED: Helper functions moved to ApprovalMapper (46 lines)
+# ✅ Use: ApprovalMapper.transform_entity_to_response() and
+#         ApprovalMapper.transform_entities_to_response() instead
+# ============================================================================
+
+# ============================================================================
+# List All Approvals
+# ============================================================================
+# ============================================================================
+# REMOVED: GET "" endpoint (89 lines)
+# ❌ DUPLICATE of GET "/search" below with different parameters
+# ✅ Use: GET "/search?status=pending" for all approval listing/searching
+# ============================================================================
+
+# ============================================================================
+# Search/List Approvals (MAIN ENDPOINT - handles all listing/searching)
+# ============================================================================
+@router.get("/search")
+async def search_approvals_get(
+    # Text search
+    search: Optional[str] = Query(None, description="Search in approval description"),
+    # User filter
+    my_approvals: bool = Query(False, description="Show only my approvals (assigned to me)"),
+    # Filters
+    status: Optional[str] = Query(None, description="Filter by status"),
+    category: Optional[str] = Query(None, description="Filter by category (budgeted/unbudgeted)"),
+    level: Optional[str] = Query(None, description="Filter by approval level"),
+    approver_id: Optional[UUID] = Query(None, description="Filter by approver"),
+    entity_type: Optional[str] = Query(None, description="Filter by entity type"),
+    entity_id: Optional[UUID] = Query(None, description="Filter by entity ID"),
+    # Date range
+    date_from: Optional[datetime] = Query(None, description="Filter approvals from date"),
+    date_to: Optional[datetime] = Query(None, description="Filter approvals to date"),
+    # Sorting
+    sort_by: str = Query("started_at", description="Sort field"),
+    sort_order: str = Query("desc", description="Sort order (asc/desc)"),
+    # Pagination
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    # Dependencies
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Search approvals with query parameters."""
+
+    handler = ServiceHandler(session, current_user)
+
+    # ✅ Use ApprovalQueryService (orchestrates proposal + workflow)
+    # Single service call = Single RBAC check (no security holes!)
+    service_result = await handler.execute_service(
+        service_class=ApprovalQueryService,
+        method_name="list_approvals_for_user",
+        user_id=current_user.id if my_approvals else None,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        my_approvals=my_approvals,
+        status=status,
+        category=category,
+        search_term=search,
+        limit=page_size,
+        offset=(page - 1) * page_size
+    )
+
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code="SEARCH_ERROR"
+        )
+
+    # Service already returns enriched dicts (not entities)
+    # No transformation needed - use as is
+    items = service_result.data.get("items", [])
+    total = service_result.data.get("total", 0)
+
+    # Build filters_applied metadata
+    filters_applied = {}
+    if my_approvals:
+        filters_applied["my_approvals"] = True
+    if status:
+        filters_applied["status"] = status
+    if category:
+        filters_applied["category"] = category
+    if level:
+        filters_applied["level"] = level
+    if approver_id:
+        filters_applied["approver_id"] = str(approver_id)
+    if entity_type:
+        filters_applied["entity_type"] = entity_type
+    if entity_id:
+        filters_applied["entity_id"] = str(entity_id)
+    if date_from or date_to:
+        filters_applied["date_range"] = {
+            "from": date_from.isoformat() if date_from else None,
+            "to": date_to.isoformat() if date_to else None
+        }
+    if search:
+        filters_applied["search"] = search
+
+    return build_paginated_response(
+        handler=handler,
+        data=items,
+        message=f"Found {len(items)} approvals",
+        page=page,
+        page_size=page_size,
+        total=total,
+        filters_applied=filters_applied
+    )

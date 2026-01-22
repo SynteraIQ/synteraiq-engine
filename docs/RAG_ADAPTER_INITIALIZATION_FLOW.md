@@ -287,3 +287,4 @@ Or set log level to DEBUG:
 logging.getLogger("core_platform.services.assistant.retrieval").setLevel(logging.DEBUG)
 ```
 
+

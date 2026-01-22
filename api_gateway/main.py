@@ -101,23 +101,11 @@ from api_gateway.routers.finance.capex import (
 from api_gateway.routers.finance.capex.cross_utilization import router as cross_utilization_router
 from api_gateway.routers.finance.capex.approval_matrix import router as approval_matrix_router
 
-# KnowledgeIQ routers
-from api_gateway.routers.knowledge import knowledge_router
-from api_gateway.routers.engineering import router as engineering_router
-
-# Workflow routers
-from api_gateway.routers.workflow.execution import router as workflow_execution_router
-from api_gateway.routers.workflow.definition import router as workflow_definition_router
-from api_gateway.routers.workflow.react_flow import router as react_flow_router
-from api_gateway.routers.workflow.builder import router as workflow_builder_router
-# from api_gateway.routers.workflow.approvals import router as workflow_approvals_router  # REMOVED - redundant
-from api_gateway.routers.workflow.signals import router as workflow_signals_router
-
-# Other routers
+# GMR CapEx-only: Keep existing chat router (ChatService with agents/playbooks, no RAG)
 from api_gateway.routers.chat import router as chat_router
+
+# Health router
 from api_gateway.routers.health import router as health_router
-from api_gateway.routers.public.chat import router as public_chat_router
-from api_gateway.routers.public.assistant_chat import router as assistant_chat_router
 
 # Settings removed - reading directly from environment
 
@@ -266,13 +254,7 @@ async def lifespan(app: FastAPI):
     # Run database migrations on startup
     await run_migrations()
 
-    # Pre-warm expensive services (Pinecone, Embedder)
-    try:
-        from core_platform.services.iq_framework.core.ask_iq import initialize_ask_iq_services
-        initialize_ask_iq_services()
-    except Exception as e:
-        logger.warning(f"⚠️  Failed to pre-warm AskIQ services: {e}")
-        # Don't fail startup, services will lazy-initialize on first use
+    # GMR CapEx-only: No IQ/Vector services needed
 
     logger.info("✅ API Gateway startup complete")
     logger.info("=" * 60)
@@ -634,30 +616,8 @@ app.include_router(capex_budget_router, prefix=API_V1_STR, tags=["CapEx Budget"]
 app.include_router(cross_utilization_router, prefix=API_V1_STR, tags=["Cross-Utilization"])  # /playbooks/{playbook_slug}/cross-utilization
 app.include_router(approval_matrix_router, prefix=API_V1_STR, tags=["Approval Matrices"])  # /playbooks/{playbook_slug}/approval-matrices
 
-# KnowledgeIQ routers
-app.include_router(knowledge_router,  prefix=API_V1_STR, tags=["KnowledgeIQ"])
-app.include_router(engineering_router, prefix=f"{API_V1_STR}", tags=["Engineering"])
-
-# Workflow routers
-app.include_router(workflow_execution_router,  prefix=API_V1_STR, tags=["Workflow Execution"])
-app.include_router(workflow_definition_router, prefix=API_V1_STR, tags=["Workflow Definition"])
-app.include_router(react_flow_router,          prefix=API_V1_STR, tags=["React Flow Builder"])
-app.include_router(workflow_builder_router,    prefix=API_V1_STR, tags=["Workflow Builder"])
-# app.include_router(workflow_approvals_router,  prefix=API_V1_STR, tags=["Workflow Approvals"])  # REMOVED
-app.include_router(workflow_signals_router,    prefix=API_V1_STR, tags=["Workflow Signals"])
-
-# Connect IQ routers
-from api_gateway.routers.connect import integrations_router, microsoft_router
-app.include_router(integrations_router, prefix=API_V1_STR, tags=["Connect IQ"])
-app.include_router(microsoft_router, prefix=API_V1_STR, tags=["Connect IQ - Microsoft 365"])
-
-# Other routers
-# Analytics router removed - will implement insights properly later
-app.include_router(chat_router,       prefix=API_V1_STR, tags=["Chat"])
-
-# Public routers (no authentication required, rate-limited)
-app.include_router(public_chat_router, prefix=f"{API_V1_STR}/public", tags=["Public Chat"])
-app.include_router(assistant_chat_router, prefix=f"{API_V1_STR}", tags=["Assistant Chat"])
+# GMR CapEx-only: Chat router (existing ChatService with agents/playbooks)
+app.include_router(chat_router, prefix=API_V1_STR, tags=["Chat"])
 
 
 # ----------------------------------------------------------------------------
