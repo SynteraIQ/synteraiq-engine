@@ -817,21 +817,52 @@ class DefinitionExecutorWorkflow:
                     )
 
                     if not should_execute:
+                        # When shortfall_exists is false: auto-approve SPG step (audit trail as approved, not skipped)
+                        if condition == "shortfall_exists":
+                            workflow.logger.info(
+                                f"✅ Auto-approving approval step '{step.name}' | "
+                                f"condition='{condition}' evaluated to False (no shortfall) | "
+                                f"resolver={step.metadata.get('resolver')} | step_id={step.id}"
+                            )
+                            current_time = workflow.now().replace(tzinfo=None)
+                            decision = ApprovalDecision(
+                                step_id=step.id,
+                                decision="approved",
+                                actor_id=None,
+                                comment="Auto-approved: No shortfall after intradepartmental selection",
+                                decided_at=current_time,
+                            )
+                            self._approval_decisions[step.id] = decision
+                            await self._update_step_status(
+                                step_id=step.id,
+                                status="approved",
+                                completed_at=current_time,
+                            )
+                            self.state.completed_steps.append(step.id)
+                            await self._track_event(
+                                event_type="step_auto_approved",
+                                step_id=step.id,
+                                step_name=step.name,
+                                metadata={
+                                    "reason": "No shortfall after intradepartmental selection",
+                                    "resolver": step.metadata.get("resolver"),
+                                    "condition": condition,
+                                },
+                            )
+                            return
+                        # Other conditions: mark step as skipped
                         workflow.logger.info(
                             f"⏭️  Skipping approval step '{step.name}' | "
                             f"condition='{condition}' evaluated to False | "
                             f"resolver={step.metadata.get('resolver')} | "
                             f"step_id={step.id}"
                         )
-                        # Mark step as skipped
                         await self._update_step_status(
                             step_id=step.id,
                             status="skipped",
                             completed_at=workflow.now().replace(tzinfo=None)
                         )
                         self.state.completed_steps.append(step.id)
-
-                        # Track skip event
                         await self._track_event(
                             event_type="step_skipped",
                             step_id=step.id,
@@ -842,8 +873,6 @@ class DefinitionExecutorWorkflow:
                                 "condition": condition
                             }
                         )
-
-                        # Skip approval waiting - return early
                         return
 
                     workflow.logger.info(

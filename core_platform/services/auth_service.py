@@ -8,10 +8,11 @@ Clean architecture implementation:
 """
 
 from __future__ import annotations
-from typing import Optional, Dict, List, Any, Tuple
-from uuid import UUID
-from datetime import datetime, timezone, timedelta
+import asyncio
 import logging
+from datetime import datetime, timezone, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -40,6 +41,8 @@ from core_platform.services.interfaces.service_protocols import ServiceResult, S
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger
 from core_platform.services.audit.event_store_service import EventStoreService
+from core_platform.config import settings
+from core_platform.services import ldap_service
 
 logger = get_logger(__name__)
 
@@ -104,48 +107,49 @@ class AuthService(BaseService):
         logger.info(f"Authentication attempt for: {email}")
 
         try:
-            # Find user by email
-            stmt = select(User).where(User.email == email.lower())
-            logger.debug(f"[AUTH DEBUG] Finding user with email: {email.lower()}")
-            result = await session.execute(stmt)
-            user = result.scalar_one_or_none()
+            user = None
+            auth_method = "password"
 
-            if not user:
-                logger.warning(f"Authentication failed - user not found: {email}")
-                return {
-                    "success": False,
-                    "message": "Invalid email or password"
-                }
+            if getattr(settings, "LDAP_AUTH_ENABLED", False):
+                # LDAP: verify credentials against directory, then resolve user by email from LDAP
+                ldap_result = await asyncio.to_thread(ldap_service.verify_credentials, email, password)
+                if ldap_result is None:
+                    logger.warning(f"LDAP authentication failed for: {email}")
+                    return {
+                        "success": False,
+                        "message": "Invalid email or password"
+                    }
+                email_from_ldap = (ldap_result.get("email") or email).strip().lower()
+                stmt = select(User).where(User.email == email_from_ldap)
+                result = await session.execute(stmt)
+                user = result.scalar_one_or_none()
+                if not user:
+                    logger.warning(f"LDAP auth ok but user not provisioned: {email_from_ldap}")
+                    return {
+                        "success": False,
+                        "message": "User not provisioned. Contact your administrator."
+                    }
+                auth_method = "ldap"
+            else:
+                # Local: find user by email and verify password
+                stmt = select(User).where(User.email == email.lower())
+                logger.debug(f"[AUTH DEBUG] Finding user with email: {email.lower()}")
+                result = await session.execute(stmt)
+                user = result.scalar_one_or_none()
 
-            # Check password
-            if not user.check_password(password):
-                logger.warning(f"Authentication failed - invalid password for: {email}")
+                if not user:
+                    logger.warning(f"Authentication failed - user not found: {email}")
+                    return {
+                        "success": False,
+                        "message": "Invalid email or password"
+                    }
 
-                # Emit audit event for failed login (invalid password)
-                # if user.account_id:
-                #     try:
-                #         event_service = EventStoreService(session)
-                #         await event_service.store_event(
-                #             event_type="auth.login_failed",
-                #             entity_type="user",
-                #             entity_id=user.id,
-                #             account_id=user.account_id,
-                #             payload={
-                #                 "user_id": str(user.id),
-                #                 "email": email,
-                #                 "failure_reason": "invalid_password",
-                #                 "authentication_method": "password"
-                #             },
-                #             actor_id=user.id,
-                #             metadata=None
-                #         )
-                #     except Exception as e:
-                #         logger.warning(f"Failed to emit audit event for failed login: {e}")
-
-                # return {
-                #     "success": False,
-                #     "message": "Invalid email or password"
-                # }
+                if not user.check_password(password):
+                    logger.warning(f"Authentication failed - invalid password for: {email}")
+                    return {
+                        "success": False,
+                        "message": "Invalid email or password"
+                    }
 
             # Get user's authentication context (validates status, account, workspace)
             logger.debug(f"[AUTH DEBUG] Getting auth context for user: {user.email}, account_slug: {account_slug}")
@@ -231,7 +235,7 @@ class AuthService(BaseService):
                         "email": email,
                         "account_slug": auth_context["account"]["slug"],
                         "account_id": str(auth_context["account"]["id"]),
-                        "authentication_method": "password",
+                        "authentication_method": auth_method,
                         "roles_count": len(roles_and_perms.get("roles", [])),
                         "permissions_count": len(roles_and_perms.get("permissions", []))
                     },

@@ -1,0 +1,237 @@
+"""
+LDAP Authentication Service
+
+Verifies user credentials against an LDAP/AD directory using ldap3.
+Supports direct bind (userPrincipalName-style) or search-then-bind.
+Returns user attributes (email, first_name, last_name) for provisioning/lookup.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, Optional
+
+from core_platform.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+def _is_ldap_configured() -> bool:
+    """Return True if LDAP auth is enabled and required settings are present."""
+    if not getattr(settings, "LDAP_AUTH_ENABLED", False):
+        return False
+    uri = getattr(settings, "LDAP_SERVER_URI", None)
+    base_dn = getattr(settings, "LDAP_BASE_DN", None)
+    if not uri or not base_dn:
+        return False
+    # Direct bind: need template. Search+bind: need BIND_DN and filter.
+    direct = getattr(settings, "LDAP_DIRECT_BIND_TEMPLATE", None)
+    if direct:
+        return True
+    bind_dn = getattr(settings, "LDAP_BIND_DN", None)
+    search_filter = getattr(settings, "LDAP_USER_SEARCH_FILTER", None)
+    return bool(bind_dn and search_filter and "{username}" in (search_filter or ""))
+
+
+def verify_credentials(identifier: str, password: str) -> Optional[Dict[str, Any]]:
+    """
+    Verify identifier/password against LDAP and return user attributes on success.
+
+    identifier: value from login form (email or username; config decides usage).
+    password: user password (never logged).
+
+    Returns:
+        On success: dict with at least 'email', and optionally 'first_name', 'last_name', 'display_name'.
+        On failure: None.
+    """
+    if not _is_ldap_configured():
+        logger.debug("LDAP auth not configured or disabled, skipping LDAP verify")
+        return None
+
+    if not identifier or not password:
+        return None
+
+    try:
+        import ldap3
+        from ldap3 import ALL, Connection, Server, SUBTREE
+        from ldap3.core.exceptions import LDAPException
+    except ImportError as e:
+        logger.warning("ldap3 not available: %s", e)
+        return None
+
+    server_uri = settings.LDAP_SERVER_URI
+    base_dn = settings.LDAP_BASE_DN
+    connect_timeout = getattr(settings, "LDAP_CONNECT_TIMEOUT", 10)
+    receive_timeout = getattr(settings, "LDAP_RECEIVE_TIMEOUT", 10)
+    attr_email = getattr(settings, "LDAP_USER_ATTRIBUTE_EMAIL", "mail") or "mail"
+    attr_first = getattr(settings, "LDAP_USER_ATTRIBUTE_FIRST_NAME", "givenName")
+    attr_last = getattr(settings, "LDAP_USER_ATTRIBUTE_LAST_NAME", "sn")
+
+    # Normalize identifier for filter (escape for LDAP)
+    safe_id = identifier.replace("\\", "\\\\").replace("*", "\\2a").replace("(", "\\28").replace(")", "\\29")
+
+    server = Server(
+        server_uri,
+        get_info=ALL,
+        connect_timeout=connect_timeout,
+        receive_timeout=receive_timeout,
+    )
+
+    direct_template = getattr(settings, "LDAP_DIRECT_BIND_TEMPLATE", None)
+    if direct_template:
+        return _verify_direct_bind(
+            server=server,
+            base_dn=base_dn,
+            identifier=identifier,
+            password=password,
+            direct_template=direct_template,
+            attr_email=attr_email,
+            attr_first=attr_first,
+            attr_last=attr_last,
+            safe_id=safe_id,
+        )
+    return _verify_search_bind(
+        server=server,
+        base_dn=base_dn,
+        identifier=identifier,
+        password=password,
+        safe_id=safe_id,
+        attr_email=attr_email,
+        attr_first=attr_first,
+        attr_last=attr_last,
+    )
+
+
+def _verify_direct_bind(
+    server,
+    base_dn: str,
+    identifier: str,
+    password: str,
+    direct_template: str,
+    attr_email: str,
+    attr_first: Optional[str],
+    attr_last: Optional[str],
+    safe_id: str,
+) -> Optional[Dict[str, Any]]:
+    """Bind as user using LDAP_DIRECT_BIND_TEMPLATE, then search for attributes."""
+    from ldap3 import Connection, SUBTREE
+    from ldap3.core.exceptions import LDAPException
+
+    # e.g. {username}@gmrgroup.int -> use identifier as username
+    principal = direct_template.replace("{username}", identifier)
+    conn = Connection(server, user=principal, password=password)
+    try:
+        if not conn.bind():
+            logger.debug("LDAP direct bind failed for identifier=%s", identifier[:3] + "***")
+            return None
+        # Search to get mail, givenName, sn (bound as user, so we can search)
+        search_filter = getattr(
+            settings,
+            "LDAP_USER_SEARCH_FILTER",
+            "(&(objectClass=user)(sAMAccountName={username}))",
+        )
+        search_filter = (search_filter or "").replace("{username}", safe_id)
+        attrs = [attr_email]
+        if attr_first:
+            attrs.append(attr_first)
+        if attr_last:
+            attrs.append(attr_last)
+        conn.search(search_base=base_dn, search_filter=search_filter, search_scope=SUBTREE, attributes=attrs)
+        if not conn.entries:
+            logger.debug("LDAP direct bind ok but no entry found for filter")
+            return _attrs_from_identifier(identifier, None, None, None)
+        entry = conn.entries[0]
+        email = _get_attr(entry, attr_email) or identifier
+        first = _get_attr(entry, attr_first)
+        last = _get_attr(entry, attr_last)
+        return _attrs_from_identifier(email, first, last, identifier)
+    except LDAPException as e:
+        logger.warning("LDAP direct bind error: %s", e)
+        return None
+    finally:
+        conn.unbind()
+
+
+def _verify_search_bind(
+    server,
+    base_dn: str,
+    identifier: str,
+    password: str,
+    safe_id: str,
+    attr_email: str,
+    attr_first: Optional[str],
+    attr_last: Optional[str],
+) -> Optional[Dict[str, Any]]:
+    """Bind as service account, search for user, then bind as user to verify password."""
+    from ldap3 import Connection, SUBTREE
+    from ldap3.core.exceptions import LDAPException
+
+    bind_dn = settings.LDAP_BIND_DN
+    bind_password = settings.LDAP_BIND_PASSWORD or ""
+    search_filter = (settings.LDAP_USER_SEARCH_FILTER or "").replace("{username}", safe_id)
+    attrs = [attr_email, "distinguishedName"]
+    if attr_first:
+        attrs.append(attr_first)
+    if attr_last:
+        attrs.append(attr_last)
+
+    conn = Connection(server, user=bind_dn, password=bind_password)
+    try:
+        if not conn.bind():
+            logger.warning("LDAP service account bind failed")
+            return None
+        conn.search(search_base=base_dn, search_filter=search_filter, search_scope=SUBTREE, attributes=attrs)
+        if not conn.entries:
+            logger.debug("LDAP user not found for identifier=%s", identifier[:3] + "***")
+            return None
+        entry = conn.entries[0]
+        user_dn = str(entry.entry_dn)
+        email = _get_attr(entry, attr_email) or identifier
+        first = _get_attr(entry, attr_first)
+        last = _get_attr(entry, attr_last)
+    finally:
+        conn.unbind()
+
+    # Verify password by binding as the user
+    user_conn = Connection(server, user=user_dn, password=password)
+    try:
+        if not user_conn.bind():
+            logger.debug("LDAP user bind (password verify) failed for identifier=%s", identifier[:3] + "***")
+            return None
+        return _attrs_from_identifier(email, first, last, identifier)
+    except LDAPException as e:
+        logger.warning("LDAP user bind error: %s", e)
+        return None
+    finally:
+        user_conn.unbind()
+
+
+def _get_attr(entry, attr: Optional[str]) -> Optional[str]:
+    if not attr:
+        return None
+    val = getattr(entry, attr, None)
+    if val is None:
+        return None
+    if hasattr(val, "value"):
+        v = val.value
+    elif isinstance(val, (list, tuple)) and val:
+        v = val[0]
+    else:
+        v = val
+    return str(v).strip() if v else None
+
+
+def _attrs_from_identifier(
+    email: str,
+    first_name: Optional[str],
+    last_name: Optional[str],
+    identifier: str,
+) -> Dict[str, Any]:
+    result = {"email": email or identifier}
+    if first_name:
+        result["first_name"] = first_name
+    if last_name:
+        result["last_name"] = last_name
+    if first_name or last_name:
+        result["display_name"] = " ".join(filter(None, [first_name, last_name])).strip()
+    return result

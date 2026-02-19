@@ -117,12 +117,42 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                 logger.warning("⚠️ No donor departments found - returning empty steps")
                 return []
 
-            # Clone template for each donor department
+            # Resolve requesting HOD once for same-HOD auto-approval comparison
+            requesting_hod_user_id = await self._resolve_requesting_hod_user_id(context, template_assignment)
+
+            # Clone template for each donor department (create step for ALL departments)
             steps = []
             for idx, dept in enumerate(donor_departments):
                 dept_id = dept.get('id')
                 dept_code = dept.get('code', 'DEPT')
                 dept_name = dept.get('name', 'Department')
+
+                # Resolve donor HOD for this department (for metadata and may_auto_approve)
+                donor_hod_user_id = await self._resolve_hod_user_id_for_department(
+                    context, template_assignment, dept_id
+                )
+                may_auto_approve = (
+                    requesting_hod_user_id is not None
+                    and donor_hod_user_id is not None
+                    and str(requesting_hod_user_id) == str(donor_hod_user_id)
+                )
+                if may_auto_approve:
+                    logger.info(
+                        f"  📌 Donor department {dept_name} ({dept_id}): same HOD as requesting "
+                        f"(user_id={donor_hod_user_id}) -> will auto-approve at runtime"
+                    )
+
+                extra_metadata = {
+                    'department_id': str(dept_id),
+                    'department_code': dept_code,
+                    'department_name': dept_name,
+                    'donor_department_id': str(dept_id),
+                }
+                if requesting_hod_user_id is not None:
+                    extra_metadata['requesting_hod_user_id'] = str(requesting_hod_user_id)
+                if donor_hod_user_id is not None:
+                    extra_metadata['donor_hod_user_id'] = str(donor_hod_user_id)
+                extra_metadata['may_auto_approve'] = may_auto_approve
 
                 # Clone the template
                 step = ApprovalStep(
@@ -140,17 +170,16 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
                         template=template,
                         resolver='donors',
                         amount=amount,
-                        extra_metadata={
-                            'department_id': str(dept_id),
-                            'department_code': dept_code,
-                            'department_name': dept_name
-                        },
+                        extra_metadata=extra_metadata,
                         workflow_context=context.workflow_context
                     )
                 )
                 steps.append(step)
 
-            logger.info(f"✅ Created {len(steps)} approval steps for 'donors' resolver")
+            logger.info(
+                f"✅ Created {len(steps)} approval steps for 'donors' resolver "
+                f"(requesting_hod_user_id={'set' if requesting_hod_user_id else 'none'})"
+            )
             return steps
 
         elif resolver == 'source':
@@ -393,3 +422,73 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         except Exception as e:
             logger.error(f"Error getting donor departments: {e}", exc_info=True)
             return []
+
+    async def _resolve_requesting_hod_user_id(
+        self, context: StrategyContext, template_assignment: Any
+    ) -> Optional[UUID]:
+        """
+        Resolve requesting department HOD user_id for same-HOD auto-approval comparison.
+
+        Returns:
+            User UUID of requesting HOD, or None if not found / not applicable
+        """
+        # Prefer requesting_department_id; fallback to cross_util_department_id (set at submission)
+        requesting_dept_id = (
+            context.workflow_context.get('requesting_department_id')
+            or context.workflow_context.get('cross_util_department_id')
+        )
+        if not requesting_dept_id or not context.account_id:
+            return None
+        role_id = getattr(template_assignment, 'role_id', None)
+        if not role_id:
+            return None
+        try:
+            from core_platform.services.workflow.core import ApproverResolutionService
+            dept_uuid = UUID(str(requesting_dept_id))
+            service = ApproverResolutionService(context.session)
+            approvers = await service.resolve_approvers_for_role(
+                business_role_id=role_id,
+                department_id=dept_uuid,
+                account_id=context.account_id,
+                workspace_id=context.workspace_id,
+            )
+            if approvers:
+                return approvers[0].id
+        except Exception as e:
+            logger.warning(
+                f"Could not resolve requesting HOD for same-HOD auto-approval: {e}",
+                extra={"requesting_department_id": requesting_dept_id},
+            )
+        return None
+
+    async def _resolve_hod_user_id_for_department(
+        self, context: StrategyContext, template_assignment: Any, department_id: str
+    ) -> Optional[UUID]:
+        """
+        Resolve HOD user_id for a given department (for donor steps metadata).
+
+        Returns:
+            User UUID of department HOD, or None if not found
+        """
+        if not department_id or not context.account_id:
+            return None
+        role_id = getattr(template_assignment, 'role_id', None)
+        if not role_id:
+            return None
+        try:
+            from core_platform.services.workflow.core import ApproverResolutionService
+            dept_uuid = UUID(str(department_id))
+            service = ApproverResolutionService(context.session)
+            approvers = await service.resolve_approvers_for_role(
+                business_role_id=role_id,
+                department_id=dept_uuid,
+                account_id=context.account_id,
+                workspace_id=context.workspace_id,
+            )
+            if approvers:
+                return approvers[0].id
+        except Exception as e:
+            logger.warning(
+                f"Could not resolve HOD for department {department_id}: {e}",
+            )
+        return None

@@ -119,6 +119,23 @@ class Settings(BaseSettings):
     AZURE_CLIENT_SECRET: Optional[str] = os.getenv("AZURE_CLIENT_SECRET")
     AZURE_SSO_ENABLED: bool = os.getenv("AZURE_SSO_ENABLED", "false").lower() == "true"
 
+    # LDAP Authentication (corporate directory bind)
+    LDAP_AUTH_ENABLED: bool = os.getenv("LDAP_AUTH_ENABLED", "false").lower() == "true"
+    LDAP_SERVER_URI: Optional[str] = os.getenv("LDAP_SERVER_URI")  # e.g. ldap://host:389 or ldaps://host:636
+    LDAP_BASE_DN: Optional[str] = os.getenv("LDAP_BASE_DN")  # e.g. DC=gmrgroup,DC=int
+    LDAP_BIND_DN: Optional[str] = os.getenv("LDAP_BIND_DN")  # optional service account for search
+    LDAP_BIND_PASSWORD: Optional[str] = os.getenv("LDAP_BIND_PASSWORD")
+    LDAP_USER_SEARCH_FILTER: Optional[str] = os.getenv(
+        "LDAP_USER_SEARCH_FILTER",
+        "(&(objectClass=user)(sAMAccountName={username}))"
+    )  # {username} replaced by login identifier
+    LDAP_USER_ATTRIBUTE_EMAIL: str = os.getenv("LDAP_USER_ATTRIBUTE_EMAIL", "mail")
+    LDAP_USER_ATTRIBUTE_FIRST_NAME: Optional[str] = os.getenv("LDAP_USER_ATTRIBUTE_FIRST_NAME", "givenName")
+    LDAP_USER_ATTRIBUTE_LAST_NAME: Optional[str] = os.getenv("LDAP_USER_ATTRIBUTE_LAST_NAME", "sn")
+    LDAP_DIRECT_BIND_TEMPLATE: Optional[str] = os.getenv("LDAP_DIRECT_BIND_TEMPLATE")  # e.g. {username}@gmrgroup.int
+    LDAP_CONNECT_TIMEOUT: int = int(os.getenv("LDAP_CONNECT_TIMEOUT", "10"))
+    LDAP_RECEIVE_TIMEOUT: int = int(os.getenv("LDAP_RECEIVE_TIMEOUT", "10"))
+
     # Connect IQ Integration Platform
     CONNECT_IQ_ENABLED: bool = os.getenv("CONNECT_IQ_ENABLED", "true").lower() == "true"
     

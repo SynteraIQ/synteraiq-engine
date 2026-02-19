@@ -41,6 +41,35 @@ async def wait_for_approval_decision(
     Raises:
         Exception: If approval times out
     """
+    # Runtime auto-approval: same person as requesting HOD (cross-util donor step)
+    metadata = getattr(step, "metadata", None) or {}
+    requesting_hod_user_id = metadata.get("requesting_hod_user_id")
+    donor_hod_user_id = metadata.get("donor_hod_user_id")
+    if requesting_hod_user_id and donor_hod_user_id:
+        if str(requesting_hod_user_id) == str(donor_hod_user_id):
+            workflow.logger.info(
+                f"✅ [APPROVAL-HANDLER] Auto-approving step {step.id}: "
+                f"Donor HOD same as requesting HOD (user_id={donor_hod_user_id})",
+                extra={"step_id": step.id, "workflow_run_id": str(workflow_run_id)},
+            )
+            current_time = workflow.now()
+            decided_at = current_time.replace(tzinfo=None) if getattr(current_time, "tzinfo", None) else current_time
+            actor_uuid = UUID(str(donor_hod_user_id))
+            decision = ApprovalDecision(
+                step_id=step.id,
+                decision="approved",
+                actor_id=actor_uuid,
+                comment="Auto-approved: Same person as requesting HOD",
+                decided_at=decided_at,
+            )
+            approval_decisions[step.id] = decision
+            await update_step_status_func(
+                step_id=step.id,
+                status="approved",
+                completed_at=decided_at,
+            )
+            return "approved"
+
     timeout_hours = step.inputs.get("timeout_hours", 72)
 
     workflow.logger.info(

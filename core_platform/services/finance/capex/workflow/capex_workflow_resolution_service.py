@@ -481,8 +481,8 @@ class CapExWorkflowResolutionService:
                             'department_id': str(proposal.department_id) if proposal.department_id else None,
                             # Cross-util metadata for UI (Approve & Allocate dialog)
                             # - SPG (strategic): Can ALWAYS edit allocations (regardless of workflow type)
-                            # - Source HOD: Can edit allocations ONLY for INTERNAL cross-util
-                            'can_edit_allocations': resolver == 'strategic' or (is_cross_util and resolver == 'source'),
+                            # - Source HOD: Can edit allocations ONLY for INTERNAL cross-util; external = Approve only
+                            'can_edit_allocations': resolver == 'strategic' or (is_cross_util and resolver == 'source' and cross_util_metadata.get('cross_util_type') == 'internal'),
                             **cross_util_metadata  # Spread is_cross_util_step, cross_util_request_id, etc.
                         }
                     )
