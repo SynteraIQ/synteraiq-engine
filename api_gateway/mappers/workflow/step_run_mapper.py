@@ -101,7 +101,7 @@ class StepRunMapper(BaseDisplayMapper):
 
         # Format status for display
         status_display_map = {
-            'pending': 'Pending',
+            'pending': 'Not Started',
             'running': 'Running',
             'completed': 'Completed',
             'failed': 'Failed',

@@ -118,6 +118,8 @@ Topics:
 - Testing strategies
 - Setup and configuration
 - Monitoring and alerting
+- [Monitoring and Backup](devops/MONITORING_AND_BACKUP_GUIDE.md) - Health checks, logging, backup (PostgreSQL, Redis, S3), recovery
+- [LDAP Configuration and Testing](devops/LDAP_TESTING.md) - LDAP env vars, direct bind vs search-then-bind, testing steps, troubleshooting
 
 **Start here if**: DevOps, deployment, or testing
 
@@ -164,6 +166,12 @@ Topics:
 
 ### "I'm setting up for production"
 → Read: `devops/PRODUCTION_*.md`
+
+### "I need monitoring and backup procedures"
+→ Read: [devops/MONITORING_AND_BACKUP_GUIDE.md](devops/MONITORING_AND_BACKUP_GUIDE.md)
+
+### "I'm configuring or testing LDAP auth"
+→ Read: [devops/LDAP_TESTING.md](devops/LDAP_TESTING.md)
 
 ### "I want to build a workflow"
 → Read: `ai-automation/WORKFLOW_*.md`
