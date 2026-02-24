@@ -328,19 +328,13 @@ class CreateProposalRequest(BaseRequest):
             raise ValueError("AOP project ID is required for budgeted proposals. Either provide aop_project_id or change category to 'unbudgeted'")
 
         if self.category == "unbudgeted":
-            if self.aop_project_id:
-                # Just log a warning but don't fail - we'll ignore the AOP ID
-                logger.warning(f"[VALIDATOR] category_and_aop - WARNING: Unbudgeted proposal has AOP project ID (will be ignored)")
-                logger.warning(f"  Category: {self.category}")
-                logger.warning(f"  AOP Project ID: {self.aop_project_id}")
-                logger.warning(f"  The AOP project ID will be ignored for unbudgeted proposals")
-                # Clear the AOP project ID for unbudgeted proposals
-                self.aop_project_id = None
-
-            # For unbudgeted proposals, we'll be flexible about department resolution
-            # The service layer will handle smart department resolution
+            # Phase 1: Unbudgeted proposals must link to an unbudgeted AOP project (planned=0)
+            if not self.aop_project_id:
+                logger.error(f"[VALIDATOR] category_and_aop - FAILED: Unbudgeted proposal requires AOP project ID (unbudgeted project)")
+                raise ValueError("AOP project is required for unbudgeted proposals. Create an unbudgeted project first, then select it here.")
+            # Keep aop_project_id; department can be derived from project or user
             if not self.department_id and not self.department_name:
-                logger.info(f"[VALIDATOR] category_and_aop - INFO: No department specified, will be auto-resolved by service")
+                logger.info(f"[VALIDATOR] category_and_aop - INFO: No department specified, will be auto-resolved from project or service")
 
         logger.info(f"[VALIDATOR] category_and_aop - PASSED")
         return self
@@ -590,6 +584,13 @@ class ProposalApprovalRequest(BaseRequest):
         min_length=10,
         max_length=1000,
         description="Comments for the approval action"
+    )
+
+    # Approved Budget - editable only by final approver; if differs from requested, triggers linked workflow
+    approved_amount: Optional[Decimal] = Field(
+        None,
+        gt=0,
+        description="Approved budget amount (final approver only). Default=requested. If differs from requested, creates linked workflow with new proposal revision."
     )
 
     conditions: Optional[List[str]] = Field(
@@ -1480,6 +1481,28 @@ class DashboardMetricsResponse(BaseResponse):
     unbudgeted_count: int = Field(
         0,
         description="Number of unbudgeted proposals"
+    )
+
+    # Unbudgeted Workflow v2 - Dashboard tiles
+    total_aop_budgeted: Optional[Decimal] = Field(
+        None,
+        description="Total AOP-Budgeted amount"
+    )
+    total_cross_util_budgeted: Optional[Decimal] = Field(
+        None,
+        description="Total Cross-Util Budgeted (derived from AOP)"
+    )
+    total_cross_util_unbudgeted: Optional[Decimal] = Field(
+        None,
+        description="Total Cross-Util Unbudgeted"
+    )
+    unbudgeted_fresh: Optional[Decimal] = Field(
+        None,
+        description="Unbudgeted-Fresh (new budget, no cross-util)"
+    )
+    total_capex: Optional[Decimal] = Field(
+        None,
+        description="Total CapEx = Budgeted + Fresh Unbudgeted"
     )
 
     # Recent Activity

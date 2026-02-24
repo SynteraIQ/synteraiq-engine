@@ -176,6 +176,7 @@ class WorkflowStepOrchestrationService:
         user_id: UUID,
         comment: Optional[str] = None,
         project_selections: Optional[List[Dict[str, Any]]] = None,
+        approved_amount: Optional[float] = None,
         account_id: Optional[UUID] = None,
         workspace_id: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
@@ -293,6 +294,11 @@ class WorkflowStepOrchestrationService:
             if project_selections:
                 signal_data["project_selections"] = project_selections
                 logger.info(f"💰 Including {len(project_selections)} project selections in approval signal")
+
+            # Add approved_amount if provided (final approver only - if differs from requested, triggers linked workflow)
+            if approved_amount is not None:
+                signal_data["approved_amount"] = approved_amount
+                logger.info(f"💰 Approved amount: {approved_amount} (final approver override)")
 
             try:
                 # Use the temporal_workflow_id from database (already retrieved above)

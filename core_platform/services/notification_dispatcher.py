@@ -41,6 +41,7 @@ logger = get_logger(__name__)
 NOTIFICATION_SUBJECTS = {
     NotificationType.AOP_UPLOAD_SUCCESS: "AOP Data Upload Successful",
     NotificationType.AOP_UPLOAD_FAILURE: "AOP Data Upload Failed – Validation Errors",
+    NotificationType.UNBUDGETED_PROJECT_CREATED: "Unbudgeted Project Created – Action Required",
 
     NotificationType.PROPOSAL_SUBMITTED: "Proposal Submitted Successfully",
     NotificationType.PROPOSAL_ASSIGNED: "New Proposal Awaiting Your Approval",
@@ -354,9 +355,13 @@ class NotificationDispatcher(BaseService):
         role = context.get("role", "")
         project = context.get("project", "")
 
+        project_name = context.get("project_name", "")
+        project_no = context.get("project_no", "")
+
         messages = {
             NotificationType.AOP_UPLOAD_SUCCESS: f"AOP data has been uploaded successfully for {department}.",
             NotificationType.AOP_UPLOAD_FAILURE: f"AOP data upload failed for {department}. Please review the validation errors.",
+            NotificationType.UNBUDGETED_PROJECT_CREATED: f"Unbudgeted project '{project_name}' ({project_no}) has been created. HOD/SPG review required.",
 
             NotificationType.PROPOSAL_SUBMITTED: f"Your proposal '{proposal_title}' for {amount} has been submitted successfully.",
             NotificationType.PROPOSAL_ASSIGNED: f"A new proposal '{proposal_title}' for {amount} is awaiting your approval.",

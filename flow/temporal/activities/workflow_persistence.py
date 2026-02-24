@@ -1000,12 +1000,22 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 f"🔍 [RECORD-COMPLETION] ─────────────────────────────────────────────────────────────"
             )
 
+            # Extract approved_amount from outputs (final approver may have set it)
+            approved_amount = None
+            outputs = params.get("outputs", {})
+            if isinstance(outputs, dict):
+                for step_out in outputs.values():
+                    if isinstance(step_out, dict) and step_out.get("approved_amount") is not None:
+                        approved_amount = step_out.get("approved_amount")
+                        break  # Use last non-null (final approver)
+
             # Notify entity about workflow completion
             await _handle_entity_workflow_lifecycle_event(
                 session=session,
                 workflow_run=workflow_run,
                 event_type='completed',
-                final_status=status  # Pass the actual status (approved/rejected/failed)
+                final_status=status,  # Pass the actual status (approved/rejected/failed)
+                approved_amount=approved_amount
             )
             await session.commit()
 
@@ -1421,16 +1431,18 @@ async def _handle_entity_workflow_lifecycle_event(
 
             elif event_type == 'completed':
                 final_status = kwargs.get('final_status', 'completed')
+                approved_amount = kwargs.get('approved_amount')
                 logger.info(
                     f"🔍 [LIFECYCLE-DISPATCHER] BEFORE handler.on_workflow_completed | "
                     f"entity_id={workflow_run.entity_id}, workflow_run_id={workflow_run.id}, "
-                    f"final_status='{final_status}'"
+                    f"final_status='{final_status}', approved_amount={approved_amount}"
                 )
 
                 await handler.on_workflow_completed(
                     entity_id=workflow_run.entity_id,
                     workflow_run_id=workflow_run.id,
-                    final_status=final_status
+                    final_status=final_status,
+                    approved_amount=approved_amount
                 )
 
                 logger.info(

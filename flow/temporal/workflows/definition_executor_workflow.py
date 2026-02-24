@@ -1247,7 +1247,8 @@ class DefinitionExecutorWorkflow:
             actor_id=UUID(decision.get("user_id")) if decision.get("user_id") else None,
             comment=decision.get("comment"),
             decided_at=decided_at,
-            project_selections=decision.get("project_selections")  # Required for donor budget reservation
+            project_selections=decision.get("project_selections"),  # Required for donor budget reservation
+            approved_amount=decision.get("approved_amount")  # Final approver only - if differs, triggers linked workflow
         )
 
         workflow.logger.info(f"✓ Created ApprovalDecision object: {approval_decision}")

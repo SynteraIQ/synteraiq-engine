@@ -59,6 +59,11 @@ class WorkflowStepActionRequest(BaseRequest):
         description="Project selections for cross-utilization approvals (e.g., [{\"project_id\": \"uuid\", \"project_name\": \"Project A\", \"amount\": 5.0}])"
     )
 
+    approved_amount: Optional[float] = Field(
+        None,
+        description="Approved budget amount (final approver only). If different from requested, creates linked workflow. In account currency unit (e.g. Lacs)."
+    )
+
     model_config = ConfigDict(
         json_schema_extra={
             "examples": [

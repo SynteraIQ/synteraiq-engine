@@ -13,6 +13,7 @@ class NotificationType(str, Enum):
     # ========== AOP Module ==========
     AOP_UPLOAD_SUCCESS = "aop_upload_success"       # AOP Data Upload Successful
     AOP_UPLOAD_FAILURE = "aop_upload_failure"       # AOP Data Upload Failed – Validation Errors
+    UNBUDGETED_PROJECT_CREATED = "unbudgeted_project_created"  # Unbudgeted AOP project (planned=0) created – notify HOD/SPG
 
     # ========== Proposals Module ==========
     PROPOSAL_SUBMITTED = "proposal_submitted"       # Proposal Submitted Successfully
@@ -76,6 +77,7 @@ class NotificationCategory(str, Enum):
 NOTIFICATION_TYPE_CATEGORY = {
     NotificationType.AOP_UPLOAD_SUCCESS: NotificationCategory.AOP,
     NotificationType.AOP_UPLOAD_FAILURE: NotificationCategory.AOP,
+    NotificationType.UNBUDGETED_PROJECT_CREATED: NotificationCategory.AOP,
 
     NotificationType.PROPOSAL_SUBMITTED: NotificationCategory.PROPOSAL,
     NotificationType.PROPOSAL_ASSIGNED: NotificationCategory.PROPOSAL,
@@ -103,6 +105,7 @@ NOTIFICATION_TYPE_CATEGORY = {
 NOTIFICATION_TYPE_PRIORITY = {
     NotificationType.AOP_UPLOAD_SUCCESS: NotificationPriority.NORMAL,
     NotificationType.AOP_UPLOAD_FAILURE: NotificationPriority.HIGH,
+    NotificationType.UNBUDGETED_PROJECT_CREATED: NotificationPriority.HIGH,
 
     NotificationType.PROPOSAL_SUBMITTED: NotificationPriority.NORMAL,
     NotificationType.PROPOSAL_ASSIGNED: NotificationPriority.HIGH,

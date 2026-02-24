@@ -234,6 +234,50 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 }
             )
 
+            # Notify HOD/SPG when unbudgeted project (planned=0) is created
+            if total_project_budget == 0:
+                try:
+                    from core_platform.services.notification_dispatcher import send_notification
+                    from core_platform.entities.core.notification_types import NotificationType
+                    from core_platform.repositories.core.business_role import BusinessRoleRepository
+                    from core_platform.repositories.playbook.role_map import RoleMapRepository
+
+                    role_repo = BusinessRoleRepository(self.session)
+                    role_map_repo = RoleMapRepository(self.session)
+                    recipients: List[UUID] = []
+
+                    # HOD for department (if department exists)
+                    if project.department_id:
+                        hod_role = await role_repo.find_by_code(account_id=account_id, code="HOD")
+                        if hod_role:
+                            hod_ids = await role_map_repo.get_users_by_membership_and_role(
+                                business_role_id=hod_role.id,
+                                department_id=project.department_id,
+                                account_id=account_id
+                            )
+                            recipients.extend(hod_ids)
+
+                    # SPG (account scope)
+                    spg_ids = await role_map_repo.get_user_ids_by_business_role_code("SPG", account_id)
+                    recipients.extend(spg_ids)
+
+                    recipients = list(dict.fromkeys(recipients))  # Dedupe
+                    if recipients:
+                        await send_notification(
+                            session=self.session,
+                            notification_type=NotificationType.UNBUDGETED_PROJECT_CREATED,
+                            recipients=recipients,
+                            context={
+                                "project_name": project.name,
+                                "project_no": project.project_no,
+                                "project_id": str(project.id),
+                                "department": str(project.department_id) if project.department_id else "",
+                            },
+                        )
+                        logger.info(f"Unbudgeted project notification sent to {len(recipients)} HOD/SPG recipients")
+                except Exception as e:
+                    logger.warning(f"Failed to send unbudgeted project notification: {e}")
+
             return ServiceResult.success_result(
                 message=f"AOP project '{project.project_no}' created successfully",
                 data=project,
@@ -582,6 +626,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         project_type: Optional[str] = None,
         priority: Optional[str] = None,
         fiscal_year: Optional[int] = None,
+        unbudgeted_only: bool = False,
         limit: int = 100,
         offset: int = 0,
         sort_by: Optional[str] = "created_at",
@@ -589,6 +634,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List projects with filters using repository pagination.
+        unbudgeted_only: when True, only projects with planned=0 for the given fiscal_year (for unbudgeted proposal dropdown).
 
         Args:
             account_id: Account UUID
@@ -630,6 +676,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 status=status,
                 project_type=project_type,
                 fiscal_year=fiscal_year,  # Now properly handled in repository
+                unbudgeted_only=unbudgeted_only,
                 search=search,
                 limit=limit,
                 offset=offset,
@@ -637,15 +684,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 sort_order=sort_order
             )
 
-            # Get total count with same filters
-            # Note: count_by_account also needs fiscal_year support for accurate counts
+            # Get total count with same filters (include fiscal_year/unbudgeted_only for accurate count)
             total = await self._project_repo.count_by_account(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 dept_id=department_id,
                 status=status,
                 project_type=project_type,
-                priority=priority
+                priority=priority,
+                fiscal_year=fiscal_year,
+                unbudgeted_only=unbudgeted_only
             )
             total_pages = (total + page_size - 1) // page_size if total > 0 else 1
 

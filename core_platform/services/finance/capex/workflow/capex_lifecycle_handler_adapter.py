@@ -83,13 +83,15 @@ class CapExProposalLifecycleHandlerAdapter(EntityLifecycleHandler):
         self,
         entity_id: UUID,
         workflow_run_id: UUID,
-        final_status: str = 'completed'
+        final_status: str = 'completed',
+        approved_amount: Optional[float] = None
     ) -> None:
         """Delegate to CapEx handler."""
         await self._handler.on_workflow_completed(
             proposal_id=entity_id,
             workflow_run_id=workflow_run_id,
-            final_status=final_status
+            final_status=final_status,
+            approved_amount=approved_amount
         )
 
     async def on_workflow_rejected(

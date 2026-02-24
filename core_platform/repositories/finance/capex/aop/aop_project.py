@@ -121,6 +121,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         min_budget: Optional[Decimal] = None,
         max_budget: Optional[Decimal] = None,
         fiscal_year: Optional[int] = None,
+        unbudgeted_only: bool = False,
         search: Optional[str] = None,
         limit: int = 100,
         offset: int = 0,
@@ -202,7 +203,11 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 AOPProject.id == AOPProjectYear.project_id
             ).where(
                 AOPProjectYear.fiscal_year == fiscal_year
-            ).distinct()
+            )
+            # Unbudgeted projects: planned = 0 for the fiscal year
+            if unbudgeted_only:
+                stmt = stmt.where(AOPProjectYear.planned == 0)
+            stmt = stmt.distinct()
 
         # Budget filter requires joining with years and calculating sum
         if min_budget is not None or max_budget is not None:
@@ -540,7 +545,9 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         dept_id: Optional[UUID] = None,
         status: Optional[str] = None,
         project_type: Optional[str] = None,
-        priority: Optional[str] = None
+        priority: Optional[str] = None,
+        fiscal_year: Optional[int] = None,
+        unbudgeted_only: bool = False
     ) -> int:
         """
         Count projects for an account.
@@ -550,13 +557,15 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             workspace_id: Optional workspace filter
             dept_id: Optional department filter
             status: Optional status filter
+            fiscal_year: Optional fiscal year (requires join with AOPProjectYear)
+            unbudgeted_only: If True and fiscal_year set, count only projects with planned=0 for that year
 
         Returns:
             Count of projects
         """
         from sqlalchemy import func
 
-        stmt = select(func.count(AOPProject.id)).where(
+        stmt = select(func.count(AOPProject.id.distinct())).select_from(AOPProject).where(
             and_(
                 AOPProject.account_id == account_id
             )
@@ -576,6 +585,14 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
 
         if priority:
             stmt = stmt.where(AOPProject.priority == priority)
+
+        if fiscal_year is not None:
+            stmt = stmt.join(
+                AOPProjectYear,
+                AOPProject.id == AOPProjectYear.project_id
+            ).where(AOPProjectYear.fiscal_year == fiscal_year)
+            if unbudgeted_only:
+                stmt = stmt.where(AOPProjectYear.planned == 0)
 
         result = await self.session.execute(stmt)
         return result.scalar() or 0

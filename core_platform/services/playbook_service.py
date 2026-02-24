@@ -714,6 +714,13 @@ class PlaybookService:
                     "category": "approval",
                     "scope": "account",
                     "description": "Approves cross-utilization requests"
+                },
+                {
+                    "code": "BCM",
+                    "name": "Board/Committee Member",
+                    "category": "approval",
+                    "scope": "account",
+                    "description": "SPOC from CEO Office - attaches approval mail/ENFA from BCM"
                 }
             ],
 

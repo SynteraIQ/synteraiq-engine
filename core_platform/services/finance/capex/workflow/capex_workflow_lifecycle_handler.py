@@ -24,6 +24,7 @@ from core_platform.repositories.finance.capex import CapExProposalRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.exceptions import BusinessException
 from core_platform.utils.logging import get_logger
+from core_platform.constants import PROPOSAL_STATUS_APPROVED
 
 logger = get_logger(__name__)
 
@@ -134,7 +135,8 @@ class CapExProposalWorkflowLifecycleHandler:
         self,
         proposal_id: UUID,
         workflow_run_id: UUID,
-        final_status: str
+        final_status: str,
+        approved_amount: Optional[float] = None
     ) -> None:
         """
         Called when workflow completes (approved/rejected/cancelled).
@@ -142,6 +144,8 @@ class CapExProposalWorkflowLifecycleHandler:
         Updates proposal:
         - Status: pending_approval → approved/rejected
         - Unlock proposal (allow viewing)
+        - approved_amount: If final approver set approved_amount and it differs from requested,
+          store in workflow_state and update proposal amount (triggers linked workflow in future)
         - Budget: If approved, move from reserved → allocated
         - Budget: If rejected/cancelled, release from reserved
 
@@ -149,6 +153,7 @@ class CapExProposalWorkflowLifecycleHandler:
             proposal_id: ID of the proposal
             workflow_run_id: ID of the workflow run
             final_status: Final workflow status (approved/rejected/cancelled)
+            approved_amount: Optional approved budget amount (final approver override)
         """
         logger.info(
             f"🔍 [LIFECYCLE-HANDLER] ═════════════════════════════════════════════════════════════\n"
@@ -177,6 +182,33 @@ class CapExProposalWorkflowLifecycleHandler:
             f"🔍 [LIFECYCLE-HANDLER]   - is_locked: {proposal.is_locked}\n"
             f"🔍 [LIFECYCLE-HANDLER]   - amount: {proposal.amount} {proposal.currency}"
         )
+
+        # Store approved_amount if final approver overrode the requested amount
+        # When approved != requested: create linked child proposal revision and update original
+        if approved_amount is not None and final_status in ['approved', 'completed']:
+            requested = float(proposal.amount)
+            if abs(approved_amount - requested) > 0.001:
+                proposal.workflow_state = proposal.workflow_state or {}
+                proposal.workflow_state["approved_amount"] = approved_amount
+                proposal.workflow_state["approved_amount_set_at"] = datetime.now(timezone.utc).isoformat()
+                # Create linked child proposal revision (Unbudgeted Workflow v2)
+                child_proposal = await self._create_linked_proposal_revision(
+                    original_proposal=proposal,
+                    approved_amount=Decimal(str(approved_amount))
+                )
+                if child_proposal:
+                    proposal.workflow_state["linked_proposal_id"] = str(child_proposal.id)
+                    proposal.workflow_state["linked_proposal_no"] = child_proposal.proposal_no
+                    logger.info(
+                        f"Proposal {proposal_id}: created linked revision {child_proposal.id} "
+                        f"(amount={approved_amount}, requested={requested})"
+                    )
+                # Update original proposal amount to approved (source of truth for this approval)
+                proposal.amount = Decimal(str(approved_amount))
+                logger.info(
+                    f"Proposal {proposal_id}: final approver set approved_amount={approved_amount} "
+                    f"(requested={requested}). Updated proposal amount."
+                )
 
         # Map workflow status to proposal status
         # Note: Workflow passes 'completed' when all approvals succeed
@@ -445,6 +477,59 @@ class CapExProposalWorkflowLifecycleHandler:
             f"step_id={step_id}"
         )
         # Note: Commit is handled by calling activity
+
+    # ========================================
+    # Linked Proposal Revision (Unbudgeted Workflow v2)
+    # ========================================
+
+    async def _create_linked_proposal_revision(
+        self,
+        original_proposal: "CapExProposal",
+        approved_amount: Decimal
+    ) -> Optional["CapExProposal"]:
+        """
+        Create a child proposal revision when final approver sets approved_amount != requested.
+
+        The child links to the same AOP project and carries the approved amount.
+        Used for audit trail and triggering DOP.
+        """
+        from core_platform.entities.finance.capex.capex_proposal import CapExProposal
+
+        try:
+            proposal_no = await self.proposal_repo.generate_proposal_no(
+                account_id=original_proposal.account_id
+            )
+            child = CapExProposal(
+                proposal_no=proposal_no,
+                name=original_proposal.name,
+                description=original_proposal.description,
+                justification=original_proposal.justification,
+                payback_roi=original_proposal.payback_roi,
+                notes_for_approval=original_proposal.notes_for_approval,
+                category=original_proposal.category,
+                amount=approved_amount,
+                currency=original_proposal.currency,
+                cost_breakdown=original_proposal.cost_breakdown or {},
+                priority=original_proposal.priority,
+                status=PROPOSAL_STATUS_APPROVED,
+                account_id=original_proposal.account_id,
+                workspace_id=original_proposal.workspace_id,
+                playbook_id=original_proposal.playbook_id,
+                aop_project_id=original_proposal.aop_project_id,
+                department_id=original_proposal.department_id,
+                fiscal_year=original_proposal.fiscal_year,
+                parent_proposal_id=original_proposal.id,
+                cross_util_type=original_proposal.cross_util_type,
+                cross_util_initiator_selections=original_proposal.cross_util_initiator_selections,
+                created_by=original_proposal.approved_by or original_proposal.created_by,
+                updated_by=original_proposal.approved_by or original_proposal.updated_by,
+            )
+            child = await self.proposal_repo.create_entity(child)
+            logger.info(f"Created linked proposal revision {child.id} (parent={original_proposal.id})")
+            return child
+        except Exception as e:
+            logger.error(f"Failed to create linked proposal revision: {e}", exc_info=True)
+            return None
 
     # ========================================
     # Budget Transition Helpers

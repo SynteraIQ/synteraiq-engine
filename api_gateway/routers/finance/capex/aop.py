@@ -45,6 +45,7 @@ async def list_projects(
     # Filters
     fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
     default_to_current_fy: bool = Query(False, description="Auto-filter to current fiscal year if fiscal_year not provided (for proposal form dropdown)"),
+    unbudgeted_only: bool = Query(False, description="When true, only return projects with planned=0 for the fiscal year (unbudgeted projects for proposal dropdown)"),
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     status: Optional[str] = Query(None, description="Filter by status"),
     type: Optional[str] = Query(None, description="Filter by project type"),
@@ -79,6 +80,8 @@ async def list_projects(
         effective_fiscal_year = fiscal_year
         if default_to_current_fy and fiscal_year is None:
             effective_fiscal_year = get_current_fiscal_year()
+        if unbudgeted_only and effective_fiscal_year is None:
+            effective_fiscal_year = get_current_fiscal_year()
 
         logger.info(
             f"Listing AOP projects\n"
@@ -102,6 +105,7 @@ async def list_projects(
             project_type=type,
             priority=priority,
             fiscal_year=effective_fiscal_year,
+            unbudgeted_only=unbudgeted_only,
             limit=page_size,
             offset=offset,
             sort_by=sort_by,

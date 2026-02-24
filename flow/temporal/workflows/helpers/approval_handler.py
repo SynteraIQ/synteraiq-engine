@@ -162,6 +162,11 @@ async def wait_for_approval_decision(
                 workflow_state.outputs[step.id]["project_selections"] = decision.project_selections
                 workflow.logger.info(f"💰 Project selections received: {len(decision.project_selections)} projects")
 
+            # Store approved_amount if provided (final approver only - if differs from requested, triggers linked workflow)
+            if decision.approved_amount is not None:
+                workflow_state.outputs[step.id]["approved_amount"] = decision.approved_amount
+                workflow.logger.info(f"💰 Approved amount override: {decision.approved_amount}")
+
             workflow.logger.info(f"Approval decision received: {decision.decision}")
 
             # Handle hold first - it may change the decision

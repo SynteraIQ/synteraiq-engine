@@ -174,6 +174,7 @@ class ApprovalDecision(BaseModel):
     comment: Optional[str] = None
     decided_at: Optional[datetime] = None
     project_selections: Optional[List[Dict[str, Any]]] = None  # For cross-util HOD allocations
+    approved_amount: Optional[float] = None  # Final approver only - if differs from requested, triggers linked workflow
 
     model_config = ConfigDict(
         arbitrary_types_allowed=True,

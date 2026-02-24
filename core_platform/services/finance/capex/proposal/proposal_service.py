@@ -321,9 +321,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             allocation_id: Optional[UUID] = None
 
             # ========================================================================
-            # FLOW 1: Budgeted Proposals (has aop_project_id)
+            # FLOW 1: Budgeted Proposals (category=budgeted and has aop_project_id)
             # ========================================================================
-            if proposal.aop_project_id:
+            if proposal.category == "budgeted" and proposal.aop_project_id:
                 logger.info("📊 Budgeted proposal - using AOPProjectYear as source of truth")
 
                 # Step 1: Look up AOPProjectYear (source of truth)
@@ -429,10 +429,20 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                     )
 
             # ========================================================================
-            # FLOW 2: Unbudgeted Proposals (no aop_project_id)
+            # FLOW 2: Unbudgeted Proposals (category=unbudgeted; may have aop_project_id for project link)
             # ========================================================================
             else:
                 logger.info("📋 Unbudgeted proposal - using BudgetAllocation")
+
+                # Derive department from unbudgeted project if not set
+                if not proposal.department_id and proposal.aop_project_id:
+                    try:
+                        aop_project = await self._aop_repo.get_by_id(proposal.aop_project_id)
+                        if aop_project and aop_project.department_id:
+                            proposal.department_id = aop_project.department_id
+                            logger.info(f"  → Department derived from unbudgeted project: {proposal.department_id}")
+                    except Exception as e:
+                        logger.warning(f"  Could not derive department from project {proposal.aop_project_id}: {e}")
 
                 # Determine entity type and entity_id
                 if proposal.department_id:

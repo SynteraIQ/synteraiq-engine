@@ -184,6 +184,14 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         comment="Reference to AOP project if budgeted"
     )
 
+    # Link to parent proposal when created from approval amount revision (linked workflow)
+    parent_proposal_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey('capex_proposals.id', ondelete='SET NULL'),
+        nullable=True,
+        comment="Parent proposal ID when this is a revision created from final approver's approved_amount override"
+    )
+
     # Department that initiated the proposal
     department_id = Column(
         UUID(as_uuid=True),
@@ -368,6 +376,13 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         "AOPProject",
         back_populates="capex_proposals",
         foreign_keys=[aop_project_id]
+    )
+
+    parent_proposal = relationship(
+        "CapExProposal",
+        remote_side="CapExProposal.id",
+        foreign_keys=[parent_proposal_id],
+        backref="child_revisions"
     )
 
     department = relationship(
